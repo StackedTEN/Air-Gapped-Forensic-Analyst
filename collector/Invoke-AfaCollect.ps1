@@ -16,12 +16,22 @@
   full    quick + image-file hashes + DNS cache + shimcache/amcache offline-parse note
 
 .PARAMETER ComputerName
-  One or more remote hosts to triage over WinRM. Omit to collect locally.
+  One or more remote hosts to triage over WinRM. Omit to collect locally. Each host's
+  clock is measured against this workstation's clock over the same WinRM session and
+  recorded in the manifest, so the analyzer can order events across hosts.
+
+.PARAMETER TimeReference
+  For a LOCAL collection: an NTP server (a domain controller, or your time source) to
+  measure this host's clock against with one SNTP query (UDP 123; read-only, the
+  clock is never changed). Use the same reference on every host in a case. Without
+  it, a local collection records no clock offset.
 
 .EXAMPLE
   .\Invoke-AfaCollect.ps1 -Profile quick -Operator "T.Nelson" -CaseId IR-2026-014
 .EXAMPLE
   .\Invoke-AfaCollect.ps1 -ComputerName web-01,db-02 -Operator "T.Nelson" -CaseId IR-2026-014
+.EXAMPLE
+  .\Invoke-AfaCollect.ps1 -Profile quick -Operator "T.Nelson" -CaseId IR-2026-014 -TimeReference dc01.corp.example
 #>
 [CmdletBinding()]
 param(
@@ -32,14 +42,17 @@ param(
   [int]$Days = 7,
   [int]$MaxEvents = 2000,
   [switch]$HashAll,
+  [string]$TimeReference,
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
-$CollectorVersion = '1.0.0'
+$CollectorVersion = '2.2.0'
 
-# Event IDs worth pulling for triage, by log.
+# Event IDs worth pulling for triage, by log. 4648 (explicit credentials) is logged on
+# the machine that USED the credentials: the source side of lateral movement. 4697 is
+# the Security-log record of a service install and names who installed it.
 $EventTargets = @(
-  @{ Log = 'Security'; Ids = 4624,4625,4672,4688,4720,4726,4732,4698,1102 },
+  @{ Log = 'Security'; Ids = 4624,4625,4648,4672,4688,4697,4720,4726,4732,4698,1102 },
   @{ Log = 'System';   Ids = 7045,7040,104 },
   @{ Log = 'Microsoft-Windows-PowerShell/Operational'; Ids = 4104 }
 )
@@ -69,6 +82,8 @@ $CollectCore = {
   # map plus cheap $_.Properties access instead, and never touch $_.Message.
   $EventLabels = @{
     4624 = 'An account was successfully logged on';     4625 = 'An account failed to log on'
+    4648 = 'A logon was attempted using explicit credentials'
+    4697 = 'A service was installed in the system'
     4672 = 'Special privileges assigned to new logon';  4688 = 'A new process has been created'
     4720 = 'A user account was created';                4726 = 'A user account was deleted'
     4732 = 'A member was added to a security-enabled local group'
@@ -113,6 +128,34 @@ $CollectCore = {
     return ,@("$lt", "$ip", "$ws")
   }
 
+  # Named EventData of an event (Name -> value), from its XML. Field order differs
+  # between Windows versions, so names are preferred to positions everywhere.
+  # Read-only and bulletproof: any failure returns an empty table, never throws.
+  function Get-EventDataMap($evt) {
+    $map = @{}
+    try {
+      $x = [xml]$evt.ToXml()
+      foreach ($d in $x.Event.EventData.Data) { if ($d.Name) { $map[[string]$d.Name] = [string]$d.'#text' } }
+    } catch { }
+    return $map
+  }
+
+  # The executable a service ImagePath (or any command line) starts, as a file name.
+  function Get-ImageName([string]$command) {
+    $c = "$command".Trim()
+    if (-not $c) { return '' }
+    if ($c -like '%comspec%*') { return 'cmd.exe' }
+    $m = [regex]::Match($c, '^\s*"?([^"]*?\.(exe|com|bat|cmd|ps1|dll|sys|scr))\b', 'IgnoreCase')
+    $path = if ($m.Success) { $m.Groups[1].Value } else { ($c.Trim('"') -split '\s+')[0] }
+    return ($path -split '[\\/]')[-1]
+  }
+
+  # Positional fallback for one EventData field (index per event id; -1 = none).
+  function Get-Prop($evt, [int]$index) {
+    try { if ($index -ge 0 -and $evt.Properties.Count -gt $index) { return [string]$evt.Properties[$index].Value } } catch { }
+    return ''
+  }
+
   # Only hash binaries that matter forensically (suspicious/non-OS locations),
   # unless -HashAll is set. This keeps the `full` profile fast.
   function Should-Hash([string]$path) {
@@ -130,7 +173,16 @@ $CollectCore = {
     boot_time  = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o')
     current_user = "$env:USERDOMAIN\$env:USERNAME"
     collected_at = (Get-Date).ToUniversalTime().ToString('o')
+    time_source = ''; last_sync = ''
   }
+  # where this host takes its time from (read-only query; English output, best-effort).
+  # "Local CMOS Clock" means it was not synchronizing at all.
+  try {
+    foreach ($line in @(& w32tm.exe /query /status 2>$null)) {
+      if ($line -match '^\s*Source:\s*(.+)$') { $host_info.time_source = $Matches[1].Trim() }
+      elseif ($line -match '^\s*Last Successful Sync Time:\s*(.+)$') { $host_info.last_sync = $Matches[1].Trim() }
+    }
+  } catch { }
 
   # owner lookup: ONE bulk call. A per-process `Invoke-CimMethod GetOwner` round-trip
   # is the dominant cost of collection (hundreds of seconds for a few hundred procs);
@@ -362,10 +414,14 @@ $CollectCore = {
     try {
       Get-WinEvent -FilterHashtable @{ LogName=$t.Log; Id=$t.Ids; StartTime=$after } -MaxEvents $MaxEvents -ErrorAction Stop |
         ForEach-Object {
-          $eid = [int]$_.Id
-          $props = $_.Properties               # already-parsed event data; no message rendering
+          # Keep the event in $evt: inside the switch below, $_ is the switch value (the
+          # event id), not the event, so every event field is read through $evt.
+          $evt = $_
+          $eid = [int]$evt.Id
+          $props = $evt.Properties             # already-parsed event data; no message rendering
           $proc = ''; $parent = ''; $cmd = ''; $acct = ''
           $logonType = ''; $srcIp = ''; $srcHost = ''
+          $subject = ''; $targetHost = ''; $targetInfo = ''; $netAddr = ''; $svcName = ''
           switch ($eid) {
             4688 {  # New Process: NewProcessName, ParentProcessName, CommandLine, SubjectUserName
               if ($props.Count -ge 6)  { $proc   = [string]$props[5].Value }
@@ -377,7 +433,37 @@ $CollectCore = {
             }
             { @(4624,4625) -contains $_ } {
               if ($props.Count -ge 6) { $acct = [string]$props[5].Value }
-              $logonType, $srcIp, $srcHost = Get-LogonSource $_   # directed-correlation source
+              $logonType, $srcIp, $srcHost = Get-LogonSource $evt   # directed-correlation source
+            }
+            4648 {  # explicit credentials, logged on the SOURCE of a remote logon
+              $d = Get-EventDataMap $evt
+              $subject    = if ($d.ContainsKey('SubjectUserName'))  { $d['SubjectUserName'] }  else { Get-Prop $evt 1 }
+              $acct       = if ($d.ContainsKey('TargetUserName'))   { $d['TargetUserName'] }   else { Get-Prop $evt 5 }
+              $targetHost = if ($d.ContainsKey('TargetServerName')) { $d['TargetServerName'] } else { Get-Prop $evt 8 }
+              $targetInfo = if ($d.ContainsKey('TargetInfo'))       { $d['TargetInfo'] }       else { Get-Prop $evt 9 }
+              $cmd        = if ($d.ContainsKey('ProcessName'))      { $d['ProcessName'] }      else { Get-Prop $evt 11 }
+              $netAddr    = if ($d.ContainsKey('IpAddress'))        { $d['IpAddress'] }        else { Get-Prop $evt 12 }
+              if ($cmd) { $proc = ($cmd -split '\\')[-1] }
+              if (@('-', '::1', '127.0.0.1') -contains $netAddr) { $netAddr = '' }
+              if ($targetHost -eq '-') { $targetHost = '' }
+            }
+            7045 {  # System log: ServiceName, ImagePath, ServiceType, StartType, AccountName
+              $d = Get-EventDataMap $evt
+              $svcName = if ($d.ContainsKey('ServiceName')) { $d['ServiceName'] } else { Get-Prop $evt 0 }
+              $cmd     = if ($d.ContainsKey('ImagePath'))   { $d['ImagePath'] }   else { Get-Prop $evt 1 }
+              $acct    = if ($d.ContainsKey('AccountName')) { $d['AccountName'] } else { Get-Prop $evt 4 }
+              $proc = Get-ImageName $cmd
+              # the event's UserId is the account that installed the service
+              try { if ($evt.UserId) { $subject = $evt.UserId.Translate([System.Security.Principal.NTAccount]).Value } }
+              catch { try { $subject = $evt.UserId.Value } catch { } }
+            }
+            4697 {  # Security log: SubjectUserName, ServiceName, ServiceFileName, ServiceType, ServiceStartType, ServiceAccount
+              $d = Get-EventDataMap $evt
+              $subject = if ($d.ContainsKey('SubjectUserName')) { $d['SubjectUserName'] } else { Get-Prop $evt 1 }
+              $svcName = if ($d.ContainsKey('ServiceName'))     { $d['ServiceName'] }     else { Get-Prop $evt 4 }
+              $cmd     = if ($d.ContainsKey('ServiceFileName')) { $d['ServiceFileName'] } else { Get-Prop $evt 5 }
+              $acct    = if ($d.ContainsKey('ServiceAccount'))  { $d['ServiceAccount'] }  else { Get-Prop $evt 8 }
+              $proc = Get-ImageName $cmd
             }
             4672 { if ($props.Count -ge 2) { $acct = [string]$props[1].Value } }
             { @(4720,4726) -contains $_ } { if ($props.Count -ge 1) { $acct = [string]$props[0].Value } }
@@ -389,18 +475,28 @@ $CollectCore = {
           } elseif (($eid -eq 4624 -or $eid -eq 4625) -and ($srcIp -or $srcHost)) {
             $from = if ($srcHost) { $srcHost } else { $srcIp }
             $detail = "$label (account: $acct, type $logonType) from $from"
+          } elseif ($eid -eq 4648) {
+            $detail = "${label}: $acct -> $targetHost"
+            if ($targetInfo) { $detail += " ($targetInfo)" }
+            if ($cmd) { $detail += " by $cmd" }
+          } elseif ($eid -eq 7045 -or $eid -eq 4697) {
+            $detail = "${label}: $svcName"
+            if ($cmd) { $detail += " ($cmd)" }
           } elseif ($acct) {
             $detail = "$label (account: $acct)"
           } else {
             $detail = $label
           }
-          # logon_type/src_ip/src_host are v2 additions; "" for non-logon events and on
-          # older hosts where they can't be parsed — the analyzer treats them as optional.
+          # logon_type/src_ip/src_host are v2 additions; subject_user/target_host/
+          # target_info/net_address/service_name are v2.2 (4648 and 4697/7045). All are ""
+          # where they don't apply or can't be parsed — the analyzer treats them as optional.
           [void]$events.Add([ordered]@{
-            ts=$_.TimeCreated.ToUniversalTime().ToString('o'); event_id=$eid; channel=$t.Log;
+            ts=$evt.TimeCreated.ToUniversalTime().ToString('o'); event_id=$eid; channel=$t.Log;
             computer=$env:COMPUTERNAME; user=$acct; process=$proc; parent_process=$parent;
             cmdline=$cmd; dst_ip=''; detail=$detail;
-            logon_type="$logonType"; src_ip="$srcIp"; src_host="$srcHost" })
+            logon_type="$logonType"; src_ip="$srcIp"; src_host="$srcHost";
+            subject_user="$subject"; target_host="$targetHost"; target_info="$targetInfo";
+            net_address="$netAddr"; service_name="$svcName" })
         }
     } catch {
       if ($_.Exception.Message -notmatch 'No events were found') {
@@ -430,8 +526,82 @@ $CollectCore = {
   }
 }
 
+# ---- clock offset of a target against ONE reference (read-only) ----
+# offset_seconds = target clock minus reference: positive means the target runs ahead.
+# The analyzer subtracts it from every time the target recorded (afa/clock.py).
+
+# Over WinRM, against this workstation's clock (Cristian's method): read the target's
+# UTC clock in a minimal round trip and compare it with the midpoint of this
+# workstation's clock before and after. The shortest of several round trips wins;
+# half of it is the uncertainty.
+function Measure-ClockOffset($Session, [int]$Samples = 5) {
+  $best = $null
+  for ($i = 0; $i -lt $Samples; $i++) {
+    try {
+      $t0 = [DateTime]::UtcNow
+      $ticks = Invoke-Command -Session $Session -ScriptBlock { [DateTime]::UtcNow.Ticks } -ErrorAction Stop
+      $t1 = [DateTime]::UtcNow
+      $rtt = ($t1 - $t0).TotalSeconds
+      $mid = $t0.AddTicks([int64](($t1 - $t0).Ticks / 2))
+      $offset = ([DateTime]::new([int64]$ticks, [DateTimeKind]::Utc) - $mid).TotalSeconds
+      if (-not $best -or $rtt -lt $best.rtt) { $best = @{ offset = $offset; rtt = $rtt; at = $t1 } }
+    } catch { }
+  }
+  if (-not $best) {
+    return [ordered]@{ method = 'none'; note = 'clock measurement over WinRM failed' }
+  }
+  return [ordered]@{
+    method = 'winrm-roundtrip'; reference = "$env:COMPUTERNAME (collector workstation)"
+    offset_seconds = [math]::Round($best.offset, 4); uncertainty_seconds = [math]::Round($best.rtt / 2, 4)
+    samples = $Samples; measured_at = $best.at.ToString('o')
+  }
+}
+
+# One NTP timestamp (seconds since 1900 + 32-bit fraction, big-endian) -> UTC DateTime.
+function ConvertFrom-NtpTime([byte[]]$b, [int]$i) {
+  $s = [byte[]]$b[$i..($i + 3)]; [Array]::Reverse($s)
+  $f = [byte[]]$b[($i + 4)..($i + 7)]; [Array]::Reverse($f)
+  $sec = [BitConverter]::ToUInt32($s, 0); $frac = [BitConverter]::ToUInt32($f, 0)
+  $ticks = [int64]$sec * 10000000 + [int64](([double]$frac / 4294967296.0) * 10000000)
+  return [DateTime]::new(1900, 1, 1, 0, 0, 0, [DateTimeKind]::Utc).AddTicks($ticks)
+}
+
+# Locally, against an NTP server, with SNTP (RFC 4330): one UDP request per sample, no
+# change to the clock. The sample with the shortest network delay wins.
+function Measure-SntpOffset([string]$Server, [int]$Samples = 4) {
+  $best = $null
+  for ($i = 0; $i -lt $Samples; $i++) {
+    $udp = New-Object System.Net.Sockets.UdpClient
+    try {
+      $udp.Client.ReceiveTimeout = 2000
+      $udp.Connect($Server, 123)
+      $req = New-Object byte[] 48
+      $req[0] = 0x1B                                   # LI 0, version 3, mode 3 (client)
+      $t0 = [DateTime]::UtcNow
+      [void]$udp.Send($req, $req.Length)
+      $ep = [System.Net.IPEndPoint]::new([System.Net.IPAddress]::Any, 0)
+      $resp = $udp.Receive([ref]$ep)
+      $t3 = [DateTime]::UtcNow
+      if ($resp.Length -lt 48) { continue }
+      $srvRecv = ConvertFrom-NtpTime $resp 32          # server receive time
+      $srvSend = ConvertFrom-NtpTime $resp 40          # server transmit time
+      $serverMinusHost = ((($srvRecv - $t0).TotalSeconds) + (($srvSend - $t3).TotalSeconds)) / 2
+      $delay = (($t3 - $t0).TotalSeconds) - (($srvSend - $srvRecv).TotalSeconds)
+      if (-not $best -or $delay -lt $best.delay) { $best = @{ offset = -$serverMinusHost; delay = $delay; at = $t3 } }
+    } catch { } finally { $udp.Close() }
+  }
+  if (-not $best) {
+    return [ordered]@{ method = 'none'; note = "SNTP query to $Server failed" }
+  }
+  return [ordered]@{
+    method = 'sntp'; reference = $Server
+    offset_seconds = [math]::Round($best.offset, 4); uncertainty_seconds = [math]::Round([math]::Abs($best.delay) / 2, 4)
+    samples = $Samples; measured_at = $best.at.ToString('o')
+  }
+}
+
 # ---- write a normalized package with manifest + chain-of-custody ----
-function Write-Package($result, $targetName) {
+function Write-Package($result, $targetName, $clock) {
   $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
   $dir = Join-Path $OutputPath ("{0}_{1}_{2}" -f $CaseId, $targetName, $stamp)
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -461,10 +631,14 @@ function Write-Package($result, $targetName) {
     $entries += [ordered]@{ name=$name; sha256=$hash; count=@($files[$name]).Count }
   }
 
+  if (-not $clock) { $clock = [ordered]@{ method = 'none'; note = 'not measured' } }
+  $clock.time_source = $result.host.time_source
+  $clock.last_sync = $result.host.last_sync
   $manifest = [ordered]@{
     case_id = $CaseId; operator = $Operator; collector_version = $CollectorVersion
     profile = $CollectionProfile; host = $result.host
     collected_at = (Get-Date).ToUniversalTime().ToString('o')
+    clock = $clock
     warnings = @($result.warnings); channel_counts = $result.extra.channel_counts
     files = $entries
   }
@@ -487,16 +661,32 @@ Write-Host "AFA triage collector v$CollectorVersion  profile=$CollectionProfile 
 if ($ComputerName) {
   foreach ($cn in $ComputerName) {
     Write-Host "collecting from $cn ..."
+    $session = $null
     try {
-      $res = Invoke-Command -ComputerName $cn -ScriptBlock $CollectCore `
+      # one session per host: the clock is measured over it, then the collection runs in it
+      $session = New-PSSession -ComputerName $cn -ErrorAction Stop
+      $clock = Measure-ClockOffset -Session $session
+      if ($clock.method -ne 'none') {
+        Write-Host ("  clock offset vs this workstation: {0:N3}s (+/- {1:N3}s)" -f $clock.offset_seconds, $clock.uncertainty_seconds)
+      }
+      $res = Invoke-Command -Session $session -ScriptBlock $CollectCore `
         -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll -ErrorAction Stop
-      Write-Package $res $cn | Out-Null
+      Write-Package $res $cn $clock | Out-Null
     } catch { Write-Warning "  $cn failed: $_" }
+    finally { if ($session) { Remove-PSSession $session } }
   }
 } else {
   Write-Host "collecting from localhost ..."
+  if ($TimeReference) {
+    $clock = Measure-SntpOffset -Server $TimeReference
+    if ($clock.method -ne 'none') {
+      Write-Host ("  clock offset vs {0}: {1:N3}s (+/- {2:N3}s)" -f $TimeReference, $clock.offset_seconds, $clock.uncertainty_seconds)
+    } else { Write-Warning "  $($clock.note); the package records no clock offset." }
+  } else {
+    $clock = [ordered]@{ method = 'none'; note = 'local collection without -TimeReference' }
+  }
   $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll
-  Write-Package $res $env:COMPUTERNAME | Out-Null
+  Write-Package $res $env:COMPUTERNAME $clock | Out-Null
 }
 
 Write-Host "done. Analyze with:  python -m afa.cli attack --package <package.zip>"

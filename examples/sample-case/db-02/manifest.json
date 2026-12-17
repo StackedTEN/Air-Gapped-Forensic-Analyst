@@ -1,55 +1,67 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.0.0",
+  "collector_version": "2.2.0",
   "profile": "quick",
   "host": {
     "computer": "DB-02",
     "os": "Windows Server 2022",
     "boot_time": "2026-05-01T22:00:00Z",
     "current_user": "DB-02\\svc_backup",
-    "collected_at": "2026-05-02T10:30:00Z"
+    "collected_at": "2026-05-02T10:30:00Z",
+    "time_source": "DC-01.corp.example",
+    "last_sync": "5/2/2026 10:12:44 AM"
   },
   "collected_at": "2026-05-02T10:30:00Z",
+  "clock": {
+    "method": "winrm-roundtrip",
+    "reference": "OPS-WS-04 (collector workstation)",
+    "samples": 5,
+    "measured_at": "2026-05-02T10:30:00Z",
+    "offset_seconds": 0.004,
+    "uncertainty_seconds": 0.011,
+    "time_source": "DC-01.corp.example",
+    "last_sync": "5/2/2026 10:12:44 AM"
+  },
   "files": [
     {
       "name": "events.json",
-      "sha256": "7911B05C0AD7FE70483BB5FA4CE97DA00E5FC8A5435F900762E89EE5C0461F95",
-      "count": 3
+      "sha256": "44211BFF7E6A9068CCA04DE3E083F899911D723CBF62A6D4AE9166DC109B02CD",
+      "count": 7
     },
     {
       "name": "registry.json",
-      "sha256": "F8916E37D3D48939C7988D4B42E17331EFD1CE3783CBBE85074ED0D5ED3F9E9A",
+      "sha256": "9BCB9E87F2F1ED4F4CA257849FC0A75E5093D6B77B706A3164BCC2B9DFEBB098",
       "count": 1
     },
     {
       "name": "processes.json",
-      "sha256": "DE4E228BE989140E0D83431B741CF210E9B59DB43126D3A67EE6B08BD6DC158E",
-      "count": 1
+      "sha256": "3724A5D1B41ACF6D84505D24ECBA90CD0ABB0D4CD7CA43752C9A3A38819B3732",
+      "count": 2
     },
     {
       "name": "network.json",
-      "sha256": "0F8DBF3D46D1818EA4EE9E6295E089BB279E452015BCC42F6DAFFD41E4A3E550",
-      "count": 1
+      "sha256": "757804D48836C4FA4461EEBA7EAC7EE40AD9739C89478D54910993A93D238F91",
+      "count": 3
     },
     {
       "name": "users.json",
-      "sha256": "BACD829E3A5B5045F0342C28F68975A3E077694F0286B3455E20D234F6AA019A",
+      "sha256": "BF7EB24F5665B55668C881C7775E198AAC3A07D16C6A59D537324AAE319E872F",
       "count": 2
     },
     {
       "name": "programs.json",
-      "sha256": "135AC24970D39C31409D85A1344B717729E9936E313C4DEEBE244D7E7914AC07",
+      "sha256": "FF2012F39877ACDA10BD16F2D7EB3841EF8F4E24AF78AAB50F6FB1ACD351364B",
       "count": 1
     },
     {
       "name": "prefetch.json",
-      "sha256": "68E88AA26706C379C9B1DB996701CAEDF085778EFBF170B32364E3EE16D5981A",
+      "sha256": "48BB734719C6ED6818FFD059565112062A8EE3E1368684C7E878DF5CAA8498D2",
       "count": 1
     },
     {
       "name": "shimcache.json",
-      "sha256": "9A7D15F1BD58CFC43FC48F9AABE9358F143198883C2D1DA80FA8E96AE40DE52E",
+      "sha256": "257AB264ED99233DE72BE645DF77161EE9F1F69DD46100DC6441F4F73C4D819B",
       "count": 1
     }
   ]

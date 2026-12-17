@@ -27,6 +27,26 @@ Cross-host correlation is where overclaiming is easiest, so these are invariants
 - A shared **account** alone never raises campaign confidence; only a shared C2 address or file hash can. A compromised host the path never reaches caps confidence at medium and is named in `other_footholds`.
 - Case tools follow the `tools.py` contract: deterministic, every result names the host and package it came from, an unknown host is an error rather than a guess. File-system ($SI) times are never used to order hosts, because they can be timestomped.
 
+### How each hop was made (`afa/lateral.py`)
+
+- `lateral.py` never adds a pivot. It explains the pivots `correlate.py` found, from both ends: service installs (7045/4697) within 120 s after the logon, remote-session processes (PSEXESVC.exe, wsmprovhost.exe, children of WmiPrvSE.exe) within 300 s, a type 10 logon, the source's 4648 naming the destination, and admin-port sessions in `network.json`. A method and its techniques are stated only when one of these is present; a bare logon gets `method: ""` and no lateral technique.
+- A 4648 with no matching 4624/4625 on its target is a **lead**, never a pivot. Its reason comes from the target's own log (cleared after it, not collected that far back, or covering the time with nothing recorded).
+- Network rows are a snapshot at collection: they may name a protocol, never a time. Every statement built on one says "open at collection".
+- A 4648 pairs with a 4624 as one logon only within 60 s (plus both clocks' tolerance) when both clocks were measured; with an unmeasured clock, the nearest within 2 h, and a gap over 60 s is reported as possible skew, never silently absorbed.
+- Lateral-movement techniques enter the case ATT&CK rollup only from pivots on the attack path, each with the pivot and its corroboration as evidence.
+
+### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
+
+- Timestamps are compared as instants (`timeutil.key/parse`), never as strings: real collections mix `…Z`, 7-digit fractions and local `-05:00` offsets. Don't reintroduce a string comparison of times anywhere that orders events.
+- A case subtracts each host's measured offset (manifest `clock`) from every time that host recorded, in **whole seconds** (`timeutil.shift`): the sub-second digits stay as written because the timestomp check reads them, and the remainder goes into the stated tolerance. Events keep the original stamp in `ts_host`.
+- A host without a measurement is used as recorded, and the case names it. Never estimate and apply an offset from evidence; the logon pairs only check the correction.
+- A pivot whose time and its source's compromise sit inside the clocks' combined tolerance stays on the path with `order_uncertain`, and a note says the order is not established.
+- Root-cause evidence that the first malicious process came from another machine (`root_cause_lateral`: PSEXESVC.exe, wsmprovhost.exe, WmiPrvSE.exe parents) never stops the entry walk-back.
+
+### Kill-chain order (`afa/rootcause.py`)
+
+- Phases are ordered by their earliest evidence time (`map_attack`'s `first_seen`), untimed phases last, ties in ATT&CK order. $SI times of files flagged by `detect_timestomping` are labeled in `backdated` and never date a phase.
+
 ## Architecture
 
 Pipeline: **COLLECT → PACKAGE → ANALYZE**.
@@ -42,17 +62,23 @@ afa/tools.py      the deterministic forensic tool belt — the oracle the agent 
 afa/rootcause.py  attack-chain reconstruction + root-cause determination + IOC extraction
 afa/correlate.py  cross-host correlation: a SET of packages -> one campaign (attack path, shared
                   indicators, unified timeline, ATT&CK rollup, campaign root cause); open_case() -> Case
-afa/case_tools.py the case-level tool belt (7 tools) for grounded questions across every host
+afa/lateral.py    each pivot's method from both ends (4648, 7045/4697, session processes, admin ports);
+                  source-side leads; never adds a pivot
+afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
+afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
+afa/case_tools.py the case-level tool belt (8 tools) for grounded questions across every host
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
 afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
 afa/egress.py     the air-gap guard (loopback allowed; remote refused unless AFA_ALLOW_EGRESS=1)
 afa/report.py     terminal output + standalone HTML investigation report
-afa/gui.py        local FastAPI web console (binds 127.0.0.1, no egress) + static/index.html SPA
+afa/gui.py        local FastAPI web console (binds 127.0.0.1, no egress) + static/index.html SPA;
+                  one host (--package) or a case (--packages: campaign view + each host's pages)
 afa/cli.py        Typer CLI entrypoint (see commands below)
 
 artifacts/                 synthetic Windows evidence (registry.json + events.jsonl); all IPs are RFC 5737
 examples/sample-collection/ a worked live-triaged package (host WEB-03), Python-generated
-examples/sample-case/      a three-host case (web-01 -> db-02 -> dc-01), from make_sample_case.py
+examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc-01, web-01's clock 1h 00m 07s
+                           ahead, one blocked attempt at dc-01), from make_sample_case.py
 tests/test_afa.py          the suite
 ```
 
@@ -60,8 +86,8 @@ tests/test_afa.py          the suite
 
 A **collection package** = normalized artifact JSON files (`events.json`, `registry.json`,
 `processes.json`, `network.json`, `users.json`, `services.json`, `programs.json`) plus a
-`manifest.json` carrying chain-of-custody (case id, operator, host, collector version, time)
-and a SHA-256 per file. `afa/package.py` recomputes every hash and **refuses to analyze a
+`manifest.json` carrying chain-of-custody (case id, operator, host, collector version, time),
+the host's measured `clock` offset (collector 2.2+), and a SHA-256 per file. `afa/package.py` recomputes every hash and **refuses to analyze a
 package whose hashes don't match the manifest** — verify is a gate, not a formality.
 
 ### The three modes (`afa/providers.py`)
@@ -78,7 +104,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 ### CLI commands (`afa/cli.py`)
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
-multi-host case: `case` · `case-ask` · `case-repl` · `case-tools`.
+multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `gui --packages`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
 run `--mode offline` (default) or `--mode local`, and refuse cloud. `gui` binds `127.0.0.1:8420` by default.
@@ -89,6 +115,7 @@ python -m afa.cli rootcause --package examples/sample-collection
 python -m afa.cli gui       --package examples/sample-collection   # http://127.0.0.1:8420
 python -m afa.cli case      --packages examples/sample-case --out campaign.html
 python -m afa.cli case-ask  "Where else does 203.0.113.45 appear?" --packages examples/sample-case
+python -m afa.cli gui       --packages examples/sample-case            # campaign view in the console
 ```
 
 ## Tests
@@ -106,9 +133,11 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **151 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **194 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
-invariant in "The same rule across hosts" holds, and case questions are answered only from the case
+invariant in "The same rule across hosts", "How each hop was made" and "Clocks and time" holds
+(including a 4648 that never becomes a pivot and the pairs exposing stripped clock skew), the console
+serves the campaign and each host's pages offline, and case questions are answered only from the case
 tools with no network calls. On a single host, it proves the tools find the real persistence/USB/C2/
 scheduled-task/account/anti-forensic artifacts (and stay quiet on absent ones); that the
 Detection-Depth detectors catch LOLBin abuse, base64-decoded/obfuscated commands, anomalous
@@ -127,7 +156,8 @@ normalizer, add the test that proves it finds the real artifact **and** stays qu
 ## Conventions & gotchas
 
 - **Python ≥ 3.10** (`pyproject.toml`). Validated locally on 3.14.
-- The collector is **strictly read-only** and does **live triage, not disk imaging**. Keep it that way: it must only read OS-native facilities and write solely to its output folder.
+- The collector is **strictly read-only** and does **live triage, not disk imaging**. Keep it that way: it must only read OS-native facilities and write solely to its output folder. The clock measurement reads the target's clock (WinRM) or sends one SNTP query (`-TimeReference`); it never sets a clock.
+- **PowerShell `switch` trap (fixed):** inside `switch ($eid) { ... }`, `$_` is the switch value (the event id), not the event. The collector keeps the event in `$evt` and every switch action reads `$evt`; `TestCollectorV22` guards it. The collector has still not been run end to end on a live host: do that on Windows PowerShell 5.1 before claiming it works there.
 - **Encoding boundary (fixed):** Windows PowerShell 5.1's `Out-File -Encoding utf8` writes a UTF-8
   **BOM**. `afa/package.py`, `afa/normalize.py` and `afa/loader.py` all read with `utf-8-sig`, so BOM
   packages load and verify (`TestBomTolerance`). Still to confirm on a live PS 5.1 run: the
@@ -137,4 +167,5 @@ normalizer, add the test that proves it finds the real artifact **and** stays qu
   `[lowercase ...]` span (the decoded-command intent labels) and would let a crafted string restyle
   the analyst's terminal.
 - Synthetic artifacts only; all addresses are RFC 5737 documentation ranges. Don't introduce real IOCs.
-- No build step, no external/CDN assets in the GUI — it must run on an isolated host with zero egress.
+- No build step, no external/CDN assets in the GUI or the HTML reports — they must run on an isolated host with zero egress.
+- **Theme:** the console and both HTML reports default to a light, warm palette with dark text; the console keeps the original dark palette behind its theme switch. Every colour lives in the palette variables (`:root` / `[data-theme="dark"]` in `static/index.html`): add a variable, not a literal colour.

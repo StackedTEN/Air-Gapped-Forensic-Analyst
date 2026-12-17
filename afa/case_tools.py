@@ -15,9 +15,9 @@ import re
 from datetime import timedelta
 from typing import Any
 
+from . import timeutil
 from .correlate import Case
-from .rootcause import build_reconstruction
-from .tools import _ts
+from .rootcause import build_reconstruction, phase_when
 
 # the artifact lists on Evidence that an indicator search covers
 ARTIFACTS = ("events", "processes", "network", "registry", "services", "programs",
@@ -91,20 +91,36 @@ def case_overview(case: Case) -> dict:
                    "attack_start": h.get("attack_start", ""),
                    "root_cause": h["root_cause"],
                    "root_cause_confidence": h["root_cause_confidence"],
-                   "attack_techniques": h["attack_techniques"]} for h in c["hosts"]],
+                   "attack_techniques": h["attack_techniques"],
+                   "clock": h.get("clock_text", "")} for h in c["hosts"]],
+        "clocks_corrected": (c.get("clock") or {}).get("corrected", []),
         "rejected": c["rejected"],
     }
 
 
 def case_lateral_movement(case: Case) -> dict:
-    """How the attacker moved between hosts: the attack path, failed attempts, and logons off the path."""
+    """How the attacker moved between hosts: each hop's method and evidence, failed attempts, leads, logons off the path."""
     c = case.campaign
     hops = [s for s in c["pivot_chain"] if s["kind"] == "pivot"]
+    leads = c.get("unconfirmed_lateral", [])
     return {"entry_host": c["entry_host"], "entry_ts": c.get("entry_ts", ""),
             "count": len(hops), "path": c["pivot_chain"],
             "failed": c.get("failed_logons", []), "off_path": c.get("off_path_logons", []),
+            # explicit credentials used from a compromised host with no matching logon
+            "leads": [x for x in leads if x.get("source_compromised")],
+            "other_leads_count": sum(1 for x in leads if not x.get("source_compromised")),
             "ignored_count": len(c.get("ignored_logons", [])),
             "other_footholds": c.get("other_footholds", [])}
+
+
+def case_clocks(case: Case) -> dict:
+    """Each host's clock offset at collection, how its times were corrected, and what the logon pairs show."""
+    clock = case.campaign.get("clock") or {}
+    rows = clock.get("hosts", [])
+    return {"count": len(rows), "hosts": rows, "corrected": clock.get("corrected", []),
+            "pairs": clock.get("pairs", []),
+            "measured": [r["host"] for r in rows if r.get("measured")],
+            "unmeasured": [r["host"] for r in rows if not r.get("measured")]}
 
 
 def case_shared_indicators(case: Case, kind: str | None = None) -> dict:
@@ -137,10 +153,10 @@ def case_find_indicator(case: Case, value: str) -> dict:
         if hit["artifact"] not in b["artifacts"]:
             b["artifacts"].append(hit["artifact"])
         art = hit["artifact"].rsplit(".", 1)[0]
-        if hit["when"] and art not in _ALTERABLE_TIMES and \
-                (not b["first_seen"] or hit["when"] < b["first_seen"]):
+        if hit["when"] and art not in _ALTERABLE_TIMES and timeutil.parse(hit["when"]) and \
+                (not b["first_seen"] or timeutil.key(hit["when"]) < timeutil.key(b["first_seen"])):
             b["first_seen"] = hit["when"]
-    hosts = sorted(by_host.values(), key=lambda b: (b["first_seen"] or "9999", b["host"]))
+    hosts = sorted(by_host.values(), key=lambda b: (timeutil.key(b["first_seen"]), b["host"]))
     return {"indicator": value, "count": len(hits), "host_count": len(hosts),
             "hosts_searched": sorted(case.evidence), "by_host": hosts, "items": hits[:60]}
 
@@ -160,19 +176,12 @@ def case_timeline(case: Case, host: str | None = None, contains: str | None = No
         rows = [r for r in rows
                 if k in f"{r.get('process','')} {r.get('detail','')} {r.get('event_id','')}".lower()]
     if around:
-        try:
-            center = _ts(around)
-        except ValueError:
+        center = timeutil.parse(around)
+        if center is None:
             return {"error": f"not an ISO timestamp: {around}"}
         lo, hi = center - timedelta(minutes=minutes), center + timedelta(minutes=minutes)
-        kept = []
-        for r in rows:
-            try:
-                if r["ts"] and lo <= _ts(r["ts"]) <= hi:
-                    kept.append(r)
-            except ValueError:
-                continue
-        rows = kept
+        rows = [r for r in rows
+                if (t := timeutil.parse(r.get("ts"))) is not None and lo <= t <= hi]
     return {"count": len(rows), "host": host or "all", "items": rows[:100]}
 
 
@@ -190,12 +199,15 @@ def case_host_findings(case: Case, host: str) -> dict:
     recon = build_reconstruction(case.evidence[h])
     # what the case adds to the single-host view: the attack-path logons into this host
     reached_by = [s for s in case.campaign["pivot_chain"] if s["kind"] == "pivot" and s["to"] == h]
+    view = next((x for x in case.campaign["hosts"] if x["host"] == h), {})
     return {"host": h, "package": case.packages.get(h, ""), "count": len(recon["chain"]),
             "is_entry": h == case.campaign["entry_host"], "reached_by": reached_by,
             "root_cause": recon["root_cause"],
             "root_cause_confidence": recon["root_cause_confidence"],
+            "root_cause_lateral": recon.get("root_cause_lateral", False),
+            "clock": view.get("clock_text", ""),
             "chain": [{"phase": s["phase"], "title": s["title"], "ts": s["ts"],
-                       "techniques": s["techniques"]} for s in recon["chain"]],
+                       "when": phase_when(s), "techniques": s["techniques"]} for s in recon["chain"]],
             "iocs": recon["iocs"], "gaps": recon["gaps"]}
 
 
@@ -205,6 +217,7 @@ def case_host_findings(case: Case, host: str) -> dict:
 _CASE_REGISTRY = {
     "case_overview": (case_overview, {}),
     "case_lateral_movement": (case_lateral_movement, {}),
+    "case_clocks": (case_clocks, {}),
     "case_shared_indicators": (case_shared_indicators, {
         "kind": {"type": "string", "description": "c2, hash or account (omit for all)"}}),
     "case_find_indicator": (case_find_indicator, {

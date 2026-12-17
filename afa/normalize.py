@@ -30,7 +30,17 @@ from pathlib import Path
 # default to "" — so old and new packages both load and analyze unchanged.
 EVENT_KEYS = ("ts", "event_id", "channel", "computer", "user",
               "process", "parent_process", "cmdline", "dst_ip", "detail",
-              "logon_type", "src_ip", "src_host")
+              "logon_type", "src_ip", "src_host",
+              # v2.2: the source side of lateral movement (4648) and remote service
+              # installs (7045 System / 4697 Security). Optional; "" when absent.
+              #   subject_user  4648/4697: the account that ran the process / installed
+              #   target_host   4648 TargetServerName: the machine the credentials were for
+              #   target_info   4648 TargetInfo, usually an SPN such as cifs/DB-02
+              #   net_address   4648 "Network Address" (Microsoft's documentation and real
+              #                 events disagree on whether it names the source or the
+              #                 target, so it is only matched against a host's own IPs)
+              #   service_name  7045/4697 ServiceName (ImagePath goes in cmdline)
+              "subject_user", "target_host", "target_info", "net_address", "service_name")
 
 
 # --------------------------------------------------------------------------
@@ -73,11 +83,44 @@ def _basename(p: str) -> str:
     return re.split(r"[\\/]", p.strip())[-1] if p else p
 
 
+def _section(msg: str, header: str, field: str) -> str:
+    """A field read from one section of a rendered message ('' if the section is absent).
+
+    Several events repeat a label (4624 and 4648 both carry two 'Account Name' lines:
+    the subject's, then the logon's). Reading after the section header picks the
+    right one.
+    """
+    i = (msg or "").find(header)
+    return _from_message(msg[i + len(header):], field) if i >= 0 else ""
+
+
+_IMAGE_RE = re.compile(r'^\s*"?([^"]*?\.(?:exe|com|bat|cmd|ps1|dll|sys|scr))\b', re.I)
+
+
+def image_name(command: str) -> str:
+    """The executable a service ImagePath / command line starts, as a file name.
+
+    Handles quoted and unquoted paths with spaces and %COMSPEC% (cmd.exe); falls back
+    to the first token. '' for an empty command.
+    """
+    c = (command or "").strip()
+    if not c:
+        return ""
+    if c.lower().startswith("%comspec%"):
+        return "cmd.exe"
+    m = _IMAGE_RE.match(c)
+    path = m.group(1) if m else c.strip('"').split()[0]
+    return _basename(path)
+
+
 def _norm_winevent(obj: dict) -> dict:
     msg = obj.get("Message") or obj.get("message") or ""
     eid = obj.get("Id", obj.get("EventID", obj.get("event_id", 0)))
+    eid_i = int(eid) if str(eid).isdigit() else 0
     proc = _basename(_from_message(msg, "New Process Name"))
     parent = _basename(_from_message(msg, "Creator Process Name"))
+    cmdline = _from_message(msg, "Process Command Line")
+    user = _from_message(msg, "Account Name") or obj.get("user", "")
     # logon source (4624/4625) — for cross-host correlation. Best-effort from the
     # rendered message; absent on other event types, defaults to "".
     src_ip = _from_message(msg, "Source Network Address")
@@ -86,20 +129,47 @@ def _norm_winevent(obj: dict) -> dict:
     src_host = _from_message(msg, "Workstation Name")
     if src_host == "-":
         src_host = ""
+    extra = {"subject_user": "", "target_host": "", "target_info": "",
+             "net_address": "", "service_name": ""}
+    # the first 'Account Name' in these messages is the subject (often '-' or the
+    # computer account), not the account that logged on
+    if eid_i == 4624:
+        user = _section(msg, "New Logon:", "Account Name") or user
+    elif eid_i == 4625:
+        user = _section(msg, "Account For Which Logon Failed:", "Account Name") or user
+    elif eid_i == 4648:     # explicit credentials, logged on the SOURCE of a remote logon
+        extra["subject_user"] = _section(msg, "Subject:", "Account Name")
+        user = _section(msg, "Account Whose Credentials Were Used:", "Account Name") or user
+        extra["target_host"] = _from_message(msg, "Target Server Name")
+        extra["target_info"] = _from_message(msg, "Additional Information")
+        proc = _basename(_section(msg, "Process Information:", "Process Name"))
+        addr = _from_message(msg, "Network Address")
+        extra["net_address"] = "" if addr in ("-", "::1", "127.0.0.1") else addr
+    elif eid_i in (7045, 4697):  # a service was installed (System / Security log)
+        extra["service_name"] = _from_message(msg, "Service Name")
+        cmdline = _from_message(msg, "Service File Name")
+        proc = image_name(cmdline)
+        user = _from_message(msg, "Service Account")
+        if eid_i == 4697:
+            extra["subject_user"] = _section(msg, "Subject:", "Account Name")
+    for k in ("subject_user", "target_host"):
+        if extra[k] == "-":
+            extra[k] = ""
     return {
         "ts": parse_ts(obj.get("TimeCreated") or obj.get("ts")),
-        "event_id": int(eid) if str(eid).isdigit() else 0,
+        "event_id": eid_i,
         "channel": obj.get("LogName") or obj.get("channel") or "",
         "computer": obj.get("MachineName") or obj.get("computer") or "",
-        "user": _from_message(msg, "Account Name") or obj.get("user", ""),
+        "user": user,
         "process": proc,
         "parent_process": parent,
-        "cmdline": _from_message(msg, "Process Command Line"),
+        "cmdline": cmdline,
         "dst_ip": "",
         "detail": (msg.splitlines()[0].strip() if msg else ""),
         "logon_type": _from_message(msg, "Logon Type"),
         "src_ip": src_ip,
         "src_host": src_host,
+        **extra,
     }
 
 
@@ -111,15 +181,20 @@ _CSV_ALIASES = {
     "event_id": ("event_id", "eventid", "event id", "id"),
     "channel": ("channel", "logname", "log"),
     "computer": ("computer", "machinename", "host", "hostname"),
-    "user": ("user", "username", "account", "accountname"),
+    "user": ("user", "targetusername", "username", "account", "accountname", "serviceaccount"),
     "process": ("process", "newprocessname", "image", "processname"),
     "parent_process": ("parent_process", "parentprocessname", "parentimage", "parent"),
-    "cmdline": ("cmdline", "commandline", "command"),
+    "cmdline": ("cmdline", "commandline", "command", "imagepath", "servicefilename"),
     "dst_ip": ("dst_ip", "destinationip", "remoteaddress", "destip"),
     "detail": ("detail", "message", "description", "info"),
     "logon_type": ("logon_type", "logontype"),
     "src_ip": ("src_ip", "sourcenetworkaddress", "sourceaddress", "ipaddress", "srcip"),
     "src_host": ("src_host", "workstationname", "sourceworkstation", "srchost"),
+    "subject_user": ("subject_user", "subjectusername"),
+    "target_host": ("target_host", "targetservername"),
+    "target_info": ("target_info", "targetinfo"),
+    "net_address": ("net_address",),
+    "service_name": ("service_name", "servicename"),
 }
 
 
@@ -131,6 +206,11 @@ def _norm_csv_row(row: dict) -> dict:
         out[key] = val
     out["ts"] = parse_ts(out["ts"])
     out["event_id"] = int(out["event_id"]) if str(out["event_id"]).isdigit() else 0
+    if out["event_id"] == 4648 and out["src_ip"] and not out["net_address"]:
+        # a 4648's IpAddress column is its 'Network Address', not a logon source
+        out["net_address"], out["src_ip"] = out["src_ip"], ""
+    if out["event_id"] in (7045, 4697) and not out["process"]:
+        out["process"] = image_name(out["cmdline"])
     if out["process"]:
         out["process"] = _basename(out["process"])
     if out["parent_process"]:

@@ -268,15 +268,21 @@ def verify(package: Path = typer.Argument(..., help="collection package (folder 
 @app.command()
 def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, package: Path = _PKG,
         prefetch: Path = _PF, shimcache: Path = _SC, mft: Path = _MFT, browser: Path = _BR, wmi: Path = _WMI,
+        packages: str = typer.Option(None, "--packages",
+                                     help="open a CASE: a directory of packages, or a glob. Shows the "
+                                          "campaign view and every host's own pages"),
         mode: str = _MODE, model: str = _MODEL,
         port: int = typer.Option(8420, help="local port"),
         host: str = typer.Option("127.0.0.1", help="bind address (localhost only by default)")):
     """Launch the local web GUI (runs on 127.0.0.1, no egress)."""
     from .gui import serve
+    if packages:
+        _open_case_or_exit(packages)   # fail fast on an empty or unreadable case
     src = {"dir": evidence, "events": events, "registry": registry, "package": package,
            "prefetch": prefetch, "shimcache": shimcache, "mft": mft, "browser": browser, "wmi": wmi,
-           "mode": mode, "model": model}
-    typer.echo(f"\n  Air-Gapped Forensic Analyst — http://{host}:{port}\n  (Ctrl+C to stop)\n")
+           "packages": packages, "mode": mode, "model": model}
+    what = f"case at {packages}" if packages else "one host"
+    typer.echo(f"\n  Air-Gapped Forensic Analyst ({what}) — http://{host}:{port}\n  (Ctrl+C to stop)\n")
     serve(src, host=host, port=port)
 
 

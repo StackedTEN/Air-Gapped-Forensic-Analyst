@@ -6,5 +6,21 @@
     "state": "Established",
     "pid": 5210,
     "process": "svchost.exe"
+  },
+  {
+    "proto": "tcp",
+    "local": "192.0.2.12:445",
+    "remote": "192.0.2.11:49822",
+    "state": "Established",
+    "pid": 4,
+    "process": "System"
+  },
+  {
+    "proto": "tcp",
+    "local": "192.0.2.12:50211",
+    "remote": "192.0.2.13:5985",
+    "state": "Established",
+    "pid": 5400,
+    "process": "powershell.exe"
   }
 ]

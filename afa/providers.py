@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 
+from . import timeutil
 from .egress import EGRESS_WARNING, assert_local
 from .loader import Evidence
 from .models import Answer, ToolCall
@@ -71,6 +72,12 @@ class OfflinePlanner:
             return [("process_tree", {})]
         if any(w in ql for w in ("scheduled task", "schtask", "scheduled")):
             return [("scheduled_tasks", {})]
+        if any(w in ql for w in ("explicit credential", "4648", "runas", "lateral", "credentials used",
+                                 "used credentials", "pivot", "other machine", "other host")):
+            return [("explicit_credentials", {})]
+        if any(w in ql for w in ("new service", "7045", "4697", "psexec", "psexesvc", "remote execution")) \
+                or ("install" in ql and "service" in ql):
+            return [("service_installs", {})]
         if any(w in ql for w in ("account", "new user", "user creat")):
             return [("account_changes", {})]
         if any(w in ql for w in ("persist", "autorun", "run key", "startup", "stay", "reboot", "service")):
@@ -222,6 +229,29 @@ class OfflinePlanner:
                     parts.append(f"Scheduled tasks ({r['count']}): {lines}.")
                 else:
                     parts.append("Scheduled tasks: none found.")
+            elif c.name == "service_installs":
+                if r["count"]:
+                    lines = "; ".join(f"{i['ts']} {i['service'] or '?'} -> {i['image'] or '?'}"
+                                      f"{' (installed by ' + i['installed_by'] + ')' if i['installed_by'] else ''}"
+                                      f"{' [' + i['remote_execution'] + ']' if i['remote_execution'] else ''}"
+                                      for i in r["items"][:6])
+                    flag = (f" {r['remote_execution_count']} look like remote execution."
+                            if r["remote_execution_count"] else "")
+                    parts.append(f"Service installs ({r['count']}): {lines}.{flag}")
+                else:
+                    parts.append("Service installs: none recorded (7045/4697).")
+            elif c.name == "explicit_credentials":
+                if r["remote_count"]:
+                    lines = "; ".join(f"{i['ts']} {i['account'] or '?'} -> {i['target_host'] or i['net_address']}"
+                                      f"{' (' + i['target_info'] + ')' if i['target_info'] else ''}"
+                                      f" by {i['image'] or i['process'] or '?'}" for i in r["remote"][:6])
+                    parts.append(f"Explicit credentials used from this host against other machines "
+                                 f"({r['remote_count']}, event 4648): {lines}.")
+                elif r["count"]:
+                    parts.append(f"Explicit-credential logons (4648): {r['count']}, all local (runas or "
+                                 f"scheduled tasks); none against another machine.")
+                else:
+                    parts.append("Explicit-credential logons (4648): none recorded.")
             elif c.name == "account_changes":
                 if r["count"]:
                     lines = "; ".join(f"{i['action']}: {i['detail']}" for i in r["items"])
@@ -305,7 +335,11 @@ HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{64}|[a-fA-F0-9]{40}|[a-fA-F0-9]{32})\b")
 
 _LATERAL = ("lateral", "pivot", "move", "moved", "movement", "spread", "path", "hop",
             "logon", "logged on", "log on", "logged in", "log in", "brute", "spray",
-            "failed", "propagat", "jump", "get from", "got from", "reach", "connected")
+            "failed", "propagat", "jump", "get from", "got from", "reach", "connected",
+            "psexec", "winrm", "remoting", "rdp", "remote desktop", "smb", "wmi", "method",
+            "explicit credential", "credentials", "4648", "lead")
+_CLOCK = ("clock", "skew", "time offset", "drift", "time zone", "timezone", "ntp", "in sync",
+          "out of sync", "time source")
 _SHARED = ("shared", "share", "in common", "common", "link", "tie", "tied", "related",
            "same c2", "same hash", "connected")
 _TIMELINE = ("timeline", "sequence", "chronolog", "order of events", "when did", "what time")
@@ -368,6 +402,8 @@ class CaseOfflinePlanner:
         if ind:
             plan = [("case_find_indicator", {"value": ind})]
             return plan + [("case_lateral_movement", {})] if lateral else plan
+        if _has(ql, _CLOCK):
+            return [("case_clocks", {})]
         if _has(ql, _ATTACK):
             return [("case_attack", {})]
         if lateral:
@@ -412,8 +448,13 @@ class CaseOfflinePlanner:
             elif c.name == "case_lateral_movement":
                 hops = [s for s in r["path"] if s["kind"] == "pivot"]
                 if hops:
-                    steps = "; ".join(f"{s['from']} -> {s['to']} at {s['ts']} ({s.get('logon_type','?')} "
-                                      f"logon as {s.get('account','?')}; {s['evidence']})" for s in hops)
+                    steps = "; ".join(
+                        f"{s['from']} -> {s['to']} at {s['ts']} ({s.get('logon_type','?')} logon as "
+                        f"{s.get('account','?')}; {s['evidence']})"
+                        + (f" by {s['method']}" if s.get("method") else ", protocol not recorded")
+                        + (" [" + "; ".join(x["text"] for x in s.get("corroboration", [])[:3]) + "]"
+                           if s.get("corroboration") else "")
+                        for s in hops)
                     when = f" ({r['entry_ts']})" if r["entry_ts"] else ""
                     parts.append(f"Attack path from entry {r['entry_host']}{when}: {steps}.")
                 else:
@@ -426,12 +467,27 @@ class CaseOfflinePlanner:
                     parts.append("Logons off the attack path (before their source host was compromised): "
                                  + "; ".join(f"{e['source']} -> {e['dest']} at {e['ts']} as {e['account']}"
                                              for e in r["off_path"]) + ".")
+                if r.get("leads"):
+                    parts.append("Leads, not pivots (explicit credentials used from a compromised host "
+                                 "with no matching logon on the target): " + "; ".join(
+                                     f"{x['source']} -> {x['dest']} at {x['ts']} as {x['account']}"
+                                     f"{' (' + x['spn'] + ')' if x.get('spn') else ''}: {x['reason']}"
+                                     for x in r["leads"]) + ".")
                 if r["other_footholds"]:
                     parts.append(f"Compromised but not reached by any logon from another case host: "
                                  f"{', '.join(r['other_footholds'])}.")
                 if r["ignored_count"]:
                     parts.append(f"{r['ignored_count']} logon(s) by built-in or computer accounts were "
                                  f"set aside.")
+            elif c.name == "case_clocks":
+                parts += [h["text"] for h in r["hosts"]]
+                odd = [p for p in r["pairs"] if p.get("finding")]
+                parts += [p["finding"] for p in odd]
+                if r["pairs"] and not odd:
+                    parts.append("Each logon that the source also recorded (4648) lines up within seconds "
+                                 "on the corrected clocks: " + "; ".join(
+                                     f"{p['source']} -> {p['dest']} {timeutil.duration(p['delta_seconds'])}"
+                                     for p in r["pairs"]) + ".")
             elif c.name == "case_shared_indicators":
                 if r["items"]:
                     lines = "; ".join(f"{i['type']} {i['value']} on {', '.join(m['host'] for m in i['hosts'])}"
@@ -472,6 +528,7 @@ class CaseOfflinePlanner:
                 reached = "; ".join(f"from {s['from']} at {s['ts']} ({s.get('logon_type','?')} logon as "
                                     f"{s.get('account','?')})" for s in r.get("reached_by", []))
                 parts.append(f"{r['host']} on its own: {r['root_cause']} (confidence: {r['root_cause_confidence']})."
+                             + (f" {r['clock']}" if r.get("clock") and "corrected" in r["clock"] else "")
                              + (f" Across the case, {r['host']} was reached {reached}." if reached else
                                 (f" {r['host']} is the case entry host." if r.get("is_entry") else ""))
                              + f" ATT&CK phases seen: {phases or 'none'}."

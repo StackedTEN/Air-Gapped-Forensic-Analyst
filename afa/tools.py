@@ -15,19 +15,29 @@ import base64
 import binascii
 import math
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from . import timeutil
 from .loader import Evidence
 
 # Indicators of attacker activity used by a couple of heuristic tools.
 SUSPICIOUS_PATHS = ("\\users\\public\\", "\\windows\\temp\\", "\\appdata\\local\\temp\\")
 ANTIFORENSIC_EVENT_IDS = {1102, 104}  # security log cleared / system log cleared
 PERSISTENCE_EVENT_IDS = {7045, 4697}  # service installed
+SERVICE_INSTALL_IDS = (7045, 4697)    # System log / Security log ("Audit Security System Extension")
+EXPLICIT_CREDS_ID = 4648              # logged on the machine that USED the credentials
+
+
+_NO_TIME = datetime.min.replace(tzinfo=timezone.utc)
 
 
 def _ts(s: str) -> datetime:
-    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    """Parse an ISO timestamp (any precision, Z or offset); ValueError if it isn't one."""
+    d = timeutil.parse(s)
+    if d is None:
+        raise ValueError(f"not an ISO timestamp: {s!r}")
+    return d
 
 
 # --------------------------------------------------------------------------
@@ -101,11 +111,12 @@ def count_events(ev: Evidence, event_id: int | None = None) -> dict:
 
 def timeline(ev: Evidence, around: str | None = None, minutes: int = 60) -> dict:
     """Return events sorted by time, optionally within +/- a window of a timestamp."""
-    items = sorted(ev.events, key=lambda x: x["ts"])
+    items = sorted(ev.events, key=lambda x: timeutil.key(x.get("ts")))
     if around:
         center = _ts(around)
         lo, hi = center - timedelta(minutes=minutes), center + timedelta(minutes=minutes)
-        items = [x for x in items if lo <= _ts(x["ts"]) <= hi]
+        items = [x for x in items
+                 if (d := timeutil.parse(x.get("ts"))) is not None and lo <= d <= hi]
     return {"count": len(items),
             "items": [{"ts": x["ts"], "event_id": x["event_id"], "process": x["process"],
                        "detail": x["detail"]} for x in items]}
@@ -165,6 +176,81 @@ def account_changes(ev: Evidence) -> dict:
     ids = {4720: "created", 4726: "deleted", 4732: "added to group"}
     items = [{**e, "action": ids[e["event_id"]]} for e in ev.events if e["event_id"] in ids]
     return {"count": len(items), "items": items}
+
+
+# Service installs that look like remote execution rather than software setup: the
+# PsExec family's own services, a command shell or PowerShell one-liner as the
+# service binary, and a binary run from a loopback admin share. Static, in-repo.
+REMOTE_EXEC_SERVICE_RULES: list[dict] = [
+    {"label": "PsExec", "name": r"^psexesvc$", "image": r"psexesvc\.exe"},
+    {"label": "PAExec", "name": r"^paexe", "image": r"paexe"},
+    {"label": "RemCom", "name": r"^remcom", "image": r"remcomsvc"},
+    {"label": "CSExec", "name": r"^csexecsvc$", "image": r"csexec"},
+    {"label": "winexe", "name": r"^winexesvc$", "image": r"winexesvc"},
+    {"label": "command shell run as a service",
+     "image": r"(?:^|[\\\s\"])(?:cmd(?:\.exe)?|%comspec%)\"?\s+(?:/[a-z]\s+)*/[ck]\b"},
+    {"label": "PowerShell run as a service",
+     "image": r"\b(?:powershell|pwsh)(?:\.exe)?\b.*(?:\s-(?:e|ec|enc|encodedcommand)\s|-nop\b|"
+              r"-w(?:indowstyle)?\s+hid|\biex\b|downloadstring)"},
+    {"label": "binary run from a loopback admin share",
+     "image": r"\\\\(?:127\.0\.0\.1|localhost|\.)\\(?:admin|c|ipc)\$\\"},
+]
+
+
+def _remote_exec_label(name: str, image: str) -> str:
+    n, img = (name or "").lower(), (image or "").lower()
+    for rule in REMOTE_EXEC_SERVICE_RULES:
+        if (rule.get("name") and re.search(rule["name"], n)) or re.search(rule["image"], img):
+            return rule["label"]
+    return ""
+
+
+def service_installs(ev: Evidence) -> dict:
+    """Services installed on the host (7045/4697): image, account, installer, remote-execution signs."""
+    items = []
+    for e in ev.events:
+        if e.get("event_id") not in SERVICE_INSTALL_IDS:
+            continue
+        name = e.get("service_name") or ""
+        if not name:   # older rows carry the name only in the detail text
+            m = re.search(r"installed[^:]*:\s*([^\s(]+)", e.get("detail") or "", re.I)
+            name = m.group(1) if m else ""
+        image = e.get("cmdline") or ""
+        label = _remote_exec_label(name, image)
+        items.append({
+            "ts": e.get("ts") or "", "event_id": e.get("event_id"), "service": name,
+            "image": image, "account": e.get("user") or "",
+            "installed_by": e.get("subject_user") or "",
+            "remote_execution": label, "suspicious_path": _is_suspicious_path(image),
+            "provenance": f"{e.get('ts') or ''} {e.get('computer') or ev.host} event "
+                          f"{e.get('event_id')}: service {name or '?'}"
+                          f"{' -> ' + image if image else ''}".strip(),
+        })
+    flagged = [i for i in items if i["remote_execution"]]
+    return {"count": len(items), "remote_execution_count": len(flagged),
+            "items": items, "remote_execution": flagged}
+
+
+def explicit_credentials(ev: Evidence) -> dict:
+    """Explicit-credential logons (4648) made FROM this host: account, target server, process."""
+    items = []
+    for e in ev.events:
+        if e.get("event_id") != EXPLICIT_CREDS_ID:
+            continue
+        target = e.get("target_host") or ""
+        local = target.lower() in ("", "localhost", "127.0.0.1", "::1")
+        items.append({
+            "ts": e.get("ts") or "", "account": e.get("user") or "",
+            "by": e.get("subject_user") or "", "target_host": target,
+            "target_info": e.get("target_info") or "", "net_address": e.get("net_address") or "",
+            "process": e.get("process") or "", "image": e.get("cmdline") or "",
+            "remote": not local,
+            "provenance": f"{e.get('ts') or ''} {e.get('computer') or ev.host} event 4648: "
+                          f"{e.get('user') or '?'} -> {target or '?'} "
+                          f"via {e.get('process') or '?'}".strip(),
+        })
+    remote = [i for i in items if i["remote"]]
+    return {"count": len(items), "remote_count": len(remote), "items": items, "remote": remote}
 
 
 # --- live-triage tools (populated by a collection package) ---
@@ -342,6 +428,12 @@ def _command_records(ev: Evidence, include_scriptblocks: bool = True) -> list[di
             recs.append({"text": e.get("cmdline") or "", "process": (e.get("process") or ""),
                          "host": host, "ts": e.get("ts") or "", "source": "event 4688",
                          "parent": (e.get("parent_process") or ""), "event_id": 4688})
+        if eid in SERVICE_INSTALL_IDS and (e.get("cmdline") or ""):
+            # a service's ImagePath is the command line the SCM will run: remote-execution
+            # tools put cmd/powershell one-liners here, so it is scanned like any other
+            recs.append({"text": e.get("cmdline") or "", "process": (e.get("process") or ""),
+                         "host": host, "ts": e.get("ts") or "", "source": f"event {eid}",
+                         "parent": "services.exe", "event_id": eid})
         if include_scriptblocks and eid == 4104:
             txt = (e.get("detail") or e.get("cmdline") or "")
             if txt:
@@ -557,7 +649,12 @@ def analyze_command_intent(ev: Evidence) -> dict:
             obf_reasons.append(f"high-entropy blob ({_shannon_entropy(token):.1f} bits)")
         if text.count("`") >= 4:
             obf_reasons.append("backtick obfuscation")
-        if re.search(r"\[char\]\s*\d|-join|\[string\]::join|-split", low):
+        # -join / -split / [char] are PowerShell operators. Outside PowerShell the same
+        # text means something else (certutil -urlcache -split is a certutil switch),
+        # so the reassembly tell only counts in a PowerShell command or script block.
+        is_ps = (rec["process"].lower() in ("powershell.exe", "pwsh.exe")
+                 or rec["event_id"] == 4104 or re.search(r"\b(?:powershell|pwsh)\b", low))
+        if is_ps and re.search(r"\[char\]\s*\d|-join\b|\[string\]::join|-split\b", low):
             obf_reasons.append("char-array / join-split reassembly")
         if re.search(r"\{\d+\}\{\d+\}|-f\s*['\"]", low):
             obf_reasons.append("format-string obfuscation")
@@ -848,7 +945,8 @@ def _wmi_evidence(ev: Evidence) -> list[str]:
 
 def _ingress_evidence(ev: Evidence) -> list[str]:
     bh = browser_history(ev)
-    out = [f"{d.get('browser') or 'browser'} downloaded {d.get('url','')} -> {d.get('target_path','')}".strip()
+    out = [(f"{d['timestamp'] + ' ' if d.get('timestamp') else ''}{d.get('browser') or 'browser'} "
+            f"downloaded {d.get('url','')} -> {d.get('target_path','')}").strip()
            for d in bh["executable_downloads"]]
     # LOLBin and decoded-cradle downloads are ingress too (certutil/bitsadmin/IWR/...)
     out += _lolbin_ev(ev, "T1105") + _intent_ev(ev, "T1105")
@@ -860,8 +958,9 @@ def _user_execution_evidence(ev: Evidence) -> list[str]:
     out = []
     for p in ev.prefetch:
         if _is_suspicious_path(p.get("path", "")):
+            first = f"first {p['first_run']}, " if p.get("first_run") else ""
             out.append(f"prefetch: {p.get('name','')} ran {p.get('run_count','?')}x, "
-                       f"last {p.get('last_run','')} ({p.get('path','')})")
+                       f"{first}last {p.get('last_run','')} ({p.get('path','')})")
     for s in ev.shimcache:
         if _is_suspicious_path(s.get("path", "")) and s.get("executed"):
             out.append(f"shimcache: {s.get('path','')} (present + executed)")
@@ -883,8 +982,17 @@ ATTACK_RULES = [
                           and any(p in (r.get("value_data") or "").lower() for p in SUSPICIOUS_PATHS)]},
     {"id": "T1543.003", "name": "Create or Modify System Process: Windows Service",
      "tactics": ["Persistence", "Privilege Escalation"],
-     "match": lambda ev: [_r(r) for r in ev.registry if r["category"] == "service" and r["value_name"] == "ImagePath"]
-                         + [_e(e) for e in ev.events if e["event_id"] == 7045]},
+     # Every installed service is a registry row, so a row only counts when its binary
+     # sits in a user-writable folder. A service a remote-execution tool creates to run
+     # one command is Service Execution (T1569.002 below), not persistence.
+     "match": lambda ev: [_r(r) for r in ev.registry if r["category"] == "service" and r["value_name"] == "ImagePath"
+                          and _is_suspicious_path(r.get("value_data") or "")]
+                         + [_e(e) for e in ev.events if e["event_id"] in SERVICE_INSTALL_IDS
+                            and not _remote_exec_label(e.get("service_name") or "", e.get("cmdline") or "")]},
+    {"id": "T1569.002", "name": "System Services: Service Execution",
+     "tactics": ["Execution"],
+     "match": lambda ev: [f"{i['provenance']} [{i['remote_execution']}]"
+                          for i in service_installs(ev)["remote_execution"]]},
     {"id": "T1053.005", "name": "Scheduled Task/Job: Scheduled Task",
      "tactics": ["Execution", "Persistence", "Privilege Escalation"],
      "match": lambda ev: [_e(e) for e in ev.events if e["event_id"] == 4698]},
@@ -982,14 +1090,51 @@ ATTACK_RULES = [
 ]
 
 
+def backdated_times(ev: Evidence) -> set:
+    """$STANDARD_INFORMATION times of files flagged as timestomped (UTC datetimes).
+
+    Those values were written by the attacker, not by the activity, so they are never
+    used to say when something happened; they are labeled where they appear.
+    """
+    out = set()
+    for i in detect_timestomping(ev)["items"]:
+        for k in ("si_created", "si_modified"):
+            d = timeutil.parse(i.get(k))
+            if d is not None:
+                out.add(d)
+    return out
+
+
+def _evidence_time(text: str, backdated: set) -> tuple:
+    """(earliest usable (datetime, text) in an evidence string or None, backdated texts in it)."""
+    found = timeutil.find_all(text)
+    good = [(d, t) for t, d in found if d not in backdated]
+    return (min(good) if good else None), [t for t, d in found if d in backdated]
+
+
 def map_attack(ev: Evidence) -> dict:
-    """Map observed forensic evidence to MITRE ATT&CK techniques (with provenance)."""
+    """Map observed forensic evidence to MITRE ATT&CK techniques (with provenance).
+
+    Each technique also carries `first_seen`: the earliest time in its evidence,
+    leaving out timestomped values (listed in `backdated` instead). Its evidence is
+    listed earliest first, so the row that dates it is the first one shown.
+    """
+    backdated = backdated_times(ev)
     techniques = []
     for rule in ATTACK_RULES:
         evidence = rule["match"](ev)
         if evidence:
+            dated, stomped = [], []
+            for s in evidence:
+                first, bad = _evidence_time(s, backdated)
+                dated.append((first, s))
+                stomped += [b for b in bad if b not in stomped]
+            dated.sort(key=lambda x: (0, x[0][0]) if x[0] else (1, _NO_TIME))
+            earliest = next((f for f, _ in dated if f), None)
             techniques.append({"id": rule["id"], "name": rule["name"], "tactics": rule["tactics"],
-                               "count": len(evidence), "evidence": evidence[:5]})
+                               "count": len(evidence), "evidence": [s for _, s in dated][:5],
+                               "first_seen": earliest[1] if earliest else "",
+                               "backdated": stomped})
     tactics = [t for t in TACTIC_ORDER if any(t in tech["tactics"] for tech in techniques)]
     return {"technique_count": len(techniques), "tactics_covered": len(tactics),
             "tactics": tactics, "techniques": techniques}
@@ -1015,6 +1160,8 @@ _REGISTRY = {
     "process_tree": (process_tree, {}),
     "scheduled_tasks": (scheduled_tasks, {}),
     "account_changes": (account_changes, {}),
+    "service_installs": (service_installs, {}),
+    "explicit_credentials": (explicit_credentials, {}),
     "running_processes": (running_processes, {}),
     "network_connections": (network_connections, {"external_only": {"type": "boolean"}}),
     "local_users": (local_users, {}),

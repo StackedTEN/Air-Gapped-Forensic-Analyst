@@ -6,7 +6,7 @@
     "path": "C:\\Windows\\explorer.exe",
     "cmdline": "explorer.exe",
     "user": "WEB-01\\jdoe",
-    "created": "2026-05-02T08:00:00Z",
+    "created": "2026-05-02T09:00:07Z",
     "hash": ""
   },
   {
@@ -16,7 +16,7 @@
     "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
     "cmdline": "powershell -nop -w hidden -enc SQBFAFgA",
     "user": "WEB-01\\jdoe",
-    "created": "2026-05-02T09:12:00Z",
+    "created": "2026-05-02T10:12:07Z",
     "hash": ""
   },
   {
@@ -26,7 +26,7 @@
     "path": "C:\\Users\\Public\\svchost.exe",
     "cmdline": "C:\\Users\\Public\\svchost.exe",
     "user": "WEB-01\\jdoe",
-    "created": "2026-05-02T09:12:30Z",
+    "created": "2026-05-02T10:12:37Z",
     "hash": ""
   }
 ]

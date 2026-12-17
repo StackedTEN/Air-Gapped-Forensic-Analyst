@@ -16,11 +16,12 @@ That second point is the same spine as the rest of this portfolio: keep human-ch
 
 ## The interface
 
-The whole product runs as a local web app — `afa gui` binds to `127.0.0.1`, serves a single-page console, and exposes the same deterministic engine over JSON. No build step, no external assets, no font CDN: it works on an isolated host with zero egress, which is the point. Open it and the root cause, the attack chain, the ATT&CK matrix, every artifact table, and a grounded question box are one click apart.
+The whole product runs as a local web app — `afa gui` binds to `127.0.0.1`, serves a single-page console, and exposes the same deterministic engine over JSON. No build step, no external assets, no font CDN: it works on an isolated host with zero egress, which is the point. Open it and the root cause, the attack chain, the ATT&CK matrix, every artifact table, and a grounded question box are one click apart. It opens in a light theme, and the switch in the sidebar turns it dark.
 
 ```bash
 pip install -r requirements.txt
-python -m afa.cli gui --package examples/sample-collection   # then open http://127.0.0.1:8420
+python -m afa.cli gui --package examples/sample-collection   # one host, then open http://127.0.0.1:8420
+python -m afa.cli gui --packages examples/sample-case        # a whole case (see below)
 ```
 
 ![The local analyst console — root cause, attack chain, IOCs, custody](examples/gui_overview.png)
@@ -28,6 +29,10 @@ python -m afa.cli gui --package examples/sample-collection   # then open http://
 You can ask it questions and it answers from the tools, showing exactly which ones — provenance, not vibes:
 
 ![Asking the analyst, with grounding shown](examples/gui_ask.png)
+
+Point it at a case and the console opens on the campaign: the host graph with how each hop was made, the attack path with the evidence from both ends of every logon, the leads that are not pivots, one timeline for every host on one clock, shared indicators, the ATT&CK rollup, host clocks, custody, and questions across the case. Each host keeps its own pages, one click away, and every view has its own address (`#c_path`, `#host/DB-02/overview`).
+
+![The campaign view of a three-host case](examples/gui_campaign.png)
 
 ## How it collects: live triage, not disk imaging
 
@@ -47,6 +52,15 @@ fleet via WinRM              chain-of-custody
 .\collector\Invoke-AfaCollect.ps1 -Profile quick -Operator "T.Nelson" -CaseId IR-2026-014
 # a fleet, over WinRM
 .\collector\Invoke-AfaCollect.ps1 -ComputerName web-01,db-02 -CaseId IR-2026-014
+```
+
+Two event IDs matter most once there is more than one host. **4648** (a logon with explicit credentials) is written on the machine that *used* the credentials, so it records the source side of a lateral move: which account, against which server, and from which program. **4697** is the Security-log record of a service install, and unlike 7045 it names who installed the service.
+
+Each package also records the host's clock. A host whose clock is off misorders a timeline across hosts even after every time is converted to UTC, so the collector measures it. Fanning out over WinRM, it reads each host's clock through the same session, keeps the best of five round trips, and writes the offset from the collecting workstation into the manifest. A local run can measure against an NTP server you name with `-TimeReference` (one SNTP query; the clock is never changed).
+
+```powershell
+# a local run, with its clock measured against the domain controller
+.\collector\Invoke-AfaCollect.ps1 -Profile quick -CaseId IR-2026-014 -TimeReference dc01.corp.example
 ```
 
 The collector is **agentless** — nothing is installed on the target. `-ComputerName` runs the same read-only scriptblock on each host over WinRM (`Invoke-Command`) and writes a separate sealed package per host (`IR-..._<host>_<stamp>.zip`). Remote collection needs WinRM / PowerShell Remoting enabled on the targets and an account with **local administrator** there (elevation is required to read the Security log); it runs in your current Kerberos/NTLM context, and WinRM over HTTPS keeps artifacts encrypted in transit. Each host's package is verified on its own, then analyzed on its own or together with the others as one case (see [Cross-host correlation](#cross-host-correlation-one-case-many-hosts)).
@@ -72,7 +86,9 @@ Collecting artifacts is table stakes; the job is figuring out *what happened*. G
 python -m afa.cli rootcause --package examples/sample-collection
 ```
 
-It infers the initial-access vector from process ancestry (e.g. `powershell.exe` spawned by `explorer.exe` → interactive session, likely phishing or hands-on-keyboard — *medium* confidence, because no email/proxy telemetry was in the collection to confirm it), lays out the kill-chain phase by phase, extracts the IOCs an investigator pivots on (C2, hashes, dropped binaries, attacker accounts), and states the gaps that would raise confidence ($MFT timeline, proxy logs, the cleared event log). It is deliberately not overconfident — naming a root cause it can't fully support would be the exact failure this project exists to prevent.
+It infers the initial-access vector from process ancestry (e.g. `powershell.exe` spawned by `explorer.exe` → interactive session, likely phishing or hands-on-keyboard — *medium* confidence, because no email/proxy telemetry was in the collection to confirm it), lays out the kill chain in the order things happened, extracts the IOCs an investigator pivots on (C2, hashes, dropped binaries, attacker accounts), and states the gaps that would raise confidence ($MFT timeline, proxy logs, the cleared event log). It is deliberately not overconfident — naming a root cause it can't fully support would be the exact failure this project exists to prevent.
+
+Each phase of the chain is dated by its earliest evidence. A time the attacker wrote, such as a file timestomped back to 2009, is labeled where it appears and never used to date or order anything. When the first malicious process was started by `PSEXESVC.exe`, `wsmprovhost.exe` or `WmiPrvSE.exe`, the root cause says the host was reached from another machine (PsExec, WinRM, WMI), which a case then traces back.
 
 ![Root cause, attack chain, IOCs, and honest gaps](examples/rootcause_section.png)
 
@@ -87,33 +103,59 @@ python -m afa.cli case --packages examples/sample-case --out campaign.html
 Every package is custody-checked first. A package that fails is rejected and named, never silently analyzed. Then the case is correlated, entirely locally and with no model involved:
 
 - **Attack path.** Successful logons (4624) whose source resolves to another host in the case become directed edges. The path is walked forward in time from the entry host, and a logon only counts as a pivot if its source host was already compromised when it happened.
-- **Entry host.** The host with the earliest malicious activity, traced back through any earlier logon that explains how it was reached. The trace stops when a host's own evidence already explains its compromise: a browser download that ran, a malicious document, web-app exploitation.
-- **Shared indicators.** The same corroborated C2 address, the same file hash in a user-writable path, or the same attacker-relevant account on two or more hosts.
-- **Unified timeline.** Every host's events in one time order, each tagged with its host and package.
-- **ATT&CK rollup.** Techniques across the case, de-duplicated and attributed to the hosts they were seen on.
+- **How each hop was made.** Every pivot is explained from both ends. On the destination: a service installed seconds after the logon (7045, or 4697 naming the installer), the process that hosts a remote session (`PSEXESVC.exe` for PsExec, `wsmprovhost.exe` for WinRM, a child of `WmiPrvSE.exe` for WMI), or a type 10 logon for RDP. On the source: the 4648 naming the destination, with its SPN (`cifs/`, `HTTP/`, `TERMSRV/`) and the program that used the credentials. And the admin-port session between the two (SMB 445, RPC 135, WinRM 5985/5986, RDP 3389) when it was still open at collection. The method and its ATT&CK technique (T1021.002, T1569.002, T1021.006, T1021.001, T1047) come from that evidence or are not stated.
+- **Entry host.** The host with the earliest malicious activity, traced back through any earlier logon that explains how it was reached. The trace stops when a host's own evidence explains its compromise: a browser download that ran, a malicious document, web-app exploitation. Evidence that the first malicious process came from another machine never stops it.
+- **One clock.** Each host's measured offset is subtracted from every time it recorded before hosts are compared. The logons recorded at both ends check the correction; without a measurement, they expose the skew themselves.
+- **Shared indicators.** The same corroborated C2 address, the same file hash in a user-writable path, or the same attacker-relevant account on two or more hosts. An address that belongs to a host in the case is never C2.
+- **Unified timeline.** Every host's events in one time order on the case clock, each tagged with its host and package, with the host's own stamp kept beside any corrected time.
+- **ATT&CK rollup.** Techniques across the case, de-duplicated and attributed to the hosts they were seen on, plus the lateral-movement technique of each pivot on the attack path.
 
 On the bundled three-host sample:
 
 ```
 CROSS-HOST CORRELATION — case IR-2026-045  ·  3 host(s)
 
-Campaign entry was WEB-01; the intrusion then pivoted WEB-01 -> DB-02 -> DC-01 via Network logons reusing account 'svc_backup'. Most likely root cause: a malicious executable (svchost.exe) downloaded through the web browser (http://cdn.example-update.test/svchost.exe) at 2026-05-02T09:10:00Z, then executed on the host. The dropper was first written to disk at 2026-05-02T09:10:05Z.  [confidence: high]
+Campaign entry was WEB-01; the intrusion then pivoted WEB-01 -> DB-02 -> DC-01, reusing account 'svc_backup': WEB-01 -> DB-02 by remote service execution over SMB (PsExec), then DB-02 -> DC-01 by WinRM (PowerShell remoting). Most likely root cause: a malicious executable (svchost.exe) downloaded through the web browser (http://cdn.example-update.test/svchost.exe) at 2026-05-02T09:10:00Z, then executed on the host. The dropper was first written to disk at 2026-05-02T09:10:05Z.  [confidence: high]
 
 Attack path:
   * entry: WEB-01  2026-05-02T09:10:00Z
-  -> WEB-01 -> DB-02  2026-05-02T09:30:00Z  [Network logon as svc_backup]
-  -> DB-02 -> DC-01  2026-05-02T09:50:00Z  [Network logon as svc_backup]
+  -> WEB-01 -> DB-02  2026-05-02T09:30:00Z  [Network logon as svc_backup]  by remote service execution over SMB (PsExec)
+       · WEB-01 recorded explicit credentials for svc_backup against DB-02 (cifs/DB-02) 2s before the logon, from C:\Users\Public\PsExec.exe
+       · DB-02 installed service PSEXESVC (%SystemRoot%\PSEXESVC.exe) 2s after the logon, installed by the account that logged on
+       · DB-02 started PSEXESVC.exe (PsExec) 3s after the logon
+       · DB-02 ran svchost.exe under PSEXESVC.exe (PsExec) 1m 00s after the logon
+       · an SMB session WEB-01 -> DB-02:445 was open at collection (in both hosts' network.json)
+  -> DB-02 -> DC-01  2026-05-02T09:50:00Z  [Network logon as svc_backup]  by WinRM (PowerShell remoting)
+       · DB-02 recorded explicit credentials for svc_backup against DC-01 (HTTP/DC-01) 1s before the logon, from C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+       · DC-01 started wsmprovhost.exe (PowerShell remoting) 1s after the logon
+       · DC-01 ran svchost.exe under wsmprovhost.exe (PowerShell remoting) 1m 00s after the logon
+       · a WinRM session DB-02 -> DC-01:5985 was open at collection (in both hosts' network.json)
+
+Source-side leads (explicit credentials with no matching logon; not pivots):
+  ? WEB-01 -> DC-01  2026-05-02T09:35:10Z  [svc_backup, cifs/DC-01, PsExec]
 
 Shared-indicator links:
   DB-02 <-> DC-01  (account, c2, hash: 203.0.113.45, A94A8FE5CCB19BA61C4C0873D391E987982FBBD3, svc_backup)
   DB-02 <-> WEB-01  (account, c2, hash: 203.0.113.45, A94A8FE5CCB19BA61C4C0873D391E987982FBBD3, svc_backup)
   DC-01 <-> WEB-01  (account, c2, hash: 203.0.113.45, A94A8FE5CCB19BA61C4C0873D391E987982FBBD3, svc_backup)
 
-ATT&CK rollup: 13 techniques across 5 tactics
-Unified timeline: 12 events across 3 hosts
+Host clocks:
+  DB-02's clock was within half a second of OPS-WS-04 (collector workstation) when measured over WinRM at collection (0.004s ahead, ±0.011s); no correction needed.
+  DC-01's clock was within half a second of OPS-WS-04 (collector workstation) when measured over WinRM at collection (0.002s behind, ±0.009s); no correction needed.
+  WEB-01's clock was 1h 00m 07s ahead of OPS-WS-04 (collector workstation) when measured over WinRM at collection, ±0.018s; its times are corrected by 1h 00m 07s.
+
+Notes:
+  - WEB-01 used explicit credentials for svc_backup against DC-01 at 2026-05-02T09:35:10Z with PsExec (cifs/DC-01), after it was compromised. DC-01's Security log covers this time but records no logon (4624) or failed logon (4625) from WEB-01 near it: the attempt may have stopped before authentication (no logon event is written then), or logon auditing was off. This is a lead, not a pivot.
+
+ATT&CK rollup: 16 techniques across 6 tactics
+Unified timeline: 20 events across 3 hosts
 ```
 
-`--out` writes a self-contained campaign report: the host graph, the attack path, shared indicators, the unified timeline, the ATT&CK rollup and chain of custody, with no external assets.
+WEB-01 is a DMZ web server whose clock is set an hour wrong, the way a server with the wrong time zone and no time sync drifts. Its own log says the PsExec credential use happened at 10:30:05, an hour *after* DB-02 recorded the logon it caused at 09:30:00. The collector measured the offset, so the case moves WEB-01's times back by 1h 00m 07s and the two ends of that logon land two seconds apart. Strip the measurement from the manifests and the tool still catches it: it reports that WEB-01's credential use sits 1h 00m 05s after the logon it caused, so the two clocks disagreed by about that much, and cross-host order near that time is uncertain.
+
+![The attack path in the console, every hop explained from both ends](examples/gui_attack_path.png)
+
+`--out` writes a self-contained campaign report: the host graph, the attack path with each hop's evidence, the leads, shared indicators, host clocks, the unified timeline, the ATT&CK rollup and chain of custody, with no external assets.
 
 **It never claims more than the evidence shows.** Cross-host correlation is where a confident tool goes wrong, so these rules are enforced in the code and covered by tests:
 
@@ -122,11 +164,14 @@ Unified timeline: 12 events across 3 hosts
 - Built-in and computer accounts (SYSTEM, ANONYMOUS LOGON, names ending in `$`) never become pivots or shared indicators. They authenticate between machines all day.
 - A shared account on its own keeps confidence low. One admin account on two servers can be ordinary administration; it takes a shared C2 address or file hash to call it one campaign.
 - A successful logon that happened before its source host was compromised is listed for review, not drawn as attacker movement.
-- A compromised host that the attack path never reaches is flagged as a possible second entry point, and campaign confidence drops to medium.
+- A compromised host that the attack path never reaches is flagged as a possible second entry point, and campaign confidence drops to medium. If a compromised host used explicit credentials against it first, the note names that as the likely route without asserting it.
+- An explicit-credential logon (4648) on its own is never a pivot. When the target records no matching logon, it is listed as a lead with the reason, read from the target's own log: cleared after the attempt, not collected that far back, or covering the time with nothing recorded.
+- A network session is a snapshot taken at collection. It names the protocol two hosts were using, never when they started, and every line built on one says so.
+- On measured clocks, a 4648 and a 4624 count as one logon only when they are seconds apart. A logon and its source's compromise that fall inside the clocks' combined uncertainty stay on the path but are marked: which came first is not established.
 
 ### Ask questions across the whole case
 
-The grounding contract holds across hosts. `case-ask` sends a question to seven deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
+The grounding contract holds across hosts. `case-ask` sends a question to eight deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
 
 ```bash
 python -m afa.cli case-ask "Where else does A94A8FE5CCB19BA61C4C0873D391E987982FBBD3 appear?" --packages examples/sample-case
@@ -135,23 +180,24 @@ python -m afa.cli case-repl --packages examples/sample-case --mode local --model
 ```
 
 ```
-╭─ What happened on DC-01? ────────────────────────────────────────────────────────────────────────╮
-│ DC-01 on its own: Most likely root cause: an unknown initial-access vector. The earliest         │
-│ malicious activity was svchost.exe at 2026-05-02T09:51:00Z. (confidence: low). Across the case,  │
-│ DC-01 was reached from DB-02 at 2026-05-02T09:50:00Z (Network logon as svc_backup). ATT&CK       │
-│ phases seen: Code execution (2026-05-02T10:00:00Z); Persistence established                      │
-│ (2026-05-02T09:55:00Z); Defense evasion (2026-05-02T09:51:00Z); Command-and-control. IOCs:       │
-│ file_hashes: A94A8FE5CCB19BA61C4C0873D391E987982FBBD3; suspicious_paths:                         │
-│ C:\Users\Public\svchost.exe; accounts: svc_backup2; c2: 203.0.113.45:443.                        │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ What happened on DC-01? ────────────────────────────────────────────────────────────────────────────╮
+│ DC-01 on its own: Most likely root cause: PowerShell remoting (WinRM) from another host (lateral     │
+│ movement). The earliest malicious activity was svchost.exe at 2026-05-02T09:51:00Z, launched by      │
+│ wsmprovhost.exe. (confidence: high). Across the case, DC-01 was reached from DB-02 at                │
+│ 2026-05-02T09:50:00Z (Network logon as svc_backup). ATT&CK phases seen: Code execution               │
+│ (2026-05-02T09:51:00Z); Defense evasion (2026-05-02T09:51:00Z); Persistence established              │
+│ (2026-05-02T09:55:00Z); Command-and-control. IOCs: file_hashes:                                      │
+│ A94A8FE5CCB19BA61C4C0873D391E987982FBBD3; suspicious_paths: C:\Users\Public\svchost.exe; accounts:   │
+│ svc_backup2; c2: 203.0.113.45:443.                                                                   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
   provenance — every fact above came from these tool calls:
    case_host_findings(host=DC-01) -> 4 result(s)
   provider: offline-planner   air-gapped (no egress)
 ```
 
-On its own, DC-01's evidence can't say how the attacker got in. The case can, and the answer says so.
+On its own, DC-01's evidence shows the attacker arrived over WinRM from another machine, but not which one. The case shows it was DB-02, at 09:50, as svc_backup, and the answer says so.
 
-The case tools are `case_overview`, `case_lateral_movement`, `case_shared_indicators`, `case_find_indicator`, `case_timeline`, `case_attack` and `case_host_findings`. `case_find_indicator` lists every host and artifact where an IP, hash, file name, account or URL appears, ordered by when it first appeared on each host. File-system times are shown per hit but never used for that ordering, because they can be timestomped. With `--mode local`, a local model gets the same seven tools through the same agent loop. Cloud mode isn't offered for a case: cross-host questions stay on the host.
+The case tools are `case_overview`, `case_lateral_movement`, `case_clocks`, `case_shared_indicators`, `case_find_indicator`, `case_timeline`, `case_attack` and `case_host_findings`. `case_lateral_movement` returns each hop with its method and evidence, the failed attempts, the leads and the logons off the path; `case_clocks` returns each host's clock and the logon pairs that check it. `case_find_indicator` lists every host and artifact where an IP, hash, file name, account or URL appears, ordered by when it first appeared on each host. File-system times are shown per hit but never used for that ordering, because they can be timestomped. With `--mode local`, a local model gets the same eight tools through the same agent loop. Cloud mode isn't offered for a case: cross-host questions stay on the host.
 
 ## MITRE ATT&CK mapping
 
@@ -162,7 +208,7 @@ python -m afa.cli attack                       # prints the technique table
 python -m afa.cli attack --out attack.html      # ATT&CK matrix as HTML
 ```
 
-On the bundled artifacts it surfaces 13 techniques across 6 tactics: PowerShell execution, Run-key, service and scheduled-task persistence, local-account creation, masquerading, rundll32 proxying, Defender tampering, log clearing, encoded and obfuscated commands, web-protocol C2, and USB exfiltration. On the live-triaged sample package (`--package examples/sample-collection`, host WEB-03) it surfaces 22 techniques across 7 tactics, adding ingress tool transfer, user execution of a downloaded file, WMI-subscription persistence, a web shell, shadow-copy deletion and timestomping:
+On the bundled artifacts it surfaces 13 techniques across 6 tactics: PowerShell execution, Run-key, service and scheduled-task persistence, local-account creation, masquerading, rundll32 proxying, Defender tampering, log clearing, encoded and obfuscated commands, web-protocol C2, and USB exfiltration. On the live-triaged sample package (`--package examples/sample-collection`, host WEB-03) it surfaces 22 techniques across 7 tactics, adding ingress tool transfer, user execution of a downloaded file, WMI-subscription persistence, a web shell, shadow-copy deletion and timestomping. A service install that looks like remote execution (PsExec's own service, a command shell or PowerShell one-liner as the service binary, a binary run from a loopback admin share) maps to Service Execution (T1569.002) rather than persistence, and an ordinary installed service maps to nothing. Across the three-host case the rollup reaches 16 techniques across 6 tactics, including Lateral Movement:
 
 ![MITRE ATT&CK coverage, every cell backed by evidence](examples/attack_matrix.png)
 
@@ -224,6 +270,9 @@ collector/        Invoke-AfaCollect.ps1 — read-only live triage collector (Win
 afa/package.py    load collection packages + verify chain-of-custody (SHA-256)
 afa/rootcause.py  attack-chain reconstruction + root-cause determination + IOCs
 afa/correlate.py  cross-host correlation: a set of packages -> one campaign
+afa/lateral.py    how each hop was made, from both ends; source-side leads
+afa/clock.py      host clock offsets from the manifest, corrected before hosts are compared
+afa/timeutil.py   timestamps parsed and ordered by instant, never compared as text
 afa/case_tools.py the case-level tool belt for grounded questions across hosts
 afa/gui.py        local FastAPI web console (127.0.0.1, no egress) + static/ SPA
 artifacts/        synthetic Windows evidence: registry.json + events.jsonl
@@ -234,10 +283,10 @@ afa/brief.py      a grounded executive incident brief (deterministic, or model-w
 afa/egress.py     the air-gap guard (loopback allowed; remote opt-in + warned)
 afa/report.py     terminal output + a standalone HTML investigation report
 afa/cli.py        ask · repl · report · attack · brief · rootcause · verify · gui · tools
-                  case · case-ask · case-repl · case-tools
+                  case · case-ask · case-repl · case-tools · gui --packages
 ```
 
-The tools are the substance. They're plain functions over the parsed evidence, 26 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, and `map_attack`. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The seven case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).
+The tools are the substance. They're plain functions over the parsed evidence, 28 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `service_installs`, `explicit_credentials`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, and `map_attack`. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The eight case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).
 
 ## Extending it
 
@@ -252,22 +301,22 @@ pytest -q
 
 The suite proves the tools find the real persistence, USB, C2, scheduled-task, account, and anti-forensic artifacts (and stay quiet on absent indicators); that every mapped ATT&CK technique is backed by evidence; that the ingest layer normalizes Get-WinEvent JSON, CSV, and `.reg` exports correctly; that a collection package loads and that tampering with any file fails the custody check (and blocks analysis); that root-cause analysis reconstructs the kill-chain in order, extracts the right IOCs, and stays at the correct confidence (including dropping to low when no malicious activity is present); that the agent loop chains tools and assembles a grounded answer when driven by a scripted model; that the egress guard blocks remote URLs by default and allows them only on opt-in; and that a full offline investigation is grounded — every answer built from at least one tool call.
 
-Across hosts, it proves that a case is custody-checked package by package; that the attack path, shared indicators, unified timeline and ATT&CK rollup are rebuilt with per-host provenance; that each calibration rule above holds (failed logons, fan-outs, built-in accounts, shared-account-only cases, off-path logons, unreached footholds); and that cross-host questions are answered only from the case tools, with no network calls. 151 tests in all.
+Across hosts, it proves that a case is custody-checked package by package; that the attack path, shared indicators, unified timeline and ATT&CK rollup are rebuilt with per-host provenance; that each calibration rule above holds (failed logons, fan-outs, built-in accounts, shared-account-only cases, off-path logons, unreached footholds, a 4648 that never becomes a pivot, pairs that are too far apart on measured clocks); that each hop's method comes from its evidence (PsExec over SMB, WinRM, RDP, WMI) and that a bare logon stays unexplained; that clock offsets are applied in whole seconds without touching the digits the timestomp check reads, that a missing measurement is named, and that the logon pairs expose an hour of skew when the measurement is stripped; that the kill chain runs in activity order with a backdated time set aside; that the console serves the campaign and each host's pages offline; and that cross-host questions are answered only from the case tools, with no network calls. 194 tests in all.
 
 ## What this is and isn't
 
 It **is** a working pattern for private, on-host AI-assisted DFIR with provenance, a structural air-gap, and a real collect → verify → analyze pipeline. It does **live triage collection** of high-value volatile and persistence artifacts — deliberately *not* full disk imaging, which is the slow dead-box approach that doesn't scale.
 
-Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is written to spec for a live Windows host and run there; the Python analysis pipeline — ingest, custody verification, the tools, ATT&CK mapping, the agent-loop orchestration, and the brief — is exercised end-to-end in CI, including against the sample collection package. And on coverage: the deeper sources the triage set used to omit — $MFT (file-system timeline), Amcache/Shimcache, prefetch, browser, and WMI persistence — are now first-class, each with its own normalizer, tool, and ATT&CK/root-cause integration. A few are collected in a deliberately read-only, no-heavy-parsing way and finished offline: prefetch and a user-writable-directory file-system timeline are captured live; full $MFT and Amcache/Shimcache are parsed offline (MFTECmd / AppCompatCacheParser) and ingested via `--mft` / `--shimcache`; live browser history DBs are locked by the running browser, so triage captures the Downloads folder and full history is ingested from a `--browser` export. The bundled artifacts remain synthetic (all addresses are RFC 5737 / RFC 2606 documentation ranges).
+Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is written to spec for a live Windows host, but it has not yet been run end to end on one: the tests check its text, not a live collection. That gap is real. A review for this release found that the logon-source parsing had been reading the switch value instead of the event (in a PowerShell `switch`, `$_` is the value being switched on), so a live run would have recorded no logon sources; it is fixed, and a live run on Windows PowerShell 5.1 is the next check. The Python analysis pipeline — ingest, custody verification, the tools, ATT&CK mapping, the agent-loop orchestration, and the brief — is exercised end-to-end in CI, including against the sample collection package. And on coverage: the deeper sources the triage set used to omit — $MFT (file-system timeline), Amcache/Shimcache, prefetch, browser, and WMI persistence — are now first-class, each with its own normalizer, tool, and ATT&CK/root-cause integration. A few are collected in a deliberately read-only, no-heavy-parsing way and finished offline: prefetch and a user-writable-directory file-system timeline are captured live; full $MFT and Amcache/Shimcache are parsed offline (MFTECmd / AppCompatCacheParser) and ingested via `--mft` / `--shimcache`; live browser history DBs are locked by the running browser, so triage captures the Downloads folder and full history is ingested from a `--browser` export. The bundled artifacts remain synthetic (all addresses are RFC 5737 / RFC 2606 documentation ranges).
 
 ## Roadmap
 
-Cross-host correlation shipped: the unified timeline, the host graph, the campaign root cause and ATT&CK rollup, and grounded questions across the whole case ([above](#cross-host-correlation-one-case-many-hosts)). The collector records the logon source (IP, workstation, logon type) on 4624/4625 events, which is what the directed attack path is built from. What's next:
+Shipped in this release: each hop's method from both ends of the logon, with 4648 and 4697 in the collector; host clocks measured at collection and corrected before hosts are compared; the kill chain in activity order with backdated values labeled; and the campaign view in the console. What's next:
 
-- **Lateral movement beyond logons.** Corroborate each pivot with the admin-protocol connections between case hosts that the network artifacts already hold (SMB 445, RPC 135, WinRM 5985/5986, RDP 3389) and with service installs (7045). Add explicit-credential logons (4648) to the collector's Security event set, so the source side of a pivot is recorded too.
-- **A campaign view in the local web console.** Today a case is a CLI summary, a question prompt and a self-contained HTML report; the console still opens one host at a time.
-- **Clock skew across hosts.** Event timestamps are normalized to UTC at ingest, but a host whose clock drifted can still misorder the unified timeline. Record each host's clock offset at collection time and correct for it.
-- **Kill-chain display order.** The single-host attack chain lists phases in ATT&CK order with each phase's earliest timestamp. Ordering them by real activity time, with backdated (timestomped) values labeled, is still open.
+- **A live run of the collector.** Run `Invoke-AfaCollect.ps1` on Windows PowerShell 5.1 against two or three lab hosts, fanned out over WinRM, and confirm the logon sources, the 4648/4697 fields and the clock offsets land in the packages as the analyzer expects.
+- **Busy hosts.** The collector takes the newest 2,000 events per log, which on a domain controller can be a few hours of 4624s. Collect logons by time window and event ID so a week back still reaches the start of an intrusion.
+- **More ways to move.** Scheduled tasks created from another host (4698 with a remote subject), DCOM, and the source side of RDP (the TerminalServices-RDPClient log), each with the same both-ends rule.
+- **Local or domain account.** Record the logon's domain and authentication package, so a reused account can be named as a local account (T1078.003) or a domain account (T1078.002) instead of only "an account".
 
 ## License
 

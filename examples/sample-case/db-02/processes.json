@@ -1,12 +1,22 @@
 [
   {
     "pid": 5210,
-    "ppid": 1,
+    "ppid": 5100,
     "name": "svchost.exe",
     "path": "C:\\Users\\Public\\svchost.exe",
     "cmdline": "C:\\Users\\Public\\svchost.exe",
     "user": "DB-02\\svc_backup",
     "created": "2026-05-02T09:31:00Z",
+    "hash": ""
+  },
+  {
+    "pid": 5400,
+    "ppid": 5210,
+    "name": "powershell.exe",
+    "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "cmdline": "powershell.exe -Command Invoke-Command -ComputerName DC-01 -Credential $cred -FilePath C:\\Users\\Public\\deploy.ps1",
+    "user": "DB-02\\svc_backup",
+    "created": "2026-05-02T09:49:58Z",
     "hash": ""
   }
 ]

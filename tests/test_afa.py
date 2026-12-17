@@ -862,6 +862,211 @@ class TestV2BackwardCompat:
 
 
 # ============================================================================
+# v2.1 — calibrated correlation. A pivot is asserted only when the evidence
+# supports it: a failed logon is an attempt, a fan-out is never drawn as a
+# chain, built-in and computer accounts never link hosts, a shared account
+# alone doesn't claim one campaign, and a logon that doesn't fit in time is
+# listed for review, not asserted.
+# ============================================================================
+from afa.correlate import is_pivot_account
+from afa.report import render_case_html
+
+HOST_IP = {"WEB-01": "192.0.2.11", "DB-02": "192.0.2.12", "DC-01": "192.0.2.13"}
+
+
+def _logon_evt(ts, dest, src, user, eid=4624, logon_type="3"):
+    """A 4624/4625 on `dest` whose source is `src` (a case host name, or '')."""
+    ok = "successfully logged on" if eid == 4624 else "failed to log on"
+    return {"ts": ts, "event_id": eid, "channel": "Security", "computer": dest, "user": user,
+            "process": "", "parent_process": "", "cmdline": "", "dst_ip": "",
+            "detail": f"An account {ok}: {user} (type {logon_type}) from {src or '-'}",
+            "logon_type": logon_type, "src_ip": HOST_IP.get(src, ""), "src_host": src}
+
+
+def _edit_events(pkg_dir, fn):
+    """Apply fn to a package's events.json (in place or by return), then re-hash."""
+    epath = pkg_dir / "events.json"
+    events = json.loads(epath.read_text())
+    events = fn(events) or events
+    epath.write_text(json.dumps(events, indent=2))
+    _rehash_manifest(pkg_dir)
+
+
+def _write_pkg(pkg_dir, host, files, case_id="IR-TEST-01"):
+    """Write a minimal, custody-valid collection package."""
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for name, data in files.items():
+        p = pkg_dir / name
+        p.write_text(json.dumps(data, indent=2))
+        entries.append({"name": name, "count": len(data),
+                        "sha256": _hashlib.sha256(p.read_bytes()).hexdigest().upper()})
+    (pkg_dir / "manifest.json").write_text(json.dumps(
+        {"case_id": case_id, "operator": "test", "collector_version": "2.0.0", "profile": "quick",
+         "host": {"computer": host}, "collected_at": "2026-05-02T12:00:00Z", "files": entries},
+        indent=2))
+
+
+def _payload_proc(host, name, ts, user):
+    return {"pid": 4100, "ppid": 1, "name": name, "path": f"C:\\Users\\Public\\{name}",
+            "cmdline": f"C:\\Users\\Public\\{name}", "user": f"{host}\\{user}",
+            "created": ts, "hash": ""}
+
+
+class TestPivotAccountFilter:
+    def test_builtin_and_computer_accounts_are_not_pivot_accounts(self):
+        for name in ("NT AUTHORITY\\SYSTEM", "LOCAL SERVICE", "NETWORK SERVICE",
+                     "ANONYMOUS LOGON", "CORP\\WEB-01$", "Window Manager\\DWM-1",
+                     "Font Driver Host\\UMFD-0", "-", ""):
+            assert not is_pivot_account(name), name
+
+    def test_real_accounts_are_pivot_accounts(self):
+        for name in ("svc_backup", "CORP\\jsmith", "Administrator"):
+            assert is_pivot_account(name), name
+
+
+class TestPivotCalibration:
+    def test_failed_logon_is_an_attempt_not_a_pivot(self, tmp_path):
+        dst = _copy_case(tmp_path)
+        # failed logons from WEB-01 against both other hosts, as 'administrator'
+        _edit_events(dst / "db-02", lambda ev: ev + [
+            _logon_evt("2026-05-02T09:25:00Z", "DB-02", "WEB-01", "administrator", eid=4625)])
+        _edit_events(dst / "dc-01", lambda ev: ev + [
+            _logon_evt("2026-05-02T09:20:00Z", "DC-01", "WEB-01", "administrator", eid=4625)])
+        c = correlate_case(dst)
+        pairs = {(e["source"], e["dest"]) for e in c["directed_edges"]}
+        assert pairs == {("WEB-01", "DB-02"), ("DB-02", "DC-01")}     # no WEB-01 -> DC-01 pivot
+        assert [(e["source"], e["dest"]) for e in c["failed_logons"]] == [
+            ("WEB-01", "DC-01"), ("WEB-01", "DB-02")]                 # kept, time-ordered
+        assert all(e["outcome"] == "failed" for e in c["failed_logons"])
+        assert [s["to"] for s in c["pivot_chain"]] == ["WEB-01", "DB-02", "DC-01"]
+        assert "WEB-01 -> DC-01" not in c["root_cause"]
+        assert any("failed logon attempt" in n for n in c["notes"])
+        # 'administrator' was only attempted on both hosts, never used: not a shared account
+        assert "administrator" not in {s["value"] for s in c["shared_indicators"]["account"]}
+
+    def test_fan_out_is_not_rendered_as_a_chain(self, tmp_path):
+        dst = _copy_case(tmp_path)
+
+        def repoint(ev):   # DC-01 is now reached FROM WEB-01, not from DB-02
+            for e in ev:
+                if e["event_id"] == 4624 and e.get("src_host") == "DB-02":
+                    e.update(src_host="WEB-01", src_ip=HOST_IP["WEB-01"],
+                             detail=e["detail"].replace("DB-02", "WEB-01"))
+        _edit_events(dst / "dc-01", repoint)
+        c = correlate_case(dst)
+        hops = [(s["from"], s["to"]) for s in c["pivot_chain"] if s["kind"] == "pivot"]
+        assert hops == [("WEB-01", "DB-02"), ("WEB-01", "DC-01")]
+        assert "DB-02 -> DC-01" not in c["root_cause"]                 # no invented hop
+        assert "WEB-01 -> DB-02" in c["root_cause"] and "WEB-01 -> DC-01" in c["root_cause"]
+
+    def test_builtin_and_computer_accounts_never_pivot_or_link(self, tmp_path):
+        dst = _copy_case(tmp_path)
+        for d, host in (("db-02", "DB-02"), ("dc-01", "DC-01")):
+            _edit_events(dst / d, lambda ev, host=host: ev + [
+                _logon_evt("2026-05-02T09:05:00Z", host, "WEB-01", "CORP\\WEB-01$"),
+                _logon_evt("2026-05-02T09:06:00Z", host, "WEB-01", "ANONYMOUS LOGON"),
+                _logon_evt("2026-05-02T09:07:00Z", host, "", "NT AUTHORITY\\SYSTEM", logon_type="5"),
+            ])
+        c = correlate_case(dst)
+        pairs = {(e["source"], e["dest"]) for e in c["directed_edges"]}
+        assert pairs == {("WEB-01", "DB-02"), ("DB-02", "DC-01")}     # unchanged
+        assert {s["value"] for s in c["shared_indicators"]["account"]} == {"svc_backup"}
+        assert len(c["ignored_logons"]) == 4                          # machine + anonymous, x2 hosts
+        assert all(e["reason"] == "built-in or computer account" for e in c["ignored_logons"])
+        assert any("built-in or computer accounts" in n for n in c["notes"])
+
+    def test_shared_account_alone_does_not_claim_one_campaign(self, tmp_path):
+        case = tmp_path / "admin-case"
+        for host, ip in (("APP-01", "192.0.2.21"), ("APP-02", "192.0.2.22")):
+            rdp = _logon_evt("2026-05-02T08:00:00Z", host, "JUMP-09", "CORP\\jsmith", logon_type="10")
+            rdp["src_ip"] = "192.0.2.99"                              # a jump box outside the case
+            _write_pkg(case / host.lower(), host, {
+                "events.json": [rdp],
+                "network.json": [{"proto": "tcp", "local": f"{ip}:3389", "remote": "192.0.2.99:50000",
+                                  "state": "Established", "pid": 900, "process": "svchost.exe"}],
+            })
+        c = correlate_case(case)
+        assert [s["value"] for s in c["shared_indicators"]["account"]] == ["jsmith"]
+        assert c["directed_edges"] == []
+        assert c["confidence"] == "low"                               # an admin account is not a campaign
+        assert "does not show one campaign" in c["root_cause"]
+
+    def test_entry_time_is_when_the_attack_began(self):
+        c = correlate_case(CASE)
+        # the browser download on WEB-01, not merely its first logged event (09:12)
+        assert c["entry_ts"] == "2026-05-02T09:10:00Z"
+        assert c["pivot_chain"][0]["kind"] == "entry"
+        assert c["pivot_chain"][0]["ts"] == "2026-05-02T09:10:00Z"
+
+    def test_logon_before_source_compromise_is_listed_not_asserted(self, tmp_path):
+        dst = _copy_case(tmp_path)
+        # routine admin logon DC-01 -> WEB-01 at 08:30, long before DC-01 was compromised
+        _edit_events(dst / "web-01", lambda ev: ev + [
+            _logon_evt("2026-05-02T08:30:00Z", "WEB-01", "DC-01", "CORP\\itadmin")])
+        c = correlate_case(dst)
+        assert c["entry_host"] == "WEB-01"                            # its own download explains it
+        assert [s["to"] for s in c["pivot_chain"]] == ["WEB-01", "DB-02", "DC-01"]
+        assert [(e["source"], e["dest"]) for e in c["off_path_logons"]] == [("DC-01", "WEB-01")]
+        edge = next(e for e in c["directed_edges"] if e["source"] == "DC-01")
+        assert edge["on_attack_path"] is False
+        assert "DC-01 -> WEB-01" not in c["root_cause"]
+        html = render_case_html(c)
+        assert "Other host-to-host logons" in html and "off path" in html
+
+    def test_entry_walks_back_through_the_logon_that_explains_it(self, tmp_path):
+        # SRV-01 runs a payload a minute after a logon FROM WKS-07; WKS-07's own
+        # artifacts show nothing malicious (wiped, or never collected in depth)
+        case = tmp_path / "walkback"
+        _write_pkg(case / "wks-07", "WKS-07", {
+            "events.json": [_logon_evt("2026-05-02T08:00:00Z", "WKS-07", "", "alice", logon_type="2")],
+            "network.json": [{"proto": "tcp", "local": "192.0.2.31:49800", "remote": "192.0.2.41:445",
+                              "state": "Established", "pid": 4, "process": "System"}],
+        })
+        logon = _logon_evt("2026-05-02T09:00:00Z", "SRV-01", "WKS-07", "svc_x")
+        logon["src_ip"] = "192.0.2.31"
+        _write_pkg(case / "srv-01", "SRV-01", {
+            "events.json": [logon],
+            "processes.json": [_payload_proc("SRV-01", "payload.exe", "2026-05-02T09:01:00Z", "svc_x")],
+            "network.json": [{"proto": "tcp", "local": "192.0.2.41:445", "remote": "192.0.2.31:49800",
+                              "state": "Established", "pid": 4, "process": "System"}],
+        })
+        c = correlate_case(case)
+        assert c["entry_host"] == "WKS-07"
+        assert c["entry_ts"] == "2026-05-02T09:00:00Z"               # the first pivot out of it
+        assert [(s["from"], s["to"]) for s in c["pivot_chain"]] == [(None, "WKS-07"), ("WKS-07", "SRV-01")]
+        assert c["confidence"] == "medium"                            # entry's own compromise unproven
+        assert any("No malicious execution was found on WKS-07" in n for n in c["notes"])
+
+    def test_unreached_compromised_host_is_flagged_not_absorbed(self, tmp_path):
+        dst = _copy_case(tmp_path)
+        _write_pkg(dst / "hr-05", "HR-05", {
+            "events.json": [{"ts": "2026-05-02T11:00:00Z", "event_id": 4688, "channel": "Security",
+                             "computer": "HR-05", "user": "", "process": "invoice.exe",
+                             "parent_process": "", "cmdline": "C:\\Users\\Public\\invoice.exe",
+                             "dst_ip": "", "detail": "payload executed"}],
+            "processes.json": [_payload_proc("HR-05", "invoice.exe", "2026-05-02T11:00:00Z", "mlee")],
+            "network.json": [{"proto": "tcp", "local": "192.0.2.15:51111", "remote": "198.51.100.9:443",
+                              "state": "Established", "pid": 4100, "process": "invoice.exe"}],
+        }, case_id="IR-2026-045")
+        c = correlate_case(dst)
+        assert c["entry_host"] == "WEB-01"
+        assert c["other_footholds"] == ["HR-05"]
+        assert "HR-05" not in [s["to"] for s in c["pivot_chain"]]
+        assert c["confidence"] == "medium"                            # one entry no longer explains all
+        assert any("HR-05" in n and "second entry point" in n for n in c["notes"])
+
+    def test_case_html_shows_failed_attempts_and_hop_count(self, tmp_path):
+        dst = _copy_case(tmp_path)
+        _edit_events(dst / "dc-01", lambda ev: ev + [
+            _logon_evt("2026-05-02T09:20:00Z", "DC-01", "WEB-01", "administrator", eid=4625)])
+        html = render_case_html(correlate_case(dst))
+        assert "Failed logon attempts" in html
+        assert "2 attack-path hops" in html
+        assert "lateral-movement edges" not in html
+
+
+# ============================================================================
 # Detection Depth — fileless / LOLBin / lineage / anti-forensics / deleted-MFT.
 # Each detector is deterministic, carries provenance (host + event/artifact), is
 # air-gapped (base64 decode is local; the LOLBin ruleset is static in-repo), and
@@ -1124,3 +1329,216 @@ class TestDetectionDepthBackwardCompat:
         monkeypatch.delenv("AFA_ALLOW_EGRESS", raising=False)
         with pytest.raises(EgressBlocked):
             assert_local("https://evil.example.test/exfil")
+
+
+# ============================================================================
+# v2.1 — grounded Q&A across the whole case. The case tools follow the tools.py
+# contract (deterministic, provenance on every result); the offline case planner
+# routes a question to them and answers only from what they return; a local
+# model drives the same tools through the shared agent loop. Nothing leaves the
+# host.
+# ============================================================================
+from typer.testing import CliRunner as _CliRunner
+
+from afa.case_tools import (CASE_SYSTEM, case_dispatch, case_find_indicator, case_tool_names,
+                            case_tool_specs)
+from afa.correlate import open_case
+from afa.models import Answer
+from afa.providers import CaseOfflinePlanner
+from afa.report import render_terminal
+
+C2_IP = "203.0.113.45"
+DROPPER_SHA1 = "A94A8FE5CCB19BA61C4C0873D391E987982FBBD3"
+
+
+class TestCaseFindIndicator:
+    def setup_method(self):
+        self.case = open_case(CASE)
+
+    def test_c2_found_on_every_host_with_package_provenance(self):
+        r = case_find_indicator(self.case, C2_IP)
+        assert r["host_count"] == 3
+        assert set(r["hosts_searched"]) == {"WEB-01", "DB-02", "DC-01"}
+        for hit in r["items"]:
+            assert hit["package"] and hit["artifact"].endswith(".json")
+            assert C2_IP in hit["what"]
+
+    def test_hash_spread_is_ordered_by_first_seen(self):
+        r = case_find_indicator(self.case, DROPPER_SHA1.lower())        # case-insensitive
+        assert [b["host"] for b in r["by_host"]] == ["WEB-01", "DB-02", "DC-01"]
+        assert r["by_host"][0]["first_seen"] == "2026-05-02T09:12:30Z"   # programs.json first_run
+
+    def test_ip_matches_whole_address_only(self):
+        assert case_find_indicator(self.case, "192.0.2.1")["host_count"] == 0   # not 192.0.2.11
+        hosts = {b["host"] for b in case_find_indicator(self.case, "192.0.2.11")["by_host"]}
+        assert hosts == {"WEB-01", "DB-02"}   # WEB-01's own address + DB-02's logon from it
+
+    def test_absent_indicator_is_clean(self):
+        r = case_find_indicator(self.case, "evil-not-here.test")
+        assert r["count"] == 0 and r["by_host"] == []
+
+    def test_filesystem_times_never_set_first_seen(self, tmp_path):
+        # a timestomped $SI create time must not make a file look older than it is
+        dst = _copy_case(tmp_path)
+        fpath = dst / "web-01" / "filesystem.json"
+        rows = json.loads(fpath.read_text())
+        rows.append({"path": "C:\\Windows\\System32\\drivers\\stomp.sys", "name": "stomp.sys",
+                     "created": "2009-07-14T01:00:00Z", "modified": "2009-07-14T01:00:00Z",
+                     "mft_modified": "2026-05-02T09:20:00Z", "size": 1, "is_directory": False})
+        fpath.write_text(json.dumps(rows, indent=2))
+        _rehash_manifest(dst / "web-01")
+        r = case_find_indicator(open_case(dst), "stomp.sys")
+        assert r["host_count"] == 1 and r["by_host"][0]["first_seen"] == ""
+        assert r["items"][0]["when"].startswith("2009")                  # still shown per hit
+
+
+class TestCaseTools:
+    def setup_method(self):
+        self.case = open_case(CASE)
+
+    def test_registry_specs_and_dispatch(self):
+        names = set(case_tool_names())
+        assert names == {"case_overview", "case_lateral_movement", "case_shared_indicators",
+                         "case_find_indicator", "case_timeline", "case_attack", "case_host_findings"}
+        assert {s["function"]["name"] for s in case_tool_specs()} == names
+        assert "error" in case_dispatch("nope", {}, self.case)
+        assert "error" in case_dispatch("case_find_indicator", {"bogus": 1}, self.case)
+
+    def test_unknown_host_is_an_error_not_a_guess(self):
+        assert "error" in case_dispatch("case_host_findings", {"host": "FS-99"}, self.case)
+        assert "error" in case_dispatch("case_timeline", {"host": "FS-99"}, self.case)
+
+    def test_host_findings_add_how_the_case_reached_it(self):
+        r = case_dispatch("case_host_findings", {"host": "dc-01"}, self.case)  # case-insensitive
+        assert r["host"] == "DC-01" and not r["is_entry"]
+        assert [(s["from"], s["ts"]) for s in r["reached_by"]] == [("DB-02", "2026-05-02T09:50:00Z")]
+        assert case_dispatch("case_host_findings", {"host": "WEB-01"}, self.case)["is_entry"]
+
+    def test_timeline_filters(self):
+        r = case_dispatch("case_timeline", {"host": "DB-02"}, self.case)
+        assert r["count"] == 3 and {i["host"] for i in r["items"]} == {"DB-02"}
+        r = case_dispatch("case_timeline", {"around": "2026-05-02T09:50:00Z", "minutes": 2}, self.case)
+        assert {i["host"] for i in r["items"]} == {"DC-01"}
+
+
+class TestCaseOfflinePlanner:
+    def setup_method(self):
+        self.case = open_case(CASE)
+
+    def _ask(self, q):
+        return CaseOfflinePlanner().investigate(q, self.case)
+
+    def test_routes_questions_to_the_right_case_tool(self):
+        expect = {
+            "Where else does 203.0.113.45 appear?": ["case_find_indicator"],
+            "How did the attacker move between hosts?": ["case_lateral_movement"],
+            "Which host was patient zero?": ["case_overview"],
+            "What happened on DC-01?": ["case_host_findings"],
+            "What do the hosts have in common?": ["case_shared_indicators"],
+            "Show the timeline for DB-02": ["case_timeline"],
+            "Map the case to MITRE ATT&CK": ["case_attack"],
+            "Where did svc_backup log on?": ["case_find_indicator", "case_lateral_movement"],
+        }
+        for q, tools in expect.items():
+            assert [c.name for c in self._ask(q).tool_calls] == tools, q
+
+    def test_keywords_match_word_starts_only(self):
+        # "patient" contains "tie" (a shared-indicator keyword); it must not route there
+        assert [c.name for c in self._ask("Who is patient zero?").tool_calls] == ["case_overview"]
+
+    def test_answers_cite_hosts_and_the_backing_events(self):
+        ans = self._ask("Where else does 203.0.113.45 appear?")
+        assert ans.grounded and all(h in ans.text for h in ("WEB-01", "DB-02", "DC-01"))
+        ans = self._ask("How did the attacker move between hosts?")
+        assert "WEB-01 -> DB-02" in ans.text and "DB-02 -> DC-01" in ans.text
+        assert "event 4624" in ans.text
+
+    def test_every_case_answer_is_grounded_in_case_tools(self):
+        names = set(case_tool_names())
+        for q in ("summarize the case", "anything else?", "Which hosts ran svchost.exe?",
+                  "What failed logons were there?", "when did it start", "tell me about WEB-01"):
+            ans = self._ask(q)
+            assert ans.grounded, q
+            assert {c.name for c in ans.tool_calls} <= names, q
+
+    def test_absent_indicator_says_so(self):
+        ans = self._ask("Is there any evidence of 198.51.100.200 in the case?")
+        assert "does not appear" in ans.text
+
+
+class TestCaseAgentLoop:
+    def test_scripted_model_drives_only_the_case_tools(self):
+        case = open_case(CASE)
+        scripted = [
+            {"tool_calls": [{"function": {"name": "case_find_indicator", "arguments": {"value": C2_IP}}}]},
+            {"tool_calls": [{"function": {"name": "case_lateral_movement", "arguments": "{}"}}]},
+            {"content": "The C2 is on all three hosts; the attacker moved WEB-01 -> DB-02 -> DC-01."},
+        ]
+        state = {"i": 0, "tools": None}
+
+        def chat(messages, tools):
+            state["tools"] = {t["function"]["name"] for t in tools}
+            assert messages[0]["content"] == CASE_SYSTEM
+            r = scripted[state["i"]]
+            state["i"] += 1
+            return r
+
+        ans = run_agent_loop(chat, "where is the C2 and how did they move?", case, "fake:test",
+                             dispatch_fn=case_dispatch, specs=case_tool_specs(), system=CASE_SYSTEM)
+        assert [t.name for t in ans.tool_calls] == ["case_find_indicator", "case_lateral_movement"]
+        assert ans.grounded and ans.tool_calls[0].result["host_count"] == 3
+        assert state["tools"] == set(case_tool_names())          # the model only sees case tools
+
+    def test_local_provider_investigate_case(self, monkeypatch):
+        case = open_case(CASE)
+        prov = LocalOllamaProvider(model="test")
+        replies = iter([{"tool_calls": [{"function": {"name": "case_overview", "arguments": {}}}]},
+                        {"content": "WEB-01 was the entry."}])
+        monkeypatch.setattr(prov, "_chat", lambda messages, tools: next(replies))
+        ans = prov.investigate_case("who was first?", case)
+        assert [t.name for t in ans.tool_calls] == ["case_overview"] and ans.grounded
+
+
+class TestCaseAskCli:
+    def test_case_ask_answers_across_hosts(self):
+        from afa.cli import app
+        res = _CliRunner().invoke(app, ["case-ask", "Where else does 203.0.113.45 appear?",
+                                        "--packages", CASE])
+        assert res.exit_code == 0, res.output
+        for h in ("WEB-01", "DB-02", "DC-01"):
+            assert h in res.output
+        assert "case_find_indicator" in res.output and "air-gapped" in res.output
+
+    def test_case_ask_refuses_cloud_mode(self):
+        from afa.cli import app
+        res = _CliRunner().invoke(app, ["case-ask", "anything", "--packages", CASE, "--mode", "cloud"])
+        assert res.exit_code == 2
+
+    def test_case_tools_lists_the_belt(self):
+        from afa.cli import app
+        res = _CliRunner().invoke(app, ["case-tools"])
+        assert res.exit_code == 0 and "case_find_indicator" in res.output
+
+
+class TestCaseQaIsAirGapped:
+    def test_case_questions_make_no_network_calls(self, monkeypatch):
+        import socket
+
+        def refuse(*a, **k):
+            raise AssertionError("network call attempted")
+        monkeypatch.setattr(socket.socket, "connect", refuse)
+        monkeypatch.setattr(socket, "create_connection", refuse)
+        case = open_case(CASE)
+        for q in ("summarize the case", "Where else does 203.0.113.45 appear?", "How did they move?"):
+            assert CaseOfflinePlanner().investigate(q, case).grounded
+
+
+class TestTerminalRendersEvidenceLiterally:
+    def test_bracketed_evidence_is_not_eaten_as_markup(self, capsys):
+        # Rich markup used to delete any [lowercase ...] span from answers, e.g. the
+        # decoded-command intent labels; evidence text must print exactly as found
+        render_terminal(Answer(question="q [red]x", provider="t",
+                               text="intent [download_cradle, in_memory_exec] cmd"))
+        out = capsys.readouterr().out
+        assert "[download_cradle, in_memory_exec]" in out
+        assert "[red]x" in out

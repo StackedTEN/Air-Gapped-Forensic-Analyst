@@ -299,20 +299,209 @@ class OfflinePlanner:
 
 
 # --------------------------------------------------------------------------
+# Offline deterministic planner for a whole CASE (several hosts)
+# --------------------------------------------------------------------------
+HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{64}|[a-fA-F0-9]{40}|[a-fA-F0-9]{32})\b")
+
+_LATERAL = ("lateral", "pivot", "move", "moved", "movement", "spread", "path", "hop",
+            "logon", "logged on", "log on", "logged in", "log in", "brute", "spray",
+            "failed", "propagat", "jump", "get from", "got from", "reach", "connected")
+_SHARED = ("shared", "share", "in common", "common", "link", "tie", "tied", "related",
+           "same c2", "same hash", "connected")
+_TIMELINE = ("timeline", "sequence", "chronolog", "order of events", "when did", "what time")
+_ENTRY = ("entry", "patient zero", "first host", "first compromised", "initial access",
+          "get in", "got in", "began", "start")
+_OVERVIEW = ("root cause", "summary", "summar", "overview", "what happened", "campaign",
+             "scope", "how bad")
+_ATTACK = ("mitre", "att&ck", "technique", "ttp", "tactic", "kill chain")
+
+
+def _has(text: str, words) -> bool:
+    """True if any keyword starts a word in text ("tie" matches "tied", not "patient")."""
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(w.strip())}", text) for w in words)
+
+
+class CaseOfflinePlanner:
+    """Deterministic planner for questions across every host in a case.
+
+    Same contract as OfflinePlanner: keyword intent picks case tools, the answer is
+    composed only from what they return, and every call is kept as provenance. No
+    model, no network.
+    """
+
+    name = "offline-planner"
+
+    def investigate(self, question: str, case) -> Answer:
+        from .case_tools import case_dispatch
+        plan = self._plan(question, case)
+        calls = [ToolCall(name=n, args=a, result=case_dispatch(n, a, case)) for n, a in plan]
+        return Answer(question=question, text=self._compose(calls),
+                      provider=self.name, tool_calls=calls)
+
+    @staticmethod
+    def _indicator(q: str, case) -> str | None:
+        for rx in (IP_RE, HASH_RE, FILE_RE):
+            m = rx.search(q)
+            if m:
+                return m.group(0)
+        ql = q.lower()   # an account the case already knows about, named in the question
+        accounts = {a for h in case.campaign["hosts"] for a in h.get("accounts", [])}
+        for a in sorted(accounts, key=len, reverse=True):
+            if re.search(rf"(?<![\w$\\]){re.escape(a)}(?![\w$])", ql):
+                return a
+        return None
+
+    @staticmethod
+    def _host(q: str, case) -> str | None:
+        ql = q.lower()
+        for h in sorted(case.evidence, key=len, reverse=True):
+            if re.search(rf"(?<![\w-]){re.escape(h.lower())}(?![\w-])", ql):
+                return h
+        return None
+
+    def _plan(self, q: str, case) -> list[tuple[str, dict]]:
+        ql = q.lower()
+        host = self._host(q, case)
+        ind = self._indicator(q, case)
+        lateral = _has(ql, _LATERAL)
+
+        if ind:
+            plan = [("case_find_indicator", {"value": ind})]
+            return plan + [("case_lateral_movement", {})] if lateral else plan
+        if _has(ql, _ATTACK):
+            return [("case_attack", {})]
+        if lateral:
+            plan = [("case_lateral_movement", {})]
+            return plan + [("case_shared_indicators", {})] if "connected" in ql else plan
+        if _has(ql, _SHARED):
+            return [("case_shared_indicators", {})]
+        if _has(ql, _ENTRY):
+            return [("case_overview", {})]
+        if _has(ql, _TIMELINE):
+            return [("case_timeline", {"host": host} if host else {})]
+        if host:
+            return [("case_host_findings", {"host": host})]
+        if _has(ql, _OVERVIEW):
+            return [("case_overview", {})]
+        # default: the campaign picture
+        return [("case_overview", {}), ("case_lateral_movement", {}),
+                ("case_shared_indicators", {})]
+
+    @staticmethod
+    def _compose(calls: list[ToolCall]) -> str:
+        parts: list[str] = []
+        for c in calls:
+            r = c.result
+            if "error" in r:
+                parts.append(f"{c.name}: {r['error']}.")
+                continue
+            if c.name == "case_overview":
+                hosts = "; ".join(
+                    f"{h['host']} ({'compromised' if h['compromised'] else 'no malicious execution found'}"
+                    f"{', from ' + h['attack_start'] if h['compromised'] and h['attack_start'] else ''})"
+                    for h in sorted(r["hosts"], key=lambda h: (not h["compromised"],
+                                                               h["attack_start"] or "9999")))
+                when = f" at {r['entry_ts']}" if r["entry_ts"] else ""
+                parts.append(f"Case {r['case_id']}: {r['host_count']} verified host(s): {hosts}. "
+                             f"Entry: {r['entry_host']}{when}. {r['root_cause']} "
+                             f"(confidence: {r['confidence']})")
+                parts += r["notes"]
+                if r["rejected"]:
+                    parts.append(f"{len(r['rejected'])} package(s) failed custody and are excluded: "
+                                 + "; ".join(x["package"] for x in r["rejected"]) + ".")
+            elif c.name == "case_lateral_movement":
+                hops = [s for s in r["path"] if s["kind"] == "pivot"]
+                if hops:
+                    steps = "; ".join(f"{s['from']} -> {s['to']} at {s['ts']} ({s.get('logon_type','?')} "
+                                      f"logon as {s.get('account','?')}; {s['evidence']})" for s in hops)
+                    when = f" ({r['entry_ts']})" if r["entry_ts"] else ""
+                    parts.append(f"Attack path from entry {r['entry_host']}{when}: {steps}.")
+                else:
+                    parts.append("No lateral movement was reconstructed: no successful logon between "
+                                 "case hosts fits the attack in time.")
+                if r["failed"]:
+                    parts.append("Failed logon attempts (not pivots): " + "; ".join(
+                        f"{e['source']} -> {e['dest']} at {e['ts']} as {e['account']}" for e in r["failed"]) + ".")
+                if r["off_path"]:
+                    parts.append("Logons off the attack path (before their source host was compromised): "
+                                 + "; ".join(f"{e['source']} -> {e['dest']} at {e['ts']} as {e['account']}"
+                                             for e in r["off_path"]) + ".")
+                if r["other_footholds"]:
+                    parts.append(f"Compromised but not reached by any logon from another case host: "
+                                 f"{', '.join(r['other_footholds'])}.")
+                if r["ignored_count"]:
+                    parts.append(f"{r['ignored_count']} logon(s) by built-in or computer accounts were "
+                                 f"set aside.")
+            elif c.name == "case_shared_indicators":
+                if r["items"]:
+                    lines = "; ".join(f"{i['type']} {i['value']} on {', '.join(m['host'] for m in i['hosts'])}"
+                                      for i in r["items"])
+                    parts.append(f"Shared across hosts ({r['count']}): {lines}.")
+                else:
+                    parts.append("No indicator is shared by two or more hosts.")
+            elif c.name == "case_find_indicator":
+                n = len(r["hosts_searched"])
+                if r["by_host"]:
+                    lines = "; ".join(
+                        f"{b['host']} ({b['hits']} hit(s) in {', '.join(b['artifacts'])}"
+                        f"{', earliest ' + b['first_seen'] if b['first_seen'] else ''})" for b in r["by_host"])
+                    parts.append(f"'{r['indicator']}' appears on {r['host_count']} of {n} host(s): {lines}.")
+                else:
+                    parts.append(f"'{r['indicator']}' does not appear in any collected artifact on the {n} "
+                                 f"host(s) in this case ({', '.join(r['hosts_searched'])}).")
+            elif c.name == "case_timeline":
+                items = r["items"][:12]
+                if items:
+                    lines = "; ".join(f"{i['ts']} {i['host']} {i.get('process') or 'event ' + str(i.get('event_id'))}"
+                                      + (f" [{i['detail']}]" if i.get("detail") else "") for i in items)
+                    scope = f" for {r['host']}" if r["host"] != "all" else ""
+                    more = f" (first 12 of {r['count']})" if r["count"] > 12 else ""
+                    parts.append(f"Timeline{scope}{more}: {lines}.")
+                else:
+                    parts.append("No timeline events match.")
+            elif c.name == "case_attack":
+                techs = "; ".join(f"{t['id']} {t['name']} on {', '.join(t['hosts'])}" for t in r["techniques"])
+                parts.append(f"ATT&CK across the case: {r['technique_count']} technique(s) in "
+                             f"{r['tactics_covered']} tactic(s): {techs}.")
+            elif c.name == "case_host_findings":
+                phases = "; ".join(f"{s['title']}{' (' + s['ts'] + ')' if s['ts'] else ''}" for s in r["chain"])
+                io = r["iocs"]
+                iocs = "; ".join(f"{k}: {', '.join(map(str, v))}" for k, v in io.items()
+                                 if isinstance(v, list) and v and k in ("c2", "file_hashes", "accounts",
+                                                                         "suspicious_paths"))
+                reached = "; ".join(f"from {s['from']} at {s['ts']} ({s.get('logon_type','?')} logon as "
+                                    f"{s.get('account','?')})" for s in r.get("reached_by", []))
+                parts.append(f"{r['host']} on its own: {r['root_cause']} (confidence: {r['root_cause_confidence']})."
+                             + (f" Across the case, {r['host']} was reached {reached}." if reached else
+                                (f" {r['host']} is the case entry host." if r.get("is_entry") else ""))
+                             + f" ATT&CK phases seen: {phases or 'none'}."
+                             + (f" IOCs: {iocs}." if iocs else ""))
+        return " ".join(p for p in parts if p) if parts else "No tools produced a result."
+
+
+# --------------------------------------------------------------------------
 # Transport-agnostic agent loop (shared; unit-testable with a fake `chat`)
 # --------------------------------------------------------------------------
-def run_agent_loop(chat, question: str, ev: Evidence, provider_name: str, max_steps: int = 6) -> Answer:
+def run_agent_loop(chat, question: str, ev: Evidence, provider_name: str, max_steps: int = 6,
+                   *, dispatch_fn=None, specs=None, system: str | None = None) -> Answer:
     """Drive a tool-calling investigation.
 
     `chat(messages, tools) -> assistant_message_dict` is the only model contact.
     The loop dispatches every tool the model requests, threads the results back,
     and returns a grounded Answer. Injecting a scripted `chat` lets the loop be
     verified end-to-end without a live model.
+
+    By default it drives the single-host tool belt over `ev`. Pass `dispatch_fn`,
+    `specs` and `system` to drive another belt over another target — the case
+    tools over a Case is the one in use (see LocalOllamaProvider.investigate_case).
     """
-    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
+    dispatch_fn = dispatch_fn or dispatch
+    specs = specs if specs is not None else tool_specs()
+    messages = [{"role": "system", "content": system or SYSTEM},
+                {"role": "user", "content": question}]
     trace: list[ToolCall] = []
     for _ in range(max_steps):
-        msg = chat(messages, tool_specs())
+        msg = chat(messages, specs)
         calls = msg.get("tool_calls") or []
         if not calls:
             return Answer(question=question, text=(msg.get("content") or "").strip(),
@@ -327,7 +516,7 @@ def run_agent_loop(chat, question: str, ev: Evidence, provider_name: str, max_st
                     args = json.loads(args)
                 except json.JSONDecodeError:
                     args = {}
-            result = dispatch(name, args, ev)
+            result = dispatch_fn(name, args, ev)
             trace.append(ToolCall(name=name, args=args, result=result))
             messages.append({"role": "tool", "content": json.dumps(result)[:4000]})
     return Answer(question=question, text="Reached step limit before a final answer.",
@@ -357,6 +546,13 @@ class LocalOllamaProvider:
 
     def investigate(self, question: str, ev: Evidence) -> Answer:
         return run_agent_loop(self._chat, question, ev, self.name, self.max_steps)
+
+    def investigate_case(self, question: str, case) -> Answer:
+        """Answer a question across every host in a case, using only the case tools."""
+        from .case_tools import CASE_SYSTEM, case_dispatch, case_tool_specs
+        return run_agent_loop(self._chat, question, case, self.name, self.max_steps,
+                              dispatch_fn=case_dispatch, specs=case_tool_specs(),
+                              system=CASE_SYSTEM)
 
     def narrate(self, ev: Evidence) -> str:
         """Have the local model write an incident narrative grounded in the brief."""

@@ -16,6 +16,17 @@ This is the whole point of the project, not a style preference. The model orches
 
 If you add a feature that makes the model assert something a tool can't confirm, you've regressed the product even if every test passes.
 
+### The same rule across hosts (`afa/correlate.py`, `afa/case_tools.py`)
+
+Cross-host correlation is where overclaiming is easiest, so these are invariants, each with a test:
+
+- Only a **successful** logon (4624) sourced at another case host is a pivot. A failed logon (4625) is an attempt and goes in `failed_logons`, never in the attack path.
+- The attack path is walked **forward in time** from the entry host: a logon is a pivot only if its source host was already compromised when it happened. Logons that don't fit go in `off_path_logons`, listed for review.
+- Never render hops as a chain unless each hop starts where the last ended (`_describe_path`). A fan-out written as A -> B -> C asserts a B -> C pivot that doesn't exist.
+- Built-in and computer accounts (`is_pivot_account`: SYSTEM, LOCAL/NETWORK SERVICE, ANONYMOUS LOGON, DWM-/UMFD-, names ending in `$`) never become pivots or shared indicators.
+- A shared **account** alone never raises campaign confidence; only a shared C2 address or file hash can. A compromised host the path never reaches caps confidence at medium and is named in `other_footholds`.
+- Case tools follow the `tools.py` contract: deterministic, every result names the host and package it came from, an unknown host is an error rather than a guess. File-system ($SI) times are never used to order hosts, because they can be timestomped.
+
 ## Architecture
 
 Pipeline: **COLLECT → PACKAGE → ANALYZE**.
@@ -29,8 +40,11 @@ afa/loader.py     Evidence dataclass; load bundled/own evidence into the schema 
 afa/normalize.py  ingest real exports (Get-WinEvent JSON, CSV, .reg) into that schema
 afa/tools.py      the deterministic forensic tool belt — the oracle the agent must use; ATTACK_RULES
 afa/rootcause.py  attack-chain reconstruction + root-cause determination + IOC extraction
+afa/correlate.py  cross-host correlation: a SET of packages -> one campaign (attack path, shared
+                  indicators, unified timeline, ATT&CK rollup, campaign root cause); open_case() -> Case
+afa/case_tools.py the case-level tool belt (7 tools) for grounded questions across every host
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
-afa/providers.py  offline planner · local Ollama agent loop · gated cloud provider
+afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
 afa/egress.py     the air-gap guard (loopback allowed; remote refused unless AFA_ALLOW_EGRESS=1)
 afa/report.py     terminal output + standalone HTML investigation report
 afa/gui.py        local FastAPI web console (binds 127.0.0.1, no egress) + static/index.html SPA
@@ -38,6 +52,7 @@ afa/cli.py        Typer CLI entrypoint (see commands below)
 
 artifacts/                 synthetic Windows evidence (registry.json + events.jsonl); all IPs are RFC 5737
 examples/sample-collection/ a worked live-triaged package (host WEB-03), Python-generated
+examples/sample-case/      a three-host case (web-01 -> db-02 -> dc-01), from make_sample_case.py
 tests/test_afa.py          the suite
 ```
 
@@ -62,14 +77,18 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 
 ### CLI commands (`afa/cli.py`)
 
-`ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`.
+`ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
+multi-host case: `case` · `case-ask` · `case-repl` · `case-tools`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
-to point at your own exports. `gui` binds `127.0.0.1:8420` by default.
+to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
+run `--mode offline` (default) or `--mode local`, and refuse cloud. `gui` binds `127.0.0.1:8420` by default.
 
 ```bash
 python -m afa.cli verify    examples/sample-collection
 python -m afa.cli rootcause --package examples/sample-collection
 python -m afa.cli gui       --package examples/sample-collection   # http://127.0.0.1:8420
+python -m afa.cli case      --packages examples/sample-case --out campaign.html
+python -m afa.cli case-ask  "Where else does 203.0.113.45 appear?" --packages examples/sample-case
 ```
 
 ## Tests
@@ -87,7 +106,10 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **118 tests pass**. The suite proves the tools find the real persistence/USB/C2/
+Current status: **151 tests pass**. Across hosts, the suite proves the case is custody-checked per
+package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
+invariant in "The same rule across hosts" holds, and case questions are answered only from the case
+tools with no network calls. On a single host, it proves the tools find the real persistence/USB/C2/
 scheduled-task/account/anti-forensic artifacts (and stay quiet on absent ones); that the
 Detection-Depth detectors catch LOLBin abuse, base64-decoded/obfuscated commands, anomalous
 process lineage, deepened anti-forensics (VSS/USN/timestomp) and deleted $MFT records — each
@@ -106,12 +128,13 @@ normalizer, add the test that proves it finds the real artifact **and** stays qu
 
 - **Python ≥ 3.10** (`pyproject.toml`). Validated locally on 3.14.
 - The collector is **strictly read-only** and does **live triage, not disk imaging**. Keep it that way: it must only read OS-native facilities and write solely to its output folder.
-- **Encoding boundary (known issue):** the loader reads JSON with `read_text()` (no `utf-8-sig`),
-  so a UTF-8 **BOM** breaks parsing (`JSONDecodeError: Expecting value: line 1 column 1 (char 0)`).
-  Windows PowerShell 5.1's `Out-File -Encoding utf8` writes a BOM — so packages produced by the
-  live collector on PS 5.1 currently fail to load even though their SHA-256 hashes are valid. The
-  bundled `examples/sample-collection` avoids this only because it's Python-generated. Fix
-  deliberately (read `utf-8-sig` in `afa/package.py` + `afa/normalize.py`, and/or write BOM-less
-  UTF-8 from the collector) — do not paper over it.
+- **Encoding boundary (fixed):** Windows PowerShell 5.1's `Out-File -Encoding utf8` writes a UTF-8
+  **BOM**. `afa/package.py`, `afa/normalize.py` and `afa/loader.py` all read with `utf-8-sig`, so BOM
+  packages load and verify (`TestBomTolerance`). Still to confirm on a live PS 5.1 run: the
+  collector's output end to end. Don't regress any loader back to a plain `read_text()`.
+- **Terminal output is literal text:** `report.render_terminal` prints answers as `rich.text.Text`,
+  never as Rich markup. Answers quote attacker-controlled strings; markup parsing used to delete any
+  `[lowercase ...]` span (the decoded-command intent labels) and would let a crafted string restyle
+  the analyst's terminal.
 - Synthetic artifacts only; all addresses are RFC 5737 documentation ranges. Don't introduce real IOCs.
 - No build step, no external/CDN assets in the GUI — it must run on an isolated host with zero egress.

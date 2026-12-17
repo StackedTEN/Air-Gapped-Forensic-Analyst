@@ -311,6 +311,10 @@ def build_reconstruction(ev: Evidence) -> dict:
                f"{attack['technique_count']} ATT&CK techniques. {root_cause}")
     return {
         "host": ev.host, "root_cause": root_cause, "root_cause_confidence": rc_conf,
+        # when the root-cause activity happened (download, or first malicious execution),
+        # and whether any malicious execution was found at all. Cross-host correlation
+        # uses both to pick the entry host and to order the attack path in time.
+        "root_cause_ts": rc_ts, "malicious_activity": _malicious_origin(ev) is not None,
         "summary": summary, "chain": chain, "iocs": iocs,
         "gaps": _gaps(ev, iocs, rc_conf), "pivots": _pivots(ev, iocs),
         "attack": {"techniques": attack["technique_count"], "tactics": attack["tactics_covered"]},

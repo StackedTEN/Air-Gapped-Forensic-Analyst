@@ -1,5 +1,25 @@
 [
   {
+    "ts": "2026-05-02T06:00:00Z",
+    "event_id": 4624,
+    "channel": "Security",
+    "computer": "DC-01",
+    "user": "Administrator",
+    "process": "",
+    "parent_process": "",
+    "cmdline": "",
+    "dst_ip": "",
+    "detail": "An account was successfully logged on: Administrator (type 2)",
+    "logon_type": "2",
+    "src_ip": "",
+    "src_host": "",
+    "subject_user": "",
+    "target_host": "",
+    "target_info": "",
+    "net_address": "",
+    "service_name": ""
+  },
+  {
     "ts": "2026-05-02T09:50:00Z",
     "event_id": 4624,
     "channel": "Security",
@@ -12,7 +32,32 @@
     "detail": "An account was successfully logged on: svc_backup (type 3) from DB-02",
     "logon_type": "3",
     "src_ip": "192.0.2.12",
-    "src_host": "DB-02"
+    "src_host": "DB-02",
+    "subject_user": "",
+    "target_host": "",
+    "target_info": "",
+    "net_address": "",
+    "service_name": ""
+  },
+  {
+    "ts": "2026-05-02T09:50:01Z",
+    "event_id": 4688,
+    "channel": "Security",
+    "computer": "DC-01",
+    "user": "",
+    "process": "wsmprovhost.exe",
+    "parent_process": "svchost.exe",
+    "cmdline": "C:\\Windows\\system32\\wsmprovhost.exe -Embedding",
+    "dst_ip": "",
+    "detail": "WinRM plugin host started",
+    "logon_type": "",
+    "src_ip": "",
+    "src_host": "",
+    "subject_user": "",
+    "target_host": "",
+    "target_info": "",
+    "net_address": "",
+    "service_name": ""
   },
   {
     "ts": "2026-05-02T09:51:00Z",
@@ -21,13 +66,18 @@
     "computer": "DC-01",
     "user": "",
     "process": "svchost.exe",
-    "parent_process": "",
+    "parent_process": "wsmprovhost.exe",
     "cmdline": "C:\\Users\\Public\\svchost.exe",
     "dst_ip": "",
     "detail": "dropper executed",
     "logon_type": "",
     "src_ip": "",
-    "src_host": ""
+    "src_host": "",
+    "subject_user": "",
+    "target_host": "",
+    "target_info": "",
+    "net_address": "",
+    "service_name": ""
   },
   {
     "ts": "2026-05-02T09:55:00Z",
@@ -42,6 +92,11 @@
     "detail": "A user account was created: svc_backup2",
     "logon_type": "",
     "src_ip": "",
-    "src_host": ""
+    "src_host": "",
+    "subject_user": "",
+    "target_host": "",
+    "target_info": "",
+    "net_address": "",
+    "service_name": ""
   }
 ]

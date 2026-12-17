@@ -6,5 +6,13 @@
     "state": "Established",
     "pid": 6120,
     "process": "svchost.exe"
+  },
+  {
+    "proto": "tcp",
+    "local": "192.0.2.13:5985",
+    "remote": "192.0.2.12:50211",
+    "state": "Established",
+    "pid": 4,
+    "process": "System"
   }
 ]

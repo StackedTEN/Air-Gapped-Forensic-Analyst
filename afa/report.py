@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from .loader import Evidence
 from .models import Answer
+from .timeutil import duration as _dur
 
 
 def render_terminal(ans: Answer) -> None:
@@ -103,10 +104,11 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
 
     rootcause_html = ""
     if recon and recon.get("chain"):
+        from .rootcause import phase_when
         steps = "".join(
             f'<div class="step"><div class="step-dot">{i}</div>'
             f'<div class="step-body"><div class="step-head">{html.escape(s["title"])}'
-            f'<span class="step-ts">{html.escape(s["ts"])}</span></div>'
+            f'<span class="step-ts">{html.escape(phase_when(s))}</span></div>'
             f'<div class="chips">{"".join(f"<span class=chip>{html.escape(t)}</span>" for t in s["techniques"])}</div>'
             f'</div></div>'
             for i, s in enumerate(recon["chain"], 1)
@@ -125,7 +127,7 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
             '<div class="rc-callout"><span class="rc-label">Root cause</span>'
             f'<span class="rc-conf rc-{recon["root_cause_confidence"]}">{recon["root_cause_confidence"]} confidence</span>'
             f'<p class="rc-text">{html.escape(recon["root_cause"])}</p></div>'
-            f'<h3 class="rc-h">Attack chain</h3><div class="chain">{steps}</div>'
+            f'<h3 class="rc-h">Attack chain · in order of first activity</h3><div class="chain">{steps}</div>'
             f'<div class="rc-cols"><div class="rc-col"><h4>Indicators to pivot on</h4>'
             f'<div class="iocs">{ioc_rows}</div></div>'
             f'<div class="rc-col"><h4>What\'s missing &amp; next steps</h4>'
@@ -161,10 +163,10 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Investigation — {html.escape(ev.host)}</title>
 <style>
-  :root {{ --ink:#15110d; --ink2:#1d1712; --line:#382e25; --paper:#efe6d8; --muted:#9b8f7e;
-    --faint:#6f6453; --ember:#e0603a; --gold:#e0a838; --teal:#46c08e; }}
+  :root {{ --ink:#f7f2e8; --ink2:#efe7d7; --line:#dccfb9; --paper:#2a2016; --muted:#65574a;
+    --faint:#7d6e5a; --ember:#b4441d; --gold:#8a6110; --teal:#1d7466; --text-soft:#3b3025; }}
   * {{ box-sizing:border-box; }}
-  body {{ margin:0; background:radial-gradient(900px 500px at 82% -10%, rgba(70,192,142,.08), transparent 60%), var(--ink);
+  body {{ margin:0; background:radial-gradient(900px 500px at 82% -10%, rgba(29,116,102,.08), transparent 60%), var(--ink);
     color:var(--paper); font-family:"Spline Sans",system-ui,sans-serif; line-height:1.55; -webkit-font-smoothing:antialiased; }}
   .wrap {{ max-width:920px; margin:0 auto; padding:46px 24px 80px; }}
   .kicker {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; letter-spacing:.22em;
@@ -175,12 +177,12 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
   .meta {{ display:flex; gap:10px; flex-wrap:wrap; margin-bottom:36px; }}
   .badge {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; letter-spacing:.06em;
     padding:6px 12px; border-radius:999px; border:1px solid var(--line); color:var(--muted); }}
-  .badge.ok {{ color:var(--teal); border-color:rgba(70,192,142,.4); background:rgba(70,192,142,.07); }}
-  .badge.warn {{ color:var(--ember); border-color:rgba(224,96,58,.4); background:rgba(224,96,58,.07); }}
+  .badge.ok {{ color:var(--teal); border-color:rgba(29,116,102,.4); background:rgba(29,116,102,.07); }}
+  .badge.warn {{ color:var(--ember); border-color:rgba(180,68,29,.4); background:rgba(180,68,29,.07); }}
   .qa {{ border:1px solid var(--line); border-radius:14px; padding:22px 24px; margin-bottom:16px;
     background:linear-gradient(180deg,var(--ink2),transparent); }}
   .q {{ font-family:"Fraunces",Georgia,serif; font-size:19px; font-weight:500; margin-bottom:12px; }}
-  .a {{ color:#ded2c0; margin-bottom:16px; }}
+  .a {{ color:#3b3025; margin-bottom:16px; overflow-wrap:anywhere; }}
   .prov-label {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px; letter-spacing:.12em;
     text-transform:uppercase; color:var(--faint); margin-bottom:10px; }}
   .grounded {{ color:var(--teal); }} .ungrounded {{ color:var(--ember); }}
@@ -192,44 +194,44 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
   .tr {{ color:var(--teal); white-space:nowrap; }}
   @media (max-width:640px) {{ .tc {{ grid-template-columns:1fr; }} .tr {{ white-space:normal; }} }}
   .rc-wrap {{ margin-bottom:30px; }}
-  .rc-callout {{ border:1px solid rgba(224,96,58,.35); background:rgba(224,96,58,.08);
+  .rc-callout {{ border:1px solid rgba(180,68,29,.35); background:rgba(180,68,29,.08);
     border-radius:14px; padding:18px 22px; margin-bottom:22px; }}
   .rc-label {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; letter-spacing:.14em;
     text-transform:uppercase; color:var(--ember); font-weight:700; }}
   .rc-conf {{ float:right; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px; padding:2px 9px;
     border-radius:20px; text-transform:uppercase; letter-spacing:.06em; }}
-  .rc-high {{ background:rgba(220,80,60,.25); color:#f2b8a8; }}
-  .rc-medium {{ background:rgba(214,167,75,.22); color:#e6cf9a; }}
-  .rc-low {{ background:rgba(140,140,140,.2); color:#cfcfcf; }}
-  .rc-text {{ font-family:"Fraunces",Georgia,serif; font-size:19px; line-height:1.45; margin:10px 0 0; color:#f0e6d6; }}
+  .rc-high {{ background:rgba(180,68,29,.13); color:#8c3313; }}
+  .rc-medium {{ background:rgba(138,97,16,.14); color:#6b4b0b; }}
+  .rc-low {{ background:rgba(90,90,90,.12); color:#454545; }}
+  .rc-text {{ font-family:"Fraunces",Georgia,serif; font-size:19px; line-height:1.45; margin:10px 0 0; color:#1f170f; }}
   .rc-h {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; letter-spacing:.1em; text-transform:uppercase;
     color:var(--muted); margin:0 0 14px; }}
   .chain {{ margin-bottom:24px; }}
   .step {{ display:flex; gap:14px; align-items:flex-start; padding-bottom:14px; position:relative; }}
   .step:not(:last-child)::before {{ content:""; position:absolute; left:13px; top:28px; bottom:0;
     width:2px; background:var(--line); }}
-  .step-dot {{ flex:0 0 28px; height:28px; border-radius:50%; background:var(--ember); color:#1a120c;
+  .step-dot {{ flex:0 0 28px; height:28px; border-radius:50%; background:var(--ember); color:#fff8ef;
     font-family:"JetBrains Mono",ui-monospace,monospace; font-weight:700; font-size:13px; display:flex;
     align-items:center; justify-content:center; z-index:1; }}
-  .step-head {{ font-family:"Fraunces",Georgia,serif; font-size:17px; color:#ede1cf; }}
+  .step-head {{ font-family:"Fraunces",Georgia,serif; font-size:17px; color:#1f170f; }}
   .step-ts {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; color:var(--faint); margin-left:10px; }}
   .chips {{ margin-top:6px; }}
   .chip {{ display:inline-block; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10.5px;
-    color:var(--ember); border:1px solid rgba(224,96,58,.3); border-radius:6px; padding:2px 7px; margin:3px 5px 0 0; }}
+    color:var(--ember); border:1px solid rgba(180,68,29,.3); border-radius:6px; padding:2px 7px; margin:3px 5px 0 0; }}
   .rc-cols {{ display:flex; flex-wrap:wrap; gap:22px; }}
   .rc-col {{ flex:1 1 300px; }}
   .rc-col h4 {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; letter-spacing:.08em;
     text-transform:uppercase; color:var(--muted); margin:0 0 10px; }}
   .ioc-row {{ display:flex; gap:10px; padding:6px 0; border-bottom:1px solid var(--line); font-size:12.5px; }}
   .ioc-k {{ flex:0 0 70px; color:var(--ember); font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; }}
-  .ioc-v {{ color:#d8ccba; word-break:break-word; }}
-  .rc-list {{ margin:0; padding-left:18px; color:#cdc1b0; font-size:12.5px; line-height:1.6; }}
+  .ioc-v {{ color:#3b3025; word-break:break-word; }}
+  .rc-list {{ margin:0; padding-left:18px; color:#3b3025; font-size:12.5px; line-height:1.6; }}
   .brief-wrap {{ border:1px solid var(--line); border-left:3px solid var(--ember); border-radius:14px;
     padding:20px 24px; margin-bottom:30px; background:linear-gradient(180deg,var(--ink2),transparent); }}
   .brief-wrap h2 {{ font-family:"Fraunces",Georgia,serif; font-weight:500; font-size:22px; margin:0 0 4px; }}
   .brief-tag {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px; letter-spacing:.1em;
     text-transform:uppercase; color:var(--faint); }}
-  pre.brief {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12.5px; line-height:1.6; color:#ded2c0;
+  pre.brief {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12.5px; line-height:1.6; color:#3b3025;
     white-space:pre-wrap; word-break:break-word; margin:12px 0 0; }}
   .attack-wrap {{ margin-bottom:32px; }}
   .attack-head {{ display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:14px; }}
@@ -240,11 +242,11 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
   .tcol h4 {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px; letter-spacing:.08em;
     text-transform:uppercase; color:var(--muted); margin:0 0 8px; padding-bottom:8px;
     border-bottom:1px solid var(--line); }}
-  .cell {{ background:rgba(224,96,58,.08); border:1px solid rgba(224,96,58,.28); border-radius:8px;
+  .cell {{ background:rgba(180,68,29,.08); border:1px solid rgba(180,68,29,.28); border-radius:8px;
     padding:9px 11px; margin-bottom:8px; }}
   .cell .tid {{ display:block; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; font-weight:600;
     color:var(--ember); }}
-  .cell .tname {{ display:block; font-size:11px; color:#d8ccba; margin-top:3px; line-height:1.3; }}
+  .cell .tname {{ display:block; font-size:11px; color:#3b3025; margin-top:3px; line-height:1.3; }}
   .cell .cnt {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px; color:var(--faint); }}
   footer {{ margin-top:44px; color:var(--faint); font-size:12px; font-family:"JetBrains Mono",ui-monospace,monospace; }}
 </style></head>
@@ -271,6 +273,17 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
 # Reuses the ink+ember theme; fonts are referenced by name and degrade to system
 # fallbacks (no font-CDN <link>), so the file works on a zero-egress host.
 # ==========================================================================
+def method_short(edge: dict) -> str:
+    """A one-word label for how a hop was made (graph edges, compact views)."""
+    m = edge.get("method") or ""
+    for key, short in (("PsExec", "PsExec"), ("PAExec", "PAExec"), ("RemCom", "RemCom"),
+                       ("service execution", "SMB service"), ("WinRM", "WinRM"),
+                       ("RDP", "RDP"), ("WMI", "WMI"), ("SMB", "SMB"), ("RPC", "RPC")):
+        if key in m:
+            return short
+    return edge.get("logon_type_name") or edge.get("logon_type") or "logon"
+
+
 def _case_graph_svg(campaign: dict) -> str:
     """Hand-rolled, dependency-free SVG of the host graph.
 
@@ -353,7 +366,7 @@ def _case_graph_svg(campaign: dict) -> str:
         t = (e.get("ts") or "")[11:16]
         tag = "" if on_path else " · off path"
         parts.append(f'<text x="{mx:.0f}" y="{cy+4:.0f}" class="elabel{"" if on_path else " off"}">'
-                     f'{esc(t)} · {esc(e.get("logon_type_name","logon"))}{tag}</text>')
+                     f'{esc(t)} · {esc(method_short(e))}{tag}</text>')
 
     # nodes
     for h in order:
@@ -389,12 +402,20 @@ def render_case_html(campaign: dict) -> str:
                            f'<span class="pts">{esc(s.get("ts",""))}</span></div>'
                            f'<div class="pev">{esc(s.get("evidence",""))}</div></div></div>')
         else:
+            how = (f'<div class="pmethod">by {esc(s["method"])}</div>' if s.get("method")
+                   else '<div class="pmethod none">protocol not recorded</div>')
+            corr = "".join(f'<li>{esc(c["text"])}<span class="cprov">{esc(c["evidence"])}</span></li>'
+                           for c in s.get("corroboration", []))
+            unsure = ('<div class="pwarn">order within the clocks\' uncertainty</div>'
+                      if s.get("order_uncertain") else "")
             chain_rows += (f'<div class="pstep"><div class="pdot">→</div><div class="pbody">'
                            f'<div class="phead">{esc(s["from"])} → {esc(s["to"])}'
                            f'<span class="pts">{esc(s.get("ts",""))}</span></div>'
                            f'<div class="pmeta">{esc(s.get("logon_type","?"))} logon as '
-                           f'{esc(s.get("account","?"))}</div>'
-                           f'<div class="pev">{esc(s.get("evidence",""))}</div></div></div>')
+                           f'{esc(s.get("account","?"))}</div>{how}{unsure}'
+                           f'<div class="pev">{esc(s.get("evidence",""))}</div>'
+                           + (f'<ul class="corr">{corr}</ul>' if corr else "")
+                           + '</div></div>')
 
     # logons that are NOT attack-path pivots: failed attempts, and successful logons
     # that happened before their source host was compromised
@@ -409,6 +430,36 @@ def render_case_html(campaign: dict) -> str:
                      f'<div class="pev">{esc(e.get("evidence",""))}</div></div>')
         return rows
 
+    leads = [x for x in campaign.get("unconfirmed_lateral", []) if x.get("source_compromised")]
+    lead_rows = "".join(
+        f'<div class="link"><span class="lhosts">? {esc(x["source"])} → {esc(x["dest"])}</span>'
+        f'<span class="lchips"><span class="chip">{esc(x.get("ts",""))}</span>'
+        f'<span class="chip">{esc(x.get("account","?"))}'
+        f'{" · " + esc(x["spn"]) if x.get("spn") else ""}{" · " + esc(x["tool"]) if x.get("tool") else ""}'
+        f'</span></span><div class="pev">{esc(x.get("reason",""))}</div>'
+        f'<div class="cprov">{esc(x.get("evidence",""))}</div></div>' for x in leads)
+    leads_html = (f'<h2>Leads, not pivots</h2><p class="sub">A compromised host used explicit credentials '
+                  f'(event 4648) against another case host, but that host records no matching logon. '
+                  f'Each lead says why, from the target\'s own log.</p><section>{lead_rows}</section>'
+                  ) if lead_rows else ""
+    clock = campaign.get("clock") or {}
+    clock_rows = "".join(
+        f'<div class="ckrow {"cok" if r.get("measured") else "cwarn"}">'
+        f'<span class="chost">{esc(r["host"])}</span><span class="cktext">{esc(r["text"])}'
+        + (f'<span class="cprov">time source: {esc(r["time_source"])}</span>' if r.get("time_source") else "")
+        + '</span></div>'
+        for r in clock.get("hosts", []))
+    pair_rows = "".join(
+        f'<li>{esc(p["source"])} → {esc(p["dest"])}: the source recorded the credential use '
+        f'{esc(_dur(p["delta_seconds"]))} {"before" if p["delta_seconds"] >= 0 else "after"} the logon'
+        f'{" — " + esc(p["finding"]) if p.get("finding") else ""}</li>'
+        for p in clock.get("pairs", []))
+    clocks_html = (f'<h2>Host clocks</h2><p class="sub">Each host\'s clock offset, measured by the '
+                   f'collector against one reference at collection and subtracted from every time that '
+                   f'host recorded before hosts are compared. The logons recorded at both ends check '
+                   f'the correction.</p><section>{clock_rows}'
+                   + (f'<ul class="rc-notes">{pair_rows}</ul>' if pair_rows else "")
+                   + '</section>') if clock_rows else ""
     failed_rows = _logon_rows(campaign.get("failed_logons", []), "✗")
     offpath_rows = _logon_rows(campaign.get("off_path_logons", []), "?")
     hops = sum(1 for s in campaign["pivot_chain"] if s["kind"] == "pivot")
@@ -433,8 +484,11 @@ def render_case_html(campaign: dict) -> str:
     # timeline
     tl = ""
     for r in campaign["timeline"]:
-        src = f' <span class="tsrc">from {esc(r["src"])}</span>' if r.get("src") else ""
-        tl += (f'<div class="trow"><span class="tts">{esc(r["ts"])}</span>'
+        src = (f' <span class="tsrc">from {esc(r["src"])}</span>'
+               if r.get("src") and f"from {r['src']}" not in (r.get("detail") or "") else "")
+        host_clock = (f'<span class="thc">host clock {esc(r["ts_host"])}</span>'
+                      if r.get("ts_host") else "")
+        tl += (f'<div class="trow"><span class="tts">{esc(r["ts"])}{host_clock}</span>'
                f'<span class="thost">{esc(r["host"])}</span>'
                f'<span class="tev">{esc(str(r.get("event_id","")))}</span>'
                f'<span class="tdetail">{esc(r.get("detail",""))}{src}</span></div>')
@@ -469,10 +523,10 @@ def render_case_html(campaign: dict) -> str:
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Campaign — case {esc(campaign['case_id'])}</title>
 <style>
-  :root {{ --ink:#15110d; --ink2:#1d1712; --line:#382e25; --paper:#efe6d8; --muted:#9b8f7e;
-    --faint:#6f6453; --ember:#e0603a; --gold:#e0a838; --teal:#46c08e; }}
+  :root {{ --ink:#f7f2e8; --ink2:#efe7d7; --line:#dccfb9; --paper:#2a2016; --muted:#65574a;
+    --faint:#7d6e5a; --ember:#b4441d; --gold:#8a6110; --teal:#1d7466; --text-soft:#3b3025; }}
   * {{ box-sizing:border-box; }}
-  body {{ margin:0; background:radial-gradient(900px 500px at 82% -10%, rgba(70,192,142,.08), transparent 60%), var(--ink);
+  body {{ margin:0; background:radial-gradient(900px 500px at 82% -10%, rgba(29,116,102,.08), transparent 60%), var(--ink);
     color:var(--paper); font-family:"Spline Sans",system-ui,sans-serif; line-height:1.55; -webkit-font-smoothing:antialiased; }}
   .wrap {{ max-width:980px; margin:0 auto; padding:46px 24px 80px; }}
   .kicker {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; letter-spacing:.22em;
@@ -483,33 +537,33 @@ def render_case_html(campaign: dict) -> str:
   .meta {{ display:flex; gap:10px; flex-wrap:wrap; margin-bottom:30px; }}
   .badge {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; letter-spacing:.06em;
     padding:6px 12px; border-radius:999px; border:1px solid var(--line); color:var(--muted); }}
-  .badge.ok {{ color:var(--teal); border-color:rgba(70,192,142,.4); background:rgba(70,192,142,.07); }}
+  .badge.ok {{ color:var(--teal); border-color:rgba(29,116,102,.4); background:rgba(29,116,102,.07); }}
   h2 {{ font-family:"Fraunces",Georgia,serif; font-weight:500; font-size:22px; margin:32px 0 12px; }}
   section {{ margin-bottom:14px; }}
-  .rc-callout {{ border:1px solid rgba(224,96,58,.35); background:rgba(224,96,58,.08);
+  .rc-callout {{ border:1px solid rgba(180,68,29,.35); background:rgba(180,68,29,.08);
     border-radius:14px; padding:18px 22px; margin-bottom:22px; }}
   .rc-label {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; letter-spacing:.14em;
     text-transform:uppercase; color:var(--ember); font-weight:700; }}
   .rc-conf {{ float:right; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px; padding:2px 9px;
     border-radius:20px; text-transform:uppercase; letter-spacing:.06em; }}
-  .rc-high {{ background:rgba(220,80,60,.25); color:#f2b8a8; }}
-  .rc-medium {{ background:rgba(214,167,75,.22); color:#e6cf9a; }}
-  .rc-low {{ background:rgba(140,140,140,.2); color:#cfcfcf; }}
-  .rc-text {{ font-family:"Fraunces",Georgia,serif; font-size:18px; line-height:1.45; margin:10px 0 0; color:#f0e6d6; }}
+  .rc-high {{ background:rgba(180,68,29,.13); color:#8c3313; }}
+  .rc-medium {{ background:rgba(138,97,16,.14); color:#6b4b0b; }}
+  .rc-low {{ background:rgba(90,90,90,.12); color:#454545; }}
+  .rc-text {{ font-family:"Fraunces",Georgia,serif; font-size:18px; line-height:1.45; margin:10px 0 0; color:#1f170f; }}
   .graph-wrap {{ border:1px solid var(--line); border-radius:14px; padding:8px;
     background:linear-gradient(180deg,var(--ink2),transparent); margin-bottom:8px; }}
   svg.cgraph {{ width:100%; height:auto; display:block; }}
   .node rect {{ fill:var(--ink2); stroke:var(--line); stroke-width:1.5; }}
-  .node.entry rect {{ stroke:var(--ember); stroke-width:2; fill:rgba(224,96,58,.10); }}
+  .node.entry rect {{ stroke:var(--ember); stroke-width:2; fill:rgba(180,68,29,.10); }}
   .nhost {{ fill:var(--paper); font-family:"JetBrains Mono",ui-monospace,monospace; font-size:14px;
     font-weight:600; text-anchor:middle; }}
   .nip {{ fill:var(--muted); font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px; text-anchor:middle; }}
   .ntag {{ fill:var(--ember); font-family:"JetBrains Mono",ui-monospace,monospace; font-size:9px;
     letter-spacing:.14em; text-transform:uppercase; text-anchor:middle; }}
-  .elabel {{ fill:#e7c98a; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px; text-anchor:middle; }}
+  .elabel {{ fill:#8a6110; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px; text-anchor:middle; }}
   .elabel.shared {{ fill:var(--gold); }}
   .elabel.off {{ fill:var(--faint); }}
-  .rc-notes {{ margin:12px 0 0; padding-left:18px; color:#d8ccba; font-size:13px; }}
+  .rc-notes {{ margin:12px 0 0; padding-left:18px; color:#3b3025; font-size:13px; }}
   .rc-notes li {{ margin:4px 0; }}
   .legend .lo b {{ color:var(--faint); }}
   .legend {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10.5px; color:var(--faint);
@@ -517,41 +571,54 @@ def render_case_html(campaign: dict) -> str:
   .legend .li b {{ color:var(--ember); }} .legend .ls b {{ color:var(--gold); }}
   .pstep {{ display:flex; gap:14px; align-items:flex-start; padding-bottom:14px; position:relative; }}
   .pstep:not(:last-child)::before {{ content:""; position:absolute; left:13px; top:28px; bottom:0; width:2px; background:var(--line); }}
-  .pdot {{ flex:0 0 28px; height:28px; border-radius:50%; background:var(--ember); color:#1a120c;
+  .pdot {{ flex:0 0 28px; height:28px; border-radius:50%; background:var(--ember); color:#fff8ef;
     font-family:"JetBrains Mono",ui-monospace,monospace; font-weight:700; font-size:13px; display:flex;
     align-items:center; justify-content:center; z-index:1; }}
-  .phead {{ font-family:"Fraunces",Georgia,serif; font-size:17px; color:#ede1cf; }}
+  .phead {{ font-family:"Fraunces",Georgia,serif; font-size:17px; color:#1f170f; }}
   .pts {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; color:var(--faint); margin-left:10px; }}
   .pmeta {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; color:var(--gold); margin-top:3px; }}
-  .pev {{ color:#c9bdac; font-size:12.5px; margin-top:4px; }}
+  .pev {{ color:#4a3e31; font-size:12.5px; margin-top:4px; }}
   .link {{ display:flex; gap:12px; flex-wrap:wrap; align-items:baseline; padding:8px 0; border-bottom:1px solid var(--line); }}
-  .lhosts {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12.5px; color:#ede1cf; flex:0 0 200px; }}
+  .lhosts {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12.5px; color:#1f170f; flex:0 0 200px; }}
   .chip {{ display:inline-block; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10.5px;
-    color:var(--gold); border:1px solid rgba(224,168,56,.32); border-radius:6px; padding:2px 7px; margin:2px 5px 0 0; }}
+    color:var(--gold); border:1px solid rgba(138,97,16,.32); border-radius:6px; padding:2px 7px; margin:2px 5px 0 0; }}
   .timeline {{ border:1px solid var(--line); border-radius:12px; overflow:hidden; }}
-  .trow {{ display:grid; grid-template-columns:160px 90px 50px 1fr; gap:10px; padding:7px 12px;
+  .trow {{ display:grid; grid-template-columns:185px 80px 50px 1fr; gap:10px; padding:7px 12px;
     font-size:12px; border-bottom:1px solid var(--line); align-items:baseline; }}
   .trow:last-child {{ border-bottom:none; }}
   .tts {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:var(--faint); }}
   .thost {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:var(--ember); }}
   .tev {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:var(--gold); }}
-  .tdetail {{ color:#d8ccba; }} .tsrc {{ color:var(--teal); }}
+  .tdetail {{ color:#3b3025; }} .tsrc {{ color:var(--teal); }}
   .matrix {{ display:flex; flex-wrap:wrap; gap:10px; }}
-  .acell {{ flex:1 1 200px; min-width:200px; background:rgba(224,96,58,.08); border:1px solid rgba(224,96,58,.28);
+  .acell {{ flex:1 1 200px; min-width:200px; background:rgba(180,68,29,.08); border:1px solid rgba(180,68,29,.28);
     border-radius:8px; padding:10px 12px; }}
   .atop {{ display:flex; justify-content:space-between; align-items:baseline; }}
   .tid {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; font-weight:600; color:var(--ember); }}
   .acnt {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px; color:var(--faint); }}
-  .tname {{ font-size:11.5px; color:#d8ccba; margin:3px 0 6px; }}
+  .tname {{ font-size:11.5px; color:#3b3025; margin:3px 0 6px; }}
   .hchip {{ display:inline-block; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px;
-    color:var(--teal); border:1px solid rgba(70,192,142,.3); border-radius:6px; padding:1px 6px; margin:2px 4px 0 0; }}
+    color:var(--teal); border:1px solid rgba(29,116,102,.3); border-radius:6px; padding:1px 6px; margin:2px 4px 0 0; }}
   .crow {{ display:grid; grid-template-columns:24px 110px 1fr auto; gap:10px; padding:8px 12px; font-size:12px;
     border:1px solid var(--line); border-radius:8px; margin-bottom:6px; align-items:baseline; }}
   .crow.cok {{ border-left:3px solid var(--teal); }} .crow.cbad {{ border-left:3px solid var(--ember); }}
   .cmark {{ font-weight:700; }} .cok .cmark {{ color:var(--teal); }} .cbad .cmark {{ color:var(--ember); }}
-  .chost {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:#ede1cf; }}
+  .chost {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:#1f170f; }}
   .cpkg {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:var(--muted); word-break:break-all; }}
   .cfiles {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:var(--faint); }}
+  .ckrow {{ display:grid; grid-template-columns:110px 1fr; gap:10px; padding:9px 12px; font-size:12.5px;
+    border:1px solid var(--line); border-radius:8px; margin-bottom:6px; align-items:baseline; }}
+  .ckrow.cok {{ border-left:3px solid var(--teal); }} .ckrow.cwarn {{ border-left:3px solid var(--gold); }}
+  .cktext {{ color:var(--text-soft); }}
+  .pmethod {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; color:var(--ember);
+    font-weight:600; margin-top:3px; }}
+  .pmethod.none {{ color:var(--faint); font-weight:400; }}
+  .pwarn {{ font-size:12px; color:var(--gold); margin-top:3px; }}
+  ul.corr {{ margin:6px 0 0; padding-left:18px; font-size:12.5px; color:var(--text-soft); }}
+  ul.corr li {{ margin:3px 0; }}
+  .cprov {{ display:block; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10.5px;
+    color:var(--faint); word-break:break-word; }}
+  .thc {{ display:block; font-size:10px; color:var(--faint); }}
   footer {{ margin-top:44px; color:var(--faint); font-size:12px; font-family:"JetBrains Mono",ui-monospace,monospace; }}
 </style></head>
 <body><div class="wrap">
@@ -564,6 +631,7 @@ def render_case_html(campaign: dict) -> str:
     <span class="badge ok">air-gapped · no egress</span>
     <span class="badge">{campaign['host_count']} hosts</span>
     <span class="badge">{hops} attack-path hops</span>
+    {f'<span class="badge">{len(leads)} lead(s), not pivots</span>' if leads else ''}
     <span class="badge">{len(campaign['undirected_edges'])} shared-indicator links</span>
     <span class="badge">{campaign['attack']['technique_count']} ATT&amp;CK techniques</span>
   </div>
@@ -580,11 +648,14 @@ def render_case_html(campaign: dict) -> str:
 
   <h2>Pivot chain</h2>
   <section>{chain_rows or '<p class="sub">No directed pivots reconstructed.</p>'}</section>
+  {leads_html}
   {failed_html}
   {offpath_html}
 
   <h2>Shared-indicator links</h2>
   <section>{links or '<p class="sub">No shared indicators across hosts.</p>'}</section>
+
+  {clocks_html}
 
   <h2>Unified timeline</h2>
   <section class="timeline">{tl}</section>

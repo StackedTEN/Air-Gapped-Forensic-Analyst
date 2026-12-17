@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 
+from . import timeutil
 from .loader import Evidence
 from .tools import (SUSPICIOUS_PATHS, TACTIC_ORDER, _is_suspicious_path,
                     _remote_host, account_changes, analyze_command_intent,
@@ -19,7 +20,6 @@ from .tools import (SUSPICIOUS_PATHS, TACTIC_ORDER, _is_suspicious_path,
                     detect_lolbins, detect_timestomping,
                     filesystem_timeline, list_autoruns, map_attack, shimcache_entries, wmi_persistence)
 
-_ISO = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _URL_RE = re.compile(r"(?:https?|ftp)://[^\s'\"\)\]]+", re.I)
 
 # What a malicious process's parent tells us about the initial-access vector.
@@ -32,11 +32,18 @@ INITIATOR_VECTOR = {
     "nginx.exe": ("exploitation of a web server", "high"),
     "sqlservr.exe": ("exploitation of the SQL Server service", "high"),
     "wmiprvse.exe": ("remote WMI execution (lateral movement)", "high"),
+    "psexesvc.exe": ("remote service execution from another host (PsExec, lateral movement)", "high"),
+    "wsmprovhost.exe": ("PowerShell remoting (WinRM) from another host (lateral movement)", "high"),
     "services.exe": ("execution via a Windows service", "medium"),
     "taskeng.exe": ("execution via a scheduled task", "medium"),
     "svchost.exe": ("execution under a service-host process", "medium"),
     "explorer.exe": ("an interactive user session — phishing or hands-on-keyboard", "medium"),
 }
+
+# Parents that mean the code was started from ANOTHER machine. A host whose first
+# malicious process came through one of these was reached by lateral movement, so a
+# case keeps walking back to the host it came from instead of naming it the entry.
+LATERAL_PARENTS = {"wmiprvse.exe", "psexesvc.exe", "wsmprovhost.exe"}
 
 PHASE_TITLE = {
     "Initial Access": "Initial access",
@@ -54,18 +61,13 @@ PHASE_TITLE = {
 }
 
 
-def _earliest_ts(evidence: list[str]) -> str:
-    found = sorted(m.group(0) for s in evidence for m in [_ISO.search(s)] if m)
-    return found[0] if found else ""
-
-
 def _parent_map(ev: Evidence) -> dict[str, str]:
     """child process name -> parent process name, from live processes and 4688 events."""
     by_pid = {p.get("pid"): p.get("name", "") for p in ev.processes}
     parents: dict[str, str] = {}
     for p in ev.processes:
         child, par = p.get("name", ""), by_pid.get(p.get("ppid"), "")
-        if child:
+        if child and par:   # a parent that already exited is unknown here, not "none"
             parents.setdefault(child.lower(), par.lower())
     for e in ev.events:
         if e.get("event_id") == 4688 and e.get("process"):
@@ -87,7 +89,7 @@ def _malicious_origin(ev: Evidence):
     cands = [c for c in cands if c[0]] or cands
     if not cands:
         return None
-    cands.sort()
+    cands.sort(key=lambda c: (timeutil.key(c[0]), c[1]))   # by time, whatever the zone/precision
     return cands[0]  # (ts, name)
 
 
@@ -130,10 +132,11 @@ def _first_write(ev: Evidence, name: str) -> str:
 
 
 def _initial_access(ev: Evidence):
+    """(root cause sentence, confidence, when, reached from another host?)"""
     origin = _malicious_origin(ev)
     if not origin:
         return ("Root cause could not be determined from the collected artifacts — "
-                "no clear malicious execution was observed.", "low", "")
+                "no clear malicious execution was observed.", "low", "", False)
     ts, name = origin
 
     # A web download of the malicious file is the clearest delivery vector we can show.
@@ -146,7 +149,8 @@ def _initial_access(ev: Evidence):
         when = f" at {when_ts}" if when_ts else ""
         firstrun = f" The dropper was first written to disk at {fw}." if fw else ""
         return (f"Most likely root cause: a malicious executable ({ran_as}) downloaded through the "
-                f"web browser ({url}){when}, then executed on the host.{firstrun}", dl_conf, when_ts)
+                f"web browser ({url}){when}, then executed on the host.{firstrun}", dl_conf, when_ts,
+                False)
 
     # MFT can still pin the dropper's first write even without a download record
     fw = _first_write(ev, name)
@@ -157,7 +161,7 @@ def _initial_access(ev: Evidence):
     via = f", launched by {parent}" if parent else ""
     firstrun = f" First written to disk at {fw}." if fw and fw != ts else ""
     return (f"Most likely root cause: {vector}. The earliest malicious activity was "
-            f"{name}{when}{via}.{firstrun}", conf, when_ts)
+            f"{name}{when}{via}.{firstrun}", conf, when_ts, parent in LATERAL_PARENTS)
 
 
 def extract_iocs(ev: Evidence) -> dict:
@@ -285,27 +289,49 @@ def _pivots(ev: Evidence, iocs: dict) -> list[str]:
     return pivots
 
 
+def _order_chain(by_phase: dict) -> list[dict]:
+    """Kill-chain phases in the order they happened.
+
+    Each phase is dated by its earliest evidence time, leaving out timestomped values
+    (the attacker wrote those; they are labeled instead). Phases whose evidence has no
+    time at all (a registry value, a live socket) can't be placed in time: they follow
+    the dated ones, in ATT&CK order. Ties keep ATT&CK order.
+    """
+    chain = []
+    for phase, s in by_phase.items():
+        ts = timeutil.earliest(s["times"])
+        ordered = sorted(dict.fromkeys(s["evidence"]),
+                         key=lambda e: timeutil.key(timeutil.earliest(
+                             [t for t, d in timeutil.find_all(e) if d not in s["_stomped_dt"]])))
+        chain.append({"phase": phase, "title": s["title"], "techniques": s["techniques"],
+                      "evidence": ordered[:4], "ts": ts, "timed": bool(ts),
+                      "backdated": s["backdated"],
+                      "confidence": "high" if len(s["techniques"]) > 1 else "medium"})
+    chain.sort(key=lambda c: (timeutil.key(c["ts"]), TACTIC_ORDER.index(c["phase"])
+                              if c["phase"] in TACTIC_ORDER else len(TACTIC_ORDER)))
+    return chain
+
+
 def build_reconstruction(ev: Evidence) -> dict:
     attack = map_attack(ev)
-    root_cause, rc_conf, rc_ts = _initial_access(ev)
+    root_cause, rc_conf, rc_ts, rc_lateral = _initial_access(ev)
     iocs = extract_iocs(ev)
+    stomped_dt = {timeutil.parse(t) for t in
+                  (b for tech in attack["techniques"] for b in tech.get("backdated", []))}
 
-    # group techniques into ordered kill-chain steps
+    # group techniques into kill-chain phases, then order the phases by activity time
     by_phase: dict[str, dict] = {}
     for t in attack["techniques"]:
         phase = next((p for p in TACTIC_ORDER if p in t["tactics"]), t["tactics"][0])
         step = by_phase.setdefault(phase, {"phase": phase, "title": PHASE_TITLE.get(phase, phase),
-                                           "techniques": [], "evidence": []})
+                                           "techniques": [], "evidence": [], "times": [],
+                                           "backdated": [], "_stomped_dt": stomped_dt})
         step["techniques"].append(t["id"])
         step["evidence"].extend(t["evidence"])
-    chain = []
-    for phase in TACTIC_ORDER:
-        if phase in by_phase:
-            s = by_phase[phase]
-            ev_list = list(dict.fromkeys(s["evidence"]))[:4]
-            chain.append({"phase": phase, "title": s["title"], "techniques": s["techniques"],
-                          "evidence": ev_list, "ts": _earliest_ts(s["evidence"]),
-                          "confidence": "high" if len(s["techniques"]) > 1 else "medium"})
+        if t.get("first_seen"):
+            step["times"].append(t["first_seen"])
+        step["backdated"] += [b for b in t.get("backdated", []) if b not in step["backdated"]]
+    chain = _order_chain(by_phase)
 
     summary = (f"Confirmed compromise of {ev.host}: a {len(chain)}-phase intrusion spanning "
                f"{attack['technique_count']} ATT&CK techniques. {root_cause}")
@@ -315,10 +341,24 @@ def build_reconstruction(ev: Evidence) -> dict:
         # and whether any malicious execution was found at all. Cross-host correlation
         # uses both to pick the entry host and to order the attack path in time.
         "root_cause_ts": rc_ts, "malicious_activity": _malicious_origin(ev) is not None,
-        "summary": summary, "chain": chain, "iocs": iocs,
+        # the first malicious process was started from another machine (PsExec, WinRM,
+        # WMI): the host's own evidence says it was reached, not where the attack began
+        "root_cause_lateral": rc_lateral,
+        "summary": summary, "chain": chain, "chain_order": "activity time", "iocs": iocs,
         "gaps": _gaps(ev, iocs, rc_conf), "pivots": _pivots(ev, iocs),
         "attack": {"techniques": attack["technique_count"], "tactics": attack["tactics_covered"]},
     }
+
+
+def phase_when(step: dict) -> str:
+    """How a phase's time reads in a report: the time, or why there isn't a usable one."""
+    if step.get("ts"):
+        when = step["ts"]
+    else:
+        when = "no time recorded"
+    if step.get("backdated"):
+        when += f"; timestomped value {', '.join(step['backdated'])} set aside"
+    return when
 
 
 def render_rootcause(recon: dict) -> str:
@@ -327,11 +367,10 @@ def render_rootcause(recon: dict) -> str:
         "",
         f"{recon['root_cause']}  [confidence: {recon['root_cause_confidence']}]",
         "",
-        "Attack chain:",
+        "Attack chain (in order of first activity):",
     ]
     for i, s in enumerate(recon["chain"], 1):
-        when = f" {s['ts']}" if s["ts"] else ""
-        lines.append(f"  {i}. {s['title']}{when}  [{', '.join(s['techniques'])}]")
+        lines.append(f"  {i}. {s['title']} ({phase_when(s)})  [{', '.join(s['techniques'])}]")
     io = recon["iocs"]
     lines += ["", "Indicators to pivot on:"]
     if io["c2"]:

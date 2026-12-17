@@ -17,8 +17,17 @@ locally and deterministically:
   * the entry host is where the earliest malicious activity is, walked back through
     any earlier pivot that explains it, unless the host's own evidence (a download,
     a malicious document, web-app exploitation) already explains how it was hit;
+  * each host's clock offset, measured by the collector against one reference, is
+    subtracted from every time that host recorded before anything is compared
+    across hosts (afa/clock.py); hosts without a measurement are used as recorded,
+    and the case says so;
+  * each pivot is explained from both ends: the protocol and tool behind it (SMB
+    service execution, WinRM, RDP, WMI), from service installs, session processes,
+    admin-port sessions and the source's explicit-credential logon (4648). A 4648 with
+    no matching logon is listed as a lead, never as a pivot (afa/lateral.py);
   * a unified, host-tagged timeline merges every host's events in time order;
-  * the ATT&CK map is rolled up across hosts, de-duplicated and host-attributed.
+  * the ATT&CK map is rolled up across hosts, de-duplicated and host-attributed,
+    including the lateral-movement techniques of the pivots on the attack path.
 
 Every edge, timeline entry, and finding carries provenance: which package and which
 underlying event/artifact it came from. No model is involved — this is pure analysis
@@ -31,6 +40,10 @@ import glob as _glob
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import timeutil
+from .clock import clock_info, corrected_evidence, describe
+from .lateral import TECHNIQUES as LATERAL_TECHNIQUES
+from .lateral import corroborate, is_local_address
 from .package import load_package, verify_package
 from .rootcause import build_reconstruction
 from .tools import (TACTIC_ORDER, _is_external, _is_suspicious_path, _remote_host,
@@ -123,12 +136,16 @@ def _is_remote_logon(e: dict) -> bool:
 
 
 def _host_ips(ev) -> set[str]:
-    """A host's own IP addresses, from the local side of its connections."""
+    """A host's own IP addresses, from the local side of its connections.
+
+    Loopback, link-local and wildcard addresses are left out: every host has them,
+    so they say nothing about which host a logon came from.
+    """
     ips = set()
     for n in ev.network:
         loc = n.get("local") or ""
         ip = loc.rsplit(":", 1)[0] if ":" in loc else loc
-        if ip and ip not in ("0.0.0.0", "::"):
+        if ip and not is_local_address(ip):
             ips.add(ip)
     return ips
 
@@ -187,11 +204,15 @@ def _account_entities(ev) -> dict[str, str]:
 
 
 def _earliest_event_ts(ev) -> str:
-    times = sorted(e.get("ts", "") for e in ev.events if e.get("ts"))
-    return times[0] if times else ""
+    return timeutil.earliest(e.get("ts", "") for e in ev.events)
 
 
-def _host_model(path: Path, ev, manifest: dict, custody: dict) -> dict:
+def _t(value):
+    """Sort key for a timestamp in any written form."""
+    return timeutil.key(value)
+
+
+def _host_model(path: Path, ev, manifest: dict, custody: dict, clock: dict | None = None) -> dict:
     recon = build_reconstruction(ev)
     attack = map_attack(ev)
     earliest = _earliest_event_ts(ev)
@@ -215,6 +236,7 @@ def _host_model(path: Path, ev, manifest: dict, custody: dict) -> dict:
         # malicious execution), not merely the first event of any kind
         "compromised": bool(recon.get("malicious_activity")),
         "attack_start": recon.get("root_cause_ts") or earliest,
+        "clock": clock or {"measured": False, "note": "no clock measurement in the manifest"},
         "_events": ev.events,   # kept for timeline + directed-edge reconstruction
         "_ev": ev,              # kept for case-level grounded Q&A (afa/case_tools.py)
     }
@@ -242,7 +264,12 @@ def load_case(spec, verify: bool = True) -> tuple[list[dict], list[dict]]:
                              "reason": f"chain-of-custody check failed for: {', '.join(bad)}"})
             continue
         ev, manifest = load_package(p, verify=verify)
-        hosts.append(_host_model(p, ev, manifest, custody))
+        clock = clock_info(manifest)
+        hosts.append(_host_model(p, corrected_evidence(ev, clock), manifest, custody, clock))
+    # an address that belongs to a host in this case is that host, never C2
+    case_ips = {ip for h in hosts for ip in h["ips"]}
+    for h in hosts:
+        h["c2"] = {ip: prov for ip, prov in h["c2"].items() if ip not in case_ips}
     return hosts, rejected
 
 
@@ -318,6 +345,7 @@ def _logon_edges(hosts: list[dict]) -> tuple[list[dict], list[dict], list[dict]]
             raw_user = e.get("user", "")
             edge = {
                 "source": source, "dest": dest, "ts": e.get("ts", ""),
+                "ts_host": e.get("ts_host", ""),
                 "account": _account_name(raw_user) or "?",
                 "logon_type": lt, "logon_type_name": LOGON_TYPE_NAME.get(lt, lt or "?"),
                 "src_ip": src_ip, "src_host": src_host,
@@ -333,7 +361,7 @@ def _logon_edges(hosts: list[dict]) -> tuple[list[dict], list[dict], list[dict]]
             else:
                 failed.append(edge)
     for lst in (pivots, failed, ignored):
-        lst.sort(key=lambda x: x["ts"])
+        lst.sort(key=lambda x: _t(x["ts"]))
     return pivots, failed, ignored
 
 
@@ -352,56 +380,87 @@ def _find_entry(hosts: list[dict], pivots: list[dict]) -> tuple[str, str]:
     from another case host reached it at or before that time, and the host's own
     evidence doesn't already explain its compromise with high confidence (a browser
     download that ran, a malicious document, web-app exploitation), walk back to the
-    logon's source and repeat. The walk stops at the first host the evidence can't
-    trace any further upstream.
+    logon's source and repeat. Evidence that the first malicious process was started
+    from another machine (PsExec, WinRM, WMI) explains how the host was reached, not
+    where the attack began, so it never stops the walk. The walk stops at the first
+    host the evidence can't trace any further upstream.
     """
     if not hosts:
         return "", ""
     by = {h["host"]: h for h in hosts}
     compromised = sorted((h for h in hosts if h["compromised"]),
-                         key=lambda h: h["attack_start"] or "9999")
+                         key=lambda h: _t(h["attack_start"]))
     if not compromised:
         # nothing malicious anywhere: earliest host no logon reaches (or earliest host)
         dests = {e["dest"] for e in pivots}
         pool = [h for h in hosts if h["host"] not in dests] or list(hosts)
-        pool.sort(key=lambda h: h["earliest_ts"] or "9999")
+        pool.sort(key=lambda h: _t(h["earliest_ts"]))
         return pool[0]["host"], pool[0]["earliest_ts"]
 
     host, t = compromised[0]["host"], compromised[0]["attack_start"]
     seen: set[str] = set()
     while host not in seen:
         seen.add(host)
-        if by[host]["recon"]["root_cause_confidence"] == "high":
+        recon = by[host]["recon"]
+        if recon["root_cause_confidence"] == "high" and not recon.get("root_cause_lateral"):
             break       # this host's own evidence explains how it was first compromised
         ins = [e for e in pivots if e["dest"] == host
-               and (not t or not e["ts"] or e["ts"] <= t)]
+               and (not t or not e["ts"] or _t(e["ts"]) <= _t(t))]
         if not ins:
             break
-        e = min(ins, key=lambda x: x["ts"] or "")
+        e = min(ins, key=lambda x: _t(x["ts"]))
         host, t = e["source"], e["ts"]
 
     entry = by[host]
     starts = [s for s in ((entry["attack_start"] if entry["compromised"] else ""), t) if s]
-    return host, (min(starts) if starts else entry["earliest_ts"])
+    return host, (min(starts, key=_t) if starts else entry["earliest_ts"])
 
 
-def _attack_path(entry: str, entry_ts: str, pivots: list[dict]) -> tuple[list[dict], dict[str, str]]:
+def _tolerance(by: dict, a: str, b: str) -> float | None:
+    """How far apart two corrected times on hosts a and b can be and still be in either
+    order: their clocks' combined uncertainty. 0 for the same host (one clock); None
+    when a clock was not measured (its times are compared as recorded)."""
+    if a == b:
+        return 0.0
+    ca, cb = by.get(a, {}).get("clock", {}), by.get(b, {}).get("clock", {})
+    if not (ca.get("measured") and cb.get("measured")):
+        return None
+    return float(ca.get("tolerance_seconds") or 0) + float(cb.get("tolerance_seconds") or 0)
+
+
+def _attack_path(entry: str, entry_ts: str, pivots: list[dict],
+                 by: dict | None = None) -> tuple[list[dict], dict[str, str]]:
     """Walk the pivots forward in time from the entry host.
 
     A logon is a step on the attack path only if its source host had already been
-    reached (compromised) when the logon happened. Returns (path_edges, reached),
-    where `reached` maps each host on the path to the time it was reached.
+    reached (compromised) when the logon happened. When the two times sit inside the
+    clocks' combined uncertainty the step is kept but marked `order_uncertain`.
+    Returns (path_edges, reached), where `reached` maps each host on the path to the
+    time it was reached.
     """
+    by = by or {}
     reached: dict[str, str] = {entry: entry_ts or ""} if entry else {}
+    reached_on: dict[str, str] = {entry: entry} if entry else {}   # whose clock dated it
     path: list[dict] = []
     for e in pivots:                                   # already time-sorted
         src_t = reached.get(e["source"])
         if src_t is None:
             continue                                   # source never compromised (yet)
-        if src_t and e["ts"] and e["ts"] < src_t:
-            continue                                   # logon predates the source's compromise
+        e["order_uncertain"] = False
+        if src_t and e["ts"]:
+            margin = timeutil.seconds_between(e["ts"], src_t)
+            if margin is not None and margin < 0:
+                tol = _tolerance(by, e["dest"], reached_on.get(e["source"], e["source"]))
+                if not tol or -margin > tol:
+                    continue                           # logon predates the source's compromise
+                e["order_uncertain"] = True
+            elif margin is not None:
+                tol = _tolerance(by, e["dest"], reached_on.get(e["source"], e["source"]))
+                e["order_uncertain"] = bool(tol) and margin <= tol
         path.append(e)
-        reached.setdefault(e["dest"], e["ts"])
+        if e["dest"] not in reached:
+            reached[e["dest"]] = e["ts"]
+            reached_on[e["dest"]] = e["dest"]
     return path, reached
 
 
@@ -435,34 +494,51 @@ def _timeline(hosts: list[dict]) -> list[dict]:
                 "event_id": e.get("event_id"), "process": e.get("process", ""),
                 "detail": e.get("detail", ""),
             }
+            if e.get("ts_host") and e.get("ts_host") != e.get("ts"):
+                entry["ts_host"] = e["ts_host"]      # as the host's own clock wrote it
             if e.get("src_ip") or e.get("src_host"):
                 entry["src"] = e.get("src_host") or e.get("src_ip")
             rows.append(entry)
-    rows.sort(key=lambda r: (r["ts"] or "", r["host"]))
+    rows.sort(key=lambda r: (_t(r["ts"]), r["host"]))
     return rows
 
 
 # --------------------------------------------------------------------------
 # ATT&CK rollup
 # --------------------------------------------------------------------------
-def _attack_rollup(hosts: list[dict]) -> dict:
+def _attack_rollup(hosts: list[dict], path: list[dict] | None = None) -> dict:
+    """Every host's techniques, merged; plus the lateral-movement techniques of the
+    pivots on the attack path, each backed by the pivot and its corroboration."""
     by_id: dict[str, dict] = {}
+
+    def add(tid, name, tactics, host, count, evidence, first_seen=""):
+        roll = by_id.setdefault(tid, {"id": tid, "name": name, "tactics": tactics,
+                                      "hosts": [], "count": 0, "evidence": [], "first_seen": ""})
+        if host not in roll["hosts"]:
+            roll["hosts"].append(host)
+        roll["count"] += count
+        for ev_str in evidence:
+            tagged = f"[{host}] {ev_str}"
+            if tagged not in roll["evidence"]:
+                roll["evidence"].append(tagged)
+        if first_seen and (not roll["first_seen"] or _t(first_seen) < _t(roll["first_seen"])):
+            roll["first_seen"] = first_seen
+
     for h in hosts:
         for t in h["attack"]["techniques"]:
-            roll = by_id.setdefault(t["id"], {
-                "id": t["id"], "name": t["name"], "tactics": t["tactics"],
-                "hosts": [], "count": 0, "evidence": [],
-            })
-            if h["host"] not in roll["hosts"]:
-                roll["hosts"].append(h["host"])
-            roll["count"] += t["count"]
-            for ev_str in t["evidence"]:
-                tagged = f"[{h['host']}] {ev_str}"
-                if tagged not in roll["evidence"]:
-                    roll["evidence"].append(tagged)
+            add(t["id"], t["name"], t["tactics"], h["host"], t["count"], t["evidence"],
+                t.get("first_seen", ""))
+    for e in path or []:
+        for tid in e.get("techniques", []):
+            name, tactics = LATERAL_TECHNIQUES.get(tid, (tid, ["Lateral Movement"]))
+            why = "; ".join(c["text"] for c in e.get("corroboration", [])[:3])
+            add(tid, name, tactics, e["dest"], 1,
+                [f"{e['ts']} {e['source']} -> {e['dest']} as {e['account']}: {e['method']}"
+                 + (f" ({why})" if why else "")], e["ts"])
     techniques = sorted(by_id.values(), key=lambda t: t["id"])
     for t in techniques:
         t["evidence"] = t["evidence"][:5]
+        t["hosts"].sort()
         t["host_count"] = len(t["hosts"])
     tactics = [t for t in TACTIC_ORDER
                if any(t in tech["tactics"] for tech in techniques)]
@@ -473,15 +549,65 @@ def _attack_rollup(hosts: list[dict]) -> dict:
 # --------------------------------------------------------------------------
 # campaign root cause
 # --------------------------------------------------------------------------
+def _hop_methods(path: list[dict]) -> str:
+    """How each hop was made, as one phrase for the root-cause sentence ('' if unknown)."""
+    hops = list(dict.fromkeys((e["source"], e["dest"], e.get("method") or "") for e in path))
+    if not any(m for _, _, m in hops):
+        return ""
+    if len({m for _, _, m in hops}) == 1:
+        return f", by {hops[0][2]}"
+    return ": " + ", then ".join(f"{s} -> {d} by {m or 'a network logon (protocol not recorded)'}"
+                                 for s, d, m in hops)
+
+
+def _clock_section(hosts: list[dict], pairs: list[dict]) -> tuple[dict, list[str]]:
+    """Each host's clock, what was corrected, and what the logon pairs say about it."""
+    by = {h["host"]: h for h in hosts}
+    rows = [{"host": h["host"], **h["clock"], "text": describe(h["host"], h["clock"])} for h in hosts]
+    measured = [r for r in rows if r.get("measured")]
+    notes: list[str] = []
+    if not measured:
+        notes.append("No host clock offsets were recorded at collection (the collector records them "
+                     "from version 2.2), so the order across hosts assumes their clocks agreed.")
+    elif len(measured) < len(rows):
+        names = ", ".join(r["host"] for r in rows if not r.get("measured"))
+        notes.append(f"Clock offsets were not recorded for {names}; their times are used as recorded, "
+                     f"so their order against the other hosts assumes their clocks agreed.")
+    refs = sorted({r.get("reference") for r in measured if r.get("reference")})
+    if len(refs) > 1:
+        notes.append(f"Clock offsets were measured against different references ({', '.join(refs)}); "
+                     f"the order across those groups of hosts assumes the references agreed.")
+    notes += [r["text"] for r in measured if r.get("applied_seconds")]
+    checks = []
+    for p in pairs:
+        src, dst = by.get(p["source"], {}), by.get(p["dest"], {})
+        both = src.get("clock", {}).get("measured") and dst.get("clock", {}).get("measured")
+        d = p["delta_seconds"]
+        check = {**p, "clocks_measured": bool(both)}
+        if not both and abs(d) > 60:
+            check["finding"] = (f"{p['source']}'s explicit-credential use nearest to the {p['source']} -> "
+                                f"{p['dest']} logon at {p['logon_ts']} is {timeutil.duration(d)} "
+                                f"{'before' if d > 0 else 'after'} it. If they are the same logon, the two "
+                                f"hosts' clocks disagreed by about that much, and cross-host order near "
+                                f"that time is uncertain.")
+            notes.append(check["finding"])
+        checks.append(check)
+    return {"hosts": rows, "pairs": checks,
+            "corrected": [r["host"] for r in measured if r.get("applied_seconds")]}, notes
+
+
 def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict],
-                        ignored: list[dict], shared: dict[str, list[dict]]) -> dict:
+                        ignored: list[dict], shared: dict[str, list[dict]],
+                        leads: list[dict] | None = None) -> dict:
+    leads = leads or []
     by_name = {h["host"]: h for h in hosts}
     entry, entry_ts = _find_entry(hosts, pivots)
-    path, reached = _attack_path(entry, entry_ts, pivots)
+    path, reached = _attack_path(entry, entry_ts, pivots, by_name)
     on_path = {id(e) for e in path}
     off_path = [e for e in pivots if id(e) not in on_path]
     for e in pivots:
         e["on_attack_path"] = id(e) in on_path
+        e.setdefault("order_uncertain", False)
 
     entry_model = by_name.get(entry, {})
     entry_conf = entry_model.get("recon", {}).get("root_cause_confidence", "low")
@@ -497,23 +623,36 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
                       "kind": "entry"})
         for e in path:
             chain.append({"from": e["source"], "to": e["dest"], "ts": e["ts"],
+                          "ts_host": e.get("ts_host", ""),
                           "account": e["account"], "logon_type": e["logon_type_name"],
-                          "evidence": e["evidence"], "package": e["package"], "kind": "pivot"})
+                          "evidence": e["evidence"], "package": e["package"], "kind": "pivot",
+                          "method": e.get("method", ""), "techniques": e.get("techniques", []),
+                          "corroboration": e.get("corroboration", []),
+                          "source_side": e.get("source_side"),
+                          "order_uncertain": e.get("order_uncertain", False)})
 
     # compromised hosts the path never reaches: a second entry, or an unrecorded route
     other_footholds = [h["host"] for h in hosts
                        if h["compromised"] and h["host"] not in reached and h["host"] != entry]
+
+    # a lead matters when its source was already in the attacker's hands at the time
+    for lead in leads:
+        src = by_name.get(lead["source"], {})
+        start = reached.get(lead["source"]) or (src.get("attack_start") if src.get("compromised") else "")
+        lead["source_compromised"] = bool(start) and _t(start) <= _t(lead["ts"])
 
     strong_shared = len(shared["c2"]) + len(shared["hash"])
     n = len(hosts)
 
     if path:
         accts = sorted({e["account"] for e in path if e["account"] != "?"})
-        acct_txt = f" reusing account '{', '.join(accts)}'" if accts else ""
-        kinds = sorted({e["logon_type_name"] for e in path if e["logon_type_name"] not in ("", "?")})
-        via = f"{' / '.join(kinds)} logons" if kinds else "logons"
+        acct_txt = f", reusing account '{', '.join(accts)}'" if accts else ""
+        how = _hop_methods(path)
+        if not how:
+            kinds = sorted({e["logon_type_name"] for e in path if e["logon_type_name"] not in ("", "?")})
+            how = f" via {' / '.join(kinds)} logons" if kinds else " via logons"
         root_cause = (f"Campaign entry was {entry}; the intrusion then pivoted "
-                      f"{_describe_path(path)} via {via}{acct_txt}. {entry_rc}")
+                      f"{_describe_path(path)}{acct_txt}{how}. {entry_rc}")
         confidence = "high" if (entry_conf in ("high", "medium") and strong_shared) else "medium"
     elif strong_shared:
         hosts_txt = ", ".join(h["host"] for h in hosts)
@@ -543,9 +682,20 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
     if other_footholds:
         if confidence == "high":
             confidence = "medium"   # one entry no longer explains every compromised host
-        notes.append(f"Malicious activity was also found on {', '.join(other_footholds)}, but no "
-                     f"logon from another case host reaches it in time. It may be a second entry "
-                     f"point, or it was reached in a way this collection does not record.")
+        for host in other_footholds:
+            start = by_name[host].get("attack_start") or ""
+            cands = [lead for lead in leads if lead["dest"] == host and lead["source_compromised"]
+                     and (not start or _t(lead["ts"]) <= _t(start))]
+            hint = (f" {cands[0]['source']} used explicit credentials against it at {cands[0]['ts']} "
+                    f"while already compromised, which fits a pivot whose logon record is missing on "
+                    f"{host}: {cands[0]['reason']}." if cands else "")
+            notes.append(f"Malicious activity was also found on {host}, but no logon from another case "
+                         f"host reaches it in time. It may be a second entry point, or it was reached in "
+                         f"a way this collection does not record.{hint}")
+    unsure = [e for e in path if e.get("order_uncertain")]
+    if unsure:
+        notes.append(f"{_pairs(unsure)}: the logon and its source's compromise are within the clocks' "
+                     f"combined uncertainty of each other, so which came first is not established.")
     if off_path:
         notes.append(f"{len(off_path)} other host-to-host logon(s) ({_pairs(off_path)}) happened "
                      f"before their source host showed attacker activity, so they are not counted "
@@ -553,13 +703,25 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
     if failed:
         notes.append(f"{len(failed)} failed logon attempt(s) between case hosts ({_pairs(failed)}) "
                      f"are listed separately. A failed logon is an attempt, not a pivot.")
+    for lead in leads:
+        if lead["source_compromised"]:
+            tool = f" with {lead['tool']}" if lead.get("tool") else ""
+            notes.append(f"{lead['source']} used explicit credentials for {lead['account']} against "
+                         f"{lead['dest']} at {lead['ts']}{tool}"
+                         f"{' (' + lead['spn'] + ')' if lead.get('spn') else ''}, after it was "
+                         f"compromised. {lead['reason'][0].upper() + lead['reason'][1:]}. This is a "
+                         f"lead, not a pivot.")
+    quiet = [lead for lead in leads if not lead["source_compromised"]]
+    if quiet:
+        notes.append(f"{len(quiet)} other explicit-credential use(s) between case hosts happened before "
+                     f"their source showed attacker activity; they are listed for review, not as leads.")
     if ignored:
         notes.append(f"{len(ignored)} logon(s) between case hosts by built-in or computer accounts "
                      f"were set aside; those accounts authenticate between machines routinely and "
                      f"do not show credential reuse.")
 
     return {"entry_host": entry, "entry_ts": entry_ts, "root_cause": root_cause,
-            "confidence": confidence, "pivot_chain": chain, "off_path": off_path,
+            "confidence": confidence, "pivot_chain": chain, "off_path": off_path, "path": path,
             "other_footholds": other_footholds, "notes": notes}
 
 
@@ -570,9 +732,11 @@ def _build_campaign(hosts: list[dict], rejected: list[dict]) -> dict:
     shared = _shared_indicators(hosts)
     undirected = _undirected_edges(hosts, shared)
     pivots, failed, ignored = _logon_edges(hosts)
+    lateral = corroborate(hosts, pivots, failed)
     timeline = _timeline(hosts)
-    attack = _attack_rollup(hosts)
-    rc = _campaign_rootcause(hosts, pivots, failed, ignored, shared)
+    rc = _campaign_rootcause(hosts, pivots, failed, ignored, shared, lateral["leads"])
+    attack = _attack_rollup(hosts, rc["path"])
+    clock, clock_notes = _clock_section(hosts, lateral["pairs"])
 
     case_id = hosts[0]["manifest"].get("case_id", "?") if hosts else "?"
     host_views = [{
@@ -580,10 +744,12 @@ def _build_campaign(hosts: list[dict], rejected: list[dict]) -> dict:
         "manifest": h["manifest"], "host_meta": h["host_meta"], "custody": h["custody"],
         "root_cause": h["recon"]["root_cause"],
         "root_cause_confidence": h["recon"]["root_cause_confidence"],
+        "root_cause_lateral": bool(h["recon"].get("root_cause_lateral")),
         "attack_techniques": h["attack"]["technique_count"],
         "c2": sorted(h["c2"]), "hashes": sorted(h["hashes"]), "accounts": sorted(h["accounts"]),
         "earliest_ts": h["earliest_ts"],
         "compromised": h["compromised"], "attack_start": h["attack_start"],
+        "clock": h["clock"], "clock_text": describe(h["host"], h["clock"]),
     } for h in hosts]
 
     return {
@@ -595,17 +761,19 @@ def _build_campaign(hosts: list[dict], rejected: list[dict]) -> dict:
         "entry_ts": rc["entry_ts"],
         "root_cause": rc["root_cause"],
         "confidence": rc["confidence"],
-        "notes": rc["notes"],
+        "notes": clock_notes + rc["notes"],
         "pivot_chain": rc["pivot_chain"],
         "directed_edges": pivots,           # successful host-to-host logons (on_attack_path flag)
         "off_path_logons": rc["off_path"],  # successful logons that don't fit the path in time
         "failed_logons": failed,            # attempts, never pivots
         "ignored_logons": ignored,          # built-in / computer accounts
+        "unconfirmed_lateral": lateral["leads"],   # 4648 with no matching logon: leads, never pivots
         "other_footholds": rc["other_footholds"],
         "undirected_edges": undirected,
         "shared_indicators": shared,
         "timeline": timeline,
         "attack": attack,
+        "clock": clock,
         "custody": [{"package": h["package"], "host": h["host"],
                      "ok": h["custody"]["ok"], "files": h["custody"]["files"]} for h in hosts],
     }
@@ -656,8 +824,18 @@ def render_case_terminal(campaign: dict) -> str:
             if s["kind"] == "entry":
                 lines.append(f"  * entry: {s['to']}  {s['ts']}")
             else:
+                how = f"  by {s['method']}" if s.get("method") else ""
                 lines.append(f"  -> {s['from']} -> {s['to']}  {s['ts']}  "
-                             f"[{s.get('logon_type','?')} logon as {s.get('account','?')}]")
+                             f"[{s.get('logon_type','?')} logon as {s.get('account','?')}]{how}")
+                for c in s.get("corroboration", [])[:6]:
+                    lines.append(f"       · {c['text']}")
+        lines.append("")
+    leads = [x for x in campaign.get("unconfirmed_lateral", []) if x.get("source_compromised")]
+    if leads:
+        lines.append("Source-side leads (explicit credentials with no matching logon; not pivots):")
+        for x in leads:
+            lines.append(f"  ? {x['source']} -> {x['dest']}  {x['ts']}  [{x['account']}"
+                         f"{', ' + x['spn'] if x.get('spn') else ''}{', ' + x['tool'] if x.get('tool') else ''}]")
         lines.append("")
     if campaign.get("failed_logons"):
         lines.append("Failed logon attempts (not pivots):")
@@ -678,9 +856,16 @@ def render_case_terminal(campaign: dict) -> str:
             vals = ", ".join(sorted({s["value"] for s in e["shared"]}))
             lines.append(f"  {e['hosts'][0]} <-> {e['hosts'][1]}  ({kinds}: {vals})")
         lines.append("")
-    if campaign.get("notes"):
+    clock = campaign.get("clock") or {}
+    if clock.get("hosts"):
+        lines.append("Host clocks:")
+        lines += [f"  {r['text']}" for r in clock["hosts"]]
+        lines.append("")
+    clock_lines = {r["text"] for r in clock.get("hosts", [])}
+    notes = [n for n in campaign.get("notes", []) if n not in clock_lines]
+    if notes:
         lines.append("Notes:")
-        lines += [f"  - {n}" for n in campaign["notes"]]
+        lines += [f"  - {n}" for n in notes]
         lines.append("")
     a = campaign["attack"]
     lines.append(f"ATT&CK rollup: {a['technique_count']} techniques across {a['tactics_covered']} tactics")

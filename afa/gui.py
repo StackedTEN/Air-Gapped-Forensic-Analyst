@@ -2,8 +2,14 @@
 
 Runs entirely on the analyst's box: FastAPI binds to 127.0.0.1, serves a
 single-page app, and exposes the same deterministic engine over JSON. No egress,
-no build step, no external assets — consistent with the air-gap posture. Launch
-with `afa gui --package <pkg>` (or against the bundled sample with no arguments).
+no build step, no external assets — consistent with the air-gap posture.
+
+Two modes:
+  * one host:  `afa gui --package <pkg>` (or the bundled sample with no arguments);
+  * a case:    `afa gui --packages <dir|glob>` opens the campaign view (attack path
+    with each hop's method, leads, unified timeline, shared indicators, ATT&CK
+    rollup, host clocks, custody, questions across the case) and every host's own
+    pages, on the case's corrected clock.
 """
 
 from __future__ import annotations
@@ -17,19 +23,75 @@ from .package import load_package, verify_package
 from .rootcause import build_reconstruction
 from .tools import (analyze_command_intent, browser_history, detect_antiforensics,
                     detect_lineage_anomalies, detect_lolbins, detect_timestomping,
-                    filesystem_timeline, list_autoruns, map_attack, prefetch_execution,
-                    scheduled_tasks, shimcache_entries, timeline, wmi_persistence)
+                    explicit_credentials, filesystem_timeline, list_autoruns, map_attack,
+                    prefetch_execution, scheduled_tasks, service_installs, shimcache_entries,
+                    timeline, wmi_persistence)
 
 STATIC = Path(__file__).parent / "static"
 
 
+def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: str = "",
+                 corrected: bool = False) -> dict:
+    """Everything the console shows for one host, from the deterministic tools."""
+    recon = build_reconstruction(ev)
+    attack = map_attack(ev)
+    autoruns = list_autoruns(ev)
+    events = timeline(ev)["items"]
+    if corrected:   # keep the host's own stamp beside the corrected one
+        own = {(e.get("ts"), e.get("event_id"), e.get("detail")): e.get("ts_host", "") for e in ev.events}
+        for e in events:
+            e["ts_host"] = own.get((e["ts"], e["event_id"], e["detail"]), "")
+    return {
+        "host": ev.host,
+        "manifest": manifest,
+        "custody": custody,
+        "clock_text": clock_text,
+        "corrected": corrected,
+        "summary": render_brief(build_brief(ev)),
+        "rootcause": recon,
+        "attack": attack,
+        "counts": {
+            "events": len(ev.events), "registry": len(ev.registry),
+            "processes": len(ev.processes), "network": len(ev.network),
+            "users": len(ev.users), "programs": len(ev.programs),
+            "prefetch": len(ev.prefetch), "shimcache": len(ev.shimcache),
+            "filesystem": len(ev.filesystem), "browser": len(ev.browser),
+            "wmi": len(ev.wmi),
+        },
+        "artifacts": {
+            "processes": ev.processes,
+            "network": ev.network,
+            "users": ev.users,
+            "programs": ev.programs,
+            "services": ev.services,
+            "persistence": autoruns["items"],
+            "tasks": scheduled_tasks(ev)["items"],
+            "events": events,
+            "prefetch": prefetch_execution(ev)["items"],
+            "shimcache": shimcache_entries(ev)["items"],
+            "filesystem": filesystem_timeline(ev)["items"],
+            "browser": browser_history(ev)["items"],
+            "wmi": wmi_persistence(ev)["items"],
+            "lolbins": detect_lolbins(ev)["items"],
+            "command_intent": analyze_command_intent(ev)["items"],
+            "lineage": detect_lineage_anomalies(ev)["items"],
+            "antiforensics": detect_antiforensics(ev)["items"],
+            "timestomp": detect_timestomping(ev)["items"],
+            "service_installs": service_installs(ev)["items"],
+            "explicit_credentials": explicit_credentials(ev)["items"],
+        },
+    }
+
+
 def create_app(source: dict | None = None):
-    from fastapi import FastAPI
+    from fastapi import FastAPI, HTTPException
     from fastapi.responses import HTMLResponse
 
     source = source or {}
+    case_mode = bool(source.get("packages"))
     app = FastAPI(title="Air-Gapped Forensic Analyst", docs_url=None, redoc_url=None)
 
+    # ---- one host -------------------------------------------------------
     @lru_cache(maxsize=1)
     def _evidence():
         if source.get("package"):
@@ -44,62 +106,95 @@ def create_app(source: dict | None = None):
         return ev, None, None
 
     @lru_cache(maxsize=1)
-    def _case_payload():
+    def _single_payload():
         ev, manifest, custody = _evidence()
-        recon = build_reconstruction(ev)
-        attack = map_attack(ev)
-        autoruns = list_autoruns(ev)
-        return {
-            "host": ev.host,
-            "manifest": manifest,
-            "custody": custody,
-            "summary": render_brief(build_brief(ev)),
-            "rootcause": recon,
-            "attack": attack,
-            "counts": {
-                "events": len(ev.events), "registry": len(ev.registry),
-                "processes": len(ev.processes), "network": len(ev.network),
-                "users": len(ev.users), "programs": len(ev.programs),
-                "prefetch": len(ev.prefetch), "shimcache": len(ev.shimcache),
-                "filesystem": len(ev.filesystem), "browser": len(ev.browser),
-                "wmi": len(ev.wmi),
-            },
-            "artifacts": {
-                "processes": ev.processes,
-                "network": ev.network,
-                "users": ev.users,
-                "programs": ev.programs,
-                "services": ev.services,
-                "persistence": autoruns["items"],
-                "tasks": scheduled_tasks(ev)["items"],
-                "events": timeline(ev)["items"],
-                "prefetch": prefetch_execution(ev)["items"],
-                "shimcache": shimcache_entries(ev)["items"],
-                "filesystem": filesystem_timeline(ev)["items"],
-                "browser": browser_history(ev)["items"],
-                "wmi": wmi_persistence(ev)["items"],
-                "lolbins": detect_lolbins(ev)["items"],
-                "command_intent": analyze_command_intent(ev)["items"],
-                "lineage": detect_lineage_anomalies(ev)["items"],
-                "antiforensics": detect_antiforensics(ev)["items"],
-                "timestomp": detect_timestomping(ev)["items"],
-            },
-        }
+        return host_payload(ev, manifest, custody)
 
+    # ---- a case ---------------------------------------------------------
+    @lru_cache(maxsize=1)
+    def _case():
+        from .correlate import open_case
+        return open_case(source["packages"])
+
+    @lru_cache(maxsize=1)
+    def _campaign_payload():
+        from .report import _case_graph_svg
+        c = _case().campaign
+        return {**c, "graph_svg": _case_graph_svg(c)}
+
+    @lru_cache(maxsize=64)
+    def _host_view(name: str):
+        case = _case()
+        h = case.resolve_host(name)
+        if not h:
+            return None
+        v = verify_package(case.packages[h])
+        view = next(x for x in case.campaign["hosts"] if x["host"] == h)
+        return host_payload(case.evidence[h], v["manifest"], {"ok": v["ok"], "files": v["files"]},
+                            view.get("clock_text", ""),
+                            corrected=bool(view.get("clock", {}).get("applied_seconds")))
+
+    def _need_case():
+        if not case_mode:
+            raise HTTPException(status_code=404, detail="not a case: start with --packages")
+
+    # ---- routes -----------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
     def index():
-        return (STATIC / "index.html").read_text()
+        return (STATIC / "index.html").read_text(encoding="utf-8")
+
+    @app.get("/api/mode")
+    def mode():
+        if case_mode:
+            c = _case().campaign
+            return {"mode": "case", "case_id": c["case_id"], "hosts": [h["host"] for h in c["hosts"]],
+                    "entry_host": c["entry_host"]}
+        return {"mode": "host", "host": _evidence()[0].host}
 
     @app.get("/api/case")
     def case():
-        return _case_payload()
+        if case_mode:   # the entry host's pages; /api/host/<name> for any other host
+            c = _case().campaign
+            return _host_view(c["entry_host"] or c["hosts"][0]["host"])
+        return _single_payload()
+
+    @app.get("/api/campaign")
+    def campaign():
+        _need_case()
+        return _campaign_payload()
+
+    @app.get("/api/host/{name}")
+    def host(name: str):
+        _need_case()
+        payload = _host_view(name)
+        if payload is None:
+            raise HTTPException(status_code=404, detail=f"unknown host: {name}")
+        return payload
 
     @app.post("/api/ask")
     def ask(payload: dict):
-        from .providers import get_provider
-        ev, _, _ = _evidence()
-        provider = get_provider(source.get("mode", "offline"), source.get("model"))
-        ans = provider.investigate(payload.get("question", ""), ev)
+        from .providers import CaseOfflinePlanner, LocalOllamaProvider, get_provider
+        question = payload.get("question", "")
+        mode = source.get("mode", "offline")
+        if case_mode:
+            case_ = _case()
+            host_name = case_.resolve_host(payload.get("host") or "")
+            if mode not in ("offline", "local"):
+                return {"text": "Questions about a case run offline or against a local model; "
+                                "cloud mode is not offered for a case.", "grounded": False,
+                        "tool_calls": []}
+            if host_name:   # a question asked on one host's pages is about that host
+                provider = get_provider(mode, source.get("model"))
+                ans = provider.investigate(question, case_.evidence[host_name])
+            elif mode == "local":
+                ans = LocalOllamaProvider(model=source.get("model") or "llama3.1").investigate_case(
+                    question, case_)
+            else:
+                ans = CaseOfflinePlanner().investigate(question, case_)
+        else:
+            ev, _, _ = _evidence()
+            provider = get_provider(mode, source.get("model"))
+            ans = provider.investigate(question, ev)
         return {"text": ans.text, "grounded": ans.grounded,
                 "tool_calls": [{"name": c.name, "args": c.args} for c in ans.tool_calls]}
 

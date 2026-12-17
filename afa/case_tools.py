@@ -1,0 +1,256 @@
+"""Case-level tool belt: grounded questions across EVERY host in a case.
+
+The single-host tools in tools.py answer questions about one package. These answer
+questions about the whole case: where an indicator shows up across hosts, how the
+attacker moved, what the hosts share, the cross-host timeline, the ATT&CK rollup,
+and any one host's findings. They follow the same contract as tools.py — plain
+deterministic functions over custody-verified evidence, every result naming the
+host and package it came from. A model, when one is used at all, only chooses which
+of these to call; it never asserts a fact they didn't return.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import timedelta
+from typing import Any
+
+from .correlate import Case
+from .rootcause import build_reconstruction
+from .tools import _ts
+
+# the artifact lists on Evidence that an indicator search covers
+ARTIFACTS = ("events", "processes", "network", "registry", "services", "programs",
+             "prefetch", "shimcache", "filesystem", "browser", "wmi", "users")
+
+# per artifact: where its timestamp lives, and the fields worth quoting in an answer
+_WHEN = {"events": ("ts",), "processes": ("created",), "programs": ("first_run",),
+         "prefetch": ("first_run", "last_run"), "shimcache": ("last_modified",),
+         "filesystem": ("created", "modified"), "browser": ("timestamp",),
+         "registry": ("last_write",), "users": ("last_logon",)}
+_WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
+         "processes": ("name", "path", "user"),
+         "network": ("process", "local", "remote", "state"),
+         "registry": ("key", "value_name", "value_data"),
+         "services": ("name", "path", "account"),
+         "programs": ("name", "path", "sha1"),
+         "prefetch": ("name", "path", "run_count"),
+         "shimcache": ("path", "sha1", "executed"),
+         "filesystem": ("path", "size"),
+         "browser": ("type", "url", "target_path"),
+         "wmi": ("filter_name", "consumer_name", "command"),
+         "users": ("name", "groups")}
+
+# file-system times ($STANDARD_INFORMATION, and the Shimcache copy of it) can be
+# timestomped, so they are reported per hit but never used to say when an indicator
+# first appeared on a host
+_ALTERABLE_TIMES = {"filesystem", "shimcache"}
+
+_IP_ONLY = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+
+
+def _matcher(value: str):
+    """Substring match, except an IP must match as a whole address (192.0.2.1 is
+    not 192.0.2.11)."""
+    v = value.strip().lower()
+    if _IP_ONLY.match(v):
+        pat = re.compile(rf"(?<![\d.]){re.escape(v)}(?!\d)")
+        return lambda text: bool(pat.search(text))
+    return lambda text: v in text
+
+
+def _row_text(row: dict) -> str:
+    return " ".join(str(v) for v in row.values() if v not in (None, "")).lower()
+
+
+def _when(art: str, row: dict) -> str:
+    for k in _WHEN.get(art, ()):
+        if row.get(k):
+            return str(row[k])
+    return ""
+
+
+def _what(art: str, row: dict) -> str:
+    parts = [f"{k}={row[k]}" for k in _WHAT.get(art, ()) if row.get(k) not in (None, "", [])]
+    return "; ".join(parts)[:240]
+
+
+# --------------------------------------------------------------------------
+# the case tools
+# --------------------------------------------------------------------------
+def case_overview(case: Case) -> dict:
+    """The campaign: entry host, root cause and confidence, and each host's own verdict."""
+    c = case.campaign
+    return {
+        "case_id": c["case_id"], "host_count": c["host_count"], "count": c["host_count"],
+        "entry_host": c["entry_host"], "entry_ts": c.get("entry_ts", ""),
+        "root_cause": c["root_cause"], "confidence": c["confidence"],
+        "notes": c.get("notes", []),
+        "hosts": [{"host": h["host"], "package": h["package"],
+                   "compromised": h.get("compromised", False),
+                   "attack_start": h.get("attack_start", ""),
+                   "root_cause": h["root_cause"],
+                   "root_cause_confidence": h["root_cause_confidence"],
+                   "attack_techniques": h["attack_techniques"]} for h in c["hosts"]],
+        "rejected": c["rejected"],
+    }
+
+
+def case_lateral_movement(case: Case) -> dict:
+    """How the attacker moved between hosts: the attack path, failed attempts, and logons off the path."""
+    c = case.campaign
+    hops = [s for s in c["pivot_chain"] if s["kind"] == "pivot"]
+    return {"entry_host": c["entry_host"], "entry_ts": c.get("entry_ts", ""),
+            "count": len(hops), "path": c["pivot_chain"],
+            "failed": c.get("failed_logons", []), "off_path": c.get("off_path_logons", []),
+            "ignored_count": len(c.get("ignored_logons", [])),
+            "other_footholds": c.get("other_footholds", [])}
+
+
+def case_shared_indicators(case: Case, kind: str | None = None) -> dict:
+    """Indicators found on two or more hosts: C2 IPs, file hashes and accounts."""
+    shared = case.campaign["shared_indicators"]
+    kinds = [kind] if kind in shared else list(shared)
+    items = [{"type": k, **s} for k in kinds for s in shared[k]]
+    return {"count": len(items), "kind": kind if kind in shared else "all", "items": items}
+
+
+def case_find_indicator(case: Case, value: str) -> dict:
+    """Find every host and artifact where an indicator appears (IP, hash, file name, account, URL)."""
+    if not (value or "").strip():
+        return {"error": "an indicator value is required"}
+    match = _matcher(value)
+    hits: list[dict] = []
+    for host, ev in case.evidence.items():
+        for art in ARTIFACTS:
+            for row in getattr(ev, art, None) or []:
+                if isinstance(row, dict) and match(_row_text(row)):
+                    hits.append({"host": host, "artifact": f"{art}.json",
+                                 "package": case.packages.get(host, ""),
+                                 "when": _when(art, row), "what": _what(art, row)})
+
+    by_host: dict[str, dict] = {}
+    for hit in hits:
+        b = by_host.setdefault(hit["host"], {"host": hit["host"], "package": hit["package"],
+                                             "hits": 0, "artifacts": [], "first_seen": ""})
+        b["hits"] += 1
+        if hit["artifact"] not in b["artifacts"]:
+            b["artifacts"].append(hit["artifact"])
+        art = hit["artifact"].rsplit(".", 1)[0]
+        if hit["when"] and art not in _ALTERABLE_TIMES and \
+                (not b["first_seen"] or hit["when"] < b["first_seen"]):
+            b["first_seen"] = hit["when"]
+    hosts = sorted(by_host.values(), key=lambda b: (b["first_seen"] or "9999", b["host"]))
+    return {"indicator": value, "count": len(hits), "host_count": len(hosts),
+            "hosts_searched": sorted(case.evidence), "by_host": hosts, "items": hits[:60]}
+
+
+def case_timeline(case: Case, host: str | None = None, contains: str | None = None,
+                  around: str | None = None, minutes: int = 60) -> dict:
+    """The unified cross-host timeline, optionally narrowed to a host, a keyword or a time window."""
+    rows = case.campaign["timeline"]
+    if host:
+        h = case.resolve_host(host)
+        if not h:
+            return {"error": f"unknown host: {host}", "hosts": sorted(case.evidence)}
+        rows = [r for r in rows if r["host"] == h]
+        host = h
+    if contains:
+        k = contains.lower()
+        rows = [r for r in rows
+                if k in f"{r.get('process','')} {r.get('detail','')} {r.get('event_id','')}".lower()]
+    if around:
+        try:
+            center = _ts(around)
+        except ValueError:
+            return {"error": f"not an ISO timestamp: {around}"}
+        lo, hi = center - timedelta(minutes=minutes), center + timedelta(minutes=minutes)
+        kept = []
+        for r in rows:
+            try:
+                if r["ts"] and lo <= _ts(r["ts"]) <= hi:
+                    kept.append(r)
+            except ValueError:
+                continue
+        rows = kept
+    return {"count": len(rows), "host": host or "all", "items": rows[:100]}
+
+
+def case_attack(case: Case) -> dict:
+    """MITRE ATT&CK techniques across the case, each attributed to the hosts it was seen on."""
+    a = case.campaign["attack"]
+    return {"count": a["technique_count"], **a}
+
+
+def case_host_findings(case: Case, host: str) -> dict:
+    """One host's own analysis inside the case: root cause, attack chain, IOCs and gaps."""
+    h = case.resolve_host(host)
+    if not h:
+        return {"error": f"unknown host: {host}", "hosts": sorted(case.evidence)}
+    recon = build_reconstruction(case.evidence[h])
+    # what the case adds to the single-host view: the attack-path logons into this host
+    reached_by = [s for s in case.campaign["pivot_chain"] if s["kind"] == "pivot" and s["to"] == h]
+    return {"host": h, "package": case.packages.get(h, ""), "count": len(recon["chain"]),
+            "is_entry": h == case.campaign["entry_host"], "reached_by": reached_by,
+            "root_cause": recon["root_cause"],
+            "root_cause_confidence": recon["root_cause_confidence"],
+            "chain": [{"phase": s["phase"], "title": s["title"], "ts": s["ts"],
+                       "techniques": s["techniques"]} for s in recon["chain"]],
+            "iocs": recon["iocs"], "gaps": recon["gaps"]}
+
+
+# --------------------------------------------------------------------------
+# registry: name -> (callable, spec), for the planner, the model and dispatch
+# --------------------------------------------------------------------------
+_CASE_REGISTRY = {
+    "case_overview": (case_overview, {}),
+    "case_lateral_movement": (case_lateral_movement, {}),
+    "case_shared_indicators": (case_shared_indicators, {
+        "kind": {"type": "string", "description": "c2, hash or account (omit for all)"}}),
+    "case_find_indicator": (case_find_indicator, {
+        "value": {"type": "string", "description": "IP, file hash, file name, account or URL"}}),
+    "case_timeline": (case_timeline, {
+        "host": {"type": "string", "description": "limit to one host"},
+        "contains": {"type": "string", "description": "free-text substring"},
+        "around": {"type": "string", "description": "ISO timestamp to center on"},
+        "minutes": {"type": "integer", "description": "window half-width in minutes"}}),
+    "case_attack": (case_attack, {}),
+    "case_host_findings": (case_host_findings, {
+        "host": {"type": "string", "description": "a host name in the case"}}),
+}
+_CASE_REQUIRED = {"case_find_indicator": ["value"], "case_host_findings": ["host"]}
+
+CASE_SYSTEM = (
+    "You are a digital-forensics analyst working an incident that spans several Windows "
+    "hosts. You may ONLY answer using the provided case tools, which read custody-verified "
+    "evidence from every host. Never invent facts. Name the host (and package) each fact "
+    "came from. If the tools do not support a conclusion, say so."
+)
+
+
+def case_tool_specs() -> list[dict]:
+    """Case tool definitions in the OpenAI/Ollama function-calling schema."""
+    return [{
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": (fn.__doc__ or "").strip().split("\n")[0],
+            "parameters": {"type": "object", "properties": props,
+                           "required": _CASE_REQUIRED.get(name, [])},
+        },
+    } for name, (fn, props) in _CASE_REGISTRY.items()]
+
+
+def case_dispatch(name: str, args: dict[str, Any], case: Case) -> dict:
+    """Execute a case tool call by name. Unknown tools and bad args fail loudly."""
+    if name not in _CASE_REGISTRY:
+        return {"error": f"unknown tool: {name}"}
+    fn, _ = _CASE_REGISTRY[name]
+    try:
+        return fn(case, **(args or {}))
+    except TypeError as exc:
+        return {"error": f"bad arguments for {name}: {exc}"}
+
+
+def case_tool_names() -> list[str]:
+    return list(_CASE_REGISTRY)

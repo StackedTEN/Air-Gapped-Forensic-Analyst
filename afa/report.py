@@ -12,19 +12,25 @@ from .models import Answer
 def render_terminal(ans: Answer) -> None:
     try:
         from rich.console import Console
+        from rich.markup import escape
         from rich.panel import Panel
+        from rich.text import Text
     except ImportError:
         _plain(ans)
         return
     c = Console()
     c.print()
-    c.print(Panel(ans.text, title=f"[bold]{ans.question}[/]",
+    # The answer quotes evidence (command lines, file names, event text) that an
+    # attacker controls. Render it as literal text, never as Rich markup: markup
+    # parsing silently deleted any [lowercase ...] span, e.g. the decoded-command
+    # intent labels, and would let a crafted string restyle the analyst's terminal.
+    c.print(Panel(Text(ans.text), title=f"[bold]{escape(ans.question)}[/]",
                   border_style="yellow", title_align="left"))
     if ans.tool_calls:
         c.print("  [dim]provenance — every fact above came from these tool calls:[/]")
         for t in ans.tool_calls:
             args = ", ".join(f"{k}={v}" for k, v in t.args.items()) or "—"
-            c.print(f"   [cyan]{t.name}[/]({args}) -> {t.summary}")
+            c.print(f"   [cyan]{t.name}[/]({escape(args)}) -> {escape(t.summary)}")
     else:
         c.print("  [red]ungrounded answer — no tools were called[/]")
     egress = "[red]egress used[/]" if ans.egress_used else "[green]air-gapped (no egress)[/]"
@@ -275,10 +281,16 @@ def _case_graph_svg(campaign: dict) -> str:
     hosts = campaign["hosts"]
     if not hosts:
         return ""
-    # order: entry first, then directed-edge destinations, then the rest
+    # order: entry, then the attack path in order, then any other logon endpoints,
+    # then the rest, so the path reads left to right and off-path logons never
+    # reshuffle it
     order: list[str] = []
     if campaign.get("entry_host"):
         order.append(campaign["entry_host"])
+    for s in campaign.get("pivot_chain", []):
+        for h in (s.get("from"), s.get("to")):
+            if h and h not in order:
+                order.append(h)
     for e in campaign["directed_edges"]:
         for h in (e["source"], e["dest"]):
             if h not in order:
@@ -318,22 +330,30 @@ def _case_graph_svg(campaign: dict) -> str:
                      f'stroke-dasharray="5 4" opacity="0.8"/>')
         parts.append(f'<text x="{mx:.0f}" y="{cy+12:.0f}" class="elabel shared">{esc(kinds)}</text>')
 
-    # directed edges (above the row, solid, arrowhead + timestamp)
+    # directed edges (above the row): attack-path pivots solid with an arrowhead;
+    # successful logons that don't fit the path in time are drawn faint and dotted,
+    # so they stay visible for review without being presented as attacker movement
     for k, e in enumerate(campaign["directed_edges"]):
         a, b = e["source"], e["dest"]
         if a not in xs or b not in xs:
             continue
+        on_path = e.get("on_attack_path", True)
         xa, xb = xs[a], xs[b]
         cy = NY - 80 - (k % 2) * 26
         mx = (xa + xb) / 2
         # start/end slightly inset so the arrow meets the node edge
         sx = xa + (10 if xb > xa else -10)
         ex = xb + (-12 if xb > xa else 12)
-        parts.append(f'<path d="M{sx:.0f},{NY-24} Q{mx:.0f},{cy:.0f} {ex:.0f},{NY-24}" '
-                     f'fill="none" stroke="var(--ember)" stroke-width="2" marker-end="url(#arrow)"/>')
+        if on_path:
+            parts.append(f'<path d="M{sx:.0f},{NY-24} Q{mx:.0f},{cy:.0f} {ex:.0f},{NY-24}" '
+                         f'fill="none" stroke="var(--ember)" stroke-width="2" marker-end="url(#arrow)"/>')
+        else:
+            parts.append(f'<path d="M{sx:.0f},{NY-24} Q{mx:.0f},{cy:.0f} {ex:.0f},{NY-24}" '
+                         f'fill="none" stroke="var(--faint)" stroke-width="1.4" stroke-dasharray="2 4"/>')
         t = (e.get("ts") or "")[11:16]
-        parts.append(f'<text x="{mx:.0f}" y="{cy+4:.0f}" class="elabel">'
-                     f'{esc(t)} · {esc(e.get("logon_type_name","logon"))}</text>')
+        tag = "" if on_path else " · off path"
+        parts.append(f'<text x="{mx:.0f}" y="{cy+4:.0f}" class="elabel{"" if on_path else " off"}">'
+                     f'{esc(t)} · {esc(e.get("logon_type_name","logon"))}{tag}</text>')
 
     # nodes
     for h in order:
@@ -375,6 +395,32 @@ def render_case_html(campaign: dict) -> str:
                            f'<div class="pmeta">{esc(s.get("logon_type","?"))} logon as '
                            f'{esc(s.get("account","?"))}</div>'
                            f'<div class="pev">{esc(s.get("evidence",""))}</div></div></div>')
+
+    # logons that are NOT attack-path pivots: failed attempts, and successful logons
+    # that happened before their source host was compromised
+    def _logon_rows(edges, mark):
+        rows = ""
+        for e in edges:
+            rows += (f'<div class="link"><span class="lhosts">{mark} {esc(e["source"])} → '
+                     f'{esc(e["dest"])}</span><span class="lchips">'
+                     f'<span class="chip">{esc(e.get("ts",""))}</span>'
+                     f'<span class="chip">{esc(e.get("logon_type_name","?"))} as '
+                     f'{esc(e.get("account","?"))}</span></span>'
+                     f'<div class="pev">{esc(e.get("evidence",""))}</div></div>')
+        return rows
+
+    failed_rows = _logon_rows(campaign.get("failed_logons", []), "✗")
+    offpath_rows = _logon_rows(campaign.get("off_path_logons", []), "?")
+    hops = sum(1 for s in campaign["pivot_chain"] if s["kind"] == "pivot")
+    notes = "".join(f"<li>{esc(n)}</li>" for n in campaign.get("notes", []))
+    notes_html = f'<ul class="rc-notes">{notes}</ul>' if notes else ""
+    failed_html = (f'<h2>Failed logon attempts</h2><p class="sub">Attempts between case hosts. '
+                   f'A failed logon is not a pivot, so none of these are on the attack path.</p>'
+                   f'<section>{failed_rows}</section>') if failed_rows else ""
+    offpath_html = (f'<h2>Other host-to-host logons</h2><p class="sub">Successful logons that '
+                    f'happened before their source host showed attacker activity. Listed for review; '
+                    f'they may be routine administration.</p><section>{offpath_rows}</section>'
+                    ) if offpath_rows else ""
 
     # shared-indicator links
     links = ""
@@ -462,6 +508,10 @@ def render_case_html(campaign: dict) -> str:
     letter-spacing:.14em; text-transform:uppercase; text-anchor:middle; }}
   .elabel {{ fill:#e7c98a; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px; text-anchor:middle; }}
   .elabel.shared {{ fill:var(--gold); }}
+  .elabel.off {{ fill:var(--faint); }}
+  .rc-notes {{ margin:12px 0 0; padding-left:18px; color:#d8ccba; font-size:13px; }}
+  .rc-notes li {{ margin:4px 0; }}
+  .legend .lo b {{ color:var(--faint); }}
   .legend {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10.5px; color:var(--faint);
     display:flex; gap:18px; padding:0 6px 6px; }}
   .legend .li b {{ color:var(--ember); }} .legend .ls b {{ color:var(--gold); }}
@@ -513,22 +563,25 @@ def render_case_html(campaign: dict) -> str:
   <div class="meta">
     <span class="badge ok">air-gapped · no egress</span>
     <span class="badge">{campaign['host_count']} hosts</span>
-    <span class="badge">{len(campaign['directed_edges'])} lateral-movement edges</span>
+    <span class="badge">{hops} attack-path hops</span>
     <span class="badge">{len(campaign['undirected_edges'])} shared-indicator links</span>
     <span class="badge">{campaign['attack']['technique_count']} ATT&amp;CK techniques</span>
   </div>
 
   <div class="rc-callout"><span class="rc-label">Campaign root cause</span>
     <span class="rc-conf rc-{conf}">{conf} confidence</span>
-    <p class="rc-text">{esc(campaign['root_cause'])}</p></div>
+    <p class="rc-text">{esc(campaign['root_cause'])}</p>{notes_html}</div>
 
   <h2>Host graph</h2>
   <div class="graph-wrap">{graph}</div>
-  <div class="legend"><span class="li"><b>──▶</b> lateral movement (logon)</span>
+  <div class="legend"><span class="li"><b>──▶</b> attack-path pivot (successful logon)</span>
+    <span class="lo"><b>· · ·</b> other logon, off the path</span>
     <span class="ls"><b>– –</b> shared indicator (C2 / hash / account)</span></div>
 
   <h2>Pivot chain</h2>
   <section>{chain_rows or '<p class="sub">No directed pivots reconstructed.</p>'}</section>
+  {failed_html}
+  {offpath_html}
 
   <h2>Shared-indicator links</h2>
   <section>{links or '<p class="sub">No shared indicators across hosts.</p>'}</section>

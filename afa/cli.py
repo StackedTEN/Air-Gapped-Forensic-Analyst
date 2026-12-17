@@ -158,6 +158,70 @@ def case(packages: str = typer.Option(..., "--packages",
         typer.echo(f"  wrote campaign report -> {out}")
 
 
+_CASE_PKGS = typer.Option(..., "--packages", help="the case: a directory of packages, a single "
+                                                   "package, or a glob")
+_CASE_MODE = typer.Option("offline", help="offline | local (cross-host questions never leave the host)")
+
+
+def _open_case_or_exit(packages: str):
+    from .correlate import open_case
+    case = open_case(packages)
+    if not case.campaign["hosts"]:
+        typer.secho(f"\n  no verified collection packages found at: {packages}\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    if case.campaign["rejected"]:
+        typer.secho(f"  {len(case.campaign['rejected'])} package(s) rejected for custody failure "
+                    "(excluded from the case).", fg=typer.colors.RED)
+    return case
+
+
+def _case_answerer(mode: str, model: str | None):
+    """offline -> deterministic case planner; local -> local model over the case tools."""
+    from .providers import CaseOfflinePlanner
+    if mode == "offline":
+        return CaseOfflinePlanner().investigate
+    if mode == "local":
+        return _build("local", model).investigate_case
+    typer.secho("\n  cross-host questions run offline or against a local model "
+                "(--mode offline | local); cloud mode is not offered for a case.\n",
+                fg=typer.colors.RED)
+    raise typer.Exit(2)
+
+
+@app.command("case-ask")
+def case_ask(question: str = typer.Argument(..., help="a question about the whole case"),
+             packages: str = _CASE_PKGS, mode: str = _CASE_MODE, model: str = _MODEL):
+    """Ask one question across EVERY host in a case (grounded in the case tools)."""
+    answer = _case_answerer(mode, model)
+    case = _open_case_or_exit(packages)
+    render_terminal(answer(question, case))
+
+
+@app.command("case-repl")
+def case_repl(packages: str = _CASE_PKGS, mode: str = _CASE_MODE, model: str = _MODEL):
+    """Interactive investigation across every host in a case. Type 'exit' to quit."""
+    answer = _case_answerer(mode, model)
+    case = _open_case_or_exit(packages)
+    hosts = ", ".join(sorted(case.evidence))
+    typer.echo(f"  case {case.campaign['case_id']}  ·  hosts: {hosts}  ·  type 'exit' to quit")
+    while True:
+        try:
+            q = input("\nafa case> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if q.lower() in ("exit", "quit", ""):
+            break
+        render_terminal(answer(q, case))
+
+
+@app.command("case-tools")
+def case_tools_cmd():
+    """List the case-level tools available for cross-host questions."""
+    from .case_tools import case_tool_names
+    for n in case_tool_names():
+        typer.echo(f"  - {n}")
+
+
 @app.command()
 def attack(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, package: Path = _PKG,
            prefetch: Path = _PF, shimcache: Path = _SC, mft: Path = _MFT, browser: Path = _BR, wmi: Path = _WMI,

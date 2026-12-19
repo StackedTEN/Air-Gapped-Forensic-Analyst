@@ -223,6 +223,31 @@ def case_tools_cmd():
 
 
 @app.command()
+def sweep(packages: str = _CASE_PKGS,
+          iocs: Path = typer.Option(None, "--iocs", help="an intel list file (one IOC per line)"),
+          ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to sweep (repeatable)"),
+          out: Path = typer.Option(None, help="optional standalone HTML sweep report")):
+    """Sweep an intel list across EVERY host in a case: where each IOC hits (grounded), and which are clean."""
+    from .case_tools import case_ioc_sweep
+    from .intel import parse_intel
+    from .report import render_sweep_html, render_sweep_terminal
+    items: list[dict] = []
+    if iocs:
+        items += parse_intel(str(iocs))
+    if ioc:
+        items += parse_intel(list(ioc))
+    if not items:
+        typer.secho("\n  provide indicators with --iocs <file> and/or --ioc <value>\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    case = _open_case_or_exit(packages)
+    result = case_ioc_sweep(case, iocs=items)
+    typer.echo("\n" + render_sweep_terminal(result, case.campaign.get("case_id", "")) + "\n")
+    if out:
+        out.write_text(render_sweep_html(result, case.campaign.get("case_id", "")), encoding="utf-8")
+        typer.echo(f"  wrote IOC sweep report -> {out}")
+
+
+@app.command()
 def attack(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, package: Path = _PKG,
            prefetch: Path = _PF, shimcache: Path = _SC, mft: Path = _MFT, browser: Path = _BR, wmi: Path = _WMI,
            out: Path = typer.Option(None, help="optional HTML report output path")):

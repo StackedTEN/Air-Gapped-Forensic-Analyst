@@ -18,17 +18,20 @@ from typing import Any
 from . import sysmon as _sysmon
 from . import timeutil
 from .correlate import Case
+from .intel import classify as _classify_ioc
+from .intel import parse_intel
 from .rootcause import build_reconstruction, phase_when
 
 # the artifact lists on Evidence that an indicator search covers
 ARTIFACTS = ("events", "processes", "network", "registry", "services", "programs",
-             "prefetch", "shimcache", "filesystem", "browser", "wmi", "users")
+             "prefetch", "shimcache", "filesystem", "browser", "wmi", "users",
+             "sysmon", "tasks")
 
 # per artifact: where its timestamp lives, and the fields worth quoting in an answer
 _WHEN = {"events": ("ts",), "processes": ("created",), "programs": ("first_run",),
          "prefetch": ("first_run", "last_run"), "shimcache": ("last_modified",),
          "filesystem": ("created", "modified"), "browser": ("timestamp",),
-         "registry": ("last_write",), "users": ("last_logon",)}
+         "registry": ("last_write",), "users": ("last_logon",), "sysmon": ("ts",)}
 _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "processes": ("name", "path", "user"),
          "network": ("process", "local", "remote", "state"),
@@ -40,7 +43,9 @@ _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "filesystem": ("path", "size"),
          "browser": ("type", "url", "target_path"),
          "wmi": ("filter_name", "consumer_name", "command"),
-         "users": ("name", "groups")}
+         "users": ("name", "groups"),
+         "sysmon": ("event_id", "detail", "dest_ip", "query_results", "image_loaded", "target_filename", "sha256"),
+         "tasks": ("task_name", "name", "path", "command", "action", "execute", "arguments", "author")}
 
 # file-system times ($STANDARD_INFORMATION, and the Shimcache copy of it) can be
 # timestomped, so they are reported per hit but never used to say when an indicator
@@ -132,20 +137,25 @@ def case_shared_indicators(case: Case, kind: str | None = None) -> dict:
     return {"count": len(items), "kind": kind if kind in shared else "all", "items": items}
 
 
-def case_find_indicator(case: Case, value: str) -> dict:
-    """Find every host and artifact where an indicator appears (IP, hash, file name, account, URL)."""
-    if not (value or "").strip():
-        return {"error": "an indicator value is required"}
+def _case_items(case: Case) -> list[tuple]:
+    return [(host, ev, case.packages.get(host, "")) for host, ev in case.evidence.items()]
+
+
+def _scan_one(items: list[tuple], value: str) -> list[dict]:
+    """Every (host, artifact, row) across the given packages where `value` appears."""
     match = _matcher(value)
     hits: list[dict] = []
-    for host, ev in case.evidence.items():
+    for host, ev, package in items:
         for art in ARTIFACTS:
             for row in getattr(ev, art, None) or []:
                 if isinstance(row, dict) and match(_row_text(row)):
-                    hits.append({"host": host, "artifact": f"{art}.json",
-                                 "package": case.packages.get(host, ""),
+                    hits.append({"host": host, "artifact": f"{art}.json", "package": package,
                                  "when": _when(art, row), "what": _what(art, row)})
+    return hits
 
+
+def _by_host(hits: list[dict]) -> list[dict]:
+    """Collapse hits to one row per host, ordered by first_seen (timestompable arts excluded)."""
     by_host: dict[str, dict] = {}
     for hit in hits:
         b = by_host.setdefault(hit["host"], {"host": hit["host"], "package": hit["package"],
@@ -157,9 +167,62 @@ def case_find_indicator(case: Case, value: str) -> dict:
         if hit["when"] and art not in _ALTERABLE_TIMES and timeutil.parse(hit["when"]) and \
                 (not b["first_seen"] or timeutil.key(hit["when"]) < timeutil.key(b["first_seen"])):
             b["first_seen"] = hit["when"]
-    hosts = sorted(by_host.values(), key=lambda b: (timeutil.key(b["first_seen"]), b["host"]))
+    return sorted(by_host.values(), key=lambda b: (timeutil.key(b["first_seen"]), b["host"]))
+
+
+def case_find_indicator(case: Case, value: str) -> dict:
+    """Find every host and artifact where an indicator appears (IP, hash, file name, account, URL)."""
+    if not (value or "").strip():
+        return {"error": "an indicator value is required"}
+    hits = _scan_one(_case_items(case), value)
+    hosts = _by_host(hits)
     return {"indicator": value, "count": len(hits), "host_count": len(hosts),
             "hosts_searched": sorted(case.evidence), "by_host": hosts, "items": hits[:60]}
+
+
+def _resolve_iocs(iocs=None, intel_path=None) -> list[dict]:
+    if intel_path:
+        return parse_intel(intel_path)
+    if iocs:
+        if isinstance(iocs, (list, tuple)) and iocs and isinstance(iocs[0], dict):
+            return list(iocs)  # already parsed (value/type/label)
+        return parse_intel(iocs)
+    return []
+
+
+def sweep_indicators(items: list[tuple], iocs: list) -> dict:
+    """Run every IOC across the given packages. `items`: [(host, Evidence, package)]; `iocs`:
+    [{value,type,label}] or raw strings. Grounded per-IOC hits, and which IOCs came back clean."""
+    norm = []
+    for i in iocs:
+        if isinstance(i, str):
+            norm.append({"value": i.strip(), "type": _classify_ioc(i), "label": ""})
+        else:
+            v = str(i.get("value", "")).strip()
+            norm.append({"value": v, "type": i.get("type") or _classify_ioc(v), "label": i.get("label", "")})
+    norm = [i for i in norm if i["value"]]
+    results, affected = [], set()
+    for ioc in norm:
+        hits = _scan_one(items, ioc["value"])
+        hosts = _by_host(hits)
+        for h in hosts:
+            affected.add(h["host"])
+        results.append({"value": ioc["value"], "type": ioc["type"], "label": ioc["label"],
+                        "hit": bool(hits), "hit_count": len(hits), "host_count": len(hosts),
+                        "hosts": hosts, "examples": hits[:8]})
+    hit_n = sum(1 for r in results if r["hit"])
+    return {"ioc_count": len(norm), "hits": hit_n, "clean": len(norm) - hit_n,
+            "hosts_searched": sorted(h for h, _, _ in items),
+            "hosts_affected": sorted(affected), "results": results}
+
+
+def case_ioc_sweep(case: Case, iocs=None, intel_path=None) -> dict:
+    """Sweep an intel list across every host in the case: where each IOC hits (grounded), and which are clean."""
+    parsed = _resolve_iocs(iocs, intel_path)
+    if not parsed:
+        return {"error": "no IOCs provided (pass iocs=[...] or intel_path=...)",
+                "ioc_count": 0, "hits": 0, "clean": 0, "results": []}
+    return sweep_indicators(_case_items(case), parsed)
 
 
 def case_timeline(case: Case, host: str | None = None, contains: str | None = None,
@@ -256,6 +319,10 @@ _CASE_REGISTRY = {
     "case_attack": (case_attack, {}),
     "case_coverage": (case_coverage, {}),
     "case_sysmon": (case_sysmon, {}),
+    "case_ioc_sweep": (case_ioc_sweep, {
+        "iocs": {"type": "array", "items": {"type": "string"},
+                 "description": "IOC values to sweep (hashes, IPs, domains, file names, registry keys, accounts)"},
+        "intel_path": {"type": "string", "description": "path to an intel list file (one IOC per line)"}}),
     "case_host_findings": (case_host_findings, {
         "host": {"type": "string", "description": "a host name in the case"}}),
 }

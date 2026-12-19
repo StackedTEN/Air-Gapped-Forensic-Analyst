@@ -1428,7 +1428,7 @@ class TestCaseTools:
         names = set(case_tool_names())
         assert names == {"case_overview", "case_lateral_movement", "case_clocks", "case_shared_indicators",
                          "case_find_indicator", "case_timeline", "case_attack", "case_coverage",
-                         "case_sysmon", "case_host_findings"}
+                         "case_sysmon", "case_ioc_sweep", "case_host_findings"}
         assert {s["function"]["name"] for s in case_tool_specs()} == names
         assert "error" in case_dispatch("nope", {}, self.case)
         assert "error" in case_dispatch("case_find_indicator", {"bogus": 1}, self.case)
@@ -2495,3 +2495,103 @@ class TestSysmonPlanner:
         r = case_sysmon(open_case(CASE))
         assert set(r["hosts_with_sysmon"]) == {"WEB-01", "DB-02"}
         assert r["hosts_without_sysmon"] == ["DC-01"] and r["count"] >= 13
+
+
+# --------------------------------------------------------------------------
+# IOC sweep (fleet hunt): run an intel list across every host, grounded, and
+# report which indicators are clean. The enterprise "I have intel, sweep the
+# fleet" capability.
+# --------------------------------------------------------------------------
+from afa.case_tools import case_ioc_sweep, sweep_indicators
+from afa.intel import classify, parse_intel
+
+
+class TestIntelParsing:
+    def test_classification(self):
+        cases = {
+            "203.0.113.45": "ipv4",
+            "A94A8FE5CCB19BA61C4C0873D391E987982FBBD3": "sha1",
+            "d" * 64: "sha256",
+            "e" * 32: "md5",
+            "updates.example-c2.test": "domain",
+            "http://cdn.example-update.test/x.exe": "url",
+            "version.dll": "filename",
+            "svchost.exe": "filename",
+            "C:\\Users\\Public\\svchost.exe": "path",
+            "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run": "registry",
+            "svc_backup": "account",
+        }
+        for value, expect in cases.items():
+            assert classify(value) == expect, (value, classify(value))
+
+    def test_parse_handles_comments_labels_types_and_dedupe(self):
+        text = ("# full-line comment\n"
+                "203.0.113.45   # C2 server\n"
+                "sha1=A94A8FE5CCB19BA61C4C0873D391E987982FBBD3\n"
+                "203.0.113.45\n"          # duplicate -> dropped
+                "\n"
+                "updates.example-c2.test\n")
+        iocs = parse_intel(text)
+        assert len(iocs) == 3
+        c2 = next(i for i in iocs if i["value"] == "203.0.113.45")
+        assert c2["type"] == "ipv4" and c2["label"] == "C2 server"
+        assert next(i for i in iocs if i["value"].startswith("A94A8"))["type"] == "sha1"
+
+    def test_parse_reads_a_file(self, tmp_path):
+        p = tmp_path / "iocs.txt"
+        p.write_text("203.0.113.45  # c2\nnotmalware.example\n")
+        iocs = parse_intel(str(p))
+        assert [i["value"] for i in iocs] == ["203.0.113.45", "notmalware.example"]
+
+
+class TestIocSweep:
+    def setup_method(self):
+        self.case = open_case(CASE)
+
+    def test_hits_and_misses_are_grounded(self):
+        r = case_ioc_sweep(self.case, iocs=[
+            "203.0.113.45", "svc_backup", "198.51.100.99", "d" * 64])
+        assert r["ioc_count"] == 4 and r["hits"] == 2 and r["clean"] == 2
+        by_value = {x["value"]: x for x in r["results"]}
+        assert by_value["203.0.113.45"]["hit"] and by_value["203.0.113.45"]["host_count"] == 3
+        assert not by_value["198.51.100.99"]["hit"] and by_value["198.51.100.99"]["hosts"] == []
+        # every example hit names a host, a package and an artifact file, and shows the value
+        for ex in by_value["203.0.113.45"]["examples"]:
+            assert ex["host"] and ex["package"] and ex["artifact"].endswith(".json")
+            assert "203.0.113.45" in ex["what"]
+
+    def test_sweep_finds_a_sysmon_only_ioc(self):
+        # the C2 domain appears only in WEB-01's Sysmon DNS; proves sysmon is swept
+        r = case_ioc_sweep(self.case, iocs=["updates.example-c2.test"])
+        res = r["results"][0]
+        assert res["hit"] and [h["host"] for h in res["hosts"]] == ["WEB-01"]
+        assert any(e["artifact"] == "sysmon.json" for e in res["examples"])
+
+    def test_sweep_accepts_strings_and_dicts(self):
+        a = sweep_indicators(
+            [(h, ev, self.case.packages.get(h, "")) for h, ev in self.case.evidence.items()],
+            ["203.0.113.45"])
+        b = sweep_indicators(
+            [(h, ev, self.case.packages.get(h, "")) for h, ev in self.case.evidence.items()],
+            [{"value": "203.0.113.45", "type": "ipv4", "label": ""}])
+        assert a["hits"] == b["hits"] == 1
+
+    def test_no_iocs_is_an_honest_error_not_a_crash(self):
+        r = case_ioc_sweep(self.case, iocs=[])
+        assert r.get("error") and r["ioc_count"] == 0 and r["hits"] == 0
+
+    def test_sample_intel_file_sweeps_the_sample_case(self):
+        r = case_ioc_sweep(self.case, intel_path="examples/sample-iocs.txt")
+        assert r["ioc_count"] == 9 and r["hits"] == 6 and r["clean"] == 3
+        assert set(r["hosts_affected"]) == {"WEB-01", "DB-02", "DC-01"}
+
+    def test_cli_sweep_runs_and_reports(self):
+        from typer.testing import CliRunner
+
+        from afa.cli import app
+        res = CliRunner().invoke(app, ["sweep", "--packages", CASE,
+                                       "--ioc", "203.0.113.45", "--ioc", "198.51.100.99"])
+        assert res.exit_code == 0
+        assert "IOC SWEEP" in res.stdout
+        assert "HIT" in res.stdout and "203.0.113.45" in res.stdout
+        assert "MISS" in res.stdout

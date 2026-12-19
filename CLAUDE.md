@@ -73,6 +73,22 @@ Security-event tools. The collector's own process activity is set aside by PID, 
 - The named-pipe signal belongs on the pivot TARGET (PSEXESVC runs there), so T1021.002 stays
   attributed to the destination host, not the source — a test guards this.
 
+### Fleet hunt: the IOC sweep (`afa/intel.py`, `afa/case_tools.py`)
+
+The sweep runs an analyst's intel list across every package in a case, one grounded search per
+IOC, and reports which indicators hit and which came back clean. This is the enterprise
+"I have intel, sweep the fleet" path.
+
+- It reuses the exact search `case_find_indicator` uses (`_scan_one` over `ARTIFACTS`), so a hit
+  always names the host, the package, the artifact and the matching row; the sweep adds no new way
+  to match, only orchestration over a list. `ARTIFACTS` now includes `sysmon` and `tasks`, so an
+  IOC that appears only in Sysmon (a C2 domain in event 22) or in a scheduled task is found.
+- A clean result means the indicator was NOT present in what was collected, bounded by each host's
+  collection coverage — never a proven absence. The IOC type is classified for display only
+  (`afa/intel.py`); matching never depends on it, so a wrong type guess cannot hide a real hit.
+- Each case tool stays deterministic and custody-bound; a test proves the planted IOCs hit the
+  right hosts AND the clean ones miss, that a Sysmon-only IOC is found, and that the CLI runs.
+
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
 - Timestamps are compared as instants (`timeutil.key/parse`), never as strings: real collections mix `…Z`, 7-digit fractions and local `-05:00` offsets. Don't reintroduce a string comparison of times anywhere that orders events.
@@ -112,7 +128,9 @@ afa/sysmon.py     Sysmon resolvers (optional, read ONLY when a host ran Sysmon):
                   built-in auditing cannot record; each grounded, each silent without Sysmon
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
-afa/case_tools.py the case-level tool belt (10 tools) for grounded questions across every host
+afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
+afa/case_tools.py the case-level tool belt (11 tools) for grounded questions across every host,
+                  including the IOC sweep (run an intel list across every package in the case)
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
 afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
 afa/egress.py     the air-gap guard (loopback allowed; remote refused unless AFA_ALLOW_EGRESS=1)
@@ -127,6 +145,7 @@ examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc
                            domain account svc_backup, web-01's clock 1h 00m 07s ahead, dc-01 a busy
                            DC with capped 4624 coverage, one blocked attempt at dc-01; web-01 and db-02
                            ran Sysmon, dc-01 did not), from make_sample_case.py
+examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
 tests/test_afa.py          the suite
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
@@ -159,7 +178,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 ### CLI commands (`afa/cli.py`)
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
-multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `gui --packages`.
+multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `gui --packages`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
 run `--mode offline` (default) or `--mode local`, and refuse cloud. `gui` binds `127.0.0.1:8420` by default.
@@ -170,6 +189,7 @@ python -m afa.cli rootcause --package examples/sample-collection
 python -m afa.cli gui       --package examples/sample-collection   # http://127.0.0.1:8420
 python -m afa.cli case      --packages examples/sample-case --out campaign.html
 python -m afa.cli case-ask  "Where else does 203.0.113.45 appear?" --packages examples/sample-case
+python -m afa.cli sweep     --packages examples/sample-case --iocs examples/sample-iocs.txt  # fleet IOC sweep
 python -m afa.cli gui       --packages examples/sample-case            # campaign view in the console
 ```
 
@@ -188,7 +208,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **235 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **244 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and
@@ -198,7 +218,9 @@ field; a busy host's logon coverage reported back to the time it is complete to;
 resolver firing on its real event and silent on a host without Sysmon, sysmon.json custody-checked,
 and the PsExec pipe attributed to the pivot target), the console serves the campaign and each host's
 pages offline, and case questions are answered only from the case tools with no network calls. The
-collector's event-parsing functions are also run under PowerShell against mock events
+IOC sweep runs an intel list across every host and proves the planted indicators hit the right hosts
+(including one that appears only in Sysmon) while the clean indicators miss, with the CLI exercised
+too. The collector's event-parsing functions are also run under PowerShell against mock events
 (`tests/collector_functions.ps1`, skipped when no PowerShell is present). On a single host, it proves the tools find the real persistence/USB/C2/
 scheduled-task/account/anti-forensic artifacts (and stay quiet on absent ones); that the
 Detection-Depth detectors catch LOLBin abuse, base64-decoded/obfuscated commands, anomalous

@@ -183,7 +183,7 @@ WEB-01 is a DMZ web server whose clock is set an hour wrong, the way a server wi
 
 ### Ask questions across the whole case
 
-The grounding contract holds across hosts. `case-ask` sends a question to ten deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
+The grounding contract holds across hosts. `case-ask` sends a question to eleven deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
 
 ```bash
 python -m afa.cli case-ask "Where else does A94A8FE5CCB19BA61C4C0873D391E987982FBBD3 appear?" --packages examples/sample-case
@@ -209,7 +209,7 @@ python -m afa.cli case-repl --packages examples/sample-case --mode local --model
 
 On its own, DC-01's evidence shows the attacker arrived over WinRM from another machine, but not which one. The case shows it was DB-02, at 09:50, as svc_backup, and the answer says so.
 
-The case tools are `case_overview`, `case_lateral_movement`, `case_clocks`, `case_shared_indicators`, `case_find_indicator`, `case_timeline`, `case_attack`, `case_coverage`, `case_sysmon` and `case_host_findings`. `case_sysmon` reports which hosts ran Sysmon and the injection, side-loading, C2 and persistence it caught on each, naming the hosts that ran no Sysmon rather than calling them clean. `case_lateral_movement` returns each hop with its method, account scope and evidence, the failed attempts, the leads and the logons off the path; `case_clocks` returns each host's clock and the logon pairs that check it; `case_coverage` returns how far back each host's event log was read. `case_find_indicator` lists every host and artifact where an IP, hash, file name, account or URL appears, ordered by when it first appeared on each host. File-system times are shown per hit but never used for that ordering, because they can be timestomped. With `--mode local`, a local model gets the same ten tools through the same agent loop. Cloud mode isn't offered for a case: cross-host questions stay on the host.
+The case tools are `case_overview`, `case_lateral_movement`, `case_clocks`, `case_shared_indicators`, `case_find_indicator`, `case_timeline`, `case_attack`, `case_coverage`, `case_sysmon`, `case_ioc_sweep` and `case_host_findings`. `case_sysmon` reports which hosts ran Sysmon and the injection, side-loading, C2 and persistence it caught on each, naming the hosts that ran no Sysmon rather than calling them clean. `case_ioc_sweep` runs a whole intel list across every host at once (see below). `case_lateral_movement` returns each hop with its method, account scope and evidence, the failed attempts, the leads and the logons off the path; `case_clocks` returns each host's clock and the logon pairs that check it; `case_coverage` returns how far back each host's event log was read. `case_find_indicator` lists every host and artifact where an IP, hash, file name, account or URL appears, ordered by when it first appeared on each host. File-system times are shown per hit but never used for that ordering, because they can be timestomped. With `--mode local`, a local model gets the same ten tools through the same agent loop. Cloud mode isn't offered for a case: cross-host questions stay on the host.
 
 ## MITRE ATT&CK mapping
 
@@ -229,6 +229,18 @@ On the bundled artifacts it surfaces 13 techniques across 6 tactics: PowerShell 
 Windows built-in auditing cannot record which DLL loaded into which process, a thread created in another process, or a handle opened into LSASS. When a host runs Sysmon, the collector reads that channel into a custody-checked `sysmon.json` (and stays silent on hosts without it), and dedicated resolvers turn it into grounded findings, each mapped to ATT&CK with the exact Sysmon event behind it: thread injection, LSASS access, process hollowing, DLL side-loading, unsigned drivers, per-process C2, attributed timestomps, WMI persistence and more. A host that never ran Sysmon is reported as "not collected", never as clean.
 
 ![Sysmon findings on a host that ran it, each traceable to its event](examples/gui_sysmon.png)
+
+### Fleet hunt: sweep an intel list across every host
+
+Real incidents start from indicators. Point AFA at every package you collected and hand it an intel list, and it tells you, grounded in evidence, exactly where each IOC hits and which came back clean:
+
+```bash
+python -m afa.cli sweep --packages examples/sample-case --iocs examples/sample-iocs.txt --out sweep.html
+```
+
+Every hit names the host, the package, the artifact and the matching row. The sweep searches every artifact type, so an indicator that only shows up in Sysmon DNS or a scheduled task is still found. A clean result means the indicator was not present in what was collected, bounded by each host's collection coverage, never a blind "all clear". The IOC type (hash, address, domain, file, registry key, account) is inferred for the report; matching never depends on it, so a wrong guess cannot hide a hit.
+
+![An IOC sweep across a three-host case, every hit traced to its artifact](examples/ioc_sweep.png)
 
 ## Quickstart (zero setup, no model, no network)
 
@@ -291,7 +303,8 @@ afa/correlate.py  cross-host correlation: a set of packages -> one campaign
 afa/lateral.py    how each hop was made, from both ends; source-side leads
 afa/clock.py      host clock offsets from the manifest, corrected before hosts are compared
 afa/timeutil.py   timestamps parsed and ordered by instant, never compared as text
-afa/case_tools.py the case-level tool belt for grounded questions across hosts
+afa/case_tools.py the case-level tool belt for grounded questions across hosts (incl. the IOC sweep)
+afa/intel.py      parse + classify an analyst's intel / IOC list for the fleet sweep
 afa/sysmon.py     Sysmon resolvers (optional): injection, side-loading, C2, persistence
 afa/gui.py        local FastAPI web console (127.0.0.1, no egress) + static/ SPA
 artifacts/        synthetic Windows evidence: registry.json + events.jsonl
@@ -320,7 +333,7 @@ pytest -q
 
 The suite proves the tools find the real persistence, USB, C2, scheduled-task, account, and anti-forensic artifacts (and stay quiet on absent indicators); that every mapped ATT&CK technique is backed by evidence; that the ingest layer normalizes Get-WinEvent JSON, CSV, and `.reg` exports correctly; that a collection package loads and that tampering with any file fails the custody check (and blocks analysis); that root-cause analysis reconstructs the kill-chain in order, extracts the right IOCs, and stays at the correct confidence (including dropping to low when no malicious activity is present); that the agent loop chains tools and assembles a grounded answer when driven by a scripted model; that the egress guard blocks remote URLs by default and allows them only on opt-in; and that a full offline investigation is grounded — every answer built from at least one tool call.
 
-Across hosts, it proves that a case is custody-checked package by package; that the attack path, shared indicators, unified timeline and ATT&CK rollup are rebuilt with per-host provenance; that each calibration rule above holds (failed logons, fan-outs, built-in accounts, shared-account-only cases, off-path logons, unreached footholds, a 4648 that never becomes a pivot, pairs that are too far apart on measured clocks); that each hop's method comes from its evidence (PsExec over SMB, WinRM, RDP, WMI) and that a bare logon stays unexplained; that clock offsets are applied in whole seconds without touching the digits the timestomp check reads, that a missing measurement is named, and that the logon pairs expose an hour of skew when the measurement is stripped; that the kill chain runs in activity order with a backdated time set aside; that the console serves the campaign and each host's pages offline; and that cross-host questions are answered only from the case tools, with no network calls. It also proves the v2.3 additions: that a reused account is named local (T1078.003) or domain (T1078.002) from its own domain field and left unstated when the host's name is unknown; that a remote scheduled task (4698 over RPC), DCOM, and the RDP source side are each read as a pivot from the evidence that shows them and quiet where it is absent; that the RDP user-name hash resolves to a known account; and that a busy host's coverage is reported back to the time it is complete to. It also proves the Sysmon layer: each resolver (thread injection, LSASS access, process tampering, DLL side-loading, unsigned drivers, per-process C2 network and DNS, attributed timestomp, WMI persistence, lateral named pipes, raw volume read, NTFS ADS, masquerade) fires on its real Sysmon event and stays silent on a host that ran no Sysmon; `sysmon.json` is custody-checked like every other file; the LSASS access mask discriminates a credential read from a benign query; and a host without Sysmon is reported as "not collected", never as a proven absence. The collector's own event-parsing functions — including the Sysmon converter — are run under PowerShell against mock events (`tests/collector_functions.ps1`). 235 tests in all.
+Across hosts, it proves that a case is custody-checked package by package; that the attack path, shared indicators, unified timeline and ATT&CK rollup are rebuilt with per-host provenance; that each calibration rule above holds (failed logons, fan-outs, built-in accounts, shared-account-only cases, off-path logons, unreached footholds, a 4648 that never becomes a pivot, pairs that are too far apart on measured clocks); that each hop's method comes from its evidence (PsExec over SMB, WinRM, RDP, WMI) and that a bare logon stays unexplained; that clock offsets are applied in whole seconds without touching the digits the timestomp check reads, that a missing measurement is named, and that the logon pairs expose an hour of skew when the measurement is stripped; that the kill chain runs in activity order with a backdated time set aside; that the console serves the campaign and each host's pages offline; and that cross-host questions are answered only from the case tools, with no network calls. It also proves the v2.3 additions: that a reused account is named local (T1078.003) or domain (T1078.002) from its own domain field and left unstated when the host's name is unknown; that a remote scheduled task (4698 over RPC), DCOM, and the RDP source side are each read as a pivot from the evidence that shows them and quiet where it is absent; that the RDP user-name hash resolves to a known account; and that a busy host's coverage is reported back to the time it is complete to. It also proves the Sysmon layer: each resolver (thread injection, LSASS access, process tampering, DLL side-loading, unsigned drivers, per-process C2 network and DNS, attributed timestomp, WMI persistence, lateral named pipes, raw volume read, NTFS ADS, masquerade) fires on its real Sysmon event and stays silent on a host that ran no Sysmon; `sysmon.json` is custody-checked like every other file; the LSASS access mask discriminates a credential read from a benign query; and a host without Sysmon is reported as "not collected", never as a proven absence. It also proves the fleet IOC sweep: an intel list run across every host hits the planted indicators on the right hosts (including one that appears only in Sysmon) and marks the clean indicators as misses, each hit traced to its artifact, with the CLI exercised. The collector's own event-parsing functions — including the Sysmon converter — are run under PowerShell against mock events (`tests/collector_functions.ps1`). 244 tests in all.
 
 ## What this is and isn't
 
@@ -330,7 +343,11 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 ## Roadmap
 
-Shipped in this release (v2.4):
+Shipped in this release (v2.5):
+
+- **Fleet IOC sweep.** Point AFA at every package you collected and hand it an intel list; it runs each indicator across every host at once and reports where each one hits, grounded in the artifact and the matching row, and which came back clean. It searches every artifact type, Sysmon and scheduled tasks included, so an indicator that shows up only in Sysmon DNS is still found. A clean result is bounded by each host's collection coverage, never a blind all-clear. Ships with a CLI (`afa sweep`), a case tool (`case_ioc_sweep`), and a standalone HTML report.
+
+Shipped in v2.4:
 
 - **Sysmon when present.** When a host ran Sysmon, the collector reads its channel (gated — silent on hosts without it) into a custody-checked `sysmon.json`, and deterministic resolvers surface the image-load and in-memory telemetry Windows built-in auditing cannot record: thread injection (event 8), LSASS and cross-process handle access (10), process hollowing/tampering (25), DLL side-loading (7), unsigned drivers (6), per-process C2 network (3) and DNS (22), timestomps attributed to the process that made them (2), WMI-subscription persistence (19/20/21), remote-execution named pipes (17/18), raw volume reads (9), NTFS alternate data streams (15) and renamed-binary masquerade (1). Each maps to ATT&CK with its supporting event, and a host without Sysmon is reported as "not collected", never as clean.
 
@@ -343,10 +360,12 @@ Shipped in v2.3:
 
 What's next:
 
-- **Memory-resident signals.** A live, read-only tier — per-process loaded modules, private RWX regions, injected thread start addresses and LSASS handles via OS APIs, so injection and side-loading are caught even on hosts without Sysmon — plus ingest of an existing Volatility run (malfind/ldrmodules/netscan) as an optional offline source. Full RAM acquisition stays an explicit opt-in, fenced off from the read-only triage path.
+- **Frequency stacking / outlier hunt.** Across the whole fleet, surface the rare artifact: the service, driver, scheduled task, autorun or process that sits on only one or two of N hosts. This is how you find evil without intel, and it is the natural companion to the sweep.
+- **Memory-resident signals.** A live, read-only tier: per-process loaded modules, private RWX regions, injected thread start addresses and LSASS handles via OS APIs, so injection and side-loading are caught even on hosts without Sysmon. Plus ingest of an existing Volatility run (malfind, ldrmodules, netscan) as an optional offline source. Full RAM acquisition stays an explicit opt-in, fenced off from the read-only triage path.
+- **Collection breadth and robustness.** Amcache and SRUM, live `$MFT` and `$UsnJrnl` capture, parallel fan-out, and clean handling of access-denied and EDR-locked facilities on real hosts.
+- **Engagement output.** A findings register, an IOC block-list export for the SOC, and a stakeholder timeline readout, generated from the same grounded results.
 - **A fanned-out live run.** The same collector against two or three real lab hosts over WinRM, producing genuine cross-host 4624s, to confirm the fields and clock offsets end to end in the field, not just in CI.
-- **Kerberos service tickets.** On a domain controller, 4769/4768 to corroborate which service a reused account reached, alongside the 4624 on the member server.
-- **A distributable verifier.** A standalone re-check of a sealed package's custody that an outside party can run without the analyzer.
+- **Kerberos service tickets.** On a domain controller, 4769 and 4768 to corroborate which service a reused account reached, alongside the 4624 on the member server.
 
 ## License
 

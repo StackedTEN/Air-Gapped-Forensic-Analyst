@@ -224,6 +224,12 @@ On the bundled artifacts it surfaces 13 techniques across 6 tactics: PowerShell 
 
 ![MITRE ATT&CK coverage, every cell backed by evidence](examples/attack_matrix.png)
 
+### Sysmon, when the host runs it
+
+Windows built-in auditing cannot record which DLL loaded into which process, a thread created in another process, or a handle opened into LSASS. When a host runs Sysmon, the collector reads that channel into a custody-checked `sysmon.json` (and stays silent on hosts without it), and dedicated resolvers turn it into grounded findings, each mapped to ATT&CK with the exact Sysmon event behind it: thread injection, LSASS access, process hollowing, DLL side-loading, unsigned drivers, per-process C2, attributed timestomps, WMI persistence and more. A host that never ran Sysmon is reported as "not collected", never as clean.
+
+![Sysmon findings on a host that ran it, each traceable to its event](examples/gui_sysmon.png)
+
 ## Quickstart (zero setup, no model, no network)
 
 ```bash

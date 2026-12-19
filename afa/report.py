@@ -701,3 +701,106 @@ def render_case_html(campaign: dict) -> str:
 
   <footer>generated {now} &nbsp;·&nbsp; air-gapped-forensic-analyst · cross-host correlation</footer>
 </div></body></html>"""
+
+
+# --------------------------------------------------------------------------
+# IOC sweep (fleet hunt) — terminal + standalone HTML
+# --------------------------------------------------------------------------
+def render_sweep_terminal(result: dict, case_id: str = "") -> str:
+    """Plain text (printed literally by the CLI, never through Rich markup)."""
+    if result.get("error"):
+        return f"IOC sweep: {result['error']}"
+    hosts_n = len(result.get("hosts_searched", []))
+    out = [f"IOC SWEEP{('  ·  case ' + case_id) if case_id else ''}"
+           f"  ·  {result['ioc_count']} indicator(s) across {hosts_n} host(s)"]
+    affected = result.get("hosts_affected", [])
+    out.append(f"  {result['hits']} hit · {result['clean']} clean"
+               + (f"  ·  hosts affected: {', '.join(affected)}" if affected else ""))
+    out.append("")
+    for r in result.get("results", []):
+        label = f"  ({r['label']})" if r.get("label") else ""
+        if r["hit"]:
+            hosts = ", ".join(h["host"] for h in r["hosts"])
+            out.append(f"HIT   {r['value'][:48]:<48} {r['type']:<9} {r['host_count']} host(s): {hosts}{label}")
+            for ex in r["examples"][:3]:
+                out.append(f"         {ex['host']} {ex['artifact']}  {ex['what'][:92]}")
+        else:
+            out.append(f"MISS  {r['value'][:48]:<48} {r['type']:<9} clean{label}")
+    return "\n".join(out)
+
+
+_SWEEP_CSS = """
+  :root { --ink:#f7f2e8; --ink2:#efe7d7; --line:#dccfb9; --paper:#2a2016; --muted:#65574a;
+    --faint:#7d6e5a; --ember:#b4441d; --gold:#8a6110; --teal:#1d7466; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--ink); color:var(--paper);
+    font-family:"Spline Sans",system-ui,sans-serif; line-height:1.5; }
+  .wrap { max-width:1080px; margin:0 auto; padding:40px 28px 80px; }
+  .eyebrow { font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; letter-spacing:.14em;
+    text-transform:uppercase; color:var(--ember); margin:0 0 8px; }
+  h1 { font-size:26px; margin:0 0 6px; }
+  .sub { color:var(--muted); font-size:14px; margin:0 0 22px; }
+  .pill { display:inline-block; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px;
+    padding:4px 10px; border-radius:999px; border:1px solid var(--line); margin:0 6px 6px 0; }
+  .pill.hit { color:var(--ember); border-color:rgba(180,68,29,.4); background:rgba(180,68,29,.07); }
+  .pill.clean { color:var(--teal); border-color:rgba(29,116,102,.35); background:rgba(29,116,102,.06); }
+  table { width:100%; border-collapse:collapse; margin-top:10px; }
+  th { text-align:left; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px;
+    letter-spacing:.08em; text-transform:uppercase; color:var(--faint); padding:8px 10px;
+    border-bottom:1px solid var(--line); }
+  td { padding:11px 10px; border-bottom:1px solid var(--line); vertical-align:top; font-size:13.5px; }
+  tr.hit .s { color:var(--ember); font-weight:700; }
+  tr.miss .s { color:var(--teal); }
+  tr.miss td { opacity:.72; }
+  .v { font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12.5px; word-break:break-all; }
+  .t { color:var(--muted); font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11.5px; }
+  .lbl { display:inline-block; margin-left:8px; font-family:"Spline Sans",sans-serif; font-size:11.5px;
+    color:var(--gold); }
+  .prov { font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; color:var(--text-soft,#3b3025);
+    background:var(--ink2); border:1px solid var(--line); border-left:3px solid var(--gold);
+    border-radius:7px; padding:5px 9px; margin:5px 0 0; word-break:break-word; }
+  .prov .p1 { color:var(--ember); }
+  footer { margin-top:28px; color:var(--faint); font-size:12px; }
+"""
+
+
+def render_sweep_html(result: dict, case_id: str = "") -> str:
+    import html as _html
+    rows = []
+    for r in result.get("results", []):
+        cls = "hit" if r["hit"] else "miss"
+        label = f'<span class="lbl">{_html.escape(r["label"])}</span>' if r.get("label") else ""
+        if r["hit"]:
+            hosts = ", ".join(_html.escape(h["host"]) for h in r["hosts"])
+            prov = "".join(
+                f'<div class="prov"><span class="p1">{_html.escape(e["host"])} · {_html.escape(e["artifact"])}</span> '
+                f'{_html.escape(e["what"])}</div>' for e in r["examples"][:4])
+            cell = f"{hosts}{prov}"
+            state = f"HIT · {r['host_count']}"
+        else:
+            cell = "—"
+            state = "clean"
+        rows.append(
+            f'<tr class="{cls}"><td class="v">{_html.escape(r["value"])} {label}</td>'
+            f'<td class="t">{_html.escape(r["type"])}</td>'
+            f'<td class="s">{state}</td><td>{cell}</td></tr>')
+    if result.get("error"):
+        rows = [f'<tr><td colspan="4">{_html.escape(result["error"])}</td></tr>']
+    affected = ", ".join(_html.escape(h) for h in result.get("hosts_affected", [])) or "none"
+    sub = (f"{result.get('ioc_count', 0)} indicators · "
+           f"{result.get('hits', 0)} hit · {result.get('clean', 0)} clean · "
+           f"{len(result.get('hosts_searched', []))} hosts searched · hosts affected: {affected}")
+    head = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            f"<title>IOC sweep{(' · ' + case_id) if case_id else ''}</title><style>"
+            + _SWEEP_CSS + "</style></head><body><div class=\"wrap\">")
+    body = (f'<p class="eyebrow">Air-gapped · DFIR · fleet hunt</p>'
+            f'<h1>IOC sweep{(" · case " + _html.escape(case_id)) if case_id else ""}</h1>'
+            f'<p class="sub">{_html.escape(sub)}</p>'
+            '<table><thead><tr><th>Indicator</th><th>Type</th><th>Result</th>'
+            '<th>Hosts &amp; evidence</th></tr></thead><tbody>'
+            + "".join(rows) + "</tbody></table>"
+            '<footer>Every hit traces to a collected, custody-checked artifact. '
+            'A clean result means the indicator was not present in what was collected, '
+            "bounded by each host's collection coverage.</footer></div></body></html>")
+    return head + body

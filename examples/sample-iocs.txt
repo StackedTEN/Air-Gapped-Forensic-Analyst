@@ -1,0 +1,18 @@
+# AFA sample intel list — sweep across examples/sample-case:
+#   python -m afa.cli sweep --packages examples/sample-case --iocs examples/sample-iocs.txt
+#
+# One IOC per line. Type is inferred; force it with "type=value" (e.g. sha1=ABC...).
+# A trailing "  # text" is a label shown in the report. A full-line "#" is a comment.
+
+# --- known-bad from this incident (expected hits) ---
+203.0.113.45                               # C2 server
+updates.example-c2.test                    # C2 domain, seen in Sysmon DNS
+sha1=A94A8FE5CCB19BA61C4C0873D391E987982FBBD3   # dropper hash
+version.dll                                # side-loaded DLL
+svc_backup                                 # reused CORP service account
+\Users\Public\svchost.exe                  # dropper path
+
+# --- confirm these are absent (expected clean) ---
+198.51.100.99                              # unrelated address
+notmalware.example                         # unrelated domain
+deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef   # random SHA-256

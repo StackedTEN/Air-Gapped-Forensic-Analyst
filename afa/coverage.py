@@ -1,0 +1,144 @@
+"""What the event-log collection actually reached — so a quiet result is read right.
+
+The collector (2.3+) reads each event ID on its own over a time window, newest first,
+keeping the newest `MaxEvents` in full. Past that it keeps the first event of each
+combination (for a logon: the account, its domain, the logon type, the source and the
+authentication package) and counts the repeats. It records all of that in the package's
+`coverage.json`, which this module reads.
+
+Why it matters: a busy host (a domain controller writes thousands of 4624s an hour) used
+to fill the old flat 2,000-event cap with a few hours of logons, so "no logon from X" might
+only mean the window never reached X. Coverage turns that into a stated fact — "4624 is
+complete back to 2026-05-02T06:10:00Z; before that only the first logon of each account
+and source was kept" — instead of a silent gap. It never changes a finding; it qualifies
+one, the same way the clock block qualifies cross-host order.
+
+Deterministic and dependency-free; a package without coverage.json (collector < 2.3, or
+your own exports) reads as "coverage not recorded", and nothing downstream breaks.
+"""
+
+from __future__ import annotations
+
+from . import timeutil
+
+# event IDs an investigator most often asks "did we reach far enough?" about
+_LOGON_IDS = {4624, 4625}
+
+
+def _num(v):
+    try:
+        return None if v in (None, "") else int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def has_coverage(ev) -> bool:
+    return bool(getattr(ev, "coverage", None) and ev.coverage.get("events"))
+
+
+def window(ev) -> dict:
+    """The requested collection window: {days, start, max_events} ('' when absent)."""
+    c = getattr(ev, "coverage", None) or {}
+    return {"days": c.get("window_days"), "start": c.get("window_start") or "",
+            "max_events": c.get("max_events")}
+
+
+def _complete_back_to(row: dict) -> str:
+    """How far back this event ID is fully covered, as written ('' if unknown)."""
+    if row.get("complete"):
+        return row.get("window_start") or ""
+    # the oldest event kept in full is the complete-since point
+    return row.get("complete_since") or ""
+
+
+def event_rows(ev) -> list[dict]:
+    """Per event ID: whether the window was fully read, and where full coverage stopped.
+
+    Each row: log, event_id, complete (bool), complete_back_to, kept, read,
+    first_of_combination, repeats_not_kept, capped (bool), note, error.
+    """
+    c = getattr(ev, "coverage", None) or {}
+    out = []
+    for r in c.get("events", []):
+        capped = not r.get("complete", True) and bool(r.get("first_of_combination")
+                                                       or r.get("repeats_not_kept"))
+        out.append({
+            "log": r.get("log", ""), "event_id": r.get("event_id"),
+            "complete": bool(r.get("complete", True)),
+            "complete_back_to": _complete_back_to(r),
+            "kept": _num(r.get("kept")) or 0, "read": _num(r.get("read")) or 0,
+            "first_of_combination": _num(r.get("first_of_combination")) or 0,
+            "repeats_not_kept": _num(r.get("repeats_not_kept")) or 0,
+            "computer_accounts_counted": _num(r.get("computer_accounts_counted")) or 0,
+            "window_start": r.get("window_start") or "",
+            "oldest_read": r.get("oldest_read") or "",
+            "capped": capped, "note": r.get("note") or "", "error": r.get("error") or "",
+            "repeats": r.get("repeats") or [],
+        })
+    return out
+
+
+def describe_event(row: dict) -> str:
+    """One plain sentence about how far one event ID's collection reached."""
+    log, eid = row.get("log", ""), row.get("event_id")
+    if row.get("error") and row["error"] != "log not found on this host":
+        return f"Event {eid} ({log}): could not be read — {row['error']}."
+    if row["error"] == "log not found on this host":
+        return f"Event {eid} ({log}): this log does not exist on the host."
+    if not row["capped"]:
+        back = row.get("complete_back_to") or row.get("window_start")
+        when = f" back to {back}" if back else ""
+        return (f"Event {eid} ({log}): the whole window was read{when} — "
+                f"{row['kept']} event(s), none dropped.")
+    back = row["complete_back_to"] or "the start of the kept events"
+    extra = (f" Before that, the first of each combination was kept and "
+             f"{row['repeats_not_kept']} repeat(s) were counted, not kept"
+             if row["repeats_not_kept"] else
+             f" Before that, {row['first_of_combination']} earlier event(s) were kept as the "
+             f"first of their combination")
+    return (f"Event {eid} ({log}): complete back to {back} "
+            f"({row['kept']} kept of {row['read']} read).{extra}.")
+
+
+def reaches_back_to(ev, event_id: int) -> str:
+    """The time an event ID is fully covered back to, '' if unknown/uncapped-whole-window."""
+    for r in event_rows(ev):
+        if r["event_id"] == event_id:
+            return r["complete_back_to"] if r["capped"] else (r.get("window_start") or "")
+    return ""
+
+
+def logon_summary(ev) -> dict:
+    """Logon coverage (4624/4625): did the window reach a given earlier time, and which
+    account/source combinations were seen only as counted repeats, not kept in full."""
+    rows = [r for r in event_rows(ev) if r["event_id"] in _LOGON_IDS]
+    capped = [r for r in rows if r["capped"]]
+    combos = []
+    for r in rows:
+        for c in r.get("repeats", []):
+            combos.append({"event_id": r["event_id"], **c})
+    combos.sort(key=lambda c: -(c.get("count") or 0))
+    return {"rows": rows, "capped": capped,
+            "complete": not capped,
+            # the latest complete-back-to across the logon IDs: before it, logon data is partial
+            "partial_before": timeutil.earliest([r["complete_back_to"] for r in capped
+                                                 if r["complete_back_to"]]) if capped else "",
+            "counted_combinations": combos[:50]}
+
+
+def notes(ev) -> list[str]:
+    """Case-level notes about reach: only the event IDs the window did not fully cover."""
+    if not has_coverage(ev):
+        return []
+    out = []
+    w = window(ev)
+    for r in event_rows(ev):
+        if r["capped"]:
+            out.append(describe_event(r))
+    if out:
+        days = w.get("days")
+        head = (f"The collection window was {days} day(s); some event IDs have more events "
+                f"in it than the per-ID cap ({w.get('max_events')}), so they are complete only "
+                f"back to the times below, not for the whole window:")
+        return [head] + out
+    return []

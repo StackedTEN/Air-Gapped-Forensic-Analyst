@@ -66,6 +66,13 @@ class OfflinePlanner:
 
         if any(w in ql for w in ("mitre", "att&ck", "technique", "ttp", "tactic", "kill chain")):
             return [("map_attack", {})]
+        if any(w in ql for w in ("local account", "domain account", "local or domain", "t1078",
+                                 "auth package", "authentication package", "logon session",
+                                 "who logged on", "remote logon", "logon type")):
+            return [("logon_sessions", {})]
+        if any(w in ql for w in ("coverage", "how far back", "reach back", "window", "complete back",
+                                 "capped", "busy host", "enough events", "far enough", "2000")):
+            return [("collection_coverage", {})]
         if any(w in ql for w in ("wmi", "subscription", "event consumer", "event filter", "consumerbinding")):
             return [("wmi_persistence", {})]
         if any(w in ql for w in ("process tree", "process chain", "parent process", "spawn", "what spawned")):
@@ -258,6 +265,31 @@ class OfflinePlanner:
                     parts.append(f"Account changes ({r['count']}): {lines}.")
                 else:
                     parts.append("Account changes: none found.")
+            elif c.name == "logon_sessions":
+                if r["count"]:
+                    lines = "; ".join(
+                        f"{i['ts']} {i['domain'] + chr(92) if i['domain'] else ''}{i['account']}"
+                        f" (type {i['logon_type']}{', ' + i['auth_package'] if i['auth_package'] else ''})"
+                        f" from {i['src_host'] or i['src_ip'] or '?'}"
+                        f"{' [' + i['scope'] + ' account]' if i['scope'] else ''}" for i in r["items"][:6])
+                    parts.append(f"Remote logons ({r['count']}: {r['domain_count']} domain, "
+                                 f"{r['local_count']} local): {lines}.")
+                else:
+                    parts.append("Remote logons (4624 type 3/10): none recorded.")
+            elif c.name == "collection_coverage":
+                if not r.get("recorded"):
+                    parts.append(f"Collection coverage: {r.get('note', 'not recorded')}.")
+                elif r["capped"]:
+                    w = r.get("window", {})
+                    lines = "; ".join(f"event {i['event_id']} ({i['log']}) complete back to "
+                                      f"{i['complete_back_to'] or '?'}" for i in r["capped"][:6])
+                    parts.append(f"Collection coverage: a {w.get('days')}-day window, cap "
+                                 f"{w.get('max_events')}/event ID. Not fully covered: {lines}. "
+                                 f"Everything else was read for the whole window.")
+                else:
+                    w = r.get("window", {})
+                    parts.append(f"Collection coverage: the whole {w.get('days')}-day window was read "
+                                 f"for every event ID (cap {w.get('max_events')} not reached).")
             elif c.name == "network_connections":
                 if r["count"]:
                     lines = "; ".join(f"{i.get('process') or 'pid ' + str(i.get('pid'))} -> "
@@ -348,6 +380,8 @@ _ENTRY = ("entry", "patient zero", "first host", "first compromised", "initial a
 _OVERVIEW = ("root cause", "summary", "summar", "overview", "what happened", "campaign",
              "scope", "how bad")
 _ATTACK = ("mitre", "att&ck", "technique", "ttp", "tactic", "kill chain")
+_COVERAGE = ("coverage", "how far back", "reach back", "far enough", "complete back",
+             "window", "capped", "busy host", "enough events", "collected that far")
 
 
 def _has(text: str, words) -> bool:
@@ -404,6 +438,8 @@ class CaseOfflinePlanner:
             return plan + [("case_lateral_movement", {})] if lateral else plan
         if _has(ql, _CLOCK):
             return [("case_clocks", {})]
+        if _has(ql, _COVERAGE):
+            return [("case_coverage", {})]
         if _has(ql, _ATTACK):
             return [("case_attack", {})]
         if lateral:
@@ -519,6 +555,29 @@ class CaseOfflinePlanner:
                 techs = "; ".join(f"{t['id']} {t['name']} on {', '.join(t['hosts'])}" for t in r["techniques"])
                 parts.append(f"ATT&CK across the case: {r['technique_count']} technique(s) in "
                              f"{r['tactics_covered']} tactic(s): {techs}.")
+            elif c.name == "case_coverage":
+                said = False
+                for h in r["hosts"]:
+                    if not h.get("recorded"):
+                        continue
+                    capped = h.get("capped") or []
+                    lg = h.get("logon") or {}
+                    if lg.get("partial_before"):
+                        parts.append(f"{h['host']}: logons are complete back to {lg['partial_before']} "
+                                     f"(a busy host; the window reached no further for 4624/4625).")
+                        said = True
+                    elif capped:
+                        parts.append(f"{h['host']}: event ID(s) {', '.join(str(x) for x in capped)} "
+                                     f"did not cover the whole window.")
+                        said = True
+                nr = r.get("not_recorded") or []
+                if nr:
+                    parts.append(f"No coverage was recorded for {', '.join(nr)} "
+                                 f"(collector < 2.3, or own exports).")
+                    said = True
+                if not said:
+                    parts.append("Every host's event-log collection covered the whole window; no "
+                                 "event ID hit the per-ID cap.")
             elif c.name == "case_host_findings":
                 phases = "; ".join(f"{s['title']}{' (' + s['ts'] + ')' if s['ts'] else ''}" for s in r["chain"])
                 io = r["iocs"]

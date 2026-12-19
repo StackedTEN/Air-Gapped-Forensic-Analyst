@@ -26,7 +26,13 @@ class Evidence:
     filesystem: list[dict] = field(default_factory=list)    # $MFT / file-system timeline
     browser: list[dict] = field(default_factory=list)       # browser history + downloads
     wmi: list[dict] = field(default_factory=list)           # WMI event-subscription persistence
+    tasks: list[dict] = field(default_factory=list)         # scheduled tasks present at collection
     collection_warnings: list[str] = field(default_factory=list)
+    # what the event-log reading reached, per log and per event ID (collector 2.3+);
+    # and who/where/when the collection ran, so the collector's own logon is set aside
+    coverage: dict = field(default_factory=dict)
+    collection: dict = field(default_factory=dict)
+    host_meta: dict = field(default_factory=dict)
     source: str = ""
     host_name: str = ""
 

@@ -21,11 +21,11 @@ from .brief import build_brief, render_brief
 from .loader import load_evidence
 from .package import load_package, verify_package
 from .rootcause import build_reconstruction
-from .tools import (analyze_command_intent, browser_history, detect_antiforensics,
-                    detect_lineage_anomalies, detect_lolbins, detect_timestomping,
-                    explicit_credentials, filesystem_timeline, list_autoruns, map_attack,
-                    prefetch_execution, scheduled_tasks, service_installs, shimcache_entries,
-                    timeline, wmi_persistence)
+from .tools import (analyze_command_intent, browser_history, collection_coverage,
+                    detect_antiforensics, detect_lineage_anomalies, detect_lolbins,
+                    detect_timestomping, explicit_credentials, filesystem_timeline, list_autoruns,
+                    logon_sessions, map_attack, prefetch_execution, scheduled_tasks,
+                    service_installs, shimcache_entries, timeline, wmi_persistence)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -79,7 +79,9 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
             "timestomp": detect_timestomping(ev)["items"],
             "service_installs": service_installs(ev)["items"],
             "explicit_credentials": explicit_credentials(ev)["items"],
+            "logons": logon_sessions(ev)["items"],
         },
+        "coverage": collection_coverage(ev),
     }
 
 

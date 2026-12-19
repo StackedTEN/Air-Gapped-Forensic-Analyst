@@ -191,6 +191,15 @@ def case_attack(case: Case) -> dict:
     return {"count": a["technique_count"], **a}
 
 
+def case_coverage(case: Case) -> dict:
+    """How far back each host's event-log collection reached — whether a quiet logon result means 'none' or 'not collected that far back' (busy hosts)."""
+    cov = case.campaign.get("coverage") or {}
+    rows = cov.get("hosts", [])
+    return {"count": len(rows), "hosts": rows,
+            "recorded": [r["host"] for r in rows if r.get("recorded")],
+            "not_recorded": [r["host"] for r in rows if not r.get("recorded")]}
+
+
 def case_host_findings(case: Case, host: str) -> dict:
     """One host's own analysis inside the case: root cause, attack chain, IOCs and gaps."""
     h = case.resolve_host(host)
@@ -228,6 +237,7 @@ _CASE_REGISTRY = {
         "around": {"type": "string", "description": "ISO timestamp to center on"},
         "minutes": {"type": "integer", "description": "window half-width in minutes"}}),
     "case_attack": (case_attack, {}),
+    "case_coverage": (case_coverage, {}),
     "case_host_findings": (case_host_findings, {
         "host": {"type": "string", "description": "a host name in the case"}}),
 }

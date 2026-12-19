@@ -34,6 +34,8 @@ INITIATOR_VECTOR = {
     "wmiprvse.exe": ("remote WMI execution (lateral movement)", "high"),
     "psexesvc.exe": ("remote service execution from another host (PsExec, lateral movement)", "high"),
     "wsmprovhost.exe": ("PowerShell remoting (WinRM) from another host (lateral movement)", "high"),
+    "dllhost.exe": ("DCOM remote execution from another host (lateral movement)", "high"),
+    "mmc.exe": ("DCOM remote execution from another host (MMC, lateral movement)", "high"),
     "services.exe": ("execution via a Windows service", "medium"),
     "taskeng.exe": ("execution via a scheduled task", "medium"),
     "svchost.exe": ("execution under a service-host process", "medium"),
@@ -43,7 +45,8 @@ INITIATOR_VECTOR = {
 # Parents that mean the code was started from ANOTHER machine. A host whose first
 # malicious process came through one of these was reached by lateral movement, so a
 # case keeps walking back to the host it came from instead of naming it the entry.
-LATERAL_PARENTS = {"wmiprvse.exe", "psexesvc.exe", "wsmprovhost.exe"}
+# (dllhost.exe/mmc.exe: a DCOM-activated COM server hosting the payload.)
+LATERAL_PARENTS = {"wmiprvse.exe", "psexesvc.exe", "wsmprovhost.exe", "dllhost.exe", "mmc.exe"}
 
 PHASE_TITLE = {
     "Initial Access": "Initial access",

@@ -40,7 +40,21 @@ EVENT_KEYS = ("ts", "event_id", "channel", "computer", "user",
               #                 events disagree on whether it names the source or the
               #                 target, so it is only matched against a host's own IPs)
               #   service_name  7045/4697 ServiceName (ImagePath goes in cmdline)
-              "subject_user", "target_host", "target_info", "net_address", "service_name")
+              "subject_user", "target_host", "target_info", "net_address", "service_name",
+              # v2.3: whether a reused account is local or domain, more ways to move, and
+              # the logon-session identifiers that stitch a logon to what it did. All "".
+              #   target_domain      4624/4625/4648: the account's domain (vs the host
+              #                      name = a local account -> T1078.003, else T1078.002)
+              #   auth_package       4624/4625: NTLM, Kerberos, Negotiate
+              #   logon_process      4624/4625: Advapi, NtLmSsp, Kerberos, seclogo, User32
+              #   logon_id           4624/4688: the session a logon opened / a process runs in
+              #   subject_logon_id   the session that caused the event (the actor's)
+              #   task_name          4698/4699/106/141: the scheduled task
+              #   client_process_id  4698: 0 with rpc_locality 0 = created from another host
+              #   rpc_locality       4698: RpcCallClientLocality (0 = remote RPC)
+              #   account_hash       RDP client 1029: Base64(SHA256(user name typed))
+              "target_domain", "auth_package", "logon_process", "logon_id", "subject_logon_id",
+              "task_name", "client_process_id", "rpc_locality", "account_hash")
 
 
 # --------------------------------------------------------------------------
@@ -113,52 +127,124 @@ def image_name(command: str) -> str:
     return _basename(path)
 
 
+_RDP_LOG = "terminalservices-rdpclient"
+_TASK_LOG = "taskscheduler"
+
+
+def _clean(v: str) -> str:
+    return "" if v in ("-", "", None) else v.strip()
+
+
+def _task_from_content(xml_text: str) -> tuple[str, str, str]:
+    """(command, principal, author) from a scheduled task's TaskContent XML."""
+    if not xml_text or "<" not in xml_text:
+        return "", "", ""
+    cmds = re.findall(r"<Command>(.*?)</Command>", xml_text, re.S)
+    args = re.findall(r"<Arguments>(.*?)</Arguments>", xml_text, re.S)
+    command = " ".join(f"{c.strip()} {(args[i].strip() if i < len(args) else '')}".strip()
+                       for i, c in enumerate(cmds)).strip()
+    princ = re.search(r"<UserId>(.*?)</UserId>", xml_text, re.S)
+    author = re.search(r"<Author>(.*?)</Author>", xml_text, re.S)
+    return command, (princ.group(1).strip() if princ else ""), (author.group(1).strip() if author else "")
+
+
 def _norm_winevent(obj: dict) -> dict:
     msg = obj.get("Message") or obj.get("message") or ""
     eid = obj.get("Id", obj.get("EventID", obj.get("event_id", 0)))
     eid_i = int(eid) if str(eid).isdigit() else 0
+    channel = obj.get("LogName") or obj.get("channel") or ""
+    chan_l = channel.lower()
     proc = _basename(_from_message(msg, "New Process Name"))
     parent = _basename(_from_message(msg, "Creator Process Name"))
     cmdline = _from_message(msg, "Process Command Line")
     user = _from_message(msg, "Account Name") or obj.get("user", "")
+    logon_type = _from_message(msg, "Logon Type")
     # logon source (4624/4625) — for cross-host correlation. Best-effort from the
     # rendered message; absent on other event types, defaults to "".
-    src_ip = _from_message(msg, "Source Network Address")
-    if src_ip in ("-", "::1", "127.0.0.1"):
+    src_ip = _clean(_from_message(msg, "Source Network Address"))
+    if src_ip in ("::1", "127.0.0.1"):
         src_ip = ""
-    src_host = _from_message(msg, "Workstation Name")
-    if src_host == "-":
-        src_host = ""
-    extra = {"subject_user": "", "target_host": "", "target_info": "",
-             "net_address": "", "service_name": ""}
+    src_host = _clean(_from_message(msg, "Workstation Name"))
+    extra = {k: "" for k in EVENT_KEYS[13:]}   # every v2.2/v2.3 field, defaulting to ""
+
+    # RDP client log (the SOURCE side of Remote Desktop) — same IDs as other logs,
+    # so disambiguate by channel before anything else.
+    if _RDP_LOG in chan_l:
+        proc = "mstsc.exe"
+        if eid_i == 1024:
+            m = re.search(r"server\s*\(?([^)\r\n]+)\)?", msg, re.I)
+            extra["target_host"] = _clean(m.group(1).strip()) if m else ""
+        elif eid_i == 1102:
+            m = re.search(r"server\s+([0-9a-fA-F:.]+)", msg)
+            extra["net_address"] = _clean(m.group(1)) if m else ""
+        elif eid_i == 1027:
+            m = re.search(r"domain\s*\(?([^)\r\n]+?)\)?\s+with session", msg, re.I)
+            extra["target_info"] = _clean(m.group(1).strip()) if m else ""
+        elif eid_i == 1029:
+            m = re.search(r"([A-Za-z0-9+/]{20,}=+-?)", msg)
+            extra["account_hash"] = m.group(1) if m else ""
+        return {"ts": parse_ts(obj.get("TimeCreated") or obj.get("ts")), "event_id": eid_i,
+                "channel": channel, "computer": obj.get("MachineName") or obj.get("computer") or "",
+                "user": "", "process": proc, "parent_process": "", "cmdline": "", "dst_ip": "",
+                "detail": (msg.splitlines()[0].strip() if msg else ""), "logon_type": "",
+                "src_ip": "", "src_host": "", **extra}
+    if _TASK_LOG in chan_l:   # Task Scheduler Operational: 106 registered / 141 deleted
+        extra["task_name"] = _clean(_from_message(msg, "Task Scheduler task") or _from_message(msg, "task"))
+        return {"ts": parse_ts(obj.get("TimeCreated") or obj.get("ts")), "event_id": eid_i,
+                "channel": channel, "computer": obj.get("MachineName") or obj.get("computer") or "",
+                "user": _clean(_from_message(msg, "User")), "process": "", "parent_process": "",
+                "cmdline": "", "dst_ip": "", "detail": (msg.splitlines()[0].strip() if msg else ""),
+                "logon_type": "", "src_ip": "", "src_host": "", **extra}
+
     # the first 'Account Name' in these messages is the subject (often '-' or the
     # computer account), not the account that logged on
     if eid_i == 4624:
         user = _section(msg, "New Logon:", "Account Name") or user
+        extra["target_domain"] = _clean(_section(msg, "New Logon:", "Account Domain"))
+        extra["logon_process"] = _clean(_from_message(msg, "Logon Process"))
+        extra["auth_package"] = _clean(_from_message(msg, "Authentication Package"))
+        extra["logon_id"] = _clean(_section(msg, "New Logon:", "Logon ID"))
+        extra["subject_user"] = _clean(_section(msg, "Subject:", "Account Name"))
     elif eid_i == 4625:
         user = _section(msg, "Account For Which Logon Failed:", "Account Name") or user
+        extra["target_domain"] = _clean(_section(msg, "Account For Which Logon Failed:", "Account Domain"))
+        extra["logon_process"] = _clean(_from_message(msg, "Logon Process"))
+        extra["auth_package"] = _clean(_from_message(msg, "Authentication Package"))
     elif eid_i == 4648:     # explicit credentials, logged on the SOURCE of a remote logon
-        extra["subject_user"] = _section(msg, "Subject:", "Account Name")
-        user = _section(msg, "Account Whose Credentials Were Used:", "Account Name") or user
-        extra["target_host"] = _from_message(msg, "Target Server Name")
-        extra["target_info"] = _from_message(msg, "Additional Information")
+        extra["subject_user"] = _clean(_section(msg, "Subject:", "Account Name"))
+        used = "Account Whose Credentials Were Used:"
+        user = _section(msg, used, "Account Name") or user
+        extra["target_domain"] = _clean(_section(msg, used, "Account Domain"))
+        extra["target_host"] = _clean(_from_message(msg, "Target Server Name"))
+        extra["target_info"] = _clean(_from_message(msg, "Additional Information"))
         proc = _basename(_section(msg, "Process Information:", "Process Name"))
-        addr = _from_message(msg, "Network Address")
-        extra["net_address"] = "" if addr in ("-", "::1", "127.0.0.1") else addr
+        extra["net_address"] = _clean(_from_message(msg, "Network Address"))
+        if extra["net_address"] in ("::1", "127.0.0.1"):
+            extra["net_address"] = ""
+    elif eid_i in (4698, 4699):   # a scheduled task was created / deleted
+        extra["subject_user"] = _clean(_section(msg, "Subject:", "Account Name"))
+        extra["task_name"] = _clean(_from_message(msg, "Task Name"))
+        cmd, princ, author = _task_from_content(_from_message(msg, "Task Content") or msg)
+        cmdline, user, proc = cmd, princ, image_name(cmd)
+        extra["target_info"] = author
+        extra["client_process_id"] = _clean(_from_message(msg, "Client Process Id")
+                                            or _from_message(msg, "ClientProcessId"))
+        extra["rpc_locality"] = _clean(_from_message(msg, "RPC Call Client Locality")
+                                      or _from_message(msg, "RpcCallClientLocality"))
     elif eid_i in (7045, 4697):  # a service was installed (System / Security log)
         extra["service_name"] = _from_message(msg, "Service Name")
         cmdline = _from_message(msg, "Service File Name")
         proc = image_name(cmdline)
         user = _from_message(msg, "Service Account")
         if eid_i == 4697:
-            extra["subject_user"] = _section(msg, "Subject:", "Account Name")
+            extra["subject_user"] = _clean(_section(msg, "Subject:", "Account Name"))
     for k in ("subject_user", "target_host"):
         if extra[k] == "-":
             extra[k] = ""
     return {
         "ts": parse_ts(obj.get("TimeCreated") or obj.get("ts")),
         "event_id": eid_i,
-        "channel": obj.get("LogName") or obj.get("channel") or "",
+        "channel": channel,
         "computer": obj.get("MachineName") or obj.get("computer") or "",
         "user": user,
         "process": proc,
@@ -166,7 +252,7 @@ def _norm_winevent(obj: dict) -> dict:
         "cmdline": cmdline,
         "dst_ip": "",
         "detail": (msg.splitlines()[0].strip() if msg else ""),
-        "logon_type": _from_message(msg, "Logon Type"),
+        "logon_type": logon_type,
         "src_ip": src_ip,
         "src_host": src_host,
         **extra,
@@ -195,6 +281,15 @@ _CSV_ALIASES = {
     "target_info": ("target_info", "targetinfo"),
     "net_address": ("net_address",),
     "service_name": ("service_name", "servicename"),
+    "target_domain": ("target_domain", "targetdomainname"),
+    "auth_package": ("auth_package", "authenticationpackagename"),
+    "logon_process": ("logon_process", "logonprocessname"),
+    "logon_id": ("logon_id", "targetlogonid"),
+    "subject_logon_id": ("subject_logon_id", "subjectlogonid"),
+    "task_name": ("task_name", "taskname"),
+    "client_process_id": ("client_process_id", "clientprocessid"),
+    "rpc_locality": ("rpc_locality", "rpccallclientlocality"),
+    "account_hash": ("account_hash",),
 }
 
 

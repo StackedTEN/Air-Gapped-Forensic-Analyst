@@ -29,11 +29,19 @@ Cross-host correlation is where overclaiming is easiest, so these are invariants
 
 ### How each hop was made (`afa/lateral.py`)
 
-- `lateral.py` never adds a pivot. It explains the pivots `correlate.py` found, from both ends: service installs (7045/4697) within 120 s after the logon, remote-session processes (PSEXESVC.exe, wsmprovhost.exe, children of WmiPrvSE.exe) within 300 s, a type 10 logon, the source's 4648 naming the destination, and admin-port sessions in `network.json`. A method and its techniques are stated only when one of these is present; a bare logon gets `method: ""` and no lateral technique.
+- `lateral.py` never adds a pivot. It explains the pivots `correlate.py` found, from both ends: service installs (7045/4697) within 120 s after the logon, a scheduled task created from another host over RPC (4698 with `RpcCallClientLocality` 0 / `ClientProcessId` 0) within 180 s, remote-session processes (PSEXESVC.exe, wsmprovhost.exe, children of WmiPrvSE.exe for WMI, children of mmc.exe/dllhost.exe for DCOM) within 300 s, a type 10 logon, the source's 4648 naming the destination, the source's RDP client log (1024/1102/1029), and admin-port sessions in `network.json`. A method and its techniques are stated only when one of these is present; a bare logon gets `method: ""` and no lateral technique.
+- The reused account is named local (`T1078.003`) or domain (`T1078.002`) by `account_scope()` from the logon's own account-domain field against the destination host's own name and domain (from the manifest). A built-in authority, or a host whose own name was not collected, leaves it unstated. Never infer the scope from the account name alone.
+- A scheduled task is the *remote* method only when 4698's RPC-locality fields say so; without them it is a weaker `scheduled task` signal, labeled as such, never asserted as remote.
+- The RDP 1029 user-name hash is matched to a known account only by recomputing `Base64(SHA256(name, UTF-16LE))` and comparing (`match_rdp_hash`); never claim a name the hash doesn't deterministically produce.
 - A 4648 with no matching 4624/4625 on its target is a **lead**, never a pivot. Its reason comes from the target's own log (cleared after it, not collected that far back, or covering the time with nothing recorded).
 - Network rows are a snapshot at collection: they may name a protocol, never a time. Every statement built on one says "open at collection".
 - A 4648 pairs with a 4624 as one logon only within 60 s (plus both clocks' tolerance) when both clocks were measured; with an unmeasured clock, the nearest within 2 h, and a gap over 60 s is reported as possible skew, never silently absorbed.
-- Lateral-movement techniques enter the case ATT&CK rollup only from pivots on the attack path, each with the pivot and its corroboration as evidence.
+- Lateral-movement techniques (and the reused account's local/domain technique) enter the case ATT&CK rollup only from pivots on the attack path, each with the pivot and its corroboration as evidence.
+
+### Busy hosts and coverage (`afa/coverage.py`, collector `Read-AfaEvents`)
+
+- The collector reads each event ID on its own over a window (`-Days`), newest first, keeping the newest `-MaxEvents` in full; past the cap a second pass keeps the first event of each combination and counts the repeats. Built-in SIDs are filtered at the source; computer accounts are counted, not kept. It writes `coverage.json` per package.
+- The analyzer treats coverage as a qualifier, never a finding: `coverage.py` turns a capped event ID into "complete back to <time>", and the case surfaces that as a note. A quiet logon result on a capped host is reported with its reach, not as a proven absence. Don't let any conclusion depend on an event the coverage says was not fully collected.
 
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
@@ -62,11 +70,13 @@ afa/tools.py      the deterministic forensic tool belt — the oracle the agent 
 afa/rootcause.py  attack-chain reconstruction + root-cause determination + IOC extraction
 afa/correlate.py  cross-host correlation: a SET of packages -> one campaign (attack path, shared
                   indicators, unified timeline, ATT&CK rollup, campaign root cause); open_case() -> Case
-afa/lateral.py    each pivot's method from both ends (4648, 7045/4697, session processes, admin ports);
-                  source-side leads; never adds a pivot
+afa/lateral.py    each pivot's method from both ends (4648, 7045/4697, remote 4698, session
+                  processes incl. DCOM, RDP client log, admin ports); local/domain account
+                  (T1078.003/.002); source-side leads; never adds a pivot
+afa/coverage.py   reads coverage.json: how far back each event ID was collected (busy hosts)
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
-afa/case_tools.py the case-level tool belt (8 tools) for grounded questions across every host
+afa/case_tools.py the case-level tool belt (9 tools) for grounded questions across every host
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
 afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
 afa/egress.py     the air-gap guard (loopback allowed; remote refused unless AFA_ALLOW_EGRESS=1)
@@ -77,18 +87,25 @@ afa/cli.py        Typer CLI entrypoint (see commands below)
 
 artifacts/                 synthetic Windows evidence (registry.json + events.jsonl); all IPs are RFC 5737
 examples/sample-collection/ a worked live-triaged package (host WEB-03), Python-generated
-examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc-01, web-01's clock 1h 00m 07s
-                           ahead, one blocked attempt at dc-01), from make_sample_case.py
+examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc-01, reusing the CORP
+                           domain account svc_backup, web-01's clock 1h 00m 07s ahead, dc-01 a busy
+                           DC with capped 4624 coverage, one blocked attempt at dc-01), from make_sample_case.py
 tests/test_afa.py          the suite
+tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
+tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
+.github/workflows/collector-live.yml  runs the collector on a Windows PS 5.1 runner, then validates it
 ```
 
 ### Data flow
 
 A **collection package** = normalized artifact JSON files (`events.json`, `registry.json`,
-`processes.json`, `network.json`, `users.json`, `services.json`, `programs.json`) plus a
+`processes.json`, `network.json`, `users.json`, `services.json`, `programs.json`, plus
+`prefetch/shimcache/filesystem/browser/wmi/tasks.json` and a `coverage.json`) plus a
 `manifest.json` carrying chain-of-custody (case id, operator, host, collector version, time),
-the host's measured `clock` offset (collector 2.2+), and a SHA-256 per file. `afa/package.py` recomputes every hash and **refuses to analyze a
-package whose hashes don't match the manifest** — verify is a gate, not a formality.
+the host's measured `clock` offset (collector 2.2+), the host's domain membership and the
+`collection` record of who collected from where (collector 2.3+), and a SHA-256 per file.
+`afa/package.py` recomputes every hash and **refuses to analyze a package whose hashes
+don't match the manifest** — verify is a gate, not a formality.
 
 ### The three modes (`afa/providers.py`)
 
@@ -133,12 +150,16 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **194 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **218 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
-invariant in "The same rule across hosts", "How each hop was made" and "Clocks and time" holds
-(including a 4648 that never becomes a pivot and the pairs exposing stripped clock skew), the console
-serves the campaign and each host's pages offline, and case questions are answered only from the case
-tools with no network calls. On a single host, it proves the tools find the real persistence/USB/C2/
+invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage" and
+"Clocks and time" holds (including a 4648 that never becomes a pivot and the pairs exposing stripped
+clock skew; a remote 4698, DCOM and the RDP source side each read from their evidence and quiet
+without it; an account named local or domain only from its own domain field; a busy host's logon
+coverage reported back to the time it is complete to), the console serves the campaign and each host's
+pages offline, and case questions are answered only from the case tools with no network calls. The
+collector's event-parsing functions are also run under PowerShell against mock events
+(`tests/collector_functions.ps1`, skipped when no PowerShell is present). On a single host, it proves the tools find the real persistence/USB/C2/
 scheduled-task/account/anti-forensic artifacts (and stay quiet on absent ones); that the
 Detection-Depth detectors catch LOLBin abuse, base64-decoded/obfuscated commands, anomalous
 process lineage, deepened anti-forensics (VSS/USN/timestomp) and deleted $MFT records — each
@@ -157,11 +178,12 @@ normalizer, add the test that proves it finds the real artifact **and** stays qu
 
 - **Python ≥ 3.10** (`pyproject.toml`). Validated locally on 3.14.
 - The collector is **strictly read-only** and does **live triage, not disk imaging**. Keep it that way: it must only read OS-native facilities and write solely to its output folder. The clock measurement reads the target's clock (WinRM) or sends one SNTP query (`-TimeReference`); it never sets a clock.
-- **PowerShell `switch` trap (fixed):** inside `switch ($eid) { ... }`, `$_` is the switch value (the event id), not the event. The collector keeps the event in `$evt` and every switch action reads `$evt`; `TestCollectorV22` guards it. The collector has still not been run end to end on a live host: do that on Windows PowerShell 5.1 before claiming it works there.
+- **PowerShell `switch` trap (fixed):** inside `switch ($eid) { ... }`, `$_` is the switch value (the event id), not the event. Event parsing now lives in the `ConvertTo-AfaEvent` function, which reads the event through `$evt` and its `Get-EventDataMap` table; `TestCollector.test_reads_the_event_not_the_switch_value` and `tests/collector_functions.ps1` guard it. The collector runs end to end on a Windows PowerShell 5.1 runner in CI (`.github/workflows/collector-live.yml`); a fanned-out run across separate lab hosts is the remaining field check.
+- **Writing JSON arrays:** `ConvertTo-Json` of an empty list writes nothing and of a one-item list writes a bare object, so `Write-Package` always calls `ConvertTo-Json -InputObject @(...)` on a filtered array. A regression here makes `events.json` an object the loader can't read. `tests/collector_functions.ps1` guards the empty/one/many cases.
 - **Encoding boundary (fixed):** Windows PowerShell 5.1's `Out-File -Encoding utf8` writes a UTF-8
-  **BOM**. `afa/package.py`, `afa/normalize.py` and `afa/loader.py` all read with `utf-8-sig`, so BOM
-  packages load and verify (`TestBomTolerance`). Still to confirm on a live PS 5.1 run: the
-  collector's output end to end. Don't regress any loader back to a plain `read_text()`.
+  **BOM**, so the collector writes with `[System.IO.File]::WriteAllText` and a BOM-less `UTF8Encoding`.
+  `afa/package.py`, `afa/normalize.py` and `afa/loader.py` all read with `utf-8-sig`, so BOM
+  packages load and verify (`TestBomTolerance`) too. Don't regress any loader back to a plain `read_text()`.
 - **Terminal output is literal text:** `report.render_terminal` prints answers as `rich.text.Text`,
   never as Rich markup. Answers quote attacker-controlled strings; markup parsing used to delete any
   `[lowercase ...]` span (the decoded-command intent labels) and would let a crafted string restyle

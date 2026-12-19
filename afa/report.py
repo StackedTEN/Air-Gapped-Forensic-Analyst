@@ -408,11 +408,15 @@ def render_case_html(campaign: dict) -> str:
                            for c in s.get("corroboration", []))
             unsure = ('<div class="pwarn">order within the clocks\' uncertainty</div>'
                       if s.get("order_uncertain") else "")
+            sc = s.get("account_scope") or {}
+            scope_tag = (f' <span class="ptag">{esc(sc["scope"])} account · {esc(sc["id"])}</span>'
+                         if sc.get("scope") else "")
+            auth = f' · {esc(s["auth_package"])}' if s.get("auth_package") else ""
             chain_rows += (f'<div class="pstep"><div class="pdot">→</div><div class="pbody">'
                            f'<div class="phead">{esc(s["from"])} → {esc(s["to"])}'
                            f'<span class="pts">{esc(s.get("ts",""))}</span></div>'
                            f'<div class="pmeta">{esc(s.get("logon_type","?"))} logon as '
-                           f'{esc(s.get("account","?"))}</div>{how}{unsure}'
+                           f'{esc(s.get("account","?"))}{auth}{scope_tag}</div>{how}{unsure}'
                            f'<div class="pev">{esc(s.get("evidence",""))}</div>'
                            + (f'<ul class="corr">{corr}</ul>' if corr else "")
                            + '</div></div>')
@@ -613,6 +617,8 @@ def render_case_html(campaign: dict) -> str:
   .pmethod {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; color:var(--ember);
     font-weight:600; margin-top:3px; }}
   .pmethod.none {{ color:var(--faint); font-weight:400; }}
+  .ptag {{ font-size:11px; padding:1px 7px; border-radius:10px; background:var(--ink2);
+           color:var(--muted); border:1px solid var(--line); white-space:nowrap; }}
   .pwarn {{ font-size:12px; color:var(--gold); margin-top:3px; }}
   ul.corr {{ margin:6px 0 0; padding-left:18px; font-size:12.5px; color:var(--text-soft); }}
   ul.corr li {{ margin:3px 0; }}

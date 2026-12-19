@@ -8,17 +8,26 @@ Destination side
   * the logon type: 10 is Remote Desktop;
   * a service installed just after the logon (7045 System, 4697 Security): how
     PsExec-style tools run code remotely. 4697 also names who installed it;
+  * a scheduled task created from another host just after the logon (4698 with
+    RpcCallClientLocality 0 / ClientProcessId 0): remote task creation over RPC;
   * the process that hosts a remote session, started just after the logon:
-    wsmprovhost.exe (WinRM), PSEXESVC.exe (PsExec), a child of WmiPrvSE.exe (WMI).
-    Read from 4688 events and from the live process list, because process-creation
-    auditing is often off;
+    wsmprovhost.exe (WinRM), PSEXESVC.exe (PsExec), a child of WmiPrvSE.exe (WMI),
+    a child of mmc.exe or dllhost.exe (DCOM). Read from 4688 events and from the
+    live process list, because process-creation auditing is often off;
   * a session on an admin port from the source (network.json).
 
 Source side
   * an explicit-credential logon (4648) naming the destination, with the same account,
     logged when the tool used the credentials. Its SPN (cifs/, HTTP/, TERMSRV/) names
     the protocol and its process names the tool;
+  * the RDP client's own log (TerminalServices-RDPClient/Operational: 1024 names the
+    server, 1102 its address, 1029 a hash of the user name) when the source connected
+    out by Remote Desktop, even if no 4648 was written;
   * a session to the destination's admin port (network.json).
+
+The account is named as local (T1078.003) or domain (T1078.002) from the logon's own
+account-domain field against the destination's own name and domain (afa/clock.py carries
+the manifest; the host's name and domain come from there).
 
 Network rows are a snapshot taken at collection: they show which protocol the two
 hosts were using then, not when that began, and every statement built on them says so.
@@ -41,7 +50,11 @@ from .tools import _remote_exec_label
 
 SUCCESS_LOGON, FAILED_LOGON, EXPLICIT_CREDS = 4624, 4625, 4648
 SERVICE_INSTALLS = (7045, 4697)
+TASK_CREATED = 4698
 LOG_CLEARED = (1102, 104)
+# the RDP client's own log, written on the machine the session was launched FROM
+RDP_CLIENT_LOG = "terminalservices-rdpclient"
+RDP_SERVER_EVENT, RDP_ADDR_EVENT, RDP_DOMAIN_EVENT, RDP_HASH_EVENT = 1024, 1102, 1027, 1029
 
 # admin ports: protocol, and the ATT&CK technique a session on it supports
 ADMIN_PORTS: dict[int, tuple[str, list[str]]] = {
@@ -58,29 +71,44 @@ SESSION_HOSTS = {"wsmprovhost.exe": ("WinRM", "PowerShell remoting"),
                  "psexesvc.exe": ("SMB", "PsExec"),
                  "paexec.exe": ("SMB", "PAExec"),
                  "remcomsvc.exe": ("SMB", "RemCom")}
+# a process spawned BY one of these, just after a network logon from another case host,
+# is that host reaching in: WMI, WinRM, PsExec, or DCOM (a COM server activated remotely
+# hosts the payload — mmc.exe for MMC20.Application, dllhost.exe for a CLSID surrogate).
 SESSION_PARENTS = {"wmiprvse.exe": ("RPC", "WMI"), "wsmprovhost.exe": ("WinRM", "PowerShell remoting"),
-                   "psexesvc.exe": ("SMB", "PsExec")}
+                   "psexesvc.exe": ("SMB", "PsExec"),
+                   "mmc.exe": ("DCOM", "DCOM"), "dllhost.exe": ("DCOM", "DCOM")}
 # the tool a 4648's process names
 TOOL_BY_PROCESS = {"psexec.exe": "PsExec", "psexec64.exe": "PsExec", "paexec.exe": "PAExec",
                    "wmic.exe": "WMI", "mstsc.exe": "Remote Desktop client",
                    "winrs.exe": "WinRM (winrs)"}
 
 SERVICE_WINDOW = 120    # s: remote service creation follows the network logon within seconds
+TASK_WINDOW = 180       # s: a scheduled task created as the pivot lands
 PROCESS_WINDOW = 300    # s: the session host process starts with the session
 PAIR_SAME = 60          # s: on measured clocks, the two ends of one logon are this close
 PAIR_WINDOW = 7200      # s: on unmeasured clocks, the nearest 4648 within 2 h may be the pair
 
 # how a hop reads: what the source did, then what happened on the destination
-_READING_ORDER = {"explicit_credentials": 0, "logon_type": 1, "service": 2, "process": 3,
-                  "network": 4}
+_READING_ORDER = {"explicit_credentials": 0, "rdp_client": 0, "logon_type": 1, "service": 2,
+                  "task": 2, "process": 3, "network": 4, "valid_account": 5}
 
 TECHNIQUES = {
     "T1021.001": ("Remote Services: Remote Desktop Protocol", ["Lateral Movement"]),
     "T1021.002": ("Remote Services: SMB/Windows Admin Shares", ["Lateral Movement"]),
+    "T1021.003": ("Remote Services: Distributed Component Object Model", ["Lateral Movement"]),
     "T1021.006": ("Remote Services: Windows Remote Management", ["Lateral Movement"]),
     "T1569.002": ("System Services: Service Execution", ["Execution"]),
+    "T1053.005": ("Scheduled Task/Job: Scheduled Task", ["Execution", "Persistence", "Privilege Escalation"]),
     "T1047": ("Windows Management Instrumentation", ["Execution"]),
+    "T1078.002": ("Valid Accounts: Domain Accounts",
+                  ["Defense Evasion", "Persistence", "Privilege Escalation", "Initial Access"]),
+    "T1078.003": ("Valid Accounts: Local Accounts",
+                  ["Defense Evasion", "Persistence", "Privilege Escalation", "Initial Access"]),
 }
+
+# account domains that are built-in authorities, never a host or a real domain
+_BUILTIN_DOMAINS = {"", "nt authority", "window manager", "font driver host", "nt service",
+                    "nt virtual machine", "iis apppool", "-"}
 
 
 # --------------------------------------------------------------------------
@@ -137,6 +165,44 @@ class Resolver:
 
 def _bare(account: str) -> str:
     return (account or "").split("\\")[-1].split("@")[0].strip().lower()
+
+
+def account_scope(account: str, target_domain: str, host_meta: dict | None) -> dict:
+    """Is the reused account local to the destination (T1078.003) or a domain account
+    (T1078.002)? Decided from the logon's own account-domain field against the host's own
+    name and domain, taken from the destination's manifest. Returns {} when the domain
+    field is a built-in authority or missing, or the host's own name/domain was not
+    collected and the domain can't be placed — never a guess.
+    """
+    host_meta = host_meta or {}
+    dom = (target_domain or "").strip()
+    doml = dom.lower()
+    if doml in _BUILTIN_DOMAINS:
+        return {}
+    host = (host_meta.get("computer") or "").strip()
+    nb = (host_meta.get("netbios_domain") or "").strip()
+    dns = (host_meta.get("domain") or "").strip()
+    acct = _bare(account) or (account or "?")
+    if host and doml == host.lower():
+        return {"id": "T1078.003", "scope": "local", "domain": dom, "technique": "local account",
+                "basis": (f"the logon's account domain ({dom}) is {host}'s own computer name, "
+                          f"so '{acct}' is a local account on {host}")}
+    # a domain account: the account-domain names a domain, not the destination itself
+    dns_label = dns.split(".")[0].lower() if dns else ""
+    known = (nb and doml == nb.lower()) or (dns and (doml == dns.lower() or doml == dns_label))
+    if known:
+        which = dns or nb
+        return {"id": "T1078.002", "scope": "domain", "domain": dom, "technique": "domain account",
+                "basis": (f"the logon's account domain ({dom}) is {host or 'the destination'}'s own "
+                          f"domain ({which}), not its computer name, so '{acct}' is a domain account")}
+    if host and doml != host.lower():
+        # a domain other than the destination's own (a trusted domain), or the host's own
+        # name/domain was not recorded: still a domain-qualified account, not a local one
+        extra = "" if (nb or dns) else " (the destination's own name was recorded; its domain was not)"
+        return {"id": "T1078.002", "scope": "domain", "domain": dom, "technique": "domain account",
+                "basis": (f"the logon's account domain ({dom}) is not {host}'s computer name, "
+                          f"so '{acct}' is a domain account{extra}")}
+    return {}
 
 
 def _within(ts: str, start: str, seconds: float) -> float | None:
@@ -220,6 +286,7 @@ def explicit_credential_uses(hosts: list[dict], res: Resolver) -> list[dict]:
             out.append({
                 "kind": "explicit_credentials", "side": "source", "source": h["host"], "dest": dest,
                 "account": _bare(e.get("user", "")), "by": e.get("subject_user") or "",
+                "target_domain": e.get("target_domain", ""),
                 "ts": e.get("ts", ""), "ts_host": e.get("ts_host", ""),
                 "spn": spn, "protocol": proto, "techniques": [],
                 "tool": TOOL_BY_PROCESS.get(proc, ""), "process": e.get("process") or "",
@@ -277,6 +344,50 @@ def _service_signals(dest: dict, pivot: dict) -> list[dict]:
     return out
 
 
+def _task_signals(dest: dict, pivot: dict) -> list[dict]:
+    """A scheduled task created on the destination from another host, just after the logon.
+
+    4698's RpcCallClientLocality 0 (with ClientProcessId 0) means the task was registered
+    by a remote RPC call, not a local process — the remote-scheduled-task pivot. Without
+    those fields (older Windows), a 4698 inside the window after a network logon from the
+    source is a weaker signal and is labeled as such.
+    """
+    out = []
+    for e in dest["_ev"].events:
+        if e.get("event_id") != TASK_CREATED:
+            continue
+        after = _within(e.get("ts", ""), pivot["ts"], TASK_WINDOW)
+        if after is None:
+            continue
+        name = e.get("task_name") or "?"
+        locality = str(e.get("rpc_locality") or "")
+        cpid = str(e.get("client_process_id") or "")
+        remote = locality == "0" and cpid in ("0", "")
+        by = e.get("subject_user") or ""
+        by_pivot = bool(by) and _bare(by) == pivot["account"]
+        run = e.get("cmdline") or ""
+        if remote:
+            text = (f"{dest['host']} registered scheduled task {name}"
+                    f"{' -> ' + run if run else ''} {_when(after)} after the logon, "
+                    f"created by a remote RPC call (RpcCallClientLocality 0)")
+            tool = "remote scheduled task"
+        else:
+            text = (f"{dest['host']} registered scheduled task {name}"
+                    f"{' -> ' + run if run else ''} {_when(after)} after the logon"
+                    + (", created by the account that logged on" if by_pivot else ""))
+            tool = ""
+        out.append({
+            "kind": "task", "side": "destination", "protocol": "RPC",
+            "techniques": ["T1053.005"], "tool": tool, "ts": e.get("ts", ""),
+            "host": dest["host"], "package": dest["package"], "remote_rpc": remote,
+            "evidence": (f"{dest['host']} event 4698 at {e.get('ts','')}: task {name}"
+                         f"{' -> ' + run if run else ''}"
+                         f"{' (RpcCallClientLocality ' + locality + ', ClientProcessId ' + cpid + ')' if locality or cpid else ''}"),
+            "text": text,
+        })
+    return out
+
+
 def _process_signals(dest: dict, pivot: dict) -> list[dict]:
     """Remote-session host processes on the destination just after the logon."""
     out, seen = [], set()
@@ -309,12 +420,67 @@ def _process_signals(dest: dict, pivot: dict) -> list[dict]:
         if key in seen:
             continue
         seen.add(key)
-        techs = {"WMI": ["T1047"], "PowerShell remoting": ["T1021.006"]}.get(what, ["T1021.002"])
+        techs = {"WMI": ["T1047"], "PowerShell remoting": ["T1021.006"],
+                 "DCOM": ["T1021.003"]}.get(what, ["T1021.002"])
         out.append({"kind": "process", "side": "destination", "protocol": proto,
-                    "techniques": techs, "tool": what if what in ("WMI", "PsExec", "PAExec", "RemCom") else "",
+                    "techniques": techs, "tool": what if what in ("WMI", "DCOM", "PsExec", "PAExec", "RemCom") else "",
                     "ts": ts, "host": dest["host"], "package": dest["package"],
                     "evidence": prov, "text": text})
     return out
+
+
+def rdp_client_connections(hosts: list[dict], res: Resolver) -> list[dict]:
+    """Outbound RDP connections read from each source host's RDP client log.
+
+    The TerminalServices-RDPClient/Operational log is written on the machine the session
+    is launched FROM. A connection is a 1024/1102 (the server, by name or address) with
+    the 1029 user-name hash and 1027 domain that follow it before the next 1024. Each
+    resolves to a case host when the server name or address is one; it is source-side
+    evidence of an RDP pivot even when no 4648 was written.
+    """
+    out = []
+    for h in hosts:
+        rdp = sorted((e for e in h["_ev"].events
+                      if RDP_CLIENT_LOG in str(e.get("channel") or "").lower()),
+                     key=lambda e: timeutil.key(e.get("ts", "")))
+        cur = None
+        for e in rdp:
+            eid = e.get("event_id")
+            if eid in (RDP_SERVER_EVENT, RDP_ADDR_EVENT):
+                server = e.get("target_host") or ""
+                addr = e.get("net_address") or ""
+                dest = res.name(server) or res.ip(addr) if (server or addr) else None
+                if cur and dest and cur["dest"] == dest:
+                    continue   # same connection, second of the 1024/1102 pair
+                cur = {"source": h["host"], "dest": dest, "server": server or addr,
+                       "ts": e.get("ts", ""), "hash": "", "domain": ""}
+                if dest and dest != h["host"]:
+                    out.append(cur)
+            elif cur is not None:
+                if eid == RDP_HASH_EVENT and e.get("account_hash"):
+                    cur["hash"] = e.get("account_hash")
+                elif eid == RDP_DOMAIN_EVENT and e.get("target_info"):
+                    cur["domain"] = e.get("target_info")
+    return out
+
+
+def match_rdp_hash(account_hash: str, names) -> str:
+    """The user name among `names` whose Base64(SHA256(name, UTF-16LE)) matches the RDP
+    1029 hash, or '' if none does. Deterministic; the collector records the hash because
+    the name is not in the log in clear, and a case's known accounts resolve it."""
+    import base64
+    import hashlib
+    h = (account_hash or "").rstrip("-").strip()
+    if not h:
+        return ""
+    for n in names:
+        for form in (n, _bare(n)):   # the name as given, and its bare form
+            if not form:
+                continue
+            digest = base64.b64encode(hashlib.sha256(form.encode("utf-16-le")).digest()).decode()
+            if digest == h:
+                return n   # report the known account name, not whichever form matched
+    return ""
 
 
 # --------------------------------------------------------------------------
@@ -324,18 +490,25 @@ def infer_method(signals: list[dict], logon_type: str) -> tuple[str, list[str]]:
     """The method the signals support, and its ATT&CK techniques ('' if none)."""
     protos = {s.get("protocol") for s in signals if s.get("protocol")}
     tools = [s["tool"] for s in signals if s.get("tool")]
+    kinds = {s["kind"] for s in signals}
     if logon_type == "10":
         protos.add("RDP")
-    if any(s["kind"] == "service" for s in signals):
+    if "service" in kinds:
         tool = next((t for t in tools if t in ("PsExec", "PAExec", "RemCom", "CSExec", "winexe")), "")
         return (f"remote service execution over SMB{' (' + tool + ')' if tool else ''}",
                 ["T1021.002", "T1569.002"])
+    if any(s["kind"] == "task" and s.get("remote_rpc") for s in signals):
+        return "remote scheduled task (RPC)", ["T1053.005"]
     if "WMI" in tools:
         return "WMI remote execution", ["T1047"]
+    if "DCOM" in tools or "DCOM" in protos:
+        return "DCOM remote execution", ["T1021.003"]
     if "WinRM" in protos:
         return "WinRM (PowerShell remoting)", ["T1021.006"]
     if "RDP" in protos:
         return "Remote Desktop (RDP)", ["T1021.001"]
+    if "task" in kinds:
+        return "scheduled task", ["T1053.005"]
     if "SMB" in protos:
         return "SMB", ["T1021.002"]
     if "RPC" in protos:
@@ -350,6 +523,28 @@ def _logon_type_signal(pivot: dict) -> list[dict]:
              "techniques": ["T1021.001"], "tool": "", "ts": pivot["ts"], "host": pivot["dest"],
              "package": pivot.get("package", ""), "evidence": pivot.get("evidence", ""),
              "text": "the logon is type 10 (Remote Desktop)"}]
+
+
+def _rdp_client_signal(conn: dict, account: str) -> dict:
+    """A source-side RDP connection, as a hop signal."""
+    who = f" (user-name hash matches {account})" if account else ""
+    return {"kind": "rdp_client", "side": "source", "protocol": "RDP", "techniques": ["T1021.001"],
+            "tool": "Remote Desktop client", "ts": conn["ts"], "host": conn["source"],
+            "package": "",
+            "evidence": (f"{conn['source']} TerminalServices-RDPClient log at {conn['ts']}: "
+                         f"connected to {conn['server']}"
+                         f"{' (' + conn['domain'] + ')' if conn.get('domain') else ''}"
+                         f"{', user-name hash ' + conn['hash'] if conn.get('hash') else ''}"),
+            "text": (f"{conn['source']} connected out by Remote Desktop to {conn['server']} "
+                     f"{_when_delta(conn.get('_delta'))}{who}")}
+
+
+def _when_delta(delta) -> str:
+    if delta is None:
+        return "(RDP client log)"
+    if abs(delta) < 1:
+        return "at the same second as the logon"
+    return f"{timeutil.duration(delta)} {'before' if delta > 0 else 'after'} the logon"
 
 
 def pair_window(by: dict, a: str, b: str) -> float:
@@ -405,23 +600,42 @@ def corroborate(hosts: list[dict], pivots: list[dict], failed: list[dict]) -> di
         res.learn(e.get("src_ip", ""), e["source"])
     sessions = admin_sessions(hosts, res)
     creds = explicit_credential_uses(hosts, res)
+    rdp_conns = rdp_client_connections(hosts, res)
+    # every real account name seen in the case, to resolve an RDP user-name hash
+    case_names = sorted({a for h in hosts for a in h.get("accounts", {})}
+                        | {_bare(e["account"]) for e in pivots + failed if e.get("account")})
+    rdp_used: set = set()
     used: set = set()
     pairs = []
     for e in sorted(pivots + failed, key=lambda x: timeutil.key(x["ts"])):
         signals = _logon_type_signal(e)
         if e["outcome"] == "success" and e["dest"] in by:
-            signals += _service_signals(by[e["dest"]], e) + _process_signals(by[e["dest"]], e)
+            signals += (_service_signals(by[e["dest"]], e) + _task_signals(by[e["dest"]], e)
+                        + _process_signals(by[e["dest"]], e))
         pair = _pair(creds, e, used, pair_window(by, e["source"], e["dest"]))
         if pair:
             signals.append(pair)
             pairs.append({"source": e["source"], "dest": e["dest"], "logon_ts": e["ts"],
                           "creds_ts": pair["ts"], "delta_seconds": pair["delta_seconds"],
                           "outcome": e["outcome"]})
+        rc = _match_rdp(rdp_conns, e, rdp_used)
+        if rc:
+            who = match_rdp_hash(rc.get("hash", ""), case_names) if rc.get("hash") else ""
+            signals.append(_rdp_client_signal(rc, who))
         signals += [s for s in sessions if s["source"] == e["source"] and s["dest"] == e["dest"]]
         signals.sort(key=lambda s: _READING_ORDER.get(s["kind"], 9))   # source side first
         method, techniques = infer_method(signals, str(e.get("logon_type") or ""))
         e["method"] = method
         e["techniques"] = techniques
+        # local (T1078.003) vs domain (T1078.002) account, from the destination's manifest
+        scope = (account_scope(e["account"], e.get("target_domain", ""),
+                               by[e["dest"]].get("host_meta")) if e["dest"] in by else {})
+        e["account_scope"] = scope
+        if scope:
+            signals.append({"kind": "valid_account", "side": "destination", "protocol": "",
+                            "techniques": [scope["id"]], "tool": "", "ts": e["ts"],
+                            "host": e["dest"], "package": e.get("package", ""),
+                            "evidence": e.get("evidence", ""), "text": scope["basis"]})
         e["corroboration"] = [{k: s.get(k, "") for k in ("kind", "side", "host", "protocol", "tool",
                                                            "ts", "text", "evidence", "package")}
                               for s in signals]
@@ -436,9 +650,29 @@ def corroborate(hosts: list[dict], pivots: list[dict], failed: list[dict]) -> di
         lead = {k: c[k] for k in ("source", "dest", "account", "by", "ts", "spn", "protocol",
                                   "tool", "process", "image", "evidence", "package")}
         lead["reason"] = why_no_logon(by.get(c["dest"]), c)
+        lead["account_scope"] = account_scope(c["account"], c.get("target_domain", ""),
+                                              by.get(c["dest"], {}).get("host_meta"))
         leads.append(lead)
     leads.sort(key=lambda x: timeutil.key(x["ts"]))
     return {"leads": leads, "pairs": pairs}
+
+
+def _match_rdp(conns: list[dict], pivot: dict, used: set) -> dict | None:
+    """The source host's RDP connection to this pivot's destination, nearest in time."""
+    best = None
+    for c in conns:
+        if id(c) in used or c["source"] != pivot["source"] or c["dest"] != pivot["dest"]:
+            continue
+        d = timeutil.seconds_between(pivot["ts"], c["ts"])
+        if d is None or abs(d) > PAIR_WINDOW:
+            continue
+        if best is None or abs(d) < abs(best[1]):
+            best = (c, d)
+    if best is None:
+        return None
+    c, d = best
+    used.add(id(c))
+    return {**c, "_delta": d}
 
 
 def why_no_logon(dest: dict | None, cred: dict) -> str:

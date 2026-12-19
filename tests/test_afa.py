@@ -1427,7 +1427,8 @@ class TestCaseTools:
     def test_registry_specs_and_dispatch(self):
         names = set(case_tool_names())
         assert names == {"case_overview", "case_lateral_movement", "case_clocks", "case_shared_indicators",
-                         "case_find_indicator", "case_timeline", "case_attack", "case_host_findings"}
+                         "case_find_indicator", "case_timeline", "case_attack", "case_coverage",
+                         "case_host_findings"}
         assert {s["function"]["name"] for s in case_tool_specs()} == names
         assert "error" in case_dispatch("nope", {}, self.case)
         assert "error" in case_dispatch("case_find_indicator", {"bogus": 1}, self.case)
@@ -1726,7 +1727,10 @@ class TestLateralMethod:
         assert hop["method"] == "remote service execution over SMB (PsExec)"
         assert hop["techniques"] == ["T1021.002", "T1569.002"]
         kinds = [x["kind"] for x in hop["corroboration"]]
-        assert kinds == ["explicit_credentials", "service", "process", "process", "network"]
+        assert kinds == ["explicit_credentials", "service", "process", "process", "network",
+                         "valid_account"]
+        # the reused account is named: svc_backup is a CORP domain account (T1078.002)
+        assert hop["account_scope"]["id"] == "T1078.002" and hop["account_scope"]["scope"] == "domain"
         assert round(hop["source_side"]["delta_seconds"]) == 2          # 4648 two seconds before
         svc = next(x for x in hop["corroboration"] if x["kind"] == "service")
         assert "PSEXESVC" in svc["text"] and "installed by the account that logged on" in svc["text"]
@@ -1970,30 +1974,75 @@ class TestRootCauseLateralOrigin:
         assert "launched by wsmprovhost.exe" in build_reconstruction(ev)["root_cause"]
 
 
-class TestCollectorV22:
+class TestCollector:
+    """The v2.3 collector: its event targets, its new fields, and its clock measurement.
+    The behavior of its event-parsing functions is checked for real in test_collector_functions
+    below, which runs them under PowerShell against mock events."""
     PS = Path("collector/Invoke-AfaCollect.ps1")
 
-    def test_collects_the_source_side_and_service_installs(self):
+    def test_targets_cover_the_source_side_and_the_new_methods(self):
         text = self.PS.read_text(encoding="utf-8")
-        sec = re.search(r"@\{ Log = 'Security'; Ids = ([\d,]+) \}", text).group(1).split(",")
-        assert {"4648", "4697", "4624", "4625"} <= set(sec)
-        assert "$CollectorVersion = '2.2.0'" in text
-        for field in ("subject_user=", "target_host=", "target_info=", "net_address=", "service_name="):
+        # every event ID the analyzer reads is a collection target, one log each
+        for pair in ("Log='Security'; Id=4648", "Log='Security'; Id=4697", "Log='Security'; Id=4624",
+                     "Log='Security'; Id=4625", "Log='Security'; Id=4698", "Log='Security'; Id=4699",
+                     "Log='System'; Id=7045", "Id=4104"):
+            assert pair in text
+        assert "TerminalServices-RDPClient/Operational'; Id=1024" in text   # RDP source side
+        assert "TerminalServices-RDPClient/Operational'; Id=1029" in text   # the user-name hash
+        assert "$CollectorVersion = '2.3.0'" in text
+
+    def test_records_the_new_fields(self):
+        text = self.PS.read_text(encoding="utf-8")
+        for field in ("subject_user =", "target_host =", "target_info =", "net_address =",
+                      "service_name =", "target_domain =", "auth_package =", "logon_process =",
+                      "logon_id =", "subject_logon_id =", "task_name =", "client_process_id =",
+                      "rpc_locality =", "account_hash ="):
             assert field in text
 
-    def test_switch_actions_read_the_event_not_the_switch_value(self):
-        # inside `switch ($eid) { ... }`, $_ is the event id; the event must come from $evt
+    def test_reads_the_event_not_the_switch_value(self):
+        # the conversion reads the event through $evt / $d (its EventData map), never $_
         text = self.PS.read_text(encoding="utf-8")
-        body = text[text.index("switch ($eid) {"):text.index("$label = $EventLabels[$eid]")]
-        assert "Get-LogonSource $evt" in body and "Get-LogonSource $_" not in body
-        assert re.findall(r"\$_\.", body) == []
-        assert "ts=$evt.TimeCreated" in text
+        start = text.index("function ConvertTo-AfaEvent")
+        body = text[start:text.index("function Get-ComboKey")]
+        assert "switch ($eid)" in body
+        assert re.findall(r"\$_\.", body) == []        # no bare $_ field access in the switch
+        assert "$evt.TimeCreated.ToUniversalTime" in body
+
+    def test_busy_hosts_window_and_per_id_cap(self):
+        text = self.PS.read_text(encoding="utf-8")
+        # one event ID at a time, read back over the window, newest first then a second pass
+        assert "function Read-AfaEvents" in text
+        assert "ReverseDirection" in text and "EventRecordID <" in text
+        assert "first_of_combination" in text and "repeats_not_kept" in text
+        # built-in and computer accounts are filtered, not counted as logons
+        assert "Data[@Name='TargetUserSid']!='$_'" in text and "'S-1-5-18'" in text
+        assert "ComputerAccountIdx" in text
+        # coverage is written as its own artifact
+        assert "coverage.json" in text
 
     def test_records_the_clock_in_the_manifest(self):
         text = self.PS.read_text(encoding="utf-8")
         assert "clock = $clock" in text and "Measure-ClockOffset -Session $session" in text
         assert "Measure-SntpOffset -Server $TimeReference" in text
         assert "offset_seconds" in text and "uncertainty_seconds" in text
+
+    def test_records_who_collected_and_the_host_domain(self):
+        text = self.PS.read_text(encoding="utf-8")
+        assert "collection = $collection" in text and "workstation_ips" in text
+        assert "domain_joined" in text and "netbios_domain" in text and "domain_role" in text
+
+
+@pytest.mark.skipif(shutil.which("pwsh") is None and shutil.which("powershell") is None,
+                    reason="no PowerShell available to run the collector's own functions")
+def test_collector_functions():
+    """Run the collector's event-parsing functions under PowerShell against mock events."""
+    import subprocess
+    exe = shutil.which("pwsh") or shutil.which("powershell")
+    script = Path("tests/collector_functions.ps1").resolve()
+    out = subprocess.run([exe, "-NoLogo", "-NoProfile", "-File", str(script)],
+                         capture_output=True, text=True, timeout=180)
+    assert out.returncode == 0, f"collector function checks failed:\n{out.stdout}\n{out.stderr}"
+    assert "FAIL" not in out.stdout, out.stdout
 
 
 class TestConsoleCaseMode:
@@ -2069,3 +2118,222 @@ class TestResolver:
         assert res.name("db02") == "DB02" and res.name("DC1") == "dc1.corp.example"
         assert res.name("192.0.2.82") == "dc1.corp.example" and res.name("::ffff:192.0.2.81") == "DB02"
         assert res.name("localhost") is None and res.name("127.0.0.1") is None
+
+
+# ============================================================================
+# v2.3 — busy-host coverage, more ways to move (remote scheduled task, DCOM,
+# the source side of RDP), and a reused account named local (T1078.003) or
+# domain (T1078.002). Each method is proved from the evidence that shows it and
+# quiet where that evidence is absent.
+# ============================================================================
+import hashlib as _hl
+
+from afa import coverage as _cov
+from afa.lateral import account_scope, match_rdp_hash
+from afa.tools import collection_coverage, logon_sessions
+
+
+def _rdp(ts, host, eid, **kw):
+    return _ev22(ts, eid, host, channel="Microsoft-Windows-TerminalServices-RDPClient/Operational", **kw)
+
+
+def _rdp_hash(name):
+    return base64.b64encode(_hl.sha256(name.encode("utf-16-le")).digest()).decode()
+
+
+class TestMoreWaysToMove:
+    def _case(self, tmp_path, name, dest_events, dest_net=None):
+        """A two-host case: A (compromised) -> B, with B's events as given."""
+        case = tmp_path / name
+        _pkg(case / "a", "A", {
+            "processes.json": [_payload_proc("A", "evil.exe", "2026-05-02T10:00:00Z", "x")],
+            "network.json": [_net("192.0.2.91:50000", "198.51.100.8:443", 4100, "evil.exe")]},
+            clock=_clock(0.0))
+        _pkg(case / "b", "B", {"events.json": dest_events,
+                               "network.json": dest_net or [_net("192.0.2.92:50002", "198.51.100.8:443", 1, "idle")]},
+            clock=_clock(0.0))
+        return correlate_case(case)
+
+    def test_remote_scheduled_task_is_a_pivot(self, tmp_path):
+        c = self._case(tmp_path, "schtask", [
+            _ev22("2026-05-02T10:05:00Z", 4624, "B", user="svc_t", logon_type="3",
+                  src_ip="192.0.2.91", src_host="A", target_domain="CORP"),
+            _ev22("2026-05-02T10:05:30Z", 4698, "B", task_name="\\Updater",
+                  cmdline="C:\\Windows\\Temp\\u.exe", rpc_locality="0", client_process_id="0",
+                  subject_user="svc_t", detail="A scheduled task was created: \\Updater")])
+        hop = next(s for s in c["pivot_chain"] if s["kind"] == "pivot")
+        assert hop["method"] == "remote scheduled task (RPC)" and hop["techniques"] == ["T1053.005"]
+        task = next(x for x in hop["corroboration"] if x["kind"] == "task")
+        assert "remote RPC call" in task["text"] and "RpcCallClientLocality 0" in task["evidence"]
+        assert "T1053.005" in {t["id"] for t in c["attack"]["techniques"]}
+
+    def test_a_local_task_after_the_logon_is_weaker_and_not_remote(self, tmp_path):
+        # a 4698 with no remote-RPC markers is a task signal but not the remote method
+        c = self._case(tmp_path, "localtask", [
+            _ev22("2026-05-02T10:05:00Z", 4624, "B", user="svc_t", logon_type="3",
+                  src_ip="192.0.2.91", src_host="A"),
+            _ev22("2026-05-02T10:05:30Z", 4698, "B", task_name="\\Updater",
+                  cmdline="C:\\Windows\\Temp\\u.exe", rpc_locality="1", client_process_id="4312")])
+        hop = next(s for s in c["pivot_chain"] if s["kind"] == "pivot")
+        assert hop["method"] == "scheduled task" and hop["techniques"] == ["T1053.005"]
+        task = next(x for x in hop["corroboration"] if x["kind"] == "task")
+        assert "remote RPC" not in task["text"]
+
+    def test_dcom_remote_execution(self, tmp_path):
+        for parent in ("mmc.exe", "dllhost.exe"):
+            c = self._case(tmp_path / parent, "dcom", [
+                _ev22("2026-05-02T10:05:00Z", 4624, "B", user="svc_d", logon_type="3",
+                      src_ip="192.0.2.91", src_host="A"),
+                _ev22("2026-05-02T10:05:04Z", 4688, "B", process="cmd.exe", parent_process=parent,
+                      cmdline="cmd.exe /c whoami")],
+                dest_net=[_net("192.0.2.92:135", "192.0.2.91:50200")])
+            hop = next(s for s in c["pivot_chain"] if s["kind"] == "pivot")
+            assert hop["method"] == "DCOM remote execution" and hop["techniques"] == ["T1021.003"]
+            assert "T1021.003" in {t["id"] for t in c["attack"]["techniques"]}
+
+    def test_rdp_source_side_from_the_client_log(self, tmp_path):
+        # the destination's type-10 logon plus the SOURCE's RDP client log (1024 + 1029);
+        # the 1029 user-name hash resolves to the account the pivot used
+        case = tmp_path / "rdp"
+        _pkg(case / "a", "A", {
+            "processes.json": [_payload_proc("A", "evil.exe", "2026-05-02T10:00:00Z", "x")],
+            "events.json": [
+                _rdp("2026-05-02T10:04:58Z", "A", 1024, target_host="B",
+                     detail="RDP ClientActiveX is trying to connect to the server (B)"),
+                _rdp("2026-05-02T10:04:59Z", "A", 1029, account_hash=_rdp_hash("svc_rdp") + "-",
+                     detail="Base64(SHA256(UserName))")],
+            "network.json": [_net("192.0.2.91:50000", "198.51.100.8:443", 4100, "evil.exe")]},
+            clock=_clock(0.0))
+        _pkg(case / "b", "B", {"events.json": [
+            _ev22("2026-05-02T10:05:00Z", 4624, "B", user="svc_rdp", logon_type="10",
+                  src_ip="192.0.2.91", src_host="A")],
+            "network.json": [_net("192.0.2.92:3389", "192.0.2.91:50100")]}, clock=_clock(0.0))
+        c = correlate_case(case)
+        hop = next(s for s in c["pivot_chain"] if s["kind"] == "pivot")
+        assert hop["method"] == "Remote Desktop (RDP)" and hop["techniques"] == ["T1021.001"]
+        rdp = next(x for x in hop["corroboration"] if x["kind"] == "rdp_client")
+        assert "connected out by Remote Desktop to B" in rdp["text"]
+        assert "user-name hash matches svc_rdp" in rdp["text"]   # the hash resolved to the account
+
+    def test_match_rdp_hash_is_deterministic(self):
+        # Windows hashes the bare user name typed; a trailing '-' separator is tolerated
+        assert match_rdp_hash(_rdp_hash("Administrator"), ["jdoe", "Administrator"]) == "Administrator"
+        assert match_rdp_hash(_rdp_hash("svc") + "-", ["CORP\\svc"]) == "CORP\\svc"  # resolves a domain-qualified candidate
+        assert match_rdp_hash(_rdp_hash("nobody"), ["alice", "bob"]) == ""
+
+
+class TestAccountScope:
+    DC = {"computer": "DC-01", "netbios_domain": "CORP", "domain": "corp.example", "domain_joined": True}
+
+    def test_domain_account(self):
+        s = account_scope("svc_backup", "CORP", self.DC)
+        assert s["id"] == "T1078.002" and s["scope"] == "domain"
+        s2 = account_scope("svc_backup", "corp.example", self.DC)
+        assert s2["id"] == "T1078.002"
+
+    def test_local_account(self):
+        s = account_scope("Administrator", "DC-01", self.DC)
+        assert s["id"] == "T1078.003" and s["scope"] == "local" and "own computer name" in s["basis"]
+
+    def test_builtin_and_missing_are_not_classified(self):
+        assert account_scope("SYSTEM", "NT AUTHORITY", self.DC) == {}
+        assert account_scope("svc", "", self.DC) == {}
+        assert account_scope("svc", "CORP", {}) == {}      # no host meta: can't place it
+
+    def test_a_trusted_domain_is_still_a_domain_account(self):
+        s = account_scope("vendor", "OTHERCORP", self.DC)
+        assert s["id"] == "T1078.002" and "not DC-01's computer name" in s["basis"]
+
+    def test_local_pivot_account_in_a_case(self, tmp_path):
+        case = tmp_path / "local"
+        _pkg(case / "a", "A", {
+            "processes.json": [_payload_proc("A", "evil.exe", "2026-05-02T10:00:00Z", "x")],
+            "network.json": [_net("192.0.2.91:50000", "198.51.100.8:443", 4100, "evil.exe")]},
+            clock=_clock(0.0))
+        # B's logon uses a LOCAL account (its domain is B's own computer name)
+        _pkg(case / "b", "B", {"events.json": [
+            _ev22("2026-05-02T10:05:00Z", 4624, "B", user="svcadmin", logon_type="3",
+                  src_ip="192.0.2.91", src_host="A", target_domain="B")]},
+            clock=_clock(0.0))
+        # tell the loader B's own name via the manifest host block
+        m = json.loads((case / "b" / "manifest.json").read_text())
+        m["host"] = {"computer": "B", "netbios_domain": "", "domain": "", "domain_joined": False}
+        (case / "b" / "manifest.json").write_text(json.dumps(m))
+        _rehash_manifest(case / "b")
+        c = correlate_case(case)
+        hop = next(s for s in c["pivot_chain"] if s["kind"] == "pivot")
+        assert hop["account_scope"]["id"] == "T1078.003" and hop["account_scope"]["scope"] == "local"
+        assert "T1078.003" in {t["id"] for t in c["attack"]["techniques"]}
+
+
+class TestBusyHostCoverage:
+    def setup_method(self):
+        from afa.package import load_package
+        self.dc, _ = load_package(f"{CASE}/dc-01")
+        self.web, _ = load_package(f"{CASE}/web-01")
+
+    def test_dc_logon_coverage_is_partial_and_named(self):
+        assert _cov.has_coverage(self.dc)
+        s = _cov.logon_summary(self.dc)
+        assert not s["complete"] and s["partial_before"] == "2026-05-02T06:10:00Z"
+        assert 4624 in [r["event_id"] for r in s["capped"]]
+        # the counted-not-kept combinations are surfaced for review
+        assert any(cmb["account"] == "monitor" for cmb in s["counted_combinations"])
+
+    def test_web_logon_coverage_is_complete(self):
+        s = _cov.logon_summary(self.web)
+        assert s["complete"] and not s["capped"]
+
+    def test_reaches_back_to(self):
+        assert _cov.reaches_back_to(self.dc, 4624) == "2026-05-02T06:10:00Z"
+
+    def test_tool_reports_coverage_and_window(self):
+        r = collection_coverage(self.dc)
+        assert r["recorded"] and r["window"]["days"] == 7 and r["window"]["max_events"] == 2000
+        assert any(i["event_id"] == 4624 and i["capped"] for i in r["items"])
+
+    def test_tool_on_a_package_without_coverage(self):
+        from afa.loader import Evidence
+        assert collection_coverage(Evidence(host_name="X"))["recorded"] is False
+
+    def test_case_surfaces_the_coverage_note(self):
+        c = correlate_case(CASE)
+        assert any("complete only back to 2026-05-02T06:10:00Z" in n for n in c["notes"])
+        assert c["coverage"]["hosts"]
+
+    def test_case_coverage_question_is_grounded(self):
+        from afa.case_tools import case_tool_names
+        assert "case_coverage" in case_tool_names()
+        oc = open_case(CASE)
+        a = CaseOfflinePlanner().investigate("Did we collect far enough back on every host?", oc)
+        assert a.tool_calls[0].name == "case_coverage"
+        assert "DC-01" in a.text and "complete back to" in a.text
+
+
+class TestLogonSessionsTool:
+    def setup_method(self):
+        from afa.package import load_package
+        self.db, _ = load_package(f"{CASE}/db-02")
+
+    def test_names_the_domain_account(self):
+        r = logon_sessions(self.db)
+        assert r["count"] >= 1 and r["domain_count"] >= 1
+        hit = next(i for i in r["items"] if i["account"] == "svc_backup")
+        assert hit["scope"] == "domain" and hit["domain"] == "CORP" and hit["auth_package"] == "NTLM"
+
+    def test_planner_routes_to_logon_sessions(self):
+        ev, _ = load_package(f"{CASE}/db-02")
+        a = OfflinePlanner().investigate("Was svc_backup a local or domain account?", ev)
+        assert a.tool_calls[0].name == "logon_sessions"
+
+
+class TestRemoteScheduledTaskTool:
+    def test_flags_a_task_created_from_another_host(self):
+        ev = Evidence(host_name="S-9", events=[
+            _ev22("2026-05-02T10:00:00Z", 4698, "S-9", task_name="\\Evil",
+                  cmdline="C:\\Windows\\Temp\\e.exe", rpc_locality="0", client_process_id="0"),
+            _ev22("2026-05-02T10:05:00Z", 4698, "S-9", task_name="\\Local",
+                  cmdline="C:\\Tools\\backup.exe", rpc_locality="1", client_process_id="900")])
+        r = scheduled_tasks(ev)
+        assert r["count"] == 2 and r["remote_created_count"] == 1
+        assert r["remote_created"][0]["task_name"] == "\\Evil"

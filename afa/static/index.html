@@ -81,6 +81,9 @@
   .view{display:none;animation:rise .4s ease both}
   .view.active{display:block}
   @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  /* respect reduced-motion, and let ?still=1 freeze the fade for clean screenshots */
+  @media(prefers-reduced-motion:reduce){*{animation-duration:0s!important;animation-delay:0s!important}}
+  html[data-still] *{animation-duration:0s!important;animation-delay:0s!important}
   .vhead{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);
     margin:0 0 18px}
 
@@ -284,19 +287,19 @@ const isExternal = r => { const h=remoteHost(r).trim(); return h && !PRIVATE.tes
 
 let CASE=null, CAMP=null, MODE="host", HOSTVIEW="";
 const NAV_GROUPS=[
-  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["custody","Chain of custody"],["detections","Detections"],["ask","Ask the analyst"]]],
+  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ask","Ask the analyst"]]],
   ["Artifacts",[["processes","Processes"],["network","Network"],["persistence","Persistence"],["events","Events"],
-    ["accounts","Accounts"],["programs","Programs"],["prefetch","Prefetch"],["shimcache","Shimcache"],
+    ["logons","Logons"],["accounts","Accounts"],["programs","Programs"],["prefetch","Prefetch"],["shimcache","Shimcache"],
     ["filesystem","Files ($MFT)"],["browser","Browser"],["wmi","WMI"],
-    ["services_inst","Service installs"],["creds","Explicit credentials"]]]
+    ["services_inst","Service installs"],["tasks_inst","Scheduled tasks"],["creds","Explicit credentials"]]]
 ];
 const CAMP_NAV=[
   ["Campaign",[["c_overview","Overview"],["c_path","Attack path"],["c_leads","Leads & attempts"],
     ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_attack","ATT&CK rollup"],
-    ["c_clocks","Host clocks"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
+    ["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
-const TABLE_VIEWS=["processes","network","persistence","events","accounts","programs","prefetch",
-  "shimcache","filesystem","browser","wmi","services_inst","creds"];
+const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","prefetch",
+  "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds"];
 
 function dur(s){
   s=Math.abs(+s||0);
@@ -321,6 +324,7 @@ function toggleTheme(){
 
 async function boot(){
   let saved="light"; try{ saved=localStorage.getItem("afa-theme")||"light"; }catch(e){}
+  if(new URLSearchParams(location.search).get("still")) document.documentElement.dataset.still="1";
   applyTheme(new URLSearchParams(location.search).get("theme")||saved);
   try{ MODE=(await (await fetch("/api/mode")).json()).mode||"host"; }catch(e){ MODE="host"; }
   // every view has an address: #c_path, #host/DB-02/overview, #events
@@ -428,9 +432,31 @@ const RENDER={
   services_inst(){ return table("Service installs (7045 / 4697)",CASE.artifacts.service_installs,
     [["ts","Time"],["service","Service"],["image","Image"],["account","Runs as"],["installed_by","Installed by"]],
     r=> r.remote_execution?`<span class="tag ext">${esc(r.remote_execution)}</span>`:""); },
+  tasks_inst(){ return table("Scheduled tasks created (4698)",CASE.artifacts.tasks,
+    [["ts","Time"],["task_name","Task"],["cmdline","Runs"],["subject_user","Created by"],["rpc_locality","RPC locality"]],
+    r=> r.remote_created?`<span class="tag ext">created from another host</span>`:""); },
   creds(){ return table("Explicit credentials used from this host (4648)",CASE.artifacts.explicit_credentials,
-    [["ts","Time"],["account","Account"],["target_host","Target"],["target_info","SPN"],["image","Process"],["by","Run by"]],
+    [["ts","Time"],["account","Account"],["target_domain","Domain"],["target_host","Target"],["target_info","SPN"],["image","Process"]],
     r=> r.remote?`<span class="tag susp">another host</span>`:`<span class="tag ok">local</span>`); },
+  logons(){ return table("Remote logons to this host (4624 type 3/10)",CASE.artifacts.logons,
+    [["ts","Time"],["account","Account"],["domain","Domain"],["logon_type","Type"],["auth_package","Auth"],["src_host","From"],["src_ip","Source IP"]],
+    r=> r.scope==="local"?`<span class="tag susp">local account (T1078.003)</span>`:(r.scope==="domain"?`<span class="tag ext">domain account (T1078.002)</span>`:"")); },
+  coverage(){
+    const cov=CASE.coverage||{};
+    if(!cov.recorded) return `<p class="vhead">Collection coverage</p><div class="dnone">— ${esc(cov.note||"coverage was not recorded for this package")}</div>`;
+    const w=cov.window||{};
+    const rows=(cov.items||[]).map(r=>{
+      const tag=r.error?`<span class="tag ext">error</span>`:(r.capped?`<span class="tag susp">capped</span>`:`<span class="tag ok">whole window</span>`);
+      const back=r.capped?`complete back to ${esc(r.complete_back_to||"?")}`:(r.error?esc(r.error):`${r.kept} kept, whole window`);
+      return `<tr><td>${esc(r.event_id)}</td><td>${esc(r.log)}</td><td>${tag}</td><td>${back}</td><td>${r.kept}/${r.read}</td></tr>`;
+    }).join("");
+    const notes=(cov.notes||[]).map(n=>`<li>${esc(n)}</li>`).join("");
+    return `<p class="vhead">Collection coverage — how far back the event-log reading reached</p>
+      <div class="callout"><span class="lab">Window</span><p>${w.days} day(s) back, newest ${w.max_events} events per event ID kept in full. Past that, the first event of each account/source/type combination is kept and repeats are counted.</p></div>
+      ${notes?`<h2 class="sec">What did not cover the whole window</h2><ul class="list">${notes}</ul>`:`<div class="custody ok" style="font-size:13px;padding:9px 13px">✓ every event ID was read for the whole window; the per-ID cap was not reached</div>`}
+      <h2 class="sec">Per event ID</h2>
+      <table><thead><tr><th>Event ID</th><th>Log</th><th>Coverage</th><th>Complete</th><th>Kept/read</th></tr></thead><tbody>${rows}</tbody></table>`;
+  },
 
   // ---- the campaign: every view reads the correlated case, nothing else ----
   c_overview(){
@@ -470,9 +496,12 @@ const RENDER={
         <div><span class="title">Entry · ${esc(s.to)}</span><span class="ts">${esc(s.ts)}</span></div>
         <div class="fr">${esc(s.evidence)}</div></div></div>`;
       const corr=(s.corroboration||[]).map(x=>`<li>${esc(x.text)}<div class="fp">${esc(x.evidence)}</div></li>`).join("");
+      const sc=s.account_scope||{};
+      const acctTag=sc.scope?` <span class="tag ${sc.scope==="local"?"susp":"ext"}">${esc(sc.scope)} account · ${esc(sc.id)}</span>`:"";
+      const auth=s.auth_package?` · ${esc(s.auth_package)}`:"";
       return `<div class="step"><div class="num">→</div><div>
         <div><span class="title">${esc(s.from)} → ${esc(s.to)}</span><span class="ts">${esc(s.ts)}</span></div>
-        <div class="hopmeta">${esc(s.logon_type)} logon as ${esc(s.account)}</div>
+        <div class="hopmeta">${esc(s.logon_type)} logon as ${esc(s.account)}${auth}${acctTag}</div>
         <div class="hopmethod ${s.method?"":"none"}">${s.method?"by "+esc(s.method):"protocol not recorded"}</div>
         ${s.order_uncertain?`<div class="blind">This logon and its source's compromise are within the clocks' combined uncertainty of each other, so which came first is not established.</div>`:""}
         <div class="fp">${esc(s.evidence)}</div>
@@ -545,6 +574,23 @@ const RENDER={
     const pairs=(k.pairs||[]).map(p=>`<li>${esc(p.source)} → ${esc(p.dest)}: the source recorded the credential use ${esc(dur(p.delta_seconds))} ${p.delta_seconds>=0?"before":"after"} the logon${p.finding?" — "+esc(p.finding):""}</li>`).join("");
     return `<p class="vhead">Host clocks — measured at collection, corrected before hosts are compared</p>${rows}
       ${pairs?`<h2 class="sec">Checked on the evidence</h2><p class="subnote">Each logon below was recorded on both machines: the 4648 on the source, the 4624 on the destination. On corrected clocks the two are seconds apart.</p><ul class="list">${pairs}</ul>`:""}`;
+  },
+  c_coverage(){
+    const cov=CAMP.coverage||{hosts:[]};
+    const order=attackOrder().map(h=>h.host);
+    const rows=[...(cov.hosts||[])].sort((a,b)=>order.indexOf(a.host)-order.indexOf(b.host)).map(h=>{
+      if(!h.recorded) return `<div class="find"><div class="ft"><b>${esc(h.host)}</b> <span class="tag ext">not recorded</span></div><div class="fr">coverage was not recorded for this package (collector &lt; 2.3, or own exports)</div></div>`;
+      const lg=h.logon||{}, w=h.window||{};
+      const capped=(h.capped||[]);
+      const tag=lg.complete?`<span class="tag ok">logons: whole window</span>`:`<span class="tag susp">logons: partial</span>`;
+      const back=lg.complete?`every logon in the ${w.days}-day window was kept`:`complete back to ${esc(lg.partial_before||"?")}; before that only the first logon of each account, source and type was kept`;
+      const combos=(lg.counted_combinations||[]).slice(0,4).map(c=>`<div class="fp">${esc(c.account)}${c.domain?"@"+esc(c.domain):""} from ${esc(c.src_host||c.src_ip||"?")}: ${c.count}× (${esc(c.first)} … ${esc(c.last)})</div>`).join("");
+      return `<div class="find"><div class="ft"><b>${esc(h.host)}</b> ${tag}${capped.length?` <span class="tag susp">capped IDs: ${capped.join(", ")}</span>`:""}</div>
+        <div class="fr">${back}</div>${combos}</div>`;
+    }).join("");
+    return `<p class="vhead">Collection coverage — how far back each host's event log was read</p>
+      <p class="subnote">A busy host (a domain controller writes thousands of logons an hour) can hold more events in the window than the per-host cap. Where that happened, "no logon from X" only holds back to the time shown; a single earlier logon was counted, not kept in full.</p>
+      ${rows||`<div class="dnone">— coverage not recorded for any host</div>`}`;
   },
   c_custody(){
     const c=CAMP;

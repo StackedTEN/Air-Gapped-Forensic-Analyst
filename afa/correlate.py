@@ -40,6 +40,7 @@ import glob as _glob
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import coverage as _coverage
 from . import timeutil
 from .clock import clock_info, corrected_evidence, describe
 from .lateral import TECHNIQUES as LATERAL_TECHNIQUES
@@ -347,6 +348,8 @@ def _logon_edges(hosts: list[dict]) -> tuple[list[dict], list[dict], list[dict]]
                 "source": source, "dest": dest, "ts": e.get("ts", ""),
                 "ts_host": e.get("ts_host", ""),
                 "account": _account_name(raw_user) or "?",
+                "target_domain": e.get("target_domain", ""),
+                "auth_package": e.get("auth_package", ""),
                 "logon_type": lt, "logon_type_name": LOGON_TYPE_NAME.get(lt, lt or "?"),
                 "src_ip": src_ip, "src_host": src_host,
                 "outcome": "success" if eid == SUCCESS_LOGON else "failed",
@@ -535,6 +538,12 @@ def _attack_rollup(hosts: list[dict], path: list[dict] | None = None) -> dict:
             add(tid, name, tactics, e["dest"], 1,
                 [f"{e['ts']} {e['source']} -> {e['dest']} as {e['account']}: {e['method']}"
                  + (f" ({why})" if why else "")], e["ts"])
+        # the reused account, named local (T1078.003) or domain (T1078.002)
+        scope = e.get("account_scope") or {}
+        if scope.get("id"):
+            name, tactics = LATERAL_TECHNIQUES.get(scope["id"], (scope["id"], ["Defense Evasion"]))
+            add(scope["id"], name, tactics, e["dest"], 1, [f"{e['ts']} {e['dest']}: {scope['basis']}"],
+                e["ts"])
     techniques = sorted(by_id.values(), key=lambda t: t["id"])
     for t in techniques:
         t["evidence"] = t["evidence"][:5]
@@ -625,6 +634,8 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
             chain.append({"from": e["source"], "to": e["dest"], "ts": e["ts"],
                           "ts_host": e.get("ts_host", ""),
                           "account": e["account"], "logon_type": e["logon_type_name"],
+                          "auth_package": e.get("auth_package", ""),
+                          "account_scope": e.get("account_scope") or {},
                           "evidence": e["evidence"], "package": e["package"], "kind": "pivot",
                           "method": e.get("method", ""), "techniques": e.get("techniques", []),
                           "corroboration": e.get("corroboration", []),
@@ -646,7 +657,12 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
 
     if path:
         accts = sorted({e["account"] for e in path if e["account"] != "?"})
-        acct_txt = f", reusing account '{', '.join(accts)}'" if accts else ""
+        scopes = {(e.get("account_scope") or {}).get("scope") for e in path
+                  if e["account"] != "?" and (e.get("account_scope") or {}).get("scope")}
+        kind = (scopes.pop() + " account") if len(scopes) == 1 else "account"
+        if len(accts) > 1:
+            kind += "s"
+        acct_txt = f", reusing {kind} '{', '.join(accts)}'" if accts else ""
         how = _hop_methods(path)
         if not how:
             kinds = sorted({e["logon_type_name"] for e in path if e["logon_type_name"] not in ("", "?")})
@@ -728,6 +744,32 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
 # --------------------------------------------------------------------------
 # top-level
 # --------------------------------------------------------------------------
+def _coverage_section(hosts: list[dict]) -> tuple[dict, list[str]]:
+    """Per host, how far the event-log collection reached, and notes on any capped IDs.
+
+    A logon ID that the window did not fully cover is the one that matters most across
+    hosts: 'no logon from X' only holds back to where 4624 is complete.
+    """
+    rows, notes = [], []
+    for h in hosts:
+        ev = h["_ev"]
+        if not _coverage.has_coverage(ev):
+            rows.append({"host": h["host"], "recorded": False})
+            continue
+        logon = _coverage.logon_summary(ev)
+        row = {"host": h["host"], "recorded": True, "window": _coverage.window(ev),
+               "events": _coverage.event_rows(ev), "logon": logon,
+               "capped": [r["event_id"] for r in _coverage.event_rows(ev) if r["capped"]]}
+        rows.append(row)
+        if not logon["complete"] and logon["partial_before"]:
+            notes.append(f"{h['host']}: logon collection (4624/4625) is complete only back to "
+                         f"{logon['partial_before']}; before that only the first logon of each "
+                         f"account, source and type was kept, so a single earlier logon from "
+                         f"another host would be counted, not shown in full. Collect a longer "
+                         f"window or raise the per-ID cap to reach further back.")
+    return {"hosts": rows}, notes
+
+
 def _build_campaign(hosts: list[dict], rejected: list[dict]) -> dict:
     shared = _shared_indicators(hosts)
     undirected = _undirected_edges(hosts, shared)
@@ -737,6 +779,7 @@ def _build_campaign(hosts: list[dict], rejected: list[dict]) -> dict:
     rc = _campaign_rootcause(hosts, pivots, failed, ignored, shared, lateral["leads"])
     attack = _attack_rollup(hosts, rc["path"])
     clock, clock_notes = _clock_section(hosts, lateral["pairs"])
+    coverage, coverage_notes = _coverage_section(hosts)
 
     case_id = hosts[0]["manifest"].get("case_id", "?") if hosts else "?"
     host_views = [{
@@ -761,7 +804,8 @@ def _build_campaign(hosts: list[dict], rejected: list[dict]) -> dict:
         "entry_ts": rc["entry_ts"],
         "root_cause": rc["root_cause"],
         "confidence": rc["confidence"],
-        "notes": clock_notes + rc["notes"],
+        "notes": clock_notes + coverage_notes + rc["notes"],
+        "coverage": coverage,
         "pivot_chain": rc["pivot_chain"],
         "directed_edges": pivots,           # successful host-to-host logons (on_attack_path flag)
         "off_path_logons": rc["off_path"],  # successful logons that don't fit the path in time

@@ -166,9 +166,54 @@ def process_tree(ev: Evidence) -> dict:
 
 
 def scheduled_tasks(ev: Evidence) -> dict:
-    """List scheduled tasks created on the host (event ID 4698)."""
-    items = [e for e in ev.events if e["event_id"] == 4698]
-    return {"count": len(items), "items": items}
+    """Scheduled tasks created on the host (4698), flagging any created from another host; plus the tasks present at collection."""
+    items = []
+    for e in ev.events:
+        if e.get("event_id") != 4698:
+            continue
+        locality = str(e.get("rpc_locality") or "")
+        cpid = str(e.get("client_process_id") or "")
+        remote = locality == "0" and cpid in ("0", "")   # created by a remote RPC call
+        items.append({**e, "remote_created": remote})
+    remote = [c for c in items if c["remote_created"]]
+    return {"count": len(items), "remote_created_count": len(remote), "items": items,
+            "remote_created": remote, "inventory": ev.tasks, "inventory_count": len(ev.tasks)}
+
+
+def logon_sessions(ev: Evidence) -> dict:
+    """Remote logons to this host (4624 type 3/10): the account named local or domain, with its authentication package and source."""
+    from .lateral import account_scope
+    items = []
+    for e in ev.events:
+        if e.get("event_id") != 4624 or str(e.get("logon_type") or "") not in ("3", "10"):
+            continue
+        scope = account_scope(e.get("user", ""), e.get("target_domain", ""), ev.host_meta)
+        items.append({
+            "ts": e.get("ts") or "", "account": e.get("user") or "",
+            "domain": e.get("target_domain") or "", "logon_type": str(e.get("logon_type") or ""),
+            "auth_package": e.get("auth_package") or "", "logon_process": e.get("logon_process") or "",
+            "src_ip": e.get("src_ip") or "", "src_host": e.get("src_host") or "",
+            "scope": scope.get("scope", ""), "technique": scope.get("id", ""),
+            "basis": scope.get("basis", ""),
+            "provenance": f"{e.get('ts') or ''} {e.get('computer') or ev.host} event 4624: "
+                          f"{e.get('detail', '')}",
+        })
+    local = [i for i in items if i["scope"] == "local"]
+    domain = [i for i in items if i["scope"] == "domain"]
+    return {"count": len(items), "local_count": len(local), "domain_count": len(domain),
+            "items": items}
+
+
+def collection_coverage(ev: Evidence) -> dict:
+    """How far back the event-log collection reached, per event ID — so a quiet result is read right (busy hosts)."""
+    from . import coverage as _cov
+    if not _cov.has_coverage(ev):
+        return {"recorded": False, "count": 0, "items": [], "notes": [],
+                "note": "coverage was not recorded for this package (collector < 2.3, or your own exports)"}
+    rows = _cov.event_rows(ev)
+    return {"recorded": True, "window": _cov.window(ev), "count": len(rows), "items": rows,
+            "capped": [r for r in rows if r["capped"]], "logon": _cov.logon_summary(ev),
+            "notes": _cov.notes(ev)}
 
 
 def account_changes(ev: Evidence) -> dict:
@@ -242,6 +287,7 @@ def explicit_credentials(ev: Evidence) -> dict:
         items.append({
             "ts": e.get("ts") or "", "account": e.get("user") or "",
             "by": e.get("subject_user") or "", "target_host": target,
+            "target_domain": e.get("target_domain") or "",
             "target_info": e.get("target_info") or "", "net_address": e.get("net_address") or "",
             "process": e.get("process") or "", "image": e.get("cmdline") or "",
             "remote": not local,
@@ -1162,6 +1208,8 @@ _REGISTRY = {
     "account_changes": (account_changes, {}),
     "service_installs": (service_installs, {}),
     "explicit_credentials": (explicit_credentials, {}),
+    "logon_sessions": (logon_sessions, {}),
+    "collection_coverage": (collection_coverage, {}),
     "running_processes": (running_processes, {}),
     "network_connections": (network_connections, {"external_only": {"type": "boolean"}}),
     "local_users": (local_users, {}),

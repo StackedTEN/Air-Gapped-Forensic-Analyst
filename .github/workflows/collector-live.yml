@@ -1,0 +1,123 @@
+# Runs the read-only collector end to end on a real Windows Server runner under
+# Windows PowerShell 5.1, the roadmap's "live run" check. It is a CORRECTNESS test of
+# a read-only tool, not an attack simulation: it generates the artifacts the collector
+# reads through ordinary administrative operations (a scheduled task, a service, the
+# runner's own logons), runs the collector locally and over a WinRM session to
+# localhost, and then loads the package with the analyzer to confirm custody verifies
+# and the fields land as the analyzer expects. Nothing malicious is created or run, and
+# the collector only reads.
+#
+# GitHub Actions is free for public repositories, so this costs no Actions budget.
+name: collector live run (Windows PowerShell 5.1)
+
+on:
+  push:
+    paths:
+      - "collector/**"
+      - "afa/package.py"
+      - "afa/normalize.py"
+      - "afa/coverage.py"
+      - "tests/validate_live_package.py"
+      - ".github/workflows/collector-live.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-run:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the analyzer
+        shell: pwsh
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Confirm Windows PowerShell 5.1 is the collector's host
+        shell: powershell
+        run: $PSVersionTable.PSVersion.ToString()
+
+      - name: Collector function unit tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\tests\collector_functions.ps1 -Collector .\collector\Invoke-AfaCollect.ps1
+
+      - name: Turn on the auditing the collector reads
+        shell: powershell
+        run: |
+          # subcategory GUIDs so this reads the same in any UI language
+          auditpol /set /subcategory:"{0CCE9215-69AE-11D9-BED3-505054503030}" /success:enable /failure:enable | Out-Null  # Logon
+          auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null                  # Process Creation
+          auditpol /set /subcategory:"{0CCE9227-69AE-11D9-BED3-505054503030}" /success:enable /failure:enable | Out-Null  # Other Object Access (4698)
+          auditpol /set /subcategory:"{0CCE9211-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null                  # Security System Extension (4697)
+          # record process command lines in 4688
+          New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -Force | Out-Null
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -Name ProcessCreationIncludeCmdLine_Enabled -Value 1 -Type DWord
+
+      - name: Generate the artifacts the collector reads (ordinary admin operations)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # a scheduled task -> event 4698 (benign: it just echoes)
+          $action  = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c echo afa-live-check'
+          $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(1)
+          Register-ScheduledTask -TaskName 'AFA-LiveCheck' -Action $action -Trigger $trigger -Force | Out-Null
+          # a service -> event 7045/4697 (benign: created stopped, then removed)
+          New-Service -Name 'AFALiveCheckSvc' -BinaryPathName 'C:\Windows\System32\cmd.exe /c rem afa' -StartupType Manual | Out-Null
+          # a couple of ordinary process launches so 4688 has rows
+          cmd.exe /c whoami | Out-Null
+          Start-Sleep -Seconds 3
+
+      - name: Run the collector locally (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 `
+            -Profile quick -Operator CI -CaseId CI-LIVE-LOCAL -Days 1 -OutputPath .\out-local
+
+      - name: Run the collector over WinRM to localhost (exercises fan-out + clock)
+        shell: powershell
+        run: |
+          # bring WinRM up on the runner so the remote code path and Measure-ClockOffset run
+          Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
+          Set-Item WSMan:\localhost\Client\TrustedHosts -Value 'localhost' -Force
+          powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 `
+            -ComputerName localhost -Operator CI -CaseId CI-LIVE-WINRM -Days 1 -OutputPath .\out-winrm
+
+      - name: Clean up the benign test artifacts
+        if: always()
+        shell: powershell
+        run: |
+          try { Unregister-ScheduledTask -TaskName 'AFA-LiveCheck' -Confirm:$false -ErrorAction Stop } catch {}
+          # Remove-Service is PS7-only; sc.exe delete works on Windows PowerShell 5.1
+          sc.exe delete AFALiveCheckSvc 2>$null | Out-Null
+          exit 0
+
+      - name: The analyzer checks the local package
+        shell: pwsh
+        run: |
+          python tests/validate_live_package.py .\out-local `
+            --expect-task AFA-LiveCheck --expect-service AFALiveCheckSvc
+
+      - name: The analyzer checks the WinRM package (fan-out + measured clock)
+        shell: pwsh
+        run: |
+          python tests/validate_live_package.py .\out-winrm --expect-winrm `
+            --expect-task AFA-LiveCheck --expect-service AFALiveCheckSvc
+
+      - name: Full analyzer test suite on Windows
+        shell: pwsh
+        run: python -m pytest -q
+
+      - name: Keep the live packages as a build artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: afa-live-packages
+          path: |
+            out-local/**
+            out-winrm/**
+          if-no-files-found: warn

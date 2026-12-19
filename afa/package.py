@@ -70,6 +70,14 @@ def _load_json(root: Path, name: str) -> list[dict]:
     return data if isinstance(data, list) else [data]
 
 
+def _load_obj(root: Path, name: str) -> dict:
+    fp = root / name
+    if not fp.exists():
+        return {}
+    data = json.loads(fp.read_text(encoding="utf-8-sig"))
+    return data if isinstance(data, dict) else {}
+
+
 def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]:
     """Load a collection package into Evidence, returning (evidence, manifest).
 
@@ -96,7 +104,11 @@ def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]
             filesystem=normalize_mft(root / "filesystem.json") if (root / "filesystem.json").exists() else [],
             browser=normalize_browser(root / "browser.json") if (root / "browser.json").exists() else [],
             wmi=normalize_wmi(root / "wmi.json") if (root / "wmi.json").exists() else [],
+            tasks=_load_json(root, "tasks.json"),
             collection_warnings=list(manifest.get("warnings", []) or []),
+            coverage=_load_obj(root, "coverage.json"),
+            collection=manifest.get("collection", {}) or {},
+            host_meta=manifest.get("host", {}) or {},
             source=str(path),
             host_name=(manifest.get("host", {}) or {}).get("computer", ""),
         )

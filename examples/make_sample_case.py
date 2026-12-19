@@ -45,7 +45,9 @@ from pathlib import Path
 OUT = Path(__file__).resolve().parent / "sample-case"
 
 C2 = "203.0.113.45"          # RFC 5737 TEST-NET-3
-ACCOUNT = "svc_backup"       # reused across the pivot chain
+ACCOUNT = "svc_backup"       # reused across the pivot chain (a DOMAIN account: CORP\svc_backup)
+DOMAIN = "CORP"              # the NetBIOS domain all three hosts belong to
+DNS_DOMAIN = "corp.example"
 DROPPER_SHA1 = "A94A8FE5CCB19BA61C4C0873D391E987982FBBD3"  # identical on all hosts
 DROPPER = "C:\\Users\\Public\\svchost.exe"
 PSEXEC = "C:\\Users\\Public\\PsExec.exe"
@@ -54,6 +56,10 @@ REFERENCE = "OPS-WS-04 (collector workstation)"
 
 # host -> internal IP (each host's own address; a remote logon's src_ip points here)
 HOST_IP = {"WEB-01": "192.0.2.11", "DB-02": "192.0.2.12", "DC-01": "192.0.2.13"}
+# host -> (os caption, DomainRole: 3 = member server, 5 = primary domain controller)
+HOST_ROLE = {"WEB-01": ("Windows Server 2022 Standard", 3),
+             "DB-02": ("Windows Server 2022 Standard", 3),
+             "DC-01": ("Windows Server 2022 Datacenter", 5)}
 
 # How far each host's clock was from the reference when it recorded these events,
 # in whole seconds as its event log would show them, and what the collector measured.
@@ -82,26 +88,33 @@ def _e(ts, eid, host, detail, **kw):
             "dst_ip": "", "detail": detail,
             "logon_type": "", "src_ip": "", "src_host": "",
             "subject_user": "", "target_host": "", "target_info": "",
-            "net_address": "", "service_name": ""}
+            "net_address": "", "service_name": "",
+            "target_domain": "", "auth_package": "", "logon_process": "", "logon_id": "",
+            "subject_logon_id": "", "task_name": "", "client_process_id": "", "rpc_locality": "",
+            "account_hash": ""}
     base.update(kw)
     return base
 
 
-def _logon(ts, host, src_host, account, logon_type="3"):
-    """A 4624 successful logon arriving FROM another host (the lateral move)."""
+def _logon(ts, host, src_host, account, logon_type="3", domain=DOMAIN,
+           auth="NTLM", logon_process="NtLmSsp", logon_id="0x9a7f01"):
+    """A 4624 successful logon arriving FROM another host (the lateral move), with the
+    account's domain and the authentication package that names it local or domain."""
+    how = f", {auth}" if auth else ""
     return _e(ts, 4624, host,
-              f"An account was successfully logged on: {account} "
-              f"(type {logon_type}) from {src_host}",
-              user=account, logon_type=logon_type,
+              f"An account was successfully logged on: {domain}\\{account} "
+              f"(type {logon_type}{how}) from {src_host}",
+              user=account, logon_type=logon_type, target_domain=domain, auth_package=auth,
+              logon_process=logon_process, logon_id=logon_id,
               src_ip=HOST_IP[src_host], src_host=src_host)
 
 
-def _explicit(ts, host, by, account, target, spn, image):
+def _explicit(ts, host, by, account, target, spn, image, domain=DOMAIN):
     """A 4648 on the SOURCE: credentials for `account` used against `target`."""
     return _e(ts, 4648, host,
-              f"A logon was attempted using explicit credentials: {account} -> {target} "
+              f"A logon was attempted using explicit credentials: {domain}\\{account} -> {target} "
               f"({spn}) by {image}",
-              user=account, subject_user=by, target_host=target, target_info=spn,
+              user=account, subject_user=by, target_host=target, target_info=spn, target_domain=domain,
               net_address=HOST_IP[target], process=image.split("\\")[-1], cmdline=image)
 
 
@@ -271,9 +284,11 @@ def db02():
 def dc01():
     host = "DC-01"
     events = [
-        _e("2026-05-02T06:00:00Z", 4624, host, "An account was successfully logged on: Administrator (type 2)",
-           user="Administrator", logon_type="2"),
-        _logon("2026-05-02T09:50:00Z", host, "DB-02", ACCOUNT, logon_type="3"),
+        _e("2026-05-02T06:00:00Z", 4624, host, "An account was successfully logged on: CORP\\Administrator (type 2, Kerberos)",
+           user="Administrator", logon_type="2", target_domain=DOMAIN, auth_package="Kerberos", logon_process="Kerberos"),
+        # reached from DB-02 by WinRM: in a domain that authenticates with Kerberos
+        _logon("2026-05-02T09:50:00Z", host, "DB-02", ACCOUNT, logon_type="3",
+               auth="Kerberos", logon_process="Kerberos"),
         _e("2026-05-02T09:50:01Z", 4688, host, "WinRM plugin host started", process="wsmprovhost.exe",
            parent_process="svchost.exe", cmdline="C:\\Windows\\system32\\wsmprovhost.exe -Embedding"),
         _e("2026-05-02T09:51:00Z", 4688, host, "dropper executed", process="svchost.exe",
@@ -329,25 +344,86 @@ def dc01():
     }
 
 
+def build_coverage(host: str, events: list) -> dict:
+    """What the collection reached. Everything is complete for the window except DC-01's
+    4624: a domain controller writes thousands of logons an hour, so the per-ID cap is hit
+    and full coverage reaches back only a few hours — still well before the 09:50 pivot, so
+    the finding stands; coverage states the boundary rather than leaving a silent gap."""
+    os_cap, role = HOST_ROLE[host]
+    logs = {"Security": 180000 if role == 5 else 42000, "System": 9000,
+            "Microsoft-Windows-PowerShell/Operational": 3400,
+            "Microsoft-Windows-TerminalServices-RDPClient/Operational": 40,
+            "Microsoft-Windows-TaskScheduler/Operational": 600}
+    log_rows = [{"log": lg, "enabled": True, "record_count": n, "file_size": n * 900,
+                 "max_size": 20971520, "mode": "Circular",
+                 "oldest_record": "2026-04-18T02:00:00Z", "error": ""} for lg, n in logs.items()]
+    by_id = {}
+    for e in events:
+        by_id.setdefault((e["channel"], e["event_id"]), 0)
+        by_id[(e["channel"], e["event_id"])] += 1
+    ev_rows = []
+    for (lg, eid), kept in sorted(by_id.items()):
+        row = {"log": lg, "event_id": eid, "window_start": "2026-04-25T10:30:00Z",
+               "note": "", "read": kept, "kept": kept, "complete": True, "complete_since": "",
+               "first_of_combination": 0, "repeats_not_kept": 0, "computer_accounts_counted": 0,
+               "self_skipped": 0, "oldest_read": "2026-04-25T11:02:00Z",
+               "newest_read": at(host, "2026-05-02T10:29:00Z"), "server_filter": True,
+               "error": "", "repeats": []}
+        if host == "DC-01" and eid == 4624:   # the busy-host case
+            row.update(complete=False, read=5000, kept=2000, complete_since="2026-05-02T06:10:00Z",
+                       first_of_combination=140, repeats_not_kept=2860, computer_accounts_counted=1870,
+                       note="logons by SYSTEM, LOCAL SERVICE, NETWORK SERVICE and ANONYMOUS LOGON are not read; "
+                            "logons by computer accounts (names ending in $) are counted, not kept",
+                       repeats=[{"account": "monitor", "domain": "CORP", "logon_type": "3",
+                                 "src_ip": "192.0.2.40", "src_host": "OPS-APP-07", "auth_package": "Kerberos",
+                                 "count": 910, "first": "2026-04-25T11:05:00Z", "last": "2026-05-02T06:09:30Z"},
+                                {"account": "svc_sql", "domain": "CORP", "logon_type": "3",
+                                 "src_ip": "192.0.2.12", "src_host": "DB-02", "auth_package": "Kerberos",
+                                 "count": 430, "first": "2026-04-25T12:00:00Z", "last": "2026-05-02T05:55:00Z"}])
+        ev_rows.append(row)
+    return {"window_days": 7, "window_start": "2026-04-25T10:30:00Z", "max_events": 2000,
+            "logs": log_rows, "events": ev_rows,
+            "audit_policy": [
+                {"subcategory": "Logon", "guid": "{0CCE9215-69AE-11D9-BED3-505054503030}",
+                 "setting": "Success and Failure", "value": "3"},
+                {"subcategory": "Process Creation", "guid": "{0CCE922B-69AE-11D9-BED3-505054503030}",
+                 "setting": "Success", "value": "1"},
+                {"subcategory": "Other Object Access Events", "guid": "{0CCE9227-69AE-11D9-BED3-505054503030}",
+                 "setting": "Success and Failure", "value": "3"},
+                {"subcategory": "Security System Extension", "guid": "{0CCE9211-69AE-11D9-BED3-505054503030}",
+                 "setting": "Success", "value": "1"}],
+            "process_command_line": True, "script_block_logging": True}
+
+
 def write_package(host: str, files: dict, dirname: str) -> None:
     pkg = OUT / dirname
     pkg.mkdir(parents=True, exist_ok=True)
+    files = dict(files)
+    files["coverage.json"] = build_coverage(host, files["events.json"])
+    os_cap, role = HOST_ROLE[host]
     entries = []
     for name, data in files.items():
         path = pkg / name
         path.write_text(json.dumps(data, indent=2))
         sha = hashlib.sha256(path.read_bytes()).hexdigest().upper()
-        entries.append({"name": name, "sha256": sha, "count": len(data)})
+        entries.append({"name": name, "sha256": sha, "count": len(data) if isinstance(data, list) else 1})
     manifest = {
-        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.2.0",
+        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.3.0",
         "profile": "quick",
-        "host": {"computer": host, "os": "Windows Server 2022",
-                 "boot_time": at(host, "2026-05-01T22:00:00Z"), "current_user": f"{host}\\svc_backup",
+        "host": {"computer": host, "os": os_cap, "os_version": "10.0.20348",
+                 "boot_time": at(host, "2026-05-01T22:00:00Z"), "current_user": "OPS\\ir-collector",
                  "collected_at": at(host, "2026-05-02T10:30:00Z"),
-                 "time_source": CLOCK[host]["time_source"], "last_sync": CLOCK[host]["last_sync"]},
+                 "time_source": CLOCK[host]["time_source"], "last_sync": CLOCK[host]["last_sync"],
+                 "domain": DNS_DOMAIN, "domain_joined": True, "domain_role": role,
+                 "netbios_domain": DOMAIN, "ips": [HOST_IP[host]]},
         # the reference clock's time (the collecting workstation), not the host's
         "collected_at": "2026-05-02T10:30:00Z",
         "clock": _clock(host),
+        # who collected, from where: the collector's own session, set aside by the analyzer
+        "collection": {"method": "winrm", "workstation": "OPS-WS-04", "workstation_ips": ["192.0.2.40"],
+                       "account": "OPS\\ir-collector", "started_at": "2026-05-02T10:29:00Z",
+                       "finished_at": "2026-05-02T10:31:00Z"},
+        "warnings": [], "channel_counts": {},
         "files": entries,
     }
     (pkg / "manifest.json").write_text(json.dumps(manifest, indent=2))
@@ -357,7 +433,7 @@ def main():
     for builder, dirname in ((web01, "web-01"), (db02, "db-02"), (dc01, "dc-01")):
         host, files = builder()
         write_package(host, files, dirname)
-        print(f"wrote {dirname} ({host}) — {len(files)} artifact files")
+        print(f"wrote {dirname} ({host}) — {len(files) + 1} artifact files")
     print(f"sample case -> {OUT}")
 
 

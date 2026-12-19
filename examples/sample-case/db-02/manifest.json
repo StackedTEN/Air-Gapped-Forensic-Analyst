@@ -1,16 +1,24 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.2.0",
+  "collector_version": "2.3.0",
   "profile": "quick",
   "host": {
     "computer": "DB-02",
-    "os": "Windows Server 2022",
+    "os": "Windows Server 2022 Standard",
+    "os_version": "10.0.20348",
     "boot_time": "2026-05-01T22:00:00Z",
-    "current_user": "DB-02\\svc_backup",
+    "current_user": "OPS\\ir-collector",
     "collected_at": "2026-05-02T10:30:00Z",
     "time_source": "DC-01.corp.example",
-    "last_sync": "5/2/2026 10:12:44 AM"
+    "last_sync": "5/2/2026 10:12:44 AM",
+    "domain": "corp.example",
+    "domain_joined": true,
+    "domain_role": 3,
+    "netbios_domain": "CORP",
+    "ips": [
+      "192.0.2.12"
+    ]
   },
   "collected_at": "2026-05-02T10:30:00Z",
   "clock": {
@@ -23,10 +31,22 @@
     "time_source": "DC-01.corp.example",
     "last_sync": "5/2/2026 10:12:44 AM"
   },
+  "collection": {
+    "method": "winrm",
+    "workstation": "OPS-WS-04",
+    "workstation_ips": [
+      "192.0.2.40"
+    ],
+    "account": "OPS\\ir-collector",
+    "started_at": "2026-05-02T10:29:00Z",
+    "finished_at": "2026-05-02T10:31:00Z"
+  },
+  "warnings": [],
+  "channel_counts": {},
   "files": [
     {
       "name": "events.json",
-      "sha256": "44211BFF7E6A9068CCA04DE3E083F899911D723CBF62A6D4AE9166DC109B02CD",
+      "sha256": "CECDDC80A81954E1B6B00B65D8F8E148719C9535457C5B182F53C5FC61D31085",
       "count": 7
     },
     {
@@ -62,6 +82,11 @@
     {
       "name": "shimcache.json",
       "sha256": "257AB264ED99233DE72BE645DF77161EE9F1F69DD46100DC6441F4F73C4D819B",
+      "count": 1
+    },
+    {
+      "name": "coverage.json",
+      "sha256": "1A17937FB89D4AEA9DC887F16CF864C54F41C66BA7571761B8DA66E124DCC5FE",
       "count": 1
     }
   ]

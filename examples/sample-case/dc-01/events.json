@@ -9,7 +9,7 @@
     "parent_process": "",
     "cmdline": "",
     "dst_ip": "",
-    "detail": "An account was successfully logged on: Administrator (type 2)",
+    "detail": "An account was successfully logged on: CORP\\Administrator (type 2, Kerberos)",
     "logon_type": "2",
     "src_ip": "",
     "src_host": "",
@@ -17,7 +17,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "CORP",
+    "auth_package": "Kerberos",
+    "logon_process": "Kerberos",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T09:50:00Z",
@@ -29,7 +38,7 @@
     "parent_process": "",
     "cmdline": "",
     "dst_ip": "",
-    "detail": "An account was successfully logged on: svc_backup (type 3) from DB-02",
+    "detail": "An account was successfully logged on: CORP\\svc_backup (type 3, Kerberos) from DB-02",
     "logon_type": "3",
     "src_ip": "192.0.2.12",
     "src_host": "DB-02",
@@ -37,7 +46,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "CORP",
+    "auth_package": "Kerberos",
+    "logon_process": "Kerberos",
+    "logon_id": "0x9a7f01",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T09:50:01Z",
@@ -57,7 +75,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T09:51:00Z",
@@ -77,7 +104,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T09:55:00Z",
@@ -97,6 +133,15 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   }
 ]

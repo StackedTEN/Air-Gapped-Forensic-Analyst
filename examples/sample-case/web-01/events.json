@@ -17,7 +17,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T10:12:12Z",
@@ -37,7 +46,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T10:13:07Z",
@@ -57,7 +75,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": "FakeSvc"
+    "service_name": "FakeSvc",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T10:16:07Z",
@@ -77,7 +104,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T10:18:07Z",
@@ -97,7 +133,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T10:30:05Z",
@@ -109,7 +154,7 @@
     "parent_process": "",
     "cmdline": "C:\\Users\\Public\\PsExec.exe",
     "dst_ip": "",
-    "detail": "A logon was attempted using explicit credentials: svc_backup -> DB-02 (cifs/DB-02) by C:\\Users\\Public\\PsExec.exe",
+    "detail": "A logon was attempted using explicit credentials: CORP\\svc_backup -> DB-02 (cifs/DB-02) by C:\\Users\\Public\\PsExec.exe",
     "logon_type": "",
     "src_ip": "",
     "src_host": "",
@@ -117,7 +162,16 @@
     "target_host": "DB-02",
     "target_info": "cifs/DB-02",
     "net_address": "192.0.2.12",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "CORP",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T10:35:17Z",
@@ -129,7 +183,7 @@
     "parent_process": "",
     "cmdline": "C:\\Users\\Public\\PsExec.exe",
     "dst_ip": "",
-    "detail": "A logon was attempted using explicit credentials: svc_backup -> DC-01 (cifs/DC-01) by C:\\Users\\Public\\PsExec.exe",
+    "detail": "A logon was attempted using explicit credentials: CORP\\svc_backup -> DC-01 (cifs/DC-01) by C:\\Users\\Public\\PsExec.exe",
     "logon_type": "",
     "src_ip": "",
     "src_host": "",
@@ -137,7 +191,16 @@
     "target_host": "DC-01",
     "target_info": "cifs/DC-01",
     "net_address": "192.0.2.13",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "CORP",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T10:40:07Z",
@@ -157,6 +220,15 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   }
 ]

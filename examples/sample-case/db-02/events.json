@@ -9,7 +9,7 @@
     "parent_process": "",
     "cmdline": "",
     "dst_ip": "",
-    "detail": "An account was successfully logged on: svc_backup (type 3) from WEB-01",
+    "detail": "An account was successfully logged on: CORP\\svc_backup (type 3, NTLM) from WEB-01",
     "logon_type": "3",
     "src_ip": "192.0.2.11",
     "src_host": "WEB-01",
@@ -17,7 +17,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "CORP",
+    "auth_package": "NTLM",
+    "logon_process": "NtLmSsp",
+    "logon_id": "0x9a7f01",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T09:30:02Z",
@@ -37,7 +46,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": "PSEXESVC"
+    "service_name": "PSEXESVC",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T09:30:02Z",
@@ -57,7 +75,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": "PSEXESVC"
+    "service_name": "PSEXESVC",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T09:30:03Z",
@@ -77,7 +104,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T09:31:00Z",
@@ -97,7 +133,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T09:33:00Z",
@@ -117,7 +162,16 @@
     "target_host": "",
     "target_info": "",
     "net_address": "",
-    "service_name": "FakeSvc"
+    "service_name": "FakeSvc",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   },
   {
     "ts": "2026-05-02T09:49:59Z",
@@ -129,7 +183,7 @@
     "parent_process": "",
     "cmdline": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
     "dst_ip": "",
-    "detail": "A logon was attempted using explicit credentials: svc_backup -> DC-01 (HTTP/DC-01) by C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "detail": "A logon was attempted using explicit credentials: CORP\\svc_backup -> DC-01 (HTTP/DC-01) by C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
     "logon_type": "",
     "src_ip": "",
     "src_host": "",
@@ -137,6 +191,15 @@
     "target_host": "DC-01",
     "target_info": "HTTP/DC-01",
     "net_address": "192.0.2.13",
-    "service_name": ""
+    "service_name": "",
+    "target_domain": "CORP",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": ""
   }
 ]

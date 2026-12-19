@@ -63,7 +63,7 @@ param(
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
-$CollectorVersion = '2.3.0'
+$CollectorVersion = '2.4.0'
 
 # What is read from the event logs. Every target is ONE event ID in ONE log, read on its
 # own over the -Days window, newest first, so a flood of one ID (4624 on a domain
@@ -77,6 +77,7 @@ $CollectorVersion = '2.3.0'
 #   Note    what the filter leaves out, in plain words (written to coverage.json)
 $BuiltinSids = @('S-1-5-18', 'S-1-5-19', 'S-1-5-20', 'S-1-5-7')
 $NotBuiltin = (($BuiltinSids | ForEach-Object { "Data[@Name='TargetUserSid']!='$_'" }) -join ' and ')
+$SysmonChannel = 'Microsoft-Windows-Sysmon/Operational'
 $EventTargets = @(
   # 4624/4625: who logged on, from where, how. 4648: the SOURCE side of a remote logon
   # (written on the machine that used the credentials). 4672: admin rights at logon.
@@ -110,7 +111,36 @@ $EventTargets = @(
   @{ Log='Microsoft-Windows-TerminalServices-RDPClient/Operational'; Id=1026; KeyIdx=@(0,1) },
   # Task Scheduler's own log (off by default): 106 registered, 141 deleted
   @{ Log='Microsoft-Windows-TaskScheduler/Operational'; Id=106; Key=@('TaskName') },
-  @{ Log='Microsoft-Windows-TaskScheduler/Operational'; Id=141; Key=@('TaskName') }
+  @{ Log='Microsoft-Windows-TaskScheduler/Operational'; Id=141; Key=@('TaskName') },
+  # Sysmon (Microsoft-Windows-Sysmon/Operational), read ONLY when the channel exists:
+  # every target below reports 'log not found on this host' and contributes nothing on a
+  # host without Sysmon, so this is silent unless Sysmon is deployed. Sysmon records what
+  # Windows built-in auditing cannot: thread injection (8), cross-process handle opens
+  # (10), image/DLL loads (7), process tampering (25), driver loads (6), per-process DNS
+  # (22) and network (3), timestomps WITH the process that did them (2), WMI persistence
+  # (19/20/21), named pipes (17/18), raw disk reads (9) and ADS writes (15). The rare,
+  # high-value IDs are never capped (All); the chatty ones carry a combination Key.
+  @{ Log=$SysmonChannel; Id=1;  Sysmon=$true; Key=@('Image','CommandLine') },
+  @{ Log=$SysmonChannel; Id=2;  Sysmon=$true; All=$true },
+  @{ Log=$SysmonChannel; Id=3;  Sysmon=$true; Key=@('Image','DestinationIp','DestinationPort') },
+  @{ Log=$SysmonChannel; Id=6;  Sysmon=$true; All=$true },
+  @{ Log=$SysmonChannel; Id=7;  Sysmon=$true; Key=@('Image','ImageLoaded') },
+  @{ Log=$SysmonChannel; Id=8;  Sysmon=$true; All=$true },
+  @{ Log=$SysmonChannel; Id=9;  Sysmon=$true; All=$true },
+  @{ Log=$SysmonChannel; Id=10; Sysmon=$true; Key=@('SourceImage','TargetImage','GrantedAccess') },
+  @{ Log=$SysmonChannel; Id=11; Sysmon=$true; Key=@('Image','TargetFilename') },
+  @{ Log=$SysmonChannel; Id=12; Sysmon=$true; Key=@('TargetObject') },
+  @{ Log=$SysmonChannel; Id=13; Sysmon=$true; Key=@('TargetObject') },
+  @{ Log=$SysmonChannel; Id=15; Sysmon=$true; Key=@('TargetFilename') },
+  @{ Log=$SysmonChannel; Id=17; Sysmon=$true; Key=@('PipeName') },
+  @{ Log=$SysmonChannel; Id=18; Sysmon=$true; Key=@('PipeName') },
+  @{ Log=$SysmonChannel; Id=19; Sysmon=$true; All=$true },
+  @{ Log=$SysmonChannel; Id=20; Sysmon=$true; All=$true },
+  @{ Log=$SysmonChannel; Id=21; Sysmon=$true; All=$true },
+  @{ Log=$SysmonChannel; Id=22; Sysmon=$true; Key=@('Image','QueryName') },
+  @{ Log=$SysmonChannel; Id=23; Sysmon=$true; Key=@('Image','TargetFilename') },
+  @{ Log=$SysmonChannel; Id=25; Sysmon=$true; All=$true },
+  @{ Log=$SysmonChannel; Id=26; Sysmon=$true; Key=@('Image','TargetFilename') }
 )
 
 # ---- the collection scriptblock; runs locally or on a remote host ----
@@ -149,6 +179,7 @@ $CollectCore = {
   }
   $RdpLog = 'Microsoft-Windows-TerminalServices-RDPClient/Operational'
   $TaskLog = 'Microsoft-Windows-TaskScheduler/Operational'
+  $SysmonLog = 'Microsoft-Windows-Sysmon/Operational'
 
   # Named EventData (and UserData) of an event, Name -> value, from its XML. Field order
   # differs between Windows versions, so names are preferred to positions everywhere.
@@ -378,6 +409,141 @@ $CollectCore = {
     return $r
   }
 
+  # SHA-256 out of a Sysmon "Hashes" string (SHA256=...,IMPHASH=...), upper-case.
+  function Get-Sha256([string]$hashes) {
+    $m = [regex]::Match("$hashes", 'SHA256=([0-9A-Fa-f]{64})')
+    if ($m.Success) { return $m.Groups[1].Value.ToUpper() } else { return '' }
+  }
+
+  # One Sysmon event in a flat normalized shape (written to sysmon.json, read by
+  # afa/sysmon.py). Every key is present on every row; fields that do not apply are "".
+  # Named EventData only (Get-EventDataMap), so field-order changes between Sysmon
+  # versions do not matter. Read-only and total: any failure still returns a row.
+  function ConvertTo-AfaSysmonEvent($evt) {
+    $eid = [int]$evt.Id
+    $d = Get-EventDataMap $evt
+    function F([string]$n) { if ($d.ContainsKey($n)) { Clean ([string]$d[$n]) } else { '' } }
+    $r = [ordered]@{
+      ts = $evt.TimeCreated.ToUniversalTime().ToString('o'); event_id = $eid; channel = 'sysmon'
+      computer = $env:COMPUTERNAME; utc_time = (F 'UtcTime'); rule_name = (F 'RuleName')
+      process_guid = ''; pid = ''; image = ''; user = ''
+      command_line = ''; parent_image = ''; parent_pid = ''; parent_command_line = ''
+      original_file_name = ''; integrity_level = ''; description = ''; product = ''; company = ''
+      hashes = ''; sha256 = ''; signed = ''; signature = ''; signature_status = ''
+      target_filename = ''; creation_utc = ''; previous_creation_utc = ''; ads_contents = ''
+      protocol = ''; initiated = ''; src_ip = ''; src_port = ''; dest_ip = ''; dest_port = ''; dest_hostname = ''
+      image_loaded = ''; device = ''
+      source_image = ''; source_pid = ''; source_guid = ''; target_image = ''; target_pid = ''; target_guid = ''
+      granted_access = ''; call_trace = ''; start_address = ''; start_module = ''; start_function = ''; new_thread_id = ''
+      registry_event = ''; target_object = ''; details = ''; pipe_name = ''
+      query_name = ''; query_status = ''; query_results = ''
+      wmi_operation = ''; wmi_name = ''; wmi_type = ''; wmi_destination = ''; wmi_consumer = ''; wmi_filter = ''; wmi_query = ''
+      tamper_type = ''; detail = ''
+    }
+    # fields common to most process-scoped Sysmon events
+    $r.process_guid = (F 'ProcessGuid'); $r.pid = (F 'ProcessId'); $r.image = (F 'Image'); $r.user = (F 'User')
+    switch ($eid) {
+      1 {
+        $r.command_line = (F 'CommandLine'); $r.parent_image = (F 'ParentImage'); $r.parent_pid = (F 'ParentProcessId')
+        $r.parent_command_line = (F 'ParentCommandLine'); $r.original_file_name = (F 'OriginalFileName')
+        $r.integrity_level = (F 'IntegrityLevel'); $r.description = (F 'Description'); $r.product = (F 'Product'); $r.company = (F 'Company')
+        $r.hashes = (F 'Hashes'); $r.sha256 = Get-Sha256 $r.hashes
+        $r.detail = "Process created: $($r.image)"; if ($r.command_line) { $r.detail += " [$($r.command_line)]" }
+        if ($r.parent_image) { $r.detail += " <- $($r.parent_image)" }
+      }
+      2 {
+        $r.target_filename = (F 'TargetFilename'); $r.creation_utc = (F 'CreationUtcTime'); $r.previous_creation_utc = (F 'PreviousCreationUtcTime')
+        $r.detail = "File creation time changed: $($r.target_filename) by $($r.image) ($($r.previous_creation_utc) -> $($r.creation_utc))"
+      }
+      3 {
+        $r.protocol = (F 'Protocol'); $r.initiated = (F 'Initiated')
+        $r.src_ip = (F 'SourceIp'); $r.src_port = (F 'SourcePort')
+        $r.dest_ip = (F 'DestinationIp'); $r.dest_port = (F 'DestinationPort'); $r.dest_hostname = (F 'DestinationHostname')
+        $r.detail = "Network connection: $($r.image) -> $($r.dest_ip):$($r.dest_port) ($($r.protocol))"
+      }
+      6 {
+        $r.process_guid = ''; $r.pid = ''; $r.image = ''
+        $r.image_loaded = (F 'ImageLoaded'); $r.hashes = (F 'Hashes'); $r.sha256 = Get-Sha256 $r.hashes
+        $r.signed = (F 'Signed'); $r.signature = (F 'Signature'); $r.signature_status = (F 'SignatureStatus')
+        $r.detail = "Driver loaded: $($r.image_loaded) [signed=$($r.signed) $($r.signature_status)]"
+      }
+      7 {
+        $r.image_loaded = (F 'ImageLoaded'); $r.original_file_name = (F 'OriginalFileName')
+        $r.hashes = (F 'Hashes'); $r.sha256 = Get-Sha256 $r.hashes
+        $r.signed = (F 'Signed'); $r.signature = (F 'Signature'); $r.signature_status = (F 'SignatureStatus')
+        $r.description = (F 'Description'); $r.product = (F 'Product'); $r.company = (F 'Company')
+        $r.detail = "Image loaded: $($r.image_loaded) into $($r.image) [signed=$($r.signed) $($r.signature_status)]"
+      }
+      8 {
+        $r.source_image = (F 'SourceImage'); $r.source_pid = (F 'SourceProcessId'); $r.source_guid = (F 'SourceProcessGuid')
+        $r.target_image = (F 'TargetImage'); $r.target_pid = (F 'TargetProcessId'); $r.target_guid = (F 'TargetProcessGuid')
+        $r.start_address = (F 'StartAddress'); $r.start_module = (F 'StartModule'); $r.start_function = (F 'StartFunction'); $r.new_thread_id = (F 'NewThreadId')
+        $r.image = $r.source_image; $r.pid = $r.source_pid
+        $r.detail = "CreateRemoteThread: $($r.source_image) -> $($r.target_image)"
+        if ($r.start_module) { $r.detail += " (start $($r.start_module))" } elseif ($r.start_address) { $r.detail += " (start 0x$($r.start_address))" }
+      }
+      9 {
+        $r.device = (F 'Device'); $r.detail = "Raw disk access: $($r.device) by $($r.image)"
+      }
+      10 {
+        $r.source_image = (F 'SourceImage'); $r.source_pid = (F 'SourceProcessId'); $r.source_guid = (F 'SourceProcessGUID')
+        $r.target_image = (F 'TargetImage'); $r.target_pid = (F 'TargetProcessId'); $r.target_guid = (F 'TargetProcessGUID')
+        $r.granted_access = (F 'GrantedAccess'); $r.call_trace = (F 'CallTrace')
+        $r.image = $r.source_image; $r.pid = $r.source_pid
+        $r.detail = "ProcessAccess: $($r.source_image) -> $($r.target_image) (access $($r.granted_access))"
+      }
+      11 {
+        $r.target_filename = (F 'TargetFilename'); $r.creation_utc = (F 'CreationUtcTime')
+        $r.hashes = (F 'Hashes'); $r.sha256 = Get-Sha256 $r.hashes
+        $r.detail = "File created: $($r.target_filename) by $($r.image)"
+      }
+      { @(12, 13, 14) -contains $eid } {
+        $r.registry_event = (F 'EventType'); $r.target_object = (F 'TargetObject'); $r.details = (F 'Details')
+        if (-not $r.details) { $r.details = (F 'NewName') }
+        $r.detail = "Registry $($r.registry_event): $($r.target_object) by $($r.image)"
+        if ($r.details) { $r.detail += " = $($r.details)" }
+      }
+      15 {
+        $r.target_filename = (F 'TargetFilename'); $r.hashes = (F 'Hash'); $r.sha256 = Get-Sha256 $r.hashes; $r.ads_contents = (F 'Contents')
+        $r.detail = "Alternate data stream written: $($r.target_filename) by $($r.image)"
+      }
+      { @(17, 18) -contains $eid } {
+        $r.registry_event = (F 'EventType'); $r.pipe_name = (F 'PipeName')
+        $verb = if ($eid -eq 17) { 'created' } else { 'connected' }
+        $r.detail = "Named pipe $verb : $($r.pipe_name) by $($r.image)"
+      }
+      19 {
+        $r.image = ''; $r.pid = ''; $r.process_guid = ''
+        $r.wmi_operation = (F 'Operation'); $r.wmi_name = (F 'Name'); $r.wmi_query = (F 'Query'); $r.target_object = (F 'EventNamespace')
+        $r.detail = "WMI event filter $($r.wmi_operation): $($r.wmi_name) [$($r.wmi_query)]"
+      }
+      20 {
+        $r.image = ''; $r.pid = ''; $r.process_guid = ''
+        $r.wmi_operation = (F 'Operation'); $r.wmi_name = (F 'Name'); $r.wmi_type = (F 'Type'); $r.wmi_destination = (F 'Destination')
+        $r.detail = "WMI consumer $($r.wmi_operation): $($r.wmi_name) ($($r.wmi_type)) -> $($r.wmi_destination)"
+      }
+      21 {
+        $r.image = ''; $r.pid = ''; $r.process_guid = ''
+        $r.wmi_operation = (F 'Operation'); $r.wmi_consumer = (F 'Consumer'); $r.wmi_filter = (F 'Filter')
+        $r.detail = "WMI consumer bound to filter $($r.wmi_operation): $($r.wmi_consumer) <- $($r.wmi_filter)"
+      }
+      22 {
+        $r.query_name = (F 'QueryName'); $r.query_status = (F 'QueryStatus'); $r.query_results = (F 'QueryResults')
+        $r.detail = "DNS query: $($r.query_name) by $($r.image)"
+      }
+      { @(23, 26) -contains $eid } {
+        $r.target_filename = (F 'TargetFilename'); $r.hashes = (F 'Hashes'); $r.sha256 = Get-Sha256 $r.hashes
+        $r.detail = "File deleted: $($r.target_filename) by $($r.image)"
+      }
+      25 {
+        $r.tamper_type = (F 'Type'); $r.detail = "Process tampering: $($r.image) ($($r.tamper_type))"
+      }
+      default { $r.detail = "Sysmon event $eid" }
+    }
+    if (-not $r.detail) { $r.detail = "Sysmon event $eid" }
+    return $r
+  }
+
   # The combination an event belongs to (who, from where, how), for the cap. The busy
   # IDs use positions (no XML rendering): this runs once per event past the cap.
   function Get-ComboKey($target, $evt) {
@@ -406,6 +572,13 @@ $CollectCore = {
     }
     if ($null -ne $target.ComputerAccountIdx -and (Get-Prop $evt ([int]$target.ComputerAccountIdx)).EndsWith('$')) { return 'computer' }
     if ([int]$target.Id -eq 4104 -and $evt.ProcessId -eq $PID) { return 'self' }
+    # Sysmon: set aside the collector's own process activity (its DLL loads, network and
+    # file touches), the same way 4104 skips this process's own script blocks.
+    if ($target.Sysmon) {
+      $m = Get-EventDataMap $evt
+      $spid = if ($m.ContainsKey('ProcessId')) { [string]$m['ProcessId'] } elseif ($m.ContainsKey('SourceProcessId')) { [string]$m['SourceProcessId'] } else { '' }
+      if ($spid -and $spid -eq [string]$PID) { return 'self' }
+    }
     return ''
   }
 
@@ -461,7 +634,7 @@ $CollectCore = {
           if ($why -eq 'self') { $cov.self_skipped++; continue }
           if ($why) { continue }
           if ($target.All -or $rows.Count -lt $cap) {
-            [void]$rows.Add((ConvertTo-AfaEvent $evt $log))
+            [void]$rows.Add($(if ($target.Sysmon) { ConvertTo-AfaSysmonEvent $evt } else { ConvertTo-AfaEvent $evt $log }))
             $oldestKeptId = $evt.RecordId
             $cov.complete_since = $t
           } else {
@@ -499,7 +672,7 @@ $CollectCore = {
             if ($why) { continue }
             $k = Get-ComboKey $target $evt
             if (-not $seen.ContainsKey($k)) {
-              [void]$rows.Add((ConvertTo-AfaEvent $evt $log))
+              [void]$rows.Add($(if ($target.Sysmon) { ConvertTo-AfaSysmonEvent $evt } else { ConvertTo-AfaEvent $evt $log }))
               $cov.first_of_combination++
               $seen[$k] = @{ count = 0; first = ''; last = '' }
             } else {
@@ -814,12 +987,14 @@ $CollectCore = {
 
   # ---- event logs: each event ID over the window, with its coverage recorded ----
   $events = New-Object System.Collections.ArrayList
+  $sysmon = New-Object System.Collections.ArrayList   # Sysmon rows -> sysmon.json (afa/sysmon.py)
   $startUtc = (Get-Date).ToUniversalTime().AddDays(-$Days)
   $channelCounts = @{}
   $eventCoverage = New-Object System.Collections.ArrayList
   foreach ($t in $EventTargets) {
     $res = Read-AfaEvents $t $startUtc $MaxEvents
-    foreach ($row in $res.rows) { [void]$events.Add($row) }
+    if ($t.Sysmon) { foreach ($row in $res.rows) { [void]$sysmon.Add($row) } }
+    else { foreach ($row in $res.rows) { [void]$events.Add($row) } }
     [void]$eventCoverage.Add($res.coverage)
     if (-not $channelCounts.ContainsKey($t.Log)) { $channelCounts[$t.Log] = 0 }
     $channelCounts[$t.Log] += $res.rows.Count
@@ -849,13 +1024,18 @@ $CollectCore = {
   $sbl = $null
   try { $sbl = [bool](Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging' -ErrorAction Stop).EnableScriptBlockLogging } catch { $sbl = $false }
 
+  $logInfos = @(@($EventTargets | ForEach-Object { $_.Log } | Select-Object -Unique) | ForEach-Object { Get-LogInfo $_ })
+  $sysmonInfo = @($logInfos | Where-Object { $_.log -eq $SysmonLog })
+  $sysmonPresent = [bool]($sysmonInfo.Count -and "$($sysmonInfo[0].error)" -eq '' -and $sysmonInfo[0].enabled)
   $coverage = [ordered]@{
     window_days = $Days; window_start = $startUtc.ToString('o'); max_events = $MaxEvents
-    logs = @(@($EventTargets | ForEach-Object { $_.Log } | Select-Object -Unique) | ForEach-Object { Get-LogInfo $_ })
+    logs = $logInfos
     events = @($eventCoverage)
     audit_policy = $audit
     process_command_line = $cmdLineAudit
     script_block_logging = $sbl
+    sysmon_present = $sysmonPresent
+    sysmon_events_collected = $sysmon.Count
   }
 
   $extra = @{ channel_counts = $channelCounts }
@@ -867,7 +1047,7 @@ $CollectCore = {
   [ordered]@{
     host = $host_info; processes = $processes; network = $network
     registry = $registry; services = $services; users = $users
-    programs = $programs; events = $events; extra = $extra
+    programs = $programs; events = $events; sysmon = $sysmon; extra = $extra
     prefetch = $prefetch; shimcache = $shimcache; filesystem = $filesystem
     browser = $browser; wmi = $wmi; tasks = $tasks; coverage = $coverage
     warnings = $warnings
@@ -976,6 +1156,7 @@ function Write-Package($result, $targetName, $clock, $collection) {
     'browser.json'   = $result.browser
     'wmi.json'       = $result.wmi
     'tasks.json'     = $result.tasks
+    'sysmon.json'    = $result.sysmon
   }
   # write UTF-8 WITHOUT a BOM (PS 5.1 `Out-File -Encoding utf8` adds one, which
   # breaks strict JSON parsers); the analyzer also reads utf-8-sig as a backstop.

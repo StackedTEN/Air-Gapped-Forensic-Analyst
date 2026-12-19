@@ -7,7 +7,7 @@ the live run produced the shape and fields the analyzer expects — the collecto
 attacker content (the host is a clean CI runner), so it is a correctness test of a
 read-only collector, not a detection test.
 
-    python tests/validate_live_package.py <folder-with-packages> [--expect-winrm] [--expect-task NAME] [--expect-service NAME]
+    python tests/validate_live_package.py <folder-with-packages> [--expect-winrm] [--expect-sysmon] [--expect-task NAME] [--expect-service NAME]
 
 Exit 0 on success; prints one line per check and a non-zero exit on the first failure.
 """
@@ -57,7 +57,7 @@ def validate(pkg: Path, args) -> None:
           "" if custody["ok"] else str([f["name"] for f in custody["files"] if not f["ok"]]))
     ev, manifest = load_package(pkg)
 
-    check("collector version is 2.3.x", str(manifest.get("collector_version", "")).startswith("2.3"),
+    check("collector version is 2.4.x", str(manifest.get("collector_version", "")).startswith("2.4"),
           manifest.get("collector_version", ""))
     host = manifest.get("host", {})
     check("manifest records the host name", bool(host.get("computer")), host.get("computer", ""))
@@ -107,11 +107,25 @@ def validate(pkg: Path, args) -> None:
               f"method={clock.get('method')!r} offset={clock.get('offset_seconds')!r}")
         check("collection method is winrm", manifest.get("collection", {}).get("method") == "winrm")
 
+    covmeta = ev.coverage or {}
+    if args.expect_sysmon:
+        check("coverage records Sysmon present", bool(covmeta.get("sysmon_present")),
+              f"sysmon_present={covmeta.get('sysmon_present')!r} collected={covmeta.get('sysmon_events_collected')!r}")
+        check("sysmon.json carries events with the channel tag", bool(ev.sysmon)
+              and all(str(s.get("channel")) == "sysmon" for s in ev.sysmon),
+              f"{len(ev.sysmon)} sysmon rows")
+    else:
+        # even when not expected, if Sysmon rows exist they must be well-formed (channel + event id)
+        check("any Sysmon rows are well-formed", all(
+            str(s.get("channel")) == "sysmon" and s.get("event_id") for s in ev.sysmon),
+            f"{len(ev.sysmon)} sysmon rows")
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("folder")
     ap.add_argument("--expect-winrm", action="store_true")
+    ap.add_argument("--expect-sysmon", action="store_true")
     ap.add_argument("--expect-task", default="")
     ap.add_argument("--expect-service", default="")
     args = ap.parse_args()

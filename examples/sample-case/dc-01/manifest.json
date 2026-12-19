@@ -1,7 +1,7 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.3.0",
+  "collector_version": "2.4.0",
   "profile": "quick",
   "host": {
     "computer": "DC-01",
@@ -96,7 +96,7 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "58BF88A1014C960F277ADA148A9FA7E86E0FBE71552E233FC5C3F4BE653B50C8",
+      "sha256": "95CD0F0DFF799C57567B75066DFFBA9CDED6A3DB31E58EE0CBC2F4B697685EF9",
       "count": 1
     }
   ]

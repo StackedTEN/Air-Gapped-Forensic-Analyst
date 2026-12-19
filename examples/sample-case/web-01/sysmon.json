@@ -1,0 +1,131 @@
+[
+  {
+    "ts": "2026-05-02T10:12:37Z",
+    "event_id": 1,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "Process created: C:\\Users\\Public\\svchost.exe [powershell -enc] <- C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "image": "C:\\Users\\Public\\svchost.exe",
+    "command_line": "C:\\Users\\Public\\svchost.exe",
+    "parent_image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "original_file_name": "cmd.exe",
+    "hashes": "SHA256=DF5776BE552DCDE8B6FDD18D5624730298AF4C72F456521E2FE2EBC9DFCDA43C",
+    "sha256": "DF5776BE552DCDE8B6FDD18D5624730298AF4C72F456521E2FE2EBC9DFCDA43C"
+  },
+  {
+    "ts": "2026-05-02T10:13:37Z",
+    "event_id": 7,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "Image loaded: C:\\Users\\Public\\version.dll into C:\\Program Files\\VendorApp\\app.exe [signed=false Unavailable]",
+    "image": "C:\\Program Files\\VendorApp\\app.exe",
+    "image_loaded": "C:\\Users\\Public\\version.dll",
+    "signed": "false",
+    "signature_status": "Unavailable"
+  },
+  {
+    "ts": "2026-05-02T10:14:07Z",
+    "event_id": 8,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "CreateRemoteThread: C:\\Users\\Public\\svchost.exe -> lsass.exe (start 0x7FFE1A2B)",
+    "source_image": "C:\\Users\\Public\\svchost.exe",
+    "target_image": "C:\\Windows\\System32\\lsass.exe",
+    "source_pid": "3320",
+    "target_pid": "612",
+    "start_address": "0x7FFE1A2B"
+  },
+  {
+    "ts": "2026-05-02T10:14:12Z",
+    "event_id": 10,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "ProcessAccess: C:\\Users\\Public\\svchost.exe -> lsass.exe (access 0x1010)",
+    "source_image": "C:\\Users\\Public\\svchost.exe",
+    "target_image": "C:\\Windows\\System32\\lsass.exe",
+    "source_pid": "3320",
+    "target_pid": "612",
+    "granted_access": "0x1010",
+    "call_trace": "C:\\Users\\Public\\svchost.exe+0x14a2"
+  },
+  {
+    "ts": "2026-05-02T10:14:37Z",
+    "event_id": 25,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "Process tampering: C:\\Users\\Public\\svchost.exe (Image is replaced)",
+    "image": "C:\\Users\\Public\\svchost.exe",
+    "tamper_type": "Image is replaced"
+  },
+  {
+    "ts": "2026-05-02T10:15:07Z",
+    "event_id": 3,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "Network connection: C:\\Users\\Public\\svchost.exe -> 203.0.113.45:443 (tcp)",
+    "image": "C:\\Users\\Public\\svchost.exe",
+    "dest_ip": "203.0.113.45",
+    "dest_port": "443",
+    "protocol": "tcp",
+    "initiated": "true"
+  },
+  {
+    "ts": "2026-05-02T10:15:09Z",
+    "event_id": 22,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "DNS query: updates.example-c2.test by C:\\Users\\Public\\svchost.exe",
+    "image": "C:\\Users\\Public\\svchost.exe",
+    "query_name": "updates.example-c2.test",
+    "query_results": "203.0.113.45"
+  },
+  {
+    "ts": "2026-05-02T10:15:37Z",
+    "event_id": 2,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "File creation time changed: C:\\Windows\\System32\\drivers\\x.sys",
+    "image": "C:\\Users\\Public\\svchost.exe",
+    "target_filename": "C:\\Windows\\System32\\drivers\\x.sys",
+    "previous_creation_utc": "2026-05-02 09:15:20.000",
+    "creation_utc": "2009-07-14 01:14:21.000"
+  },
+  {
+    "ts": "2026-05-02T10:16:07Z",
+    "event_id": 6,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "Driver loaded: C:\\Windows\\Temp\\evil.sys [signed=false]",
+    "image_loaded": "C:\\Windows\\Temp\\evil.sys",
+    "signed": "false",
+    "signature_status": "Unavailable"
+  },
+  {
+    "ts": "2026-05-02T10:16:37Z",
+    "event_id": 9,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "Raw disk access: \\\\.\\C: by C:\\Users\\Public\\svchost.exe",
+    "image": "C:\\Users\\Public\\svchost.exe",
+    "device": "\\\\.\\C:"
+  },
+  {
+    "ts": "2026-05-02T10:17:07Z",
+    "event_id": 15,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "Alternate data stream written: C:\\Users\\Public\\readme.txt:evil.exe by C:\\Users\\Public\\svchost.exe",
+    "image": "C:\\Users\\Public\\svchost.exe",
+    "target_filename": "C:\\Users\\Public\\readme.txt:evil.exe"
+  },
+  {
+    "ts": "2026-05-02T10:18:37Z",
+    "event_id": 19,
+    "channel": "sysmon",
+    "computer": "WEB-01",
+    "detail": "WMI event filter Created: UpdaterFilter",
+    "wmi_operation": "Created",
+    "wmi_name": "UpdaterFilter",
+    "wmi_query": "SELECT * FROM __InstanceModificationEvent WITHIN 60"
+  }
+]

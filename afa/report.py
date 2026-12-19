@@ -153,6 +153,32 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
             f'<div class="matrix">{"".join(cols)}</div></section>'
         )
 
+    sysmon_html = ""
+    from . import sysmon as _sm
+    if _sm.present(ev):
+        f = _sm.sysmon_findings(ev)
+        labels = {"injection": "Process injection", "lsass_access": "LSASS memory access",
+                  "tampering": "Process tampering", "sideloads": "DLL side-loading",
+                  "drivers": "Unsigned driver load", "network_c2": "C2 network connection",
+                  "dns_c2": "C2 DNS query", "timestomp": "Timestomp (attributed)",
+                  "wmi": "WMI subscription persistence", "named_pipes": "Lateral named pipe",
+                  "raw_access": "Raw disk access", "ads": "NTFS alternate data stream",
+                  "masquerade": "Masquerade"}
+        rows = "".join(
+            f'<div class="tc"><span class="tn">{html.escape(i.get("technique",""))}</span>'
+            f'<span class="ta">{html.escape(labels.get(i["kind"], i["kind"]))}</span>'
+            f'<span class="tr">{html.escape(i.get("provenance") or i.get("detail",""))}</span></div>'
+            for i in f["items"]
+        )
+        body = rows or '<span class="grounded">Sysmon ran on this host and flagged no injection, side-loading, C2 or persistence.</span>'
+        sysmon_html = (
+            '<section class="attack-wrap"><div class="attack-head">'
+            '<h2>Sysmon findings</h2>'
+            f'<span class="attack-meta">{f["count"]} finding(s) — image-load / in-memory telemetry '
+            'built-in auditing cannot record, each traceable to a Sysmon event</span></div>'
+            f'<div class="prov">{body}</div></section>'
+        )
+
     egress_badge = (
         '<span class="badge warn">egress used</span>' if egress
         else '<span class="badge ok">air-gapped · no egress</span>'
@@ -263,6 +289,7 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
   {rootcause_html}
   {brief_html}
   {matrix_html}
+  {sysmon_html}
   {''.join(blocks)}
   <footer>generated {now} &nbsp;·&nbsp; air-gapped-forensic-analyst</footer>
 </div></body></html>"""

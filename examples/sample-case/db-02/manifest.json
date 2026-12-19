@@ -1,7 +1,7 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.3.0",
+  "collector_version": "2.4.0",
   "profile": "quick",
   "host": {
     "computer": "DB-02",
@@ -85,8 +85,13 @@
       "count": 1
     },
     {
+      "name": "sysmon.json",
+      "sha256": "1FA3562AE9753508B8FF1A77565F77F14B64B1C2E78A9499238AE00429B3CF2A",
+      "count": 1
+    },
+    {
       "name": "coverage.json",
-      "sha256": "1A17937FB89D4AEA9DC887F16CF864C54F41C66BA7571761B8DA66E124DCC5FE",
+      "sha256": "3EAC21DBF814C2605C333A201FABDD81D5C9EFB0EE5A72B32D69DF6D15D9A869",
       "count": 1
     }
   ]

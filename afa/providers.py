@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 
+from . import sysmon as _sysmon
 from . import timeutil
 from .egress import EGRESS_WARNING, assert_local
 from .loader import Evidence
@@ -66,6 +67,20 @@ class OfflinePlanner:
 
         if any(w in ql for w in ("mitre", "att&ck", "technique", "ttp", "tactic", "kill chain")):
             return [("map_attack", {})]
+        # Sysmon-only questions (these go to sysmon.json; the tool reports present=False
+        # and a quiet result on a host that did not run Sysmon, which _compose states plainly)
+        if any(w in ql for w in ("inject", "injection", "remote thread", "createremotethread",
+                                 "process hollow", "hollowing", "herpaderp", "lsass access",
+                                 "lsass read", "handle to lsass", "process access")):
+            return [("process_injection", {})]
+        if any(w in ql for w in ("sideload", "side-load", "side load", "dll load", "image load",
+                                 "loaded dll", "search order", "unsigned dll", "unsigned module", "driver load")):
+            return [("image_loads", {})]
+        if any(w in ql for w in ("dns query", "dns queries", "domain lookup", "query name", "resolved domain")):
+            if _sysmon.present(ev):
+                return [("dns_queries", {})]
+        if "sysmon" in ql:
+            return [("sysmon_events", {})]
         if any(w in ql for w in ("local account", "domain account", "local or domain", "t1078",
                                  "auth package", "authentication package", "logon session",
                                  "who logged on", "remote logon", "logon type")):
@@ -357,6 +372,65 @@ class OfflinePlanner:
                     parts.append(f"WMI persistence ({r['count']}, {r['command_consumers']} command-line): {lines}.")
                 else:
                     parts.append("WMI persistence: no event subscriptions found.")
+            elif c.name == "process_injection":
+                if not r["present"]:
+                    parts.append("Process injection: this host has no Sysmon telemetry, so thread injection "
+                                 "and LSASS-handle access cannot be confirmed from the evidence collected "
+                                 "(Windows built-in auditing does not record them).")
+                elif r["count"]:
+                    bits = []
+                    if r["remote_threads"]:
+                        bits.append("; ".join(f"{i['source_image']} -> {i['target_image']}"
+                                              for i in r["remote_threads"][:4]) + " (CreateRemoteThread)")
+                    if r["lsass_access"]:
+                        bits.append("; ".join(f"{i['source_image']} opened lsass ({i['granted_access']})"
+                                              for i in r["lsass_access"][:4]) + " (LSASS read)")
+                    if r["tampering"]:
+                        bits.append("; ".join(f"{i['image']} ({i['tamper_type']})"
+                                              for i in r["tampering"][:4]) + " (tampering)")
+                    other = [i for i in r["process_access"] if i["technique"] == "T1055"]
+                    if other:
+                        bits.append("; ".join(f"{i['source_image']} -> {i['target_image']} ({i['granted_access']})"
+                                              for i in other[:4]) + " (injection handle)")
+                    parts.append(f"Process injection ({r['count']} Sysmon finding(s)): " + ". ".join(bits) + ".")
+                else:
+                    parts.append("Process injection: Sysmon ran here and recorded no remote-thread, "
+                                 "LSASS-handle or process-tampering events.")
+            elif c.name == "image_loads":
+                if not r["present"]:
+                    parts.append("DLL/image loads: no Sysmon on this host, so module loads (and side-loading) "
+                                 "are not in the evidence collected.")
+                elif r["sideload_count"] or r["drivers"]:
+                    s = "; ".join(f"{i['image_loaded']} into {i['image']} — {'; '.join(i['reasons'])}"
+                                  for i in r["sideloads"][:4])
+                    d = ("; unsigned driver(s): " + "; ".join(i["image_loaded"] for i in r["drivers"][:4])) if r["drivers"] else ""
+                    parts.append(f"Image loads ({r['count']}): {r['sideload_count']} side-loading tell(s): {s}{d}.")
+                else:
+                    parts.append(f"Image loads ({r['count']}): no side-loading or unsigned-driver tells.")
+            elif c.name == "dns_queries":
+                if not r["present"]:
+                    parts.append("DNS queries: no Sysmon on this host (event 22 is the per-process DNS source).")
+                elif r["flagged"]:
+                    lines = "; ".join(f"{i['image']} -> {i['query_name']} ({i['query_results']})"
+                                      for i in r["flagged"][:6])
+                    parts.append(f"DNS queries ({r['count']}, {len(r['flagged'])} flagged): {lines}.")
+                else:
+                    parts.append(f"DNS queries ({r['count']}): none tied to a suspicious process or external result.")
+            elif c.name == "sysmon_network":
+                if not r["present"]:
+                    parts.append("Per-process network (Sysmon 3): not collected — no Sysmon on this host.")
+                elif r["flagged"]:
+                    lines = "; ".join(f"{i['image']} -> {i['dest_ip']}:{i['dest_port']}" for i in r["flagged"][:6])
+                    parts.append(f"Per-process outbound ({r['count']}, {len(r['flagged'])} flagged): {lines}.")
+                else:
+                    parts.append(f"Per-process outbound ({r['count']}): none by a process seen from a user-writable path.")
+            elif c.name == "sysmon_events":
+                if not r["present"]:
+                    parts.append("Sysmon: not deployed on this host (sysmon.json is empty), so image loads, "
+                                 "injection and per-process DNS/network were not collected.")
+                else:
+                    by = ", ".join(f"{k}:{v}" for k, v in r["by_event_id"].items())
+                    parts.append(f"Sysmon: deployed; {r['total']} event(s) collected (by ID: {by}).")
         return " ".join(parts) if parts else "No tools produced a result."
 
 
@@ -382,6 +456,9 @@ _OVERVIEW = ("root cause", "summary", "summar", "overview", "what happened", "ca
 _ATTACK = ("mitre", "att&ck", "technique", "ttp", "tactic", "kill chain")
 _COVERAGE = ("coverage", "how far back", "reach back", "far enough", "complete back",
              "window", "capped", "busy host", "enough events", "collected that far")
+_SYSMON = ("sysmon", "inject", "injection", "remote thread", "hollow", "sideload", "side-load",
+           "side load", "dll load", "image load", "unsigned dll", "unsigned module", "lsass access",
+           "process access", "process tampering")
 
 
 def _has(text: str, words) -> bool:
@@ -440,6 +517,8 @@ class CaseOfflinePlanner:
             return [("case_clocks", {})]
         if _has(ql, _COVERAGE):
             return [("case_coverage", {})]
+        if _has(ql, _SYSMON):
+            return [("case_sysmon", {})]
         if _has(ql, _ATTACK):
             return [("case_attack", {})]
         if lateral:
@@ -592,6 +671,16 @@ class CaseOfflinePlanner:
                                 (f" {r['host']} is the case entry host." if r.get("is_entry") else ""))
                              + f" ATT&CK phases seen: {phases or 'none'}."
                              + (f" IOCs: {iocs}." if iocs else ""))
+            elif c.name == "case_sysmon":
+                have, without = r["hosts_with_sysmon"], r["hosts_without_sysmon"]
+                where = (f"Sysmon ran on {', '.join(have)}" if have else "No host in this case ran Sysmon")
+                miss = f"; not on {', '.join(without)}" if without else ""
+                if r["count"]:
+                    lines = "; ".join(f"{i['host']} [{i['kind']}] {i['provenance']}" for i in r["items"][:8])
+                    parts.append(f"{where}{miss}. {r['count']} Sysmon finding(s): {lines}.")
+                else:
+                    parts.append(f"{where}{miss}. No injection, side-loading, C2 or persistence was "
+                                 f"flagged in the Sysmon telemetry collected.")
         return " ".join(p for p in parts if p) if parts else "No tools produced a result."
 
 

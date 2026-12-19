@@ -43,6 +43,36 @@ Cross-host correlation is where overclaiming is easiest, so these are invariants
 - The collector reads each event ID on its own over a window (`-Days`), newest first, keeping the newest `-MaxEvents` in full; past the cap a second pass keeps the first event of each combination and counts the repeats. Built-in SIDs are filtered at the source; computer accounts are counted, not kept. It writes `coverage.json` per package.
 - The analyzer treats coverage as a qualifier, never a finding: `coverage.py` turns a capped event ID into "complete back to <time>", and the case surfaces that as a note. A quiet logon result on a capped host is reported with its reach, not as a proven absence. Don't let any conclusion depend on an event the coverage says was not fully collected.
 
+### Sysmon when present (`afa/sysmon.py`, collector `$EventTargets`)
+
+Sysmon is optional and the whole feature is gated on it. The collector adds the Sysmon
+event IDs to `$EventTargets` tagged `Sysmon=$true`, read ONLY from the
+`Microsoft-Windows-Sysmon/Operational` channel; on a host without Sysmon every target reports
+"log not found" and contributes nothing, so collection is silent. Sysmon rows are parsed by
+`ConvertTo-AfaSysmonEvent` (its own flat schema, named EventData only) and written to a separate
+`sysmon.json`, custody-checked like every file; they never mix into `events.json` or the
+Security-event tools. The collector's own process activity is set aside by PID, the same way
+4104 skips its own script blocks.
+
+- Every technique `afa/sysmon.py` raises is backed by a concrete Sysmon event, same contract as
+  `tools.py`: `remote_threads` (8) and cross-process `process_access` (10) → T1055; a handle into
+  lsass with PROCESS_VM_READ (0x10) → T1003.001; `process_tampering` (25) → T1055.012; an image
+  (7) loaded from a user-writable path, or unsigned into a signed process, or a system DLL name
+  from the wrong directory → T1574.002; an unsigned driver (6) → T1014; per-process network (3)
+  and DNS (22) are flagged as C2 only when the process was seen launching from a user-writable
+  path or the result is external, otherwise inventoried not asserted; attributed timestomp (2) →
+  T1070.006; WMI subscription (19/20/21) → T1546.003; a known remote-exec named pipe (17/18) →
+  T1021.002; raw volume read (9) → T1006; NTFS ADS (15) → T1564.004; a system-binary name from
+  the wrong directory (1) → T1036.005.
+- These extend the existing ATT&CK rules (T1055, T1003.001, T1071.001, T1070.006, T1546.003,
+  T1036.005) rather than adding a duplicate id, and add new ids for the rest. Each resolver has a
+  test that it fires on the real event AND stays quiet on a host without Sysmon (present=False,
+  no finding, no error). `present()` reads the collector's `coverage.sysmon_present`, falling back
+  to whether any rows loaded — so a quiet Sysmon result reads as "ran, found nothing", and a host
+  that never ran Sysmon reads as "not collected", never as a proven absence.
+- The named-pipe signal belongs on the pivot TARGET (PSEXESVC runs there), so T1021.002 stays
+  attributed to the destination host, not the source — a test guards this.
+
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
 - Timestamps are compared as instants (`timeutil.key/parse`), never as strings: real collections mix `…Z`, 7-digit fractions and local `-05:00` offsets. Don't reintroduce a string comparison of times anywhere that orders events.
@@ -74,9 +104,15 @@ afa/lateral.py    each pivot's method from both ends (4648, 7045/4697, remote 46
                   processes incl. DCOM, RDP client log, admin ports); local/domain account
                   (T1078.003/.002); source-side leads; never adds a pivot
 afa/coverage.py   reads coverage.json: how far back each event ID was collected (busy hosts)
+afa/sysmon.py     Sysmon resolvers (optional, read ONLY when a host ran Sysmon): thread injection
+                  (8), LSASS/handle access (10), process tampering (25), DLL side-loading (7),
+                  unsigned drivers (6), per-process DNS (22) and network (3), attributed timestomp
+                  (2), WMI persistence (19/20/21), lateral named pipes (17/18), raw volume read
+                  (9), NTFS ADS (15), masquerade (1) — the image-load / in-memory telemetry
+                  built-in auditing cannot record; each grounded, each silent without Sysmon
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
-afa/case_tools.py the case-level tool belt (9 tools) for grounded questions across every host
+afa/case_tools.py the case-level tool belt (10 tools) for grounded questions across every host
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
 afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
 afa/egress.py     the air-gap guard (loopback allowed; remote refused unless AFA_ALLOW_EGRESS=1)
@@ -89,7 +125,8 @@ artifacts/                 synthetic Windows evidence (registry.json + events.js
 examples/sample-collection/ a worked live-triaged package (host WEB-03), Python-generated
 examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc-01, reusing the CORP
                            domain account svc_backup, web-01's clock 1h 00m 07s ahead, dc-01 a busy
-                           DC with capped 4624 coverage, one blocked attempt at dc-01), from make_sample_case.py
+                           DC with capped 4624 coverage, one blocked attempt at dc-01; web-01 and db-02
+                           ran Sysmon, dc-01 did not), from make_sample_case.py
 tests/test_afa.py          the suite
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
@@ -100,7 +137,8 @@ tests/validate_live_package.py the analyzer's check of a package from a real liv
 
 A **collection package** = normalized artifact JSON files (`events.json`, `registry.json`,
 `processes.json`, `network.json`, `users.json`, `services.json`, `programs.json`, plus
-`prefetch/shimcache/filesystem/browser/wmi/tasks.json` and a `coverage.json`) plus a
+`prefetch/shimcache/filesystem/browser/wmi/tasks.json`, a `sysmon.json` when the host ran Sysmon
+(collector 2.4+), and a `coverage.json`) plus a
 `manifest.json` carrying chain-of-custody (case id, operator, host, collector version, time),
 the host's measured `clock` offset (collector 2.2+), the host's domain membership and the
 `collection` record of who collected from where (collector 2.3+), and a SHA-256 per file.
@@ -150,13 +188,15 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **218 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **235 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
-invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage" and
-"Clocks and time" holds (including a 4648 that never becomes a pivot and the pairs exposing stripped
-clock skew; a remote 4698, DCOM and the RDP source side each read from their evidence and quiet
-without it; an account named local or domain only from its own domain field; a busy host's logon
-coverage reported back to the time it is complete to), the console serves the campaign and each host's
+invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
+"Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and
+the pairs exposing stripped clock skew; a remote 4698, DCOM and the RDP source side each read from
+their evidence and quiet without it; an account named local or domain only from its own domain
+field; a busy host's logon coverage reported back to the time it is complete to; every Sysmon
+resolver firing on its real event and silent on a host without Sysmon, sysmon.json custody-checked,
+and the PsExec pipe attributed to the pivot target), the console serves the campaign and each host's
 pages offline, and case questions are answered only from the case tools with no network calls. The
 collector's event-parsing functions are also run under PowerShell against mock events
 (`tests/collector_functions.ps1`, skipped when no PowerShell is present). On a single host, it proves the tools find the real persistence/USB/C2/

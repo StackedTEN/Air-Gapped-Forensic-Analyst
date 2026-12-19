@@ -15,6 +15,7 @@ import re
 from datetime import timedelta
 from typing import Any
 
+from . import sysmon as _sysmon
 from . import timeutil
 from .correlate import Case
 from .rootcause import build_reconstruction, phase_when
@@ -200,6 +201,22 @@ def case_coverage(case: Case) -> dict:
             "not_recorded": [r["host"] for r in rows if not r.get("recorded")]}
 
 
+def case_sysmon(case: Case) -> dict:
+    """Sysmon findings across the case: which hosts ran Sysmon, and the injection / side-loading / C2 / persistence it caught, per host."""
+    hosts, items = [], []
+    for host in sorted(case.evidence):
+        ev = case.evidence[host]
+        f = _sysmon.sysmon_findings(ev)
+        hosts.append({"host": host, "package": case.packages.get(host, ""),
+                      "present": _sysmon.present(ev), "finding_count": f["count"],
+                      "groups": sorted(f["groups"])})
+        for it in f["items"]:
+            items.append({**it, "host": host, "package": case.packages.get(host, "")})
+    return {"hosts_with_sysmon": [h["host"] for h in hosts if h["present"]],
+            "hosts_without_sysmon": [h["host"] for h in hosts if not h["present"]],
+            "count": len(items), "by_host": hosts, "items": items[:60]}
+
+
 def case_host_findings(case: Case, host: str) -> dict:
     """One host's own analysis inside the case: root cause, attack chain, IOCs and gaps."""
     h = case.resolve_host(host)
@@ -238,6 +255,7 @@ _CASE_REGISTRY = {
         "minutes": {"type": "integer", "description": "window half-width in minutes"}}),
     "case_attack": (case_attack, {}),
     "case_coverage": (case_coverage, {}),
+    "case_sysmon": (case_sysmon, {}),
     "case_host_findings": (case_host_findings, {
         "host": {"type": "string", "description": "a host name in the case"}}),
 }

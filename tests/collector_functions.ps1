@@ -29,7 +29,7 @@ foreach ($st in $body.EndBlock.Statements) {
 # the targets table and builtin SIDs from the top of the script
 foreach ($st in $ast.EndBlock.Statements) {
   if ($st -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-      "$($st.Left)" -in @('$BuiltinSids', '$NotBuiltin', '$EventTargets', '$CollectorVersion')) { . ([scriptblock]::Create($st.Extent.Text)) }
+      "$($st.Left)" -in @('$BuiltinSids', '$NotBuiltin', '$SysmonChannel', '$EventTargets', '$CollectorVersion')) { . ([scriptblock]::Create($st.Extent.Text)) }
 }
 
 $script:failed = 0
@@ -70,7 +70,14 @@ Check 'targets: each one event ID, newest-first cap, 4624 and 4672 filtered at t
   ($EventTargets | Where-Object { $_.Id -eq 4624 }).Filter -like "*TargetUserSid']!='S-1-5-18'*" -and
   @($EventTargets | Where-Object { $_.Log -like '*RDPClient*' }).Count -eq 5 -and
   @($EventTargets | Where-Object { $_.Id -in 4698, 4699 -and $_.Log -eq 'Security' }).Count -eq 2 -and
-  $CollectorVersion -eq '2.3.0'
+  $CollectorVersion -eq '2.4.0'
+}
+
+Check 'sysmon targets: present, tagged Sysmon, all on the Sysmon channel (gated, never Security/System)' {
+  @($EventTargets | Where-Object { $_.Sysmon }).Count -ge 15 -and
+  @($EventTargets | Where-Object { $_.Sysmon -and $_.Log -ne $SysmonChannel }).Count -eq 0 -and
+  @($EventTargets | Where-Object { $_.Sysmon -and $_.Id -in 7,8,10,25 }).Count -eq 4 -and
+  @($EventTargets | Where-Object { -not $_.Sysmon -and $_.Log -eq $SysmonChannel }).Count -eq 0
 }
 
 Check '4624: account, domain, auth package, logon process, logon id, source' {
@@ -180,6 +187,34 @@ Check 'JSON files are always arrays (empty, one item, many)' {
   $e0 = ConvertTo-Json -InputObject @(@() | Where-Object { $null -ne $_ }) -Depth 6
   $e1 = ConvertTo-Json -InputObject @(@([ordered]@{ a = 1 }) | Where-Object { $null -ne $_ }) -Depth 6
   ($e0 -replace '\s', '') -eq '[]' -and ($e1 -replace '\s', '') -eq '[{"a":1}]'
+}
+
+Check 'sysmon 8: CreateRemoteThread read from its own EventData (source, target, start)' {
+  $e8 = [ordered]@{ UtcTime = '2026-05-02 09:31:00.123'; SourceProcessGuid = '{aa}'; SourceProcessId = '4444'
+    SourceImage = 'C:\Users\Public\a.exe'; TargetProcessGuid = '{bb}'; TargetProcessId = '600'
+    TargetImage = 'C:\Windows\System32\lsass.exe'; NewThreadId = '7'; StartAddress = '0x1A2B3C'; StartModule = ''; StartFunction = '' }
+  $r = ConvertTo-AfaSysmonEvent (New-MockEvent 8 $e8)
+  ($r.channel -eq 'sysmon') -and ($r.event_id -eq 8) -and ($r.source_image -eq 'C:\Users\Public\a.exe') -and
+  ($r.target_image -eq 'C:\Windows\System32\lsass.exe') -and ($r.start_address -eq '0x1A2B3C') -and
+  ($r.detail -like 'CreateRemoteThread*lsass.exe*')
+}
+
+Check 'sysmon 7: ImageLoad carries the module path, signature and SHA-256' {
+  $e7 = [ordered]@{ UtcTime = '2026-05-02 09:32:00.000'; ProcessId = '5555'; Image = 'C:\Program Files\App\app.exe'
+    ImageLoaded = 'C:\Users\Public\version.dll'; Signed = 'false'; SignatureStatus = 'Unavailable'
+    Hashes = 'SHA256=ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789,IMPHASH=00' }
+  $r = ConvertTo-AfaSysmonEvent (New-MockEvent 7 $e7)
+  ($r.image_loaded -eq 'C:\Users\Public\version.dll') -and ($r.signed -eq 'false') -and
+  ($r.sha256 -eq 'ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789') -and
+  ($r.detail -like 'Image loaded: *version.dll*into*app.exe*')
+}
+
+Check 'sysmon self-skip: the collector''s own process id is set aside' {
+  $t7 = $EventTargets | Where-Object { $_.Sysmon -and $_.Id -eq 7 } | Select-Object -First 1
+  $mine = [ordered]@{ ProcessId = "$PID"; Image = 'x'; ImageLoaded = 'y' }
+  $other = [ordered]@{ ProcessId = '1'; Image = 'x'; ImageLoaded = 'y' }
+  ((Get-SkipReason $t7 (New-MockEvent 7 $mine)) -eq 'self') -and
+  ((Get-SkipReason $t7 (New-MockEvent 7 $other)) -eq '')
 }
 
 if ($script:failed) { exit 1 } else { exit 0 }

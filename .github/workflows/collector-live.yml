@@ -17,6 +17,7 @@ on:
       - "afa/package.py"
       - "afa/normalize.py"
       - "afa/coverage.py"
+      - "afa/sysmon.py"
       - "tests/validate_live_package.py"
       - ".github/workflows/collector-live.yml"
   workflow_dispatch:
@@ -120,4 +121,64 @@ jobs:
           path: |
             out-local/**
             out-winrm/**
+          if-no-files-found: warn
+
+  # A second, independent run that installs Sysmon first, so the collector's optional
+  # Sysmon path (reading Microsoft-Windows-Sysmon/Operational into sysmon.json) is
+  # exercised on a real host. Kept separate from live-run so a Sysmon install hiccup
+  # can't mask the core (no-Sysmon) result. Benign: it only launches ordinary processes
+  # so Sysmon writes ProcessCreate (event 1); the collector only reads.
+  sysmon-live-run:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the analyzer
+        shell: pwsh
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Install Sysmon (Sysinternals) with a minimal ProcessCreate config
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri 'https://download.sysinternals.com/files/Sysmon.zip' -OutFile Sysmon.zip
+          Expand-Archive -Path Sysmon.zip -DestinationPath sysmon -Force
+          # capture ProcessCreate broadly (exclude nothing); enough to populate sysmon.json
+          Set-Content -Path sysmon.xml -Encoding ascii -Value '<Sysmon schemaversion="4.81"><EventFiltering><ProcessCreate onmatch="exclude"/></EventFiltering></Sysmon>'
+          .\sysmon\Sysmon64.exe -accepteula -i sysmon.xml
+          Start-Sleep -Seconds 3
+
+      - name: Generate benign process activity for Sysmon to record
+        shell: powershell
+        run: |
+          1..6 | ForEach-Object { cmd.exe /c ver | Out-Null; whoami | Out-Null }
+          Start-Sleep -Seconds 4
+
+      - name: Run the collector locally (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 `
+            -Profile quick -Operator CI -CaseId CI-SYSMON -Days 1 -OutputPath .\out-sysmon
+
+      - name: Uninstall Sysmon
+        if: always()
+        shell: powershell
+        run: |
+          try { .\sysmon\Sysmon64.exe -u force } catch {}
+          exit 0
+
+      - name: The analyzer checks the Sysmon path
+        shell: pwsh
+        run: python tests/validate_live_package.py .\out-sysmon --expect-sysmon
+
+      - name: Keep the Sysmon package as a build artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: afa-sysmon-package
+          path: out-sysmon/**
           if-no-files-found: warn

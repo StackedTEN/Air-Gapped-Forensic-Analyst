@@ -18,7 +18,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import timeutil
+from . import sysmon, timeutil
 from .loader import Evidence
 
 # Indicators of attacker activity used by a couple of heuristic tools.
@@ -1051,7 +1051,8 @@ ATTACK_RULES = [
                           if e["process"] == "svchost.exe" and "users\\public" in (e["cmdline"] or "").lower()]
                          + [_r(r) for r in ev.registry if "windefendsvc" in (r.get("key") or "").lower() and r.get("value_name") == "ImagePath"]
                          + [f"{p.get('name','')} {p.get('path','')}".strip() for p in ev.processes
-                            if p.get("path") and any(s in p["path"].lower() for s in SUSPICIOUS_PATHS)]},
+                            if p.get("path") and any(s in p["path"].lower() for s in SUSPICIOUS_PATHS)]
+                         + sysmon.masquerade_ev(ev)},
     {"id": "T1218.011", "name": "System Binary Proxy Execution: Rundll32",
      "tactics": ["Defense Evasion"],
      "match": lambda ev: [_e(e) for e in ev.events if e["process"] == "rundll32.exe"]
@@ -1066,14 +1067,15 @@ ATTACK_RULES = [
                          + _antiforensic_ev(ev, "T1070.001")},
     {"id": "T1071.001", "name": "Application Layer Protocol: Web Protocols",
      "tactics": ["Command and Control"],
-     "match": lambda ev: [f"{c['via']} -> {c['endpoint']}" for c in corroborated_c2(ev)]},
+     "match": lambda ev: [f"{c['via']} -> {c['endpoint']}" for c in corroborated_c2(ev)]
+                         + sysmon.web_c2_ev(ev)},
     {"id": "T1052.001", "name": "Exfiltration Over Physical Medium: USB",
      "tactics": ["Exfiltration"],
      "match": lambda ev: [_r(r) for r in ev.registry if r["category"] == "usbstor" and r["value_name"] == "FriendlyName"]
                          + [_e(e) for e in ev.events if e["event_id"] == 6416]},
     {"id": "T1546.003", "name": "Event Triggered Execution: WMI Event Subscription",
      "tactics": ["Persistence", "Privilege Escalation"],
-     "match": _wmi_evidence},
+     "match": lambda ev: _wmi_evidence(ev) + sysmon.wmi_ev(ev)},
     {"id": "T1105", "name": "Ingress Tool Transfer",
      "tactics": ["Command and Control"],
      "match": _ingress_evidence},
@@ -1113,7 +1115,8 @@ ATTACK_RULES = [
     {"id": "T1566.001", "name": "Phishing: Spearphishing Attachment",
      "tactics": ["Initial Access"], "match": lambda ev: _lineage_ev(ev, "T1566.001")},
     {"id": "T1003.001", "name": "OS Credential Dumping: LSASS Memory",
-     "tactics": ["Credential Access"], "match": lambda ev: _lineage_ev(ev, "T1003.001")},
+     "tactics": ["Credential Access"],
+     "match": lambda ev: _lineage_ev(ev, "T1003.001") + sysmon.lsass_ev(ev)},
     {"id": "T1003", "name": "OS Credential Dumping",
      "tactics": ["Credential Access"], "match": lambda ev: _lolbin_ev(ev, "T1003")},
     {"id": "T1140", "name": "Deobfuscate/Decode Files or Information",
@@ -1123,7 +1126,7 @@ ATTACK_RULES = [
      "tactics": ["Defense Evasion"], "match": lambda ev: _intent_ev(ev, "T1027")},
     {"id": "T1055", "name": "Process Injection",
      "tactics": ["Defense Evasion", "Privilege Escalation"],
-     "match": lambda ev: _intent_ev(ev, "T1055") + _lolbin_ev(ev, "T1055")},
+     "match": lambda ev: _intent_ev(ev, "T1055") + _lolbin_ev(ev, "T1055") + sysmon.injection_ev(ev)},
     {"id": "T1490", "name": "Inhibit System Recovery",
      "tactics": ["Impact"], "match": lambda ev: _antiforensic_ev(ev, "T1490")},
     {"id": "T1070", "name": "Indicator Removal",
@@ -1132,7 +1135,26 @@ ATTACK_RULES = [
      "tactics": ["Defense Evasion"],
      "match": lambda ev: _antiforensic_ev(ev, "T1070.004") + _deleted_dropper_ev(ev)},
     {"id": "T1070.006", "name": "Indicator Removal: Timestomp",
-     "tactics": ["Defense Evasion"], "match": _timestomp_ev},
+     "tactics": ["Defense Evasion"],
+     "match": lambda ev: _timestomp_ev(ev) + sysmon.timestomp_ev(ev)},
+
+    # --- Sysmon-only techniques (image-load / in-memory telemetry that Windows
+    # built-in auditing cannot record). Each appears only when a Sysmon event
+    # supports it, so all are silent on a host without Sysmon. ---------------
+    {"id": "T1055.012", "name": "Process Injection: Process Hollowing",
+     "tactics": ["Defense Evasion", "Privilege Escalation"], "match": sysmon.hollowing_ev},
+    {"id": "T1574.002", "name": "Hijack Execution Flow: DLL Side-Loading",
+     "tactics": ["Persistence", "Privilege Escalation", "Defense Evasion"], "match": sysmon.sideload_ev},
+    {"id": "T1014", "name": "Rootkit",
+     "tactics": ["Defense Evasion"], "match": sysmon.driver_ev},
+    {"id": "T1071.004", "name": "Application Layer Protocol: DNS",
+     "tactics": ["Command and Control"], "match": sysmon.dns_c2_ev},
+    {"id": "T1021.002", "name": "Remote Services: SMB/Windows Admin Shares",
+     "tactics": ["Lateral Movement"], "match": sysmon.pipe_lateral_ev},
+    {"id": "T1006", "name": "Direct Volume Access",
+     "tactics": ["Defense Evasion"], "match": sysmon.rawaccess_ev},
+    {"id": "T1564.004", "name": "Hide Artifacts: NTFS File Attributes",
+     "tactics": ["Defense Evasion"], "match": sysmon.ads_ev},
 ]
 
 
@@ -1223,6 +1245,11 @@ _REGISTRY = {
         "suspicious_only": {"type": "boolean", "description": "only files in user-writable paths"}}),
     "browser_history": (browser_history, {"downloads_only": {"type": "boolean"}}),
     "wmi_persistence": (wmi_persistence, {}),
+    "sysmon_events": (sysmon.sysmon_events, {"event_id": {"type": "integer", "description": "Sysmon event ID, e.g. 8"}}),
+    "process_injection": (sysmon.process_injection, {}),
+    "image_loads": (sysmon.image_loads, {}),
+    "dns_queries": (sysmon.dns_queries, {}),
+    "sysmon_network": (sysmon.sysmon_network, {}),
     "detect_lolbins": (detect_lolbins, {}),
     "analyze_command_intent": (analyze_command_intent, {}),
     "detect_lineage_anomalies": (detect_lineage_anomalies, {}),

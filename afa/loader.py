@@ -27,6 +27,7 @@ class Evidence:
     browser: list[dict] = field(default_factory=list)       # browser history + downloads
     wmi: list[dict] = field(default_factory=list)           # WMI event-subscription persistence
     tasks: list[dict] = field(default_factory=list)         # scheduled tasks present at collection
+    sysmon: list[dict] = field(default_factory=list)        # Sysmon events (optional; [] when not deployed)
     collection_warnings: list[str] = field(default_factory=list)
     # what the event-log reading reached, per log and per event ID (collector 2.3+);
     # and who/where/when the collection ran, so the collector's own logon is set aside
@@ -55,6 +56,7 @@ def load_evidence(
     mft_path: str | Path | None = None,
     browser_path: str | Path | None = None,
     wmi_path: str | Path | None = None,
+    sysmon_path: str | Path | None = None,
 ) -> Evidence:
     """Load evidence.
 
@@ -64,11 +66,11 @@ def load_evidence(
     internal schema.
     """
     exports = (events_path, registry_path, prefetch_path, shimcache_path,
-               mft_path, browser_path, wmi_path)
+               mft_path, browser_path, wmi_path, sysmon_path)
     if any(exports):
         from .normalize import (normalize_browser, normalize_events, normalize_mft,
                                 normalize_prefetch, normalize_registry,
-                                normalize_shimcache, normalize_wmi)
+                                normalize_shimcache, normalize_sysmon, normalize_wmi)
         src = " + ".join(str(p) for p in exports if p)
         return Evidence(
             events=normalize_events(events_path) if events_path else [],
@@ -78,6 +80,7 @@ def load_evidence(
             filesystem=normalize_mft(mft_path) if mft_path else [],
             browser=normalize_browser(browser_path) if browser_path else [],
             wmi=normalize_wmi(wmi_path) if wmi_path else [],
+            sysmon=normalize_sysmon(sysmon_path) if sysmon_path else [],
             source=src,
         )
 

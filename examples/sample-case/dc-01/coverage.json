@@ -163,5 +163,7 @@
     }
   ],
   "process_command_line": true,
-  "script_block_logging": true
+  "script_block_logging": true,
+  "sysmon_present": false,
+  "sysmon_events_collected": 0
 }

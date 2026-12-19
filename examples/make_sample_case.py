@@ -49,6 +49,7 @@ ACCOUNT = "svc_backup"       # reused across the pivot chain (a DOMAIN account: 
 DOMAIN = "CORP"              # the NetBIOS domain all three hosts belong to
 DNS_DOMAIN = "corp.example"
 DROPPER_SHA1 = "A94A8FE5CCB19BA61C4C0873D391E987982FBBD3"  # identical on all hosts
+DROPPER_SHA256 = hashlib.sha256(b"afa-sample-dropper").hexdigest().upper()
 DROPPER = "C:\\Users\\Public\\svchost.exe"
 PSEXEC = "C:\\Users\\Public\\PsExec.exe"
 POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
@@ -132,6 +133,13 @@ def _clock(host):
             "measured_at": "2026-05-02T10:30:00Z", **CLOCK[host]}
 
 
+def _sm(ts, eid, host, detail, **kw):
+    """One Sysmon row (sysmon.json). The normalizer fills any key not set here with ''."""
+    r = {"ts": at(host, ts), "event_id": eid, "channel": "sysmon", "computer": host, "detail": detail}
+    r.update(kw)
+    return r
+
+
 # --------------------------------------------------------------------------
 # web-01 — the entry host (delivery + execution, like the WEB-03 sample)
 # --------------------------------------------------------------------------
@@ -208,11 +216,51 @@ def web01():
         {"position": 1, "name": "svchost.exe", "path": DROPPER,
          "last_modified": at(host, "2026-05-02T09:11:50Z"), "executed": True, "sha1": DROPPER_SHA1},
     ]
+    # WEB-01 ran Sysmon: the image-load / in-memory telemetry Security auditing cannot give.
+    # This single host exercises every Sysmon resolver; DB-02 and DC-01 ran no Sysmon, which
+    # the case states plainly rather than treating as "clean".
+    vendor_app = "C:\\Program Files\\VendorApp\\app.exe"
+    sysmon = [
+        _sm("2026-05-02T09:12:30Z", 1, host, f"Process created: {DROPPER} [powershell -enc] <- {POWERSHELL}",
+            image=DROPPER, command_line=DROPPER, parent_image=POWERSHELL,
+            original_file_name="cmd.exe", hashes=f"SHA256={DROPPER_SHA256}", sha256=DROPPER_SHA256),
+        _sm("2026-05-02T09:13:30Z", 7, host,
+            f"Image loaded: C:\\Users\\Public\\version.dll into {vendor_app} [signed=false Unavailable]",
+            image=vendor_app, image_loaded="C:\\Users\\Public\\version.dll",
+            signed="false", signature_status="Unavailable"),
+        _sm("2026-05-02T09:14:00Z", 8, host, f"CreateRemoteThread: {DROPPER} -> lsass.exe (start 0x7FFE1A2B)",
+            source_image=DROPPER, target_image="C:\\Windows\\System32\\lsass.exe",
+            source_pid="3320", target_pid="612", start_address="0x7FFE1A2B"),
+        _sm("2026-05-02T09:14:05Z", 10, host, f"ProcessAccess: {DROPPER} -> lsass.exe (access 0x1010)",
+            source_image=DROPPER, target_image="C:\\Windows\\System32\\lsass.exe",
+            source_pid="3320", target_pid="612", granted_access="0x1010",
+            call_trace="C:\\Users\\Public\\svchost.exe+0x14a2"),
+        _sm("2026-05-02T09:14:30Z", 25, host, f"Process tampering: {DROPPER} (Image is replaced)",
+            image=DROPPER, tamper_type="Image is replaced"),
+        _sm("2026-05-02T09:15:00Z", 3, host, f"Network connection: {DROPPER} -> {C2}:443 (tcp)",
+            image=DROPPER, dest_ip=C2, dest_port="443", protocol="tcp", initiated="true"),
+        _sm("2026-05-02T09:15:02Z", 22, host, f"DNS query: updates.example-c2.test by {DROPPER}",
+            image=DROPPER, query_name="updates.example-c2.test", query_results=C2),
+        _sm("2026-05-02T09:15:30Z", 2, host,
+            "File creation time changed: C:\\Windows\\System32\\drivers\\x.sys",
+            image=DROPPER, target_filename="C:\\Windows\\System32\\drivers\\x.sys",
+            previous_creation_utc="2026-05-02 09:15:20.000", creation_utc="2009-07-14 01:14:21.000"),
+        _sm("2026-05-02T09:16:00Z", 6, host, "Driver loaded: C:\\Windows\\Temp\\evil.sys [signed=false]",
+            image_loaded="C:\\Windows\\Temp\\evil.sys", signed="false", signature_status="Unavailable"),
+        _sm("2026-05-02T09:16:30Z", 9, host, f"Raw disk access: \\\\.\\C: by {DROPPER}",
+            image=DROPPER, device="\\\\.\\C:"),
+        _sm("2026-05-02T09:17:00Z", 15, host,
+            f"Alternate data stream written: C:\\Users\\Public\\readme.txt:evil.exe by {DROPPER}",
+            image=DROPPER, target_filename="C:\\Users\\Public\\readme.txt:evil.exe"),
+        _sm("2026-05-02T09:18:30Z", 19, host, "WMI event filter Created: UpdaterFilter",
+            wmi_operation="Created", wmi_name="UpdaterFilter",
+            wmi_query="SELECT * FROM __InstanceModificationEvent WITHIN 60"),
+    ]
     return host, {
         "events.json": events, "registry.json": registry, "processes.json": processes,
         "network.json": network, "users.json": users, "services.json": services,
         "programs.json": programs, "browser.json": browser, "filesystem.json": filesystem,
-        "prefetch.json": prefetch, "shimcache.json": shimcache,
+        "prefetch.json": prefetch, "shimcache.json": shimcache, "sysmon.json": sysmon,
     }
 
 
@@ -271,10 +319,16 @@ def db02():
         {"position": 1, "name": "svchost.exe", "path": DROPPER,
          "last_modified": "2026-05-02T09:30:40Z", "executed": True, "sha1": DROPPER_SHA1},
     ]
+    # DB-02 also ran Sysmon: PSEXESVC runs on the TARGET of a PsExec pivot and opens its
+    # named pipe here, corroborating the SMB/admin-shares lateral move into DB-02.
+    sysmon = [
+        _sm("2026-05-02T09:30:03Z", 17, host, "Named pipe created: \\\\.\\pipe\\PSEXESVC by PSEXESVC.exe",
+            image="C:\\Windows\\PSEXESVC.exe", pipe_name="\\\\.\\pipe\\PSEXESVC"),
+    ]
     return host, {
         "events.json": events, "registry.json": registry, "processes.json": processes,
         "network.json": network, "users.json": users, "programs.json": programs,
-        "prefetch.json": prefetch, "shimcache.json": shimcache,
+        "prefetch.json": prefetch, "shimcache.json": shimcache, "sysmon.json": sysmon,
     }
 
 
@@ -344,7 +398,7 @@ def dc01():
     }
 
 
-def build_coverage(host: str, events: list) -> dict:
+def build_coverage(host: str, events: list, sysmon_events: list | None = None) -> dict:
     """What the collection reached. Everything is complete for the window except DC-01's
     4624: a domain controller writes thousands of logons an hour, so the per-ID cap is hit
     and full coverage reaches back only a few hours — still well before the 09:50 pivot, so
@@ -392,14 +446,15 @@ def build_coverage(host: str, events: list) -> dict:
                  "setting": "Success and Failure", "value": "3"},
                 {"subcategory": "Security System Extension", "guid": "{0CCE9211-69AE-11D9-BED3-505054503030}",
                  "setting": "Success", "value": "1"}],
-            "process_command_line": True, "script_block_logging": True}
+            "process_command_line": True, "script_block_logging": True,
+            "sysmon_present": bool(sysmon_events), "sysmon_events_collected": len(sysmon_events or [])}
 
 
 def write_package(host: str, files: dict, dirname: str) -> None:
     pkg = OUT / dirname
     pkg.mkdir(parents=True, exist_ok=True)
     files = dict(files)
-    files["coverage.json"] = build_coverage(host, files["events.json"])
+    files["coverage.json"] = build_coverage(host, files["events.json"], files.get("sysmon.json"))
     os_cap, role = HOST_ROLE[host]
     entries = []
     for name, data in files.items():
@@ -408,7 +463,7 @@ def write_package(host: str, files: dict, dirname: str) -> None:
         sha = hashlib.sha256(path.read_bytes()).hexdigest().upper()
         entries.append({"name": name, "sha256": sha, "count": len(data) if isinstance(data, list) else 1})
     manifest = {
-        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.3.0",
+        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.4.0",
         "profile": "quick",
         "host": {"computer": host, "os": os_cap, "os_version": "10.0.20348",
                  "boot_time": at(host, "2026-05-01T22:00:00Z"), "current_user": "OPS\\ir-collector",

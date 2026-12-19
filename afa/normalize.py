@@ -588,3 +588,117 @@ def normalize_wmi(path: str | Path) -> list[dict]:
             "command": _pick(r, ("command", "commandlinetemplate", "executablepath", "scripttext")),
         })
     return out
+
+
+# --------------------------------------------------------------------------
+# Sysmon (Microsoft-Windows-Sysmon/Operational)
+#
+# Optional, read only when the host ran Sysmon. The AFA collector writes these
+# already in the flat schema below (sysmon.json); this normalizer also ingests a
+# CSV/JSON export with Sysmon's own field names (SIEM dumps) and a best-effort
+# raw Get-WinEvent object by parsing its rendered Message. Absent file -> [].
+# --------------------------------------------------------------------------
+SYSMON_KEYS = (
+    "ts", "event_id", "channel", "computer", "utc_time", "rule_name",
+    "process_guid", "pid", "image", "user",
+    "command_line", "parent_image", "parent_pid", "parent_command_line",
+    "original_file_name", "integrity_level", "description", "product", "company",
+    "hashes", "sha256", "signed", "signature", "signature_status",
+    "target_filename", "creation_utc", "previous_creation_utc", "ads_contents",
+    "protocol", "initiated", "src_ip", "src_port", "dest_ip", "dest_port", "dest_hostname",
+    "image_loaded", "device",
+    "source_image", "source_pid", "source_guid", "target_image", "target_pid", "target_guid",
+    "granted_access", "call_trace", "start_address", "start_module", "start_function", "new_thread_id",
+    "registry_event", "target_object", "details", "pipe_name",
+    "query_name", "query_status", "query_results",
+    "wmi_operation", "wmi_name", "wmi_type", "wmi_destination", "wmi_consumer", "wmi_filter", "wmi_query",
+    "tamper_type", "detail",
+)
+
+_SHA256_RE = re.compile(r"SHA256=([0-9A-Fa-f]{64})")
+
+
+def _sysmon_sha256(hashes: str) -> str:
+    m = _SHA256_RE.search(hashes or "")
+    return m.group(1).upper() if m else ""
+
+
+def _norm_sysmon_raw(o: dict) -> dict:
+    """A CSV/SIEM row or a raw Get-WinEvent object with a rendered Message."""
+    msg = str(o.get("Message", o.get("message", "")))
+
+    def f(*aliases: str) -> str:
+        v = _pick(o, tuple(a.lower() for a in aliases))
+        if v:
+            return str(v)
+        for a in aliases:  # from the rendered message, if present
+            hit = _from_message(msg, a)
+            if hit:
+                return hit
+        return ""
+
+    r = {k: "" for k in SYSMON_KEYS}
+    r["channel"] = "sysmon"
+    r["event_id"] = _to_int(_pick(o, ("event_id", "id", "eventid")), 0)
+    r["ts"] = _pick(o, ("ts", "timecreated", "utctime", "_time", "time"))
+    r["computer"] = f("computer", "Computer", "hostname")
+    r["utc_time"] = f("UtcTime")
+    r["image"] = f("Image")
+    r["pid"] = f("ProcessId")
+    r["process_guid"] = f("ProcessGuid")
+    r["user"] = f("User")
+    r["command_line"] = f("CommandLine")
+    r["parent_image"] = f("ParentImage")
+    r["original_file_name"] = f("OriginalFileName")
+    r["hashes"] = f("Hashes", "Hash")
+    r["sha256"] = _sysmon_sha256(r["hashes"])
+    r["signed"] = f("Signed")
+    r["signature_status"] = f("SignatureStatus")
+    r["target_filename"] = f("TargetFilename")
+    r["creation_utc"] = f("CreationUtcTime")
+    r["previous_creation_utc"] = f("PreviousCreationUtcTime")
+    r["protocol"] = f("Protocol")
+    r["dest_ip"] = f("DestinationIp")
+    r["dest_port"] = f("DestinationPort")
+    r["dest_hostname"] = f("DestinationHostname")
+    r["image_loaded"] = f("ImageLoaded")
+    r["device"] = f("Device")
+    r["source_image"] = f("SourceImage")
+    r["source_pid"] = f("SourceProcessId")
+    r["target_image"] = f("TargetImage")
+    r["target_pid"] = f("TargetProcessId")
+    r["granted_access"] = f("GrantedAccess")
+    r["call_trace"] = f("CallTrace")
+    r["start_address"] = f("StartAddress")
+    r["start_module"] = f("StartModule")
+    r["target_object"] = f("TargetObject")
+    r["registry_event"] = f("EventType")
+    r["details"] = f("Details")
+    r["pipe_name"] = f("PipeName")
+    r["query_name"] = f("QueryName")
+    r["query_status"] = f("QueryStatus")
+    r["query_results"] = f("QueryResults")
+    r["tamper_type"] = f("Type")
+    r["detail"] = (o.get("detail") or msg.split("\n")[0].strip()
+                   or f"Sysmon event {r['event_id']}")
+    return r
+
+
+def normalize_sysmon(path: str | Path) -> list[dict]:
+    """Sysmon events. Native sysmon.json (pass-through), or CSV/SIEM/raw Get-WinEvent."""
+    out = []
+    for o in _read_rows(path):
+        if str(o.get("channel", "")).lower() == "sysmon" and "event_id" in o:
+            out.append({k: o.get(k, "") for k in SYSMON_KEYS})
+        elif "event_id" in o and ("image" in o or "detail" in o) and "Message" not in o:
+            r = {k: o.get(k, "") for k in SYSMON_KEYS}
+            r["channel"] = "sysmon"
+            out.append(r)
+        else:
+            out.append(_norm_sysmon_raw(o))
+    for r in out:
+        r["ts"] = parse_ts(r.get("ts"))
+        r["event_id"] = _to_int(r.get("event_id"), 0)
+        if not r.get("sha256") and r.get("hashes"):
+            r["sha256"] = _sysmon_sha256(r["hashes"])
+    return out

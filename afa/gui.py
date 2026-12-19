@@ -21,6 +21,8 @@ from .brief import build_brief, render_brief
 from .loader import load_evidence
 from .package import load_package, verify_package
 from .rootcause import build_reconstruction
+from .sysmon import present as sysmon_present
+from .sysmon import sysmon_events, sysmon_findings
 from .tools import (analyze_command_intent, browser_history, collection_coverage,
                     detect_antiforensics, detect_lineage_anomalies, detect_lolbins,
                     detect_timestomping, explicit_credentials, filesystem_timeline, list_autoruns,
@@ -56,8 +58,12 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
             "users": len(ev.users), "programs": len(ev.programs),
             "prefetch": len(ev.prefetch), "shimcache": len(ev.shimcache),
             "filesystem": len(ev.filesystem), "browser": len(ev.browser),
-            "wmi": len(ev.wmi),
+            "wmi": len(ev.wmi), "sysmon": len(ev.sysmon),
         },
+        "sysmon": {"present": sysmon_present(ev),
+                   "by_event_id": sysmon_events(ev)["by_event_id"],
+                   "findings": sysmon_findings(ev)["items"],
+                   "groups": sorted(sysmon_findings(ev)["groups"])},
         "artifacts": {
             "processes": ev.processes,
             "network": ev.network,
@@ -80,6 +86,8 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
             "service_installs": service_installs(ev)["items"],
             "explicit_credentials": explicit_credentials(ev)["items"],
             "logons": logon_sessions(ev)["items"],
+            "sysmon": ev.sysmon,
+            "sysmon_findings": sysmon_findings(ev)["items"],
         },
         "coverage": collection_coverage(ev),
     }

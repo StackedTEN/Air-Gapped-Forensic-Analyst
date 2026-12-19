@@ -287,7 +287,7 @@ const isExternal = r => { const h=remoteHost(r).trim(); return h && !PRIVATE.tes
 
 let CASE=null, CAMP=null, MODE="host", HOSTVIEW="";
 const NAV_GROUPS=[
-  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ask","Ask the analyst"]]],
+  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ask","Ask the analyst"]]],
   ["Artifacts",[["processes","Processes"],["network","Network"],["persistence","Persistence"],["events","Events"],
     ["logons","Logons"],["accounts","Accounts"],["programs","Programs"],["prefetch","Prefetch"],["shimcache","Shimcache"],
     ["filesystem","Files ($MFT)"],["browser","Browser"],["wmi","WMI"],
@@ -456,6 +456,16 @@ const RENDER={
       ${notes?`<h2 class="sec">What did not cover the whole window</h2><ul class="list">${notes}</ul>`:`<div class="custody ok" style="font-size:13px;padding:9px 13px">✓ every event ID was read for the whole window; the per-ID cap was not reached</div>`}
       <h2 class="sec">Per event ID</h2>
       <table><thead><tr><th>Event ID</th><th>Log</th><th>Coverage</th><th>Complete</th><th>Kept/read</th></tr></thead><tbody>${rows}</tbody></table>`;
+  },
+  sysmon(){
+    const s=CASE.sysmon||{present:false,findings:[],groups:[],by_event_id:{}};
+    if(!s.present) return `<p class="vhead">Sysmon</p><div class="dnone">— Sysmon was not deployed on this host (sysmon.json is empty). Image loads, thread injection, process tampering and per-process DNS / network are not written to Windows built-in auditing, so they could not be collected here.</div>`;
+    const ids=Object.entries(s.by_event_id||{}).map(([k,v])=>`${k}×${v}`).join(", ");
+    const labels={injection:"Process injection",lsass_access:"LSASS memory access",tampering:"Process tampering",sideloads:"DLL side-loading",drivers:"Unsigned driver load",network_c2:"C2 network connection",dns_c2:"C2 DNS query",timestomp:"Timestomp (attributed)",wmi:"WMI subscription persistence",named_pipes:"Lateral named pipe",raw_access:"Raw disk access",ads:"NTFS alternate data stream",masquerade:"Masquerade"};
+    const findings=(s.findings||[]).map(f=>`<div class="find"><div class="ft"><b>${esc(labels[f.kind]||f.kind)}</b> <span class="tag susp">${esc(f.technique||"")}</span></div><div class="fr">${esc(f.provenance||f.detail||"")}</div></div>`).join("");
+    return `<p class="vhead">Sysmon — the image-load and in-memory telemetry built-in auditing cannot record</p>
+      <div class="callout"><span class="lab">Deployed</span><p>${(s.findings||[]).length} finding(s) across ${(s.groups||[]).length} categor${(s.groups||[]).length===1?"y":"ies"}. Events collected by ID: ${esc(ids||"none")}.</p></div>
+      ${findings||`<div class="custody ok" style="font-size:13px;padding:9px 13px">✓ Sysmon ran here and flagged no injection, side-loading, C2 or persistence</div>`}`;
   },
 
   // ---- the campaign: every view reads the correlated case, nothing else ----

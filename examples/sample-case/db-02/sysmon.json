@@ -1,0 +1,11 @@
+[
+  {
+    "ts": "2026-05-02T09:30:03Z",
+    "event_id": 17,
+    "channel": "sysmon",
+    "computer": "DB-02",
+    "detail": "Named pipe created: \\\\.\\pipe\\PSEXESVC by PSEXESVC.exe",
+    "image": "C:\\Windows\\PSEXESVC.exe",
+    "pipe_name": "\\\\.\\pipe\\PSEXESVC"
+  }
+]

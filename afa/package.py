@@ -17,7 +17,8 @@ from pathlib import Path
 
 from .loader import Evidence
 from .normalize import (normalize_browser, normalize_events, normalize_mft,
-                        normalize_prefetch, normalize_shimcache, normalize_wmi)
+                        normalize_prefetch, normalize_shimcache, normalize_sysmon,
+                        normalize_wmi)
 
 
 def _sha256(path: Path) -> str:
@@ -104,6 +105,7 @@ def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]
             filesystem=normalize_mft(root / "filesystem.json") if (root / "filesystem.json").exists() else [],
             browser=normalize_browser(root / "browser.json") if (root / "browser.json").exists() else [],
             wmi=normalize_wmi(root / "wmi.json") if (root / "wmi.json").exists() else [],
+            sysmon=normalize_sysmon(root / "sysmon.json") if (root / "sysmon.json").exists() else [],
             tasks=_load_json(root, "tasks.json"),
             collection_warnings=list(manifest.get("warnings", []) or []),
             coverage=_load_obj(root, "coverage.json"),

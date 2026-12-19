@@ -1428,7 +1428,7 @@ class TestCaseTools:
         names = set(case_tool_names())
         assert names == {"case_overview", "case_lateral_movement", "case_clocks", "case_shared_indicators",
                          "case_find_indicator", "case_timeline", "case_attack", "case_coverage",
-                         "case_host_findings"}
+                         "case_sysmon", "case_host_findings"}
         assert {s["function"]["name"] for s in case_tool_specs()} == names
         assert "error" in case_dispatch("nope", {}, self.case)
         assert "error" in case_dispatch("case_find_indicator", {"bogus": 1}, self.case)
@@ -1989,7 +1989,11 @@ class TestCollector:
             assert pair in text
         assert "TerminalServices-RDPClient/Operational'; Id=1024" in text   # RDP source side
         assert "TerminalServices-RDPClient/Operational'; Id=1029" in text   # the user-name hash
-        assert "$CollectorVersion = '2.3.0'" in text
+        # Sysmon targets, read only when the channel exists, each tagged Sysmon=$true
+        assert "$SysmonChannel; Id=8" in text and "$SysmonChannel; Id=7" in text
+        assert "$SysmonChannel; Id=10" in text and "$SysmonChannel; Id=25" in text
+        assert "Sysmon=$true" in text
+        assert "$CollectorVersion = '2.4.0'" in text
 
     def test_records_the_new_fields(self):
         text = self.PS.read_text(encoding="utf-8")
@@ -2337,3 +2341,157 @@ class TestRemoteScheduledTaskTool:
         r = scheduled_tasks(ev)
         assert r["count"] == 2 and r["remote_created_count"] == 1
         assert r["remote_created"][0]["task_name"] == "\\Evil"
+
+
+# --------------------------------------------------------------------------
+# Sysmon-when-present: the image-load / in-memory telemetry Windows built-in
+# auditing cannot record. Each resolver must fire on the real event AND stay
+# silent on a host without Sysmon (present=False, no finding, no error).
+# --------------------------------------------------------------------------
+from afa import sysmon as _sysmon
+from afa.case_tools import case_sysmon
+from afa.normalize import normalize_sysmon
+from afa.sysmon import (dns_queries, image_loads, process_injection,
+                        sysmon_events, sysmon_findings, sysmon_network)
+
+
+def _sy(eid, **kw):
+    r = {"event_id": eid, "channel": "sysmon", "ts": "2026-05-02T09:14:00Z",
+         "computer": "WS1", "detail": f"sysmon {eid}"}
+    r.update(kw)
+    return r
+
+
+class TestSysmonLoadingAndAbsence:
+    def test_sample_web01_has_sysmon_and_dc01_does_not(self):
+        web, _ = load_package("examples/sample-case/web-01")
+        dc, _ = load_package("examples/sample-case/dc-01")
+        assert _sysmon.present(web) and len(web.sysmon) == 12
+        assert not _sysmon.present(dc) and dc.sysmon == []
+
+    def test_sysmon_json_is_custody_checked(self, tmp_path):
+        dst = _copy_case(tmp_path)
+        # tamper with sysmon.json and do NOT rehash -> analysis must refuse the package
+        (dst / "web-01" / "sysmon.json").write_text("[]")
+        with pytest.raises(ValueError):
+            load_package(dst / "web-01")
+
+    def test_every_resolver_quiet_on_empty_evidence(self):
+        ev = Evidence()
+        for fn in (process_injection, image_loads, dns_queries, sysmon_network,
+                   sysmon_events, sysmon_findings):
+            r = fn(ev)
+            assert r["count"] == 0 and r["present"] is False
+
+    def test_no_sysmon_only_technique_on_a_host_without_sysmon(self):
+        ev, _ = load_package(PKG)  # the bundled single host ran no Sysmon
+        assert not _sysmon.present(ev)
+        ids = {t["id"] for t in map_attack(ev)["techniques"]}
+        for only in ("T1055.012", "T1574.002", "T1014", "T1071.004", "T1006", "T1564.004"):
+            assert only not in ids
+
+
+class TestSysmonResolvers:
+    def setup_method(self):
+        self.web, _ = load_package("examples/sample-case/web-01")
+
+    def test_injection_fires(self):
+        r = process_injection(self.web)
+        assert r["present"] and r["remote_threads"] and r["lsass_access"] and r["tampering"]
+        assert r["remote_threads"][0]["technique"] == "T1055"
+        assert r["lsass_access"][0]["technique"] == "T1003.001"
+
+    def test_lsass_access_mask_discriminates(self):
+        # VM_READ (0x10) into lsass = credential read; a query-only handle is not flagged
+        ev = Evidence(sysmon=[
+            _sy(10, source_image="a.exe", target_image="C:\\Windows\\System32\\lsass.exe", granted_access="0x1010"),
+            _sy(10, source_image="b.exe", target_image="C:\\Windows\\System32\\lsass.exe", granted_access="0x1400"),
+        ], coverage={"sysmon_present": True})
+        acc = process_injection(ev)["process_access"]
+        assert len(acc) == 1 and acc[0]["technique"] == "T1003.001"
+
+    def test_sideload_reasons_and_driver(self):
+        r = image_loads(self.web)
+        assert r["sideload_count"] >= 1 and r["drivers"]
+        assert any("user-writable" in "; ".join(s["reasons"]) for s in r["sideloads"])
+
+    def test_sideload_quiet_on_a_clean_system_dll(self):
+        ev = Evidence(sysmon=[
+            _sy(7, image="C:\\Program Files\\App\\app.exe",
+                image_loaded="C:\\Windows\\System32\\version.dll", signed="true", signature_status="Valid"),
+        ], coverage={"sysmon_present": True})
+        assert image_loads(ev)["sideload_count"] == 0
+
+    def test_dns_and_network_flagging(self):
+        assert dns_queries(self.web)["flagged"]
+        assert sysmon_network(self.web)["flagged"]
+
+    def test_findings_cover_every_group(self):
+        groups = set(sysmon_findings(self.web)["groups"])
+        for g in ("injection", "lsass_access", "tampering", "sideloads", "drivers",
+                  "network_c2", "dns_c2", "timestomp", "wmi", "raw_access", "ads", "masquerade"):
+            assert g in groups, g
+
+
+class TestSysmonAttackMapping:
+    def test_sysmon_techniques_are_each_evidence_backed(self):
+        web, _ = load_package("examples/sample-case/web-01")
+        techs = {t["id"]: t for t in map_attack(web)["techniques"]}
+        for tid in ("T1003.001", "T1055", "T1055.012", "T1574.002", "T1014",
+                    "T1071.001", "T1071.004", "T1070.006", "T1546.003",
+                    "T1006", "T1564.004", "T1036.005"):
+            assert tid in techs, tid
+            assert techs[tid]["evidence"], f"{tid} has no supporting evidence row"
+
+    def test_pipe_lateral_attributes_to_the_target(self):
+        case = open_case(CASE)
+        by_id = {t["id"]: t for t in case.campaign["attack"]["techniques"]}
+        # the PsExec pipe (Sysmon 17) is on the TARGET DB-02, not the source WEB-01
+        assert "DB-02" in by_id["T1021.002"]["hosts"] and "WEB-01" not in by_id["T1021.002"]["hosts"]
+
+
+class TestSysmonIngestAndTools:
+    def test_normalize_passthrough_and_raw(self, tmp_path):
+        native = tmp_path / "native.json"
+        native.write_text(json.dumps([{"event_id": 7, "channel": "sysmon", "ts": "2026-05-02T09:00:00Z",
+                                        "image_loaded": "C:\\x.dll"}]))
+        rows = normalize_sysmon(native)
+        assert rows[0]["event_id"] == 7 and rows[0]["image_loaded"] == "C:\\x.dll"
+        # a raw SIEM/Get-WinEvent-style row with Sysmon field names
+        raw = tmp_path / "raw.json"
+        raw.write_text(json.dumps([{"EventID": "8", "UtcTime": "2026-05-02 09:14:00",
+                                    "SourceImage": "C:\\a.exe",
+                                    "TargetImage": "C:\\Windows\\System32\\lsass.exe"}]))
+        r = normalize_sysmon(raw)[0]
+        assert r["event_id"] == 8 and r["source_image"] == "C:\\a.exe" and r["channel"] == "sysmon"
+
+    def test_sysmon_events_tool_reports_presence_and_counts(self):
+        web, _ = load_package("examples/sample-case/web-01")
+        r = sysmon_events(web)
+        assert r["present"] and r["total"] == 12 and r["by_event_id"].get(8) == 1
+        assert sysmon_events(web, event_id=8)["count"] == 1
+
+
+class TestSysmonPlanner:
+    def setup_method(self):
+        self.web, _ = load_package("examples/sample-case/web-01")
+        self.dc, _ = load_package("examples/sample-case/dc-01")
+
+    def test_routes_injection_sideload_dns(self):
+        p = OfflinePlanner()
+        a = p.investigate("Was there any process injection on this host?", self.web)
+        assert any(c.name == "process_injection" for c in a.tool_calls) and a.grounded
+        a = p.investigate("Any sign of DLL sideloading or unsigned module loads?", self.web)
+        assert any(c.name == "image_loads" for c in a.tool_calls)
+        a = p.investigate("Show the DNS queries per process", self.web)
+        assert any(c.name == "dns_queries" for c in a.tool_calls)
+
+    def test_honest_answer_on_a_host_without_sysmon(self):
+        a = OfflinePlanner().investigate("Was there any process injection?", self.dc)
+        assert any(c.name == "process_injection" for c in a.tool_calls)
+        assert "no sysmon" in a.text.lower()
+
+    def test_case_sysmon_tool(self):
+        r = case_sysmon(open_case(CASE))
+        assert set(r["hosts_with_sysmon"]) == {"WEB-01", "DB-02"}
+        assert r["hosts_without_sysmon"] == ["DC-01"] and r["count"] >= 13

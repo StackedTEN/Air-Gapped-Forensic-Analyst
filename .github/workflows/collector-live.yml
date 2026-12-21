@@ -18,6 +18,8 @@ on:
       - "afa/normalize.py"
       - "afa/coverage.py"
       - "afa/sysmon.py"
+      - "afa/sources.py"
+      - "afa/loader.py"
       - "tests/validate_live_package.py"
       - ".github/workflows/collector-live.yml"
   workflow_dispatch:
@@ -79,14 +81,17 @@ jobs:
           powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 `
             -Profile quick -Operator CI -CaseId CI-LIVE-LOCAL -Days 1 -OutputPath .\out-local
 
-      - name: Run the collector over WinRM to localhost (exercises fan-out + clock)
+      - name: Run the collector over WinRM to localhost (exercises fan-out, clock, raw-log staging)
         shell: powershell
         run: |
           # bring WinRM up on the runner so the remote code path and Measure-ClockOffset run
           Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
           Set-Item WSMan:\localhost\Client\TrustedHosts -Value 'localhost' -Force
           powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 `
-            -ComputerName localhost -Operator CI -CaseId CI-LIVE-WINRM -Days 1 -OutputPath .\out-winrm
+            -ComputerName localhost -Operator CI -CaseId CI-LIVE-WINRM -Days 1 -ThrottleLimit 2 -OutputPath .\out-winrm
+          # the raw logs were staged on the "remote" host and must be gone after the copy
+          $left = @(Get-ChildItem -Path "$env:SystemRoot\Temp" -Directory -Filter 'AFA-*' -ErrorAction SilentlyContinue)
+          if ($left.Count) { Write-Error "staging folder(s) left behind: $($left.FullName -join ', ')"; exit 1 }
 
       - name: Clean up the benign test artifacts
         if: always()

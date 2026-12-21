@@ -6,9 +6,12 @@
   (artifacts + a manifest with SHA-256 hashes and chain-of-custody).
 
   This is live triage, NOT disk imaging — the model that scales to modern IR.
-  It is strictly read-only: it reads process, network, registry, and event data
-  using OS-native facilities and writes only to the output folder. It never
-  modifies the target system.
+  It is read-only toward the evidence: it reads process, network, registry, and event
+  data using OS-native facilities and never changes a log, registry value or file the
+  investigation relies on. It writes to its output folder and, on a REMOTE host only, to
+  one temporary folder (%SystemRoot%\Temp\AFA-<id>) that holds the raw .evtx exports
+  until they are copied back over the same WinRM session, hash-checked on both ends and
+  deleted. The manifest records every step. -NoRawLogs skips the raw exports entirely.
 
 .PARAMETER Profile
   quick   host, processes, network, autoruns, services, tasks, users, events, WMI
@@ -40,6 +43,16 @@
   clock is never changed). Use the same reference on every host in a case. Without
   it, a local collection records no clock offset.
 
+.PARAMETER NoRawLogs
+  Skip the raw .evtx exports. By default every event log the collector reads is also
+  exported whole with `wevtutil epl` into the package's evtx\ folder and hashed in the
+  manifest, so another examiner can go back to the exact record (EventRecordID) in the
+  original log. Use this switch only when nothing may be written on a remote target.
+
+.PARAMETER ThrottleLimit
+  With -ComputerName: how many hosts are collected at the same time (default 16). Each
+  host still gets its own session, its own clock measurement and its own sealed package.
+
 .EXAMPLE
   .\Invoke-AfaCollect.ps1 -Profile quick -Operator "T.Nelson" -CaseId IR-2026-014
 .EXAMPLE
@@ -60,10 +73,12 @@ param(
   [ValidateRange(1, 10000000)] [int]$MaxEvents = 2000,
   [switch]$HashAll,
   [string]$TimeReference,
+  [switch]$NoRawLogs,
+  [ValidateRange(1, 256)] [int]$ThrottleLimit = 16,
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
-$CollectorVersion = '2.4.0'
+$CollectorVersion = '2.8.0'
 
 # What is read from the event logs. Every target is ONE event ID in ONE log, read on its
 # own over the -Days window, newest first, so a flood of one ID (4624 on a domain
@@ -97,6 +112,35 @@ $EventTargets = @(
   @{ Log='Security'; Id=4726; Key=@('TargetUserName') },
   @{ Log='Security'; Id=4732; Key=@('MemberSid','TargetUserName') },
   @{ Log='Security'; Id=1102; All=$true },
+  # v2.8: privileged group changes and account changes (4728 global, 4756 universal group;
+  # 4738 account changed; 4724 password reset by another account)
+  @{ Log='Security'; Id=4728; Key=@('MemberSid','TargetUserName') },
+  @{ Log='Security'; Id=4756; Key=@('MemberSid','TargetUserName') },
+  @{ Log='Security'; Id=4738; Key=@('TargetUserName') },
+  @{ Log='Security'; Id=4724; Key=@('TargetUserName','SubjectUserName') },
+  # v2.8: authentication on a domain controller. 4768 TGT, 4769 service ticket, 4771
+  # pre-authentication failed, 4776 NTLM credential validation. Requests by computer
+  # accounts (names ending in $) are counted, not kept: they dominate a DC's log.
+  @{ Log='Security'; Id=4768; KeyIdx=@(0,6,7,9); ComputerAccountIdx=0
+     Note='Kerberos TGT requests (written on domain controllers); computer accounts are counted, not kept' },
+  @{ Log='Security'; Id=4769; KeyIdx=@(0,2,5,6,8); ComputerAccountIdx=0
+     Note='Kerberos service tickets (written on domain controllers); computer accounts are counted, not kept' },
+  @{ Log='Security'; Id=4771; KeyIdx=@(0,4,6); ComputerAccountIdx=0
+     Note='Kerberos pre-authentication failures (domain controllers); computer accounts are counted, not kept' },
+  @{ Log='Security'; Id=4776; KeyIdx=@(1,2,3); ComputerAccountIdx=1
+     Note='NTLM credential validation (the DC, or the local SAM for local accounts); computer accounts are counted, not kept' },
+  # v2.8: directory changes. 4662 needs Directory Service Access auditing and carries the
+  # replication rights a DCSync requests; domain controllers replicating as their own
+  # computer accounts are counted, not kept. 5136 records an AD object's attribute change.
+  @{ Log='Security'; Id=4662; KeyIdx=@(1,11); ComputerAccountIdx=1
+     Note='directory object access (needs Directory Service Access auditing); computer accounts are counted, not kept' },
+  @{ Log='Security'; Id=5136; Key=@('SubjectUserName','ObjectDN','AttributeLDAPDisplayName') },
+  # v2.8: file-share access (needs File Share / Detailed File Share auditing). Past the
+  # cap, the first access per account, source and share is kept and the rest counted.
+  @{ Log='Security'; Id=5140; KeyIdx=@(1,5,7); ComputerAccountIdx=1
+     Note='network share access; computer accounts are counted, not kept' },
+  @{ Log='Security'; Id=5145; KeyIdx=@(1,5,7); ComputerAccountIdx=1
+     Note='detailed file-share access, one row per file touched; computer accounts are counted, not kept' },
   @{ Log='System'; Id=7045; Key=@('ServiceName','ImagePath') },
   @{ Log='System'; Id=7040; Key=@('param1') },
   @{ Log='System'; Id=104; All=$true },
@@ -112,6 +156,24 @@ $EventTargets = @(
   # Task Scheduler's own log (off by default): 106 registered, 141 deleted
   @{ Log='Microsoft-Windows-TaskScheduler/Operational'; Id=106; Key=@('TaskName') },
   @{ Log='Microsoft-Windows-TaskScheduler/Operational'; Id=141; Key=@('TaskName') },
+  # v2.8: Microsoft Defender Antivirus. 1116 detected, 1117 action taken, 5001 real-time
+  # protection turned off, 5007 configuration changed (exclusions added show up here).
+  @{ Log='Microsoft-Windows-Windows Defender/Operational'; Id=1116; Key=@('Threat Name','Path') },
+  @{ Log='Microsoft-Windows-Windows Defender/Operational'; Id=1117; Key=@('Threat Name','Path','Action Name') },
+  @{ Log='Microsoft-Windows-Windows Defender/Operational'; Id=5001; All=$true },
+  @{ Log='Microsoft-Windows-Windows Defender/Operational'; Id=5007; Key=@('Old Value','New Value') },
+  # v2.8: the DESTINATION side of Remote Desktop, in logs of their own that survive a
+  # cleared Security log. 1149 the network authentication succeeded (with the source
+  # address); 21 session logon, 24 disconnect, 25 reconnect.
+  @{ Log='Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational'; Id=1149; KeyIdx=@(0,1,2) },
+  @{ Log='Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'; Id=21; KeyIdx=@(0,2) },
+  @{ Log='Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'; Id=24; KeyIdx=@(0,2) },
+  @{ Log='Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'; Id=25; KeyIdx=@(0,2) },
+  # v2.8: the classic 'Windows PowerShell' log: 400 is written when a PowerShell engine
+  # starts and carries its HostApplication (the full command line), even with script
+  # block logging off. The collector's own engine is set aside, like 4104.
+  @{ Log='Windows PowerShell'; Id=400; KeyIdx=@(2)
+     Note="the collector's own PowerShell engine start is left out" },
   # Sysmon (Microsoft-Windows-Sysmon/Operational), read ONLY when the channel exists:
   # every target below reports 'log not found on this host' and contributes nothing on a
   # host without Sysmon, so this is silent unless Sysmon is deployed. Sysmon records what
@@ -145,7 +207,7 @@ $EventTargets = @(
 
 # ---- the collection scriptblock; runs locally or on a remote host ----
 $CollectCore = {
-  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll)
+  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $RawLogs, $StageDir)
 
   $warnings = New-Object System.Collections.ArrayList
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -176,10 +238,29 @@ $CollectCore = {
     1102 = 'The audit log was cleared'
     7045 = 'A new service was installed';               7040 = 'Service start type was changed'
     104  = 'Event log was cleared';                     4104 = 'PowerShell script block logged'
+    4728 = 'A member was added to a security-enabled global group'
+    4756 = 'A member was added to a security-enabled universal group'
+    4738 = 'A user account was changed';                4724 = "An attempt was made to reset an account's password"
+    4768 = 'A Kerberos authentication ticket (TGT) was requested'
+    4769 = 'A Kerberos service ticket was requested';   4771 = 'Kerberos pre-authentication failed'
+    4776 = 'The computer attempted to validate the credentials for an account'
+    4662 = 'An operation was performed on an object';   5136 = 'A directory service object was modified'
+    5140 = 'A network share object was accessed'
+    5145 = 'A network share object was checked to see whether client can be granted desired access'
   }
   $RdpLog = 'Microsoft-Windows-TerminalServices-RDPClient/Operational'
   $TaskLog = 'Microsoft-Windows-TaskScheduler/Operational'
   $SysmonLog = 'Microsoft-Windows-Sysmon/Operational'
+  $DefenderLog = 'Microsoft-Windows-Windows Defender/Operational'
+  $RcmLog = 'Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational'
+  $LsmLog = 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'
+  $ClassicPsLog = 'Windows PowerShell'
+  # the extended rights a DCSync asks for, by the GUID 4662 records
+  $ReplicationRights = @{
+    '1131f6aa-9c07-11d1-f79f-00c04fc2dcd2' = 'DS-Replication-Get-Changes'
+    '1131f6ad-9c07-11d1-f79f-00c04fc2dcd2' = 'DS-Replication-Get-Changes-All'
+    '89e95b76-444d-4c62-991a-0facbeda640c' = 'DS-Replication-Get-Changes-In-Filtered-Set'
+  }
 
   # Named EventData (and UserData) of an event, Name -> value, from its XML. Field order
   # differs between Windows versions, so names are preferred to positions everywhere.
@@ -265,7 +346,12 @@ $CollectCore = {
       subject_user = ''; target_host = ''; target_info = ''; net_address = ''; service_name = ''
       target_domain = ''; auth_package = ''; logon_process = ''; logon_id = ''; subject_logon_id = ''
       task_name = ''; client_process_id = ''; rpc_locality = ''; account_hash = ''
+      record_id = ''; provider = ''; status = ''; encryption_type = ''; properties = ''; target_file = ''
     }
+    # the record's own number in its log (EventRecordID): with the raw .evtx export it
+    # points another examiner at the exact row this one came from
+    try { if ($null -ne $evt.RecordId) { $r.record_id = [long]$evt.RecordId } } catch { }
+    try { if ($evt.ProviderName) { $r.provider = [string]$evt.ProviderName } } catch { }
     $label = $EventLabels[$eid]; if (-not $label) { $label = "Event $eid" }
     $vals = @($d['__values'] | Where-Object { $_ })
 
@@ -325,13 +411,79 @@ $CollectCore = {
           $r.user = Get-Field $d $evt 'TargetUserName' 0; $r.target_domain = Clean (Get-Field $d $evt 'TargetDomainName' 1)
           $r.subject_user = Clean (Get-Field $d $evt 'SubjectUserName' 4); $r.subject_logon_id = Get-Field $d $evt 'SubjectLogonId' 6
         }
-        4732 {
+        { @(4728, 4732, 4756) -contains $eid } {
+          $r.properties = "TargetSid=$(Get-Field $d $evt 'TargetSid' 4)"
           $member = Clean (Get-Field $d $evt 'MemberName' 0)
           if (-not $member) { $member = SidToName (Get-Field $d $evt 'MemberSid' 1) }
           if (-not $member) { $member = Get-Field $d $evt 'MemberSid' 1 }
           $r.user = $member; $r.target_info = Get-Field $d $evt 'TargetUserName' 2
           $r.target_domain = Clean (Get-Field $d $evt 'TargetDomainName' 3)
           $r.subject_user = Clean (Get-Field $d $evt 'SubjectUserName' 6); $r.subject_logon_id = Get-Field $d $evt 'SubjectLogonId' 8
+        }
+        4738 {
+          $r.user = Get-Field $d $evt 'TargetUserName' 1; $r.target_domain = Clean (Get-Field $d $evt 'TargetDomainName' 2)
+          $r.subject_user = Clean (Get-Field $d $evt 'SubjectUserName' 5); $r.subject_logon_id = Get-Field $d $evt 'SubjectLogonId' 7
+          # only the attributes this change actually set ('-' and %%1793 mean unchanged / not set)
+          $changed = foreach ($n in @('SamAccountName','DisplayName','UserPrincipalName','HomeDirectory','ScriptPath',
+                                      'ProfilePath','UserWorkstations','PasswordLastSet','AccountExpires','PrimaryGroupId',
+                                      'AllowedToDelegateTo','OldUacValue','NewUacValue','UserAccountControl','SidHistory')) {
+            $v = Clean (Get-Field $d $evt $n)
+            if ($v -and $v -ne '%%1793') { "$n=$v" }
+          }
+          $p = (@($changed) -join '; '); if ($p.Length -gt 600) { $p = $p.Substring(0, 600) }
+          $r.properties = $p
+        }
+        4724 {
+          $r.user = Get-Field $d $evt 'TargetUserName' 0; $r.target_domain = Clean (Get-Field $d $evt 'TargetDomainName' 1)
+          $r.subject_user = Clean (Get-Field $d $evt 'SubjectUserName' 4); $r.subject_logon_id = Get-Field $d $evt 'SubjectLogonId' 6
+        }
+        { @(4768, 4769, 4771) -contains $eid } {
+          $r.user = Get-Field $d $evt 'TargetUserName' 0
+          $r.target_info = Clean (Get-Field $d $evt 'ServiceName' $(if ($eid -eq 4768) { 3 } else { 2 }))
+          $r.status = Clean (Get-Field $d $evt 'Status' $(switch ($eid) { 4768 { 6 } 4769 { 8 } default { 4 } }))
+          $ip = Clean (Get-Field $d $evt 'IpAddress' $(switch ($eid) { 4768 { 9 } 4769 { 6 } default { 6 } }))
+          $r.src_ip = ($ip -replace '^::ffff:', '')
+          if ($eid -ne 4771) {
+            $r.encryption_type = Clean (Get-Field $d $evt 'TicketEncryptionType' $(if ($eid -eq 4768) { 7 } else { 5 }))
+          }
+          if ($eid -eq 4768) { $r.target_domain = Clean (Get-Field $d $evt 'TargetDomainName' 1) }
+          $r.properties = (@(foreach ($n in @('TicketOptions', 'PreAuthType')) {
+            $v = Clean (Get-Field $d $evt $n); if ($v) { "$n=$v" } }) -join '; ')
+        }
+        4776 {
+          $r.auth_package = Clean (Get-Field $d $evt 'PackageName' 0); $r.user = Get-Field $d $evt 'TargetUserName' 1
+          $r.src_host = Clean (Get-Field $d $evt 'Workstation' 2); $r.status = Clean (Get-Field $d $evt 'Status' 3)
+        }
+        4662 {
+          $r.subject_user = Clean (Get-Field $d $evt 'SubjectUserName' 1); $r.target_domain = Clean (Get-Field $d $evt 'SubjectDomainName' 2)
+          $r.subject_logon_id = Get-Field $d $evt 'SubjectLogonId' 3; $r.user = $r.subject_user
+          $r.target_info = Clean (Get-Field $d $evt 'ObjectName' 6)
+          $props = Clean (Get-Field $d $evt 'Properties' 11)
+          if ($props.Length -gt 1000) { $props = $props.Substring(0, 1000) }
+          $r.properties = $props
+          $rights = @($ReplicationRights.Keys | Where-Object { $props -match [regex]::Escape($_) } | ForEach-Object { $ReplicationRights[$_] })
+          $r.detail = "$($EventLabels[4662]): $($r.target_info) by $($r.subject_user)"
+          if ($rights.Count) { $r.detail += " (replication rights: $(@($rights | Sort-Object) -join ', '))" }
+        }
+        5136 {
+          $r.subject_user = Clean (Get-Field $d $evt 'SubjectUserName' 4); $r.subject_logon_id = Get-Field $d $evt 'SubjectLogonId' 6
+          $r.user = $r.subject_user; $r.target_info = Clean (Get-Field $d $evt 'ObjectDN' 8)
+          $op = Get-Field $d $evt 'OperationType' 14
+          $opText = switch ($op) { '%%14674' { 'Value Added' } '%%14675' { 'Value Deleted' } default { $op } }
+          $val = Get-Field $d $evt 'AttributeValue' 13; if ($val.Length -gt 400) { $val = $val.Substring(0, 400) }
+          $r.properties = "$opText $(Get-Field $d $evt 'AttributeLDAPDisplayName' 11)=$val (class $(Get-Field $d $evt 'ObjectClass' 10))"
+          $r.detail = "$($EventLabels[5136]): $($r.target_info) - $($r.properties) by $($r.subject_user)"
+        }
+        { @(5140, 5145) -contains $eid } {
+          $r.user = Get-Field $d $evt 'SubjectUserName' 1; $r.target_domain = Clean (Get-Field $d $evt 'SubjectDomainName' 2)
+          $r.subject_logon_id = Get-Field $d $evt 'SubjectLogonId' 3
+          $r.src_ip = ((Clean (Get-Field $d $evt 'IpAddress' 5)) -replace '^::ffff:', '')
+          $r.target_info = Clean (Get-Field $d $evt 'ShareName' 7)
+          if ($eid -eq 5145) { $r.target_file = Clean (Get-Field $d $evt 'RelativeTargetName' 9) }
+          $r.properties = "ShareLocalPath=$(Clean (Get-Field $d $evt 'ShareLocalPath' 8)); AccessMask=$(Get-Field $d $evt 'AccessMask' $(if ($eid -eq 5145) { 10 } else { 9 }))"
+          $r.detail = "$($EventLabels[$eid]): $($r.target_info)"
+          if ($r.target_file) { $r.detail += "\$($r.target_file)" }
+          $r.detail += " by $($r.user) from $($r.src_ip)"
         }
         1102 { $r.subject_user = Clean (Get-Field $d $evt 'SubjectUserName'); $r.subject_logon_id = Get-Field $d $evt 'SubjectLogonId' }
         104 { $r.subject_user = Clean (Get-Field $d $evt 'SubjectUserName'); $r.target_info = Get-Field $d $evt 'Channel' }
@@ -367,6 +519,50 @@ $CollectCore = {
                $r.account_hash = "$h".Trim(); $r.detail = "Base64(SHA256(UserName)) is = $($r.account_hash)" }
         1026 { $r.target_info = $last; $r.detail = "RDP ClientActiveX has been disconnected (Reason= $last)" }
       }
+    } elseif ($log -eq $DefenderLog) {
+      # Defender's EventData names carry spaces ('Threat Name'); Path can list several
+      # locations, each prefixed with its kind (file:_, containerfile:_, regkey:_)
+      $r.target_info = Get-Field $d $evt 'Threat Name'; $r.cmdline = Get-Field $d $evt 'Path'
+      $pn = Get-Field $d $evt 'Process Name'; if ($pn -and $pn -ne 'Unknown') { $r.process = ($pn -split '\\')[-1] }
+      $r.user = Clean (Get-Field $d $evt 'Detection User')
+      $r.status = Clean (Get-Field $d $evt 'Action Name')
+      $r.properties = (@(foreach ($n in @('Severity Name', 'Category Name', 'Detection ID', 'Origin Name', 'Old Value', 'New Value')) {
+        $v = Clean (Get-Field $d $evt $n); if ($v) { "${n}=$v" } }) -join '; ')
+      if ($r.properties.Length -gt 1200) { $r.properties = $r.properties.Substring(0, 1200) }
+      $sev = Get-Field $d $evt 'Severity Name'
+      switch ($eid) {
+        1116 { $r.detail = "Microsoft Defender detected $($r.target_info) ($sev) in $($r.cmdline)" }
+        1117 { $r.detail = "Microsoft Defender took action '$($r.status)' on $($r.target_info) in $($r.cmdline)" }
+        5001 { $r.detail = 'Microsoft Defender real-time protection was turned off' }
+        5007 {
+          $new = Get-Field $d $evt 'New Value'
+          $r.target_info = $new; if ($r.target_info.Length -gt 600) { $r.target_info = $r.target_info.Substring(0, 600) }
+          $r.detail = "Microsoft Defender configuration changed: $($r.target_info)"
+          if ($new -match '\\Exclusions\\') { $r.detail += ' (an exclusion)' }
+        }
+      }
+    } elseif ($log -eq $RcmLog) {
+      # 1149: UserData Param1 user, Param2 domain, Param3 source address
+      $r.user = Clean "$($d['Param1'])"; $r.target_domain = Clean "$($d['Param2'])"
+      $r.src_ip = Clean "$($d['Param3'])"
+      $r.detail = "Remote Desktop network authentication succeeded: $($r.target_domain)\$($r.user) from $($r.src_ip)"
+    } elseif ($log -eq $LsmLog) {
+      # 21 / 24 / 25: UserData User, SessionID, Address ('LOCAL' for a console session)
+      $r.user = Clean "$($d['User'])"; $r.logon_id = Clean "$($d['SessionID'])"
+      $addr = Clean "$($d['Address'])"
+      if ($addr -match '^[0-9.]+$' -or $addr -match ':') { $r.src_ip = $addr } elseif ($addr -and $addr -ne 'LOCAL') { $r.src_host = $addr }
+      $what = switch ($eid) { 21 { 'Remote Desktop session logon succeeded' } 24 { 'Remote Desktop session disconnected' } 25 { 'Remote Desktop session reconnection succeeded' } default { "Session event $eid" } }
+      $r.detail = "${what}: $($r.user) from $addr (session $($r.logon_id))"
+    } elseif ($log -eq $ClassicPsLog) {
+      # 400: the engine started; the third (unnamed) value holds HostApplication=...
+      $blob = if ($vals.Count -ge 3) { [string]$vals[2] } else { ($vals -join "`n") }
+      $m = [regex]::Match($blob, 'HostApplication=([^\r\n]*)')
+      $app = if ($m.Success) { $m.Groups[1].Value.Trim() } else { '' }
+      if ($app.Length -gt 8000) { $app = $app.Substring(0, 8000) }
+      $r.cmdline = $app; $r.process = Get-ImageName $app
+      $ver = [regex]::Match($blob, 'EngineVersion=([^\r\n]*)'); if ($ver.Success) { $r.properties = "EngineVersion=$($ver.Groups[1].Value.Trim())" }
+      $one = ($app -replace '\s+', ' ').Trim(); if ($one.Length -gt 400) { $one = $one.Substring(0, 400) }
+      $r.detail = "PowerShell engine started: $one"
     } elseif ($log -eq $TaskLog) {
       $r.task_name = Get-Field $d $evt 'TaskName' 0
       $r.user = if ($d.ContainsKey('UserContext')) { [string]$d['UserContext'] } else { Get-Field $d $evt 'UserName' 1 }
@@ -394,8 +590,20 @@ $CollectCore = {
         $r.detail = "${label}: $($r.task_name)"
         if ($r.cmdline) { $r.detail += " -> $($r.cmdline)" }
         if ($r.subject_user) { $r.detail += " (by $($r.subject_user))" }
-      } elseif ($eid -eq 4732) {
+      } elseif (@(4728, 4732, 4756) -contains $eid) {
         $r.detail = "${label}: $($r.user) -> $($r.target_info)"
+      } elseif (@(4768, 4769, 4771) -contains $eid) {
+        $r.detail = "${label}: $($r.user)"
+        if ($r.target_info) { $r.detail += " for $($r.target_info)" }
+        if ($r.src_ip) { $r.detail += " from $($r.src_ip)" }
+        if ($r.encryption_type) { $r.detail += ", encryption $($r.encryption_type)" }
+        if ($r.status) { $r.detail += ", status $($r.status)" }
+      } elseif ($eid -eq 4776) {
+        $r.detail = "${label}: $($r.user) from $($r.src_host), status $($r.status)"
+      } elseif ($eid -eq 4738 -or $eid -eq 4724) {
+        $r.detail = "${label}: $acct"
+        if ($r.subject_user) { $r.detail += " (by $($r.subject_user))" }
+        if ($r.properties) { $r.detail += " - $($r.properties)" }
       } elseif ($eid -eq 7040) {
         $r.detail = "${label}: $($r.service_name) ($($r.target_info))"
       } elseif ($acct) {
@@ -570,8 +778,10 @@ $CollectCore = {
         if (@($target.Skip[$k]) -contains (Get-Prop $evt ([int]$k))) { return 'builtin' }
       }
     }
-    if ($null -ne $target.ComputerAccountIdx -and (Get-Prop $evt ([int]$target.ComputerAccountIdx)).EndsWith('$')) { return 'computer' }
+    if ($null -ne $target.ComputerAccountIdx -and
+        ((Get-Prop $evt ([int]$target.ComputerAccountIdx)) -replace '@.*$', '').EndsWith('$')) { return 'computer' }
     if ([int]$target.Id -eq 4104 -and $evt.ProcessId -eq $PID) { return 'self' }
+    if ("$($target.Log)" -eq 'Windows PowerShell' -and $evt.ProcessId -eq $PID) { return 'self' }
     # Sysmon: set aside the collector's own process activity (its DLL loads, network and
     # file touches), the same way 4104 skips this process's own script blocks.
     if ($target.Sysmon) {
@@ -693,6 +903,15 @@ $CollectCore = {
             $p = $_.Key -split '\|'
             [ordered]@{ account = $p[0]; domain = $p[1]; logon_type = $p[2]; src_ip = $p[3]; src_host = $p[4]
                         auth_package = $p[5]; count = $_.Value.count; first = $_.Value.first; last = $_.Value.last }
+          })
+        $cov.repeats = $list
+      }
+      if ($id -eq 5140 -or $id -eq 5145) {
+        $list = @($seen.GetEnumerator() | Where-Object { $_.Value.count -gt 0 } |
+          Sort-Object { $_.Value.count } -Descending | Select-Object -First 5000 | ForEach-Object {
+            $p = $_.Key -split '\|'
+            [ordered]@{ account = $p[0]; src_ip = ($p[1] -replace '^::ffff:', ''); share = $p[2]
+                        count = $_.Value.count; first = $_.Value.first; last = $_.Value.last }
           })
         $cov.repeats = $list
       }
@@ -1038,6 +1257,42 @@ $CollectCore = {
     sysmon_events_collected = $sysmon.Count
   }
 
+  # ---- raw event logs: every channel read above, exported whole (v2.8) ----
+  # `wevtutil epl` copies a log's records, EventRecordIDs included, into a new .evtx
+  # file; the live log is only read. Locally the export lands straight in the package's
+  # evtx folder ($StageDir). On a remote host it goes to one temporary folder under
+  # Windows\Temp, which the collecting workstation copies back, hash-checks and deletes.
+  $rawLogs = New-Object System.Collections.ArrayList
+  $rawStage = ''
+  if ($RawLogs) {
+    $rawStage = if ($StageDir) { $StageDir } else {
+      Join-Path $env:SystemRoot ('Temp\AFA-' + ([guid]::NewGuid().ToString('N').Substring(0, 12))) }
+    try { New-Item -ItemType Directory -Force -Path $rawStage -ErrorAction Stop | Out-Null }
+    catch {
+      [void]$warnings.Add("Raw event logs were not exported: could not create $rawStage ($($_.Exception.Message.Trim()))")
+      $rawStage = ''
+    }
+    if ($rawStage) {
+      foreach ($li in $logInfos) {
+        if ($li.error) { continue }   # the log is not on this host: nothing to export
+        $file = ("$($li.log)" -replace '/', '%4') + '.evtx'   # the name Windows itself gives the file
+        $dest = Join-Path $rawStage $file
+        $entry = [ordered]@{ channel = "$($li.log)"; file = $file; size = 0; source_sha256 = ''; exported_at = ''; error = '' }
+        try {
+          $msg = & wevtutil.exe epl "$($li.log)" "$dest" '/ow:true' 2>&1
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $dest)) { throw "wevtutil epl exited $LASTEXITCODE $msg" }
+          $entry.size = (Get-Item -LiteralPath $dest).Length
+          $entry.source_sha256 = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+          $entry.exported_at = (Get-Date).ToUniversalTime().ToString('o')
+        } catch {
+          $entry.error = "$($_.Exception.Message)".Trim()
+          [void]$warnings.Add("Raw export of the '$($li.log)' log failed: $($entry.error)")
+        }
+        [void]$rawLogs.Add($entry)
+      }
+    }
+  }
+
   $extra = @{ channel_counts = $channelCounts }
   if ($CollectionProfile -eq 'full') {
     $extra.dns = @(Get-DnsClientCache -ErrorAction SilentlyContinue |
@@ -1050,6 +1305,7 @@ $CollectCore = {
     programs = $programs; events = $events; sysmon = $sysmon; extra = $extra
     prefetch = $prefetch; shimcache = $shimcache; filesystem = $filesystem
     browser = $browser; wmi = $wmi; tasks = $tasks; coverage = $coverage
+    raw_logs = $rawLogs; raw_stage = $rawStage
     warnings = $warnings
   }
 }
@@ -1136,12 +1392,99 @@ function Get-MyIPs {
   } catch { return @() }
 }
 
-# ---- write a normalized package with manifest + chain-of-custody ----
-function Write-Package($result, $targetName, $clock, $collection) {
-  $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-  $dir = Join-Path $OutputPath ("{0}_{1}_{2}" -f $CaseId, $targetName, $stamp)
-  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+# ---- the method, recorded in every manifest (what ran, with which settings) ----
+$CollectorSha256 = ''
+try { if ($PSCommandPath) { $CollectorSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash } } catch { }
+$Parameters = [ordered]@{
+  profile = $CollectionProfile; case_id = $CaseId; operator = $Operator; days = $Days; max_events = $MaxEvents
+  hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit
+  time_reference = "$TimeReference"; computer_name = @($ComputerName | Where-Object { $_ })
+  credential_user = $(if ($Credential) { $Credential.UserName } else { '' }); output_path = "$OutputPath"
+}
 
+# ---- one package folder per host ----
+function New-PackageDir([string]$targetName) {
+  $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+  $safe = ($targetName -replace '[\\/:*?"<>|]', '_')
+  $dir = Join-Path $OutputPath ("{0}_{1}_{2}" -f $CaseId, $safe, $stamp)
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  return $dir
+}
+
+function New-RawRecord($r) {
+  [ordered]@{ channel = "$($r.channel)"; name = "evtx/$($r.file)"; sha256 = ''; source_sha256 = "$($r.source_sha256)"
+              size = $r.size; match = $false; exported_at = "$($r.exported_at)"; error = "$($r.error)" }
+}
+
+# Raw logs of a LOCAL run: exported straight into the package's evtx folder.
+function Get-LocalRawLogs($res, [string]$dir) {
+  $out = [ordered]@{ entries = @(); staging = [ordered]@{ mode = 'off'; target_path = ''; removed = $null
+                                                         note = '-NoRawLogs: raw event logs were not exported' } }
+  if ($NoRawLogs) { return $out }
+  $entries = @()
+  foreach ($r in @($res.raw_logs)) {
+    $e = New-RawRecord $r
+    if (-not $e.error) {
+      $p = Join-Path (Join-Path $dir 'evtx') "$($r.file)"
+      if (Test-Path -LiteralPath $p) {
+        $e.sha256 = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
+        $e.match = ($e.sha256 -eq $e.source_sha256)
+      } else { $e.error = 'the export is not in the package folder' }
+    }
+    $entries += $e
+  }
+  $out.entries = $entries
+  $out.staging = [ordered]@{ mode = 'package'; target_path = ''; removed = $null
+                             note = "exported straight into the package's evtx folder" }
+  return $out
+}
+
+# Raw logs of a REMOTE run: staged on the target, copied back over the same session,
+# hashed on this workstation and compared with the hash taken on the target, then the
+# staging folder is deleted. Only a folder this collector made (Temp\AFA-<12 hex>) is touched.
+function Receive-RawLogs($session, $res, [string]$dir) {
+  $out = [ordered]@{ entries = @(); staging = [ordered]@{ mode = 'off'; target_path = ''; removed = $null
+                                                         note = '-NoRawLogs: raw event logs were not exported' } }
+  if ($NoRawLogs) { return $out }
+  $stage = "$($res.raw_stage)"
+  if (-not $stage) {
+    $out.staging = [ordered]@{ mode = 'remote-temp'; target_path = ''; removed = $null
+                               note = 'the target could not create its staging folder; see the warnings' }
+    return $out
+  }
+  $evtx = Join-Path $dir 'evtx'
+  New-Item -ItemType Directory -Force -Path $evtx | Out-Null
+  $entries = @()
+  foreach ($r in @($res.raw_logs)) {
+    $e = New-RawRecord $r
+    if (-not $e.error) {
+      try {
+        # the target's path is built as a string: Join-Path would look for its drive on THIS machine
+        Copy-Item -FromSession $session -LiteralPath ("$stage\" + "$($r.file)") -Destination (Join-Path $evtx "$($r.file)") -ErrorAction Stop
+        $e.sha256 = (Get-FileHash -LiteralPath (Join-Path $evtx "$($r.file)") -Algorithm SHA256).Hash
+        $e.match = ($e.sha256 -eq $e.source_sha256)
+        if (-not $e.match) { $e.error = 'the hash taken on this workstation does not match the hash taken on the target' }
+      } catch { $e.error = "copy from the target failed: $($_.Exception.Message.Trim())" }
+    }
+    if ($e.error) { Write-Warning "  $($session.ComputerName): raw log '$($e.channel)': $($e.error)" }
+    $entries += $e
+  }
+  $removed = $false
+  if ($stage -match '\\Temp\\AFA-[0-9a-f]{12}$') {
+    try {
+      $removed = [bool](Invoke-Command -Session $session -ErrorAction Stop -ArgumentList $stage -ScriptBlock {
+        param($p) Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop; -not (Test-Path -LiteralPath $p) })
+    } catch { Write-Warning "  $($session.ComputerName): could not remove the staging folder ${stage}: $($_.Exception.Message.Trim())" }
+  }
+  if (-not $removed) { Write-Warning "  $($session.ComputerName): the staging folder $stage is still on the target" }
+  $out.entries = $entries
+  $out.staging = [ordered]@{ mode = 'remote-temp'; target_path = $stage; removed = $removed
+                             note = 'exported on the target into this folder, copied back over the WinRM session, hash-checked on both ends, then the folder was deleted' }
+  return $out
+}
+
+# ---- write a normalized package with manifest + chain-of-custody ----
+function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
   $files = [ordered]@{
     'events.json'    = $result.events
     'registry.json'  = $result.registry
@@ -1176,6 +1519,10 @@ function Write-Package($result, $targetName, $clock, $collection) {
   $covPath = Join-Path $dir 'coverage.json'
   [System.IO.File]::WriteAllText($covPath, (ConvertTo-Json -InputObject $result.coverage -Depth 8), $utf8)
   $entries += [ordered]@{ name='coverage.json'; sha256=(Get-FileHash -LiteralPath $covPath -Algorithm SHA256).Hash; count=1 }
+  # every raw .evtx that arrived intact is a custody-checked file like any other
+  foreach ($r in @($raw.entries)) {
+    if ($r.sha256 -and -not $r.error) { $entries += [ordered]@{ name = $r.name; sha256 = $r.sha256; count = 0; raw = $true } }
+  }
 
   if (-not $clock) { $clock = [ordered]@{ method = 'none'; note = 'not measured' } }
   $clock.time_source = $result.host.time_source
@@ -1183,13 +1530,18 @@ function Write-Package($result, $targetName, $clock, $collection) {
   $collection.finished_at = (Get-Date).ToUniversalTime().ToString('o')
   $manifest = [ordered]@{
     case_id = $CaseId; operator = $Operator; collector_version = $CollectorVersion
+    # the exact collector that ran, so the method can be re-run and checked
+    collector_sha256 = $CollectorSha256
     profile = $CollectionProfile; host = $result.host
     collected_at = (Get-Date).ToUniversalTime().ToString('o')
     clock = $clock
-    # who collected, from where and when: the collector's own logon on the target is
-    # set aside by the analyzer, never read as an attacker's
+    # who collected, from where, when and with which settings: the collector's own logon
+    # on the target is set aside by the analyzer, never read as an attacker's
     collection = $collection
     warnings = @($result.warnings); channel_counts = $result.extra.channel_counts
+    # each event log exported whole: channel, file, hash here and on the target
+    raw_logs = @($raw.entries)
+    raw_logs_staging = $raw.staging
     files = $entries
   }
   [System.IO.File]::WriteAllText((Join-Path $dir 'manifest.json'),
@@ -1199,41 +1551,71 @@ function Write-Package($result, $targetName, $clock, $collection) {
   foreach ($w in @($result.warnings)) { Write-Warning $w }
 
   $zip = "$dir.zip"
-  Compress-Archive -Path "$dir\*" -DestinationPath $zip -Force
-  Write-Host "  package: $zip"
-  return $zip
+  try {
+    Compress-Archive -Path "$dir\*" -DestinationPath $zip -Force -ErrorAction Stop
+    Write-Host "  package: $zip"
+    return $zip
+  } catch {
+    # Windows PowerShell 5.1's Compress-Archive cannot hold a file over 2 GB (a large
+    # Security log): keep the sealed folder, which the analyzer reads the same way
+    Write-Warning "  could not zip the package ($($_.Exception.Message.Trim())); the package is the folder $dir"
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
+    Write-Host "  package: $dir"
+    return $dir
+  }
 }
 
 # ---- run locally or fan out over WinRM ----
 $OutputPath = (New-Item -ItemType Directory -Force -Path $OutputPath).FullName
-Write-Host "AFA triage collector v$CollectorVersion  profile=$CollectionProfile  case=$CaseId  window=${Days}d  max per event ID=$MaxEvents"
+$Parameters.output_path = $OutputPath
+$rawNote = if ($NoRawLogs) { 'raw logs off' } else { 'raw logs on' }
+Write-Host "AFA triage collector v$CollectorVersion  profile=$CollectionProfile  case=$CaseId  window=${Days}d  max per event ID=$MaxEvents  $rawNote"
 $myAccount = if ($Credential) { $Credential.UserName } else { "$env:USERDOMAIN\$env:USERNAME" }
 
 if ($ComputerName) {
-  foreach ($cn in $ComputerName) {
-    Write-Host "collecting from $cn ..."
-    $session = $null
-    $collection = [ordered]@{ method = 'winrm'; workstation = $env:COMPUTERNAME; workstation_ips = @(Get-MyIPs)
-                              account = $myAccount; started_at = (Get-Date).ToUniversalTime().ToString('o'); finished_at = '' }
-    try {
-      # one session per host: the clock is measured over it, then the collection runs in it
-      $sp = @{ ComputerName = $cn; ErrorAction = 'Stop' }
-      if ($Credential) { $sp.Credential = $Credential }
-      $session = New-PSSession @sp
-      $clock = Measure-ClockOffset -Session $session
-      if ($clock.method -ne 'none') {
-        Write-Host ("  clock offset vs this workstation: {0:N3}s (+/- {1:N3}s)" -f $clock.offset_seconds, $clock.uncertainty_seconds)
-      }
-      $res = Invoke-Command -Session $session -ScriptBlock $CollectCore `
-        -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll -ErrorAction Stop
-      Write-Package $res $cn $clock $collection | Out-Null
-    } catch { Write-Warning "  $cn failed: $_" }
-    finally { if ($session) { Remove-PSSession $session } }
+  # one session per host; the clock is measured over it, then every host is collected in
+  # parallel (up to -ThrottleLimit at a time), each into its own sealed package
+  $sp = @{ ComputerName = $ComputerName; ErrorAction = 'SilentlyContinue'; ErrorVariable = 'sessionErrors'
+           ThrottleLimit = $ThrottleLimit }
+  if ($Credential) { $sp.Credential = $Credential }
+  $sessions = @(New-PSSession @sp)
+  foreach ($e in @($sessionErrors)) { Write-Warning "  could not open a session: $("$($e.Exception.Message)".Trim())" }
+  $clocks = @{}
+  foreach ($session in $sessions) {
+    $clocks[$session.ComputerName] = Measure-ClockOffset -Session $session
+    $c = $clocks[$session.ComputerName]
+    if ($c.method -ne 'none') {
+      Write-Host ("  {0}: clock offset vs this workstation {1:N3}s (+/- {2:N3}s)" -f $session.ComputerName, $c.offset_seconds, $c.uncertainty_seconds)
+    }
   }
+  if ($sessions.Count) {
+    Write-Host ("collecting from {0} host(s), up to {1} at a time ..." -f $sessions.Count, $ThrottleLimit)
+    $started = (Get-Date).ToUniversalTime().ToString('o')
+    $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), ''
+    Wait-Job -Job $job | Out-Null
+    foreach ($child in @($job.ChildJobs)) {
+      $cn = $child.Location
+      $session = @($sessions | Where-Object { $_.ComputerName -eq $cn })[0]
+      $got = @(Receive-Job -Job $child -ErrorAction SilentlyContinue -ErrorVariable jobErrors)
+      foreach ($je in @($jobErrors)) { Write-Warning "  ${cn}: $("$($je.Exception.Message)".Trim())" }
+      $res = @($got | Where-Object { $_ -and $_.host -and $null -ne $_.coverage })[-1]
+      if (-not $res) { Write-Warning "  $cn failed: $($child.JobStateInfo.Reason)"; continue }
+      Write-Host "collected $cn"
+      $collection = [ordered]@{ method = 'winrm'; workstation = $env:COMPUTERNAME; workstation_ips = @(Get-MyIPs)
+                                account = $myAccount; started_at = $started; finished_at = ''; parameters = $Parameters }
+      $dir = New-PackageDir $cn
+      $raw = Receive-RawLogs $session $res $dir
+      Write-Package $res $dir $clocks[$cn] $collection $raw | Out-Null
+    }
+    Remove-Job -Job $job -Force
+  }
+  foreach ($s in $sessions) { Remove-PSSession $s }
 } else {
   Write-Host "collecting from localhost ..."
   $collection = [ordered]@{ method = 'local'; workstation = $env:COMPUTERNAME; workstation_ips = @(Get-MyIPs)
-                            account = $myAccount; started_at = (Get-Date).ToUniversalTime().ToString('o'); finished_at = '' }
+                            account = $myAccount; started_at = (Get-Date).ToUniversalTime().ToString('o'); finished_at = ''
+                            parameters = $Parameters }
   if ($TimeReference) {
     $clock = Measure-SntpOffset -Server $TimeReference
     if ($clock.method -ne 'none') {
@@ -1242,8 +1624,11 @@ if ($ComputerName) {
   } else {
     $clock = [ordered]@{ method = 'none'; note = 'local collection without -TimeReference' }
   }
-  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll
-  Write-Package $res $env:COMPUTERNAME $clock $collection | Out-Null
+  $dir = New-PackageDir $env:COMPUTERNAME
+  $stage = if ($NoRawLogs) { '' } else { Join-Path $dir 'evtx' }
+  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage
+  $raw = Get-LocalRawLogs $res $dir
+  Write-Package $res $dir $clock $collection $raw | Out-Null
 }
 
 Write-Host "done. Analyze with:  python -m afa.cli attack --package <package.zip>"

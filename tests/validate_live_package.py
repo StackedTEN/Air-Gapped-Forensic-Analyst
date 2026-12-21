@@ -57,8 +57,12 @@ def validate(pkg: Path, args) -> None:
           "" if custody["ok"] else str([f["name"] for f in custody["files"] if not f["ok"]]))
     ev, manifest = load_package(pkg)
 
-    check("collector version is 2.4.x", str(manifest.get("collector_version", "")).startswith("2.4"),
+    check("collector version is 2.8.x", str(manifest.get("collector_version", "")).startswith("2.8"),
           manifest.get("collector_version", ""))
+    # v2.8: the method is recorded (the collector's own hash and the settings it ran with)
+    check("manifest records the collector's SHA-256 and its settings",
+          len(str(manifest.get("collector_sha256", ""))) == 64 and bool(manifest.get("collection", {}).get("parameters")),
+          str(manifest.get("collector_sha256", ""))[:16])
     host = manifest.get("host", {})
     check("manifest records the host name", bool(host.get("computer")), host.get("computer", ""))
     check("manifest records domain membership",
@@ -71,6 +75,33 @@ def validate(pkg: Path, args) -> None:
     missing = [k for e in ev.events for k in EVENT_KEYS if k not in e]
     check("every event row has the full field set", not missing and bool(ev.events),
           f"{len(ev.events)} events" + (f"; missing {set(missing)}" if missing else ""))
+
+    # v2.8: every row carries its EventRecordID, and the raw logs are custody-checked files
+    rids = [e.get("record_id") for e in ev.events]
+    check("every event row carries its EventRecordID",
+          bool(rids) and all(isinstance(r, int) and r > 0 for r in rids),
+          f"{sum(isinstance(r, int) and r > 0 for r in rids)}/{len(rids)}")
+    raw = manifest.get("raw_logs") or []
+    ok_raw = [r for r in raw if r.get("sha256") and not r.get("error")]
+    check("raw .evtx exported (the Security log at least)", any(r.get("channel") == "Security" for r in ok_raw),
+          f"{len(ok_raw)} exported, {len(raw) - len(ok_raw)} not: "
+          + "; ".join(f"{r.get('channel')}: {r.get('error')}" for r in raw if r.get("error"))[:300])
+    listed = {f["name"] for f in custody["files"]}
+    check("every raw export is in the custody list and matches the hash taken on the target",
+          all(r["name"] in listed and r.get("match") for r in ok_raw), f"{len(ok_raw)} raw file(s)")
+    check("events cite their record in a raw log",
+          any(e.get("source_file") and e.get("reproduce", "").startswith("Get-WinEvent -Path") for e in ev.events))
+    staging = manifest.get("raw_logs_staging") or {}
+    if args.expect_winrm:
+        check("the target's staging folder was removed after the copy",
+              staging.get("mode") == "remote-temp" and staging.get("removed") is True, str(staging))
+    else:
+        check("a local run exports straight into the package", staging.get("mode") == "package", str(staging))
+    logs = {r.get("log") for r in (ev.coverage or {}).get("events", [])}
+    want = {"Microsoft-Windows-Windows Defender/Operational", "Windows PowerShell",
+            "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+            "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational"}
+    check("the v2.8 logs were read (or reported absent)", want <= logs, str(sorted(want - logs)))
 
     # coverage was recorded and parses
     check("coverage.json present and parses", cov.has_coverage(ev),

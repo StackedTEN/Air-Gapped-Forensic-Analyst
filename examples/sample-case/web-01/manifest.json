@@ -1,7 +1,7 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.4.0",
+  "collector_version": "2.8.0",
   "profile": "quick",
   "host": {
     "computer": "WEB-01",
@@ -39,14 +39,29 @@
     ],
     "account": "OPS\\ir-collector",
     "started_at": "2026-05-02T10:29:00Z",
-    "finished_at": "2026-05-02T10:31:00Z"
+    "finished_at": "2026-05-02T10:31:00Z",
+    "parameters": {
+      "profile": "quick",
+      "case_id": "IR-2026-045",
+      "days": 7,
+      "max_events": 2000,
+      "raw_logs": false,
+      "throttle_limit": 16
+    }
   },
   "warnings": [],
   "channel_counts": {},
+  "raw_logs": [],
+  "raw_logs_staging": {
+    "mode": "off",
+    "target_path": "",
+    "removed": null,
+    "note": "synthetic sample (examples/make_sample_case.py): no raw .evtx files; records are cited by their number in each host's own log"
+  },
   "files": [
     {
       "name": "events.json",
-      "sha256": "74EFF2C83CBE2155F3BD10A2E5117FD0DAF84FDDBF2DDAFFD93CF356EDE7EEF5",
+      "sha256": "9A3920E3AE9450205FCB349B2C7E81581BFBBBDB45C8E31F9F68039342E16CBF",
       "count": 8
     },
     {

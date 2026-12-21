@@ -24,7 +24,8 @@ foreach ($fn in $body.FindAll({ param($n) $n -is [System.Management.Automation.L
 # the labels and log names the functions read from the scriptblock's scope
 foreach ($st in $body.EndBlock.Statements) {
   if ($st -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-      "$($st.Left)" -in @('$EventLabels', '$RdpLog', '$TaskLog')) { . ([scriptblock]::Create($st.Extent.Text)) }
+      "$($st.Left)" -in @('$EventLabels', '$RdpLog', '$TaskLog', '$DefenderLog', '$RcmLog', '$LsmLog', '$ClassicPsLog',
+                          '$ReplicationRights')) { . ([scriptblock]::Create($st.Extent.Text)) }
 }
 # the targets table and builtin SIDs from the top of the script
 foreach ($st in $ast.EndBlock.Statements) {
@@ -70,7 +71,18 @@ Check 'targets: each one event ID, newest-first cap, 4624 and 4672 filtered at t
   ($EventTargets | Where-Object { $_.Id -eq 4624 }).Filter -like "*TargetUserSid']!='S-1-5-18'*" -and
   @($EventTargets | Where-Object { $_.Log -like '*RDPClient*' }).Count -eq 5 -and
   @($EventTargets | Where-Object { $_.Id -in 4698, 4699 -and $_.Log -eq 'Security' }).Count -eq 2 -and
-  $CollectorVersion -eq '2.4.0'
+  $CollectorVersion -eq '2.8.0'
+}
+
+Check 'v2.8 targets: DC authentication, directory, shares, Defender, inbound RDP, classic PowerShell' {
+  $want = @('Security|4728', 'Security|4756', 'Security|4738', 'Security|4724', 'Security|4768', 'Security|4769',
+            'Security|4771', 'Security|4776', 'Security|4662', 'Security|5136', 'Security|5140', 'Security|5145',
+            "$DefenderLog|1116", "$DefenderLog|1117", "$DefenderLog|5001", "$DefenderLog|5007",
+            "$RcmLog|1149", "$LsmLog|21", "$LsmLog|24", "$LsmLog|25", "$ClassicPsLog|400")
+  $have = @($EventTargets | ForEach-Object { "$($_.Log)|$($_.Id)" })
+  (@($want | Where-Object { $have -notcontains $_ }).Count -eq 0) -and
+  # busy DC events count computer accounts instead of keeping them
+  (@($EventTargets | Where-Object { $_.Id -in 4768, 4769, 4771, 4776, 4662, 5140, 5145 -and $null -eq $_.ComputerAccountIdx }).Count -eq 0)
 }
 
 Check 'sysmon targets: present, tagged Sysmon, all on the Sysmon channel (gated, never Security/System)' {
@@ -93,8 +105,9 @@ Check '4624: every key present, loopback source dropped' {
   $l = [ordered]@{}; foreach ($k in $logon.Keys) { $l[$k] = $logon[$k] }
   $l.IpAddress = '127.0.0.1'; $l.WorkstationName = '-'
   $e = ConvertTo-AfaEvent (New-MockEvent 4624 $l) 'Security'
-  $keys = 'ts event_id channel computer user process parent_process cmdline dst_ip detail logon_type src_ip src_host subject_user target_host target_info net_address service_name target_domain auth_package logon_process logon_id subject_logon_id task_name client_process_id rpc_locality account_hash' -split ' '
-  (@($keys | Where-Object { -not $e.Contains($_) }).Count -eq 0) -and ($e.src_ip -eq '') -and ($e.src_host -eq '')
+  $keys = 'ts event_id channel computer user process parent_process cmdline dst_ip detail logon_type src_ip src_host subject_user target_host target_info net_address service_name target_domain auth_package logon_process logon_id subject_logon_id task_name client_process_id rpc_locality account_hash record_id provider status encryption_type properties target_file' -split ' '
+  (@($keys | Where-Object { -not $e.Contains($_) }).Count -eq 0) -and ($e.src_ip -eq '') -and ($e.src_host -eq '') -and
+  ($e.record_id -eq 100)
 }
 
 Check '4648: the source side, with the domain of the credentials used' {
@@ -215,6 +228,152 @@ Check 'sysmon self-skip: the collector''s own process id is set aside' {
   $other = [ordered]@{ ProcessId = '1'; Image = 'x'; ImageLoaded = 'y' }
   ((Get-SkipReason $t7 (New-MockEvent 7 $mine)) -eq 'self') -and
   ((Get-SkipReason $t7 (New-MockEvent 7 $other)) -eq '')
+}
+
+Check '4769: service ticket, its encryption type, the requester and source (IPv4-mapped address cleaned)' {
+  $d = [ordered]@{ TargetUserName = 'jdoe@CORP.EXAMPLE'; TargetDomainName = 'CORP.EXAMPLE'; ServiceName = 'svc_sql'
+    ServiceSid = 'S-1-5-21-1-2-3-1105'; TicketOptions = '0x40810000'; TicketEncryptionType = '0x17'
+    IpAddress = '::ffff:192.0.2.11'; IpPort = '50112'; Status = '0x0'; LogonGuid = '{0}'; TransmittedServices = '-' }
+  $e = ConvertTo-AfaEvent (New-MockEvent 4769 $d) 'Security'
+  ($e.user -eq 'jdoe@CORP.EXAMPLE') -and ($e.target_info -eq 'svc_sql') -and ($e.encryption_type -eq '0x17') -and
+  ($e.src_ip -eq '192.0.2.11') -and ($e.status -eq '0x0') -and ($e.properties -eq 'TicketOptions=0x40810000') -and
+  ($e.detail -eq 'A Kerberos service ticket was requested: jdoe@CORP.EXAMPLE for svc_sql from 192.0.2.11, encryption 0x17, status 0x0')
+}
+
+Check '4769 / 4768: computer accounts are counted, not kept (also as HOST$@REALM)' {
+  $t69 = $EventTargets | Where-Object { $_.Id -eq 4769 } | Select-Object -First 1
+  $t68 = $EventTargets | Where-Object { $_.Id -eq 4768 } | Select-Object -First 1
+  $mac = [ordered]@{ TargetUserName = 'WEB-01$@CORP.EXAMPLE'; TargetDomainName = 'CORP.EXAMPLE'; ServiceName = 'krbtgt' }
+  $usr = [ordered]@{ TargetUserName = 'jdoe@CORP.EXAMPLE'; TargetDomainName = 'CORP.EXAMPLE'; ServiceName = 'svc_sql' }
+  ((Get-SkipReason $t69 (New-MockEvent 4769 $mac)) -eq 'computer') -and ((Get-SkipReason $t69 (New-MockEvent 4769 $usr)) -eq '') -and
+  ((Get-SkipReason $t68 (New-MockEvent 4768 ([ordered]@{ TargetUserName = 'DC-01$' }))) -eq 'computer')
+}
+
+Check '4776 and 4771: NTLM validation and Kerberos pre-auth failure, with their status codes' {
+  $a = ConvertTo-AfaEvent (New-MockEvent 4776 ([ordered]@{ PackageName = 'MICROSOFT_AUTHENTICATION_PACKAGE_V1_0'
+         TargetUserName = 'admin'; Workstation = 'WEB-01'; Status = '0xc000006a' })) 'Security'
+  $b = ConvertTo-AfaEvent (New-MockEvent 4771 ([ordered]@{ TargetUserName = 'admin'; TargetSid = 'S-1-5-21-1'; ServiceName = 'krbtgt/CORP'
+         TicketOptions = '0x40810010'; Status = '0x18'; PreAuthType = '2'; IpAddress = '::ffff:192.0.2.50'; IpPort = '5000' })) 'Security'
+  ($a.user -eq 'admin') -and ($a.src_host -eq 'WEB-01') -and ($a.status -eq '0xc000006a') -and ($a.detail -like '*admin from WEB-01, status 0xc000006a') -and
+  ($b.status -eq '0x18') -and ($b.src_ip -eq '192.0.2.50') -and ($b.encryption_type -eq '') -and ($b.properties -eq 'TicketOptions=0x40810010; PreAuthType=2')
+}
+
+Check '4662: the replication rights a DCSync asks for are named from their GUIDs' {
+  $d = [ordered]@{ SubjectUserSid = 'S-1-5-21-1'; SubjectUserName = 'svc_backup'; SubjectDomainName = 'CORP'; SubjectLogonId = '0x9f'
+    ObjectServer = 'DS'; ObjectType = '%{19195a5b-6da0-11d0-afd3-00c04fd930c9}'; ObjectName = '%{a1b2}'; OperationType = 'Object Access'
+    HandleId = '0x0'; AccessList = '%%7688'; AccessMask = '0x100'
+    Properties = "%%7688`r`n{1131f6ad-9c07-11d1-f79f-00c04fc2dcd2}`r`n{19195a5b-6da0-11d0-afd3-00c04fd930c9}"; AdditionalInfo = '-'; AdditionalInfo2 = '' }
+  $e = ConvertTo-AfaEvent (New-MockEvent 4662 $d) 'Security'
+  ($e.subject_user -eq 'svc_backup') -and ($e.user -eq 'svc_backup') -and ($e.properties -like '*1131f6ad*') -and
+  ($e.detail -like '*(replication rights: DS-Replication-Get-Changes-All)')
+}
+
+Check '5136: which attribute of which object changed, added or deleted' {
+  $d = [ordered]@{ OpCorrelationID = '{1}'; AppCorrelationID = '-'; SubjectUserSid = 'S-1-5-21-1'; SubjectUserName = 'svc_backup'
+    SubjectDomainName = 'CORP'; SubjectLogonId = '0x9f'; DSName = 'corp.example'; DSType = '%%14676'
+    ObjectDN = 'CN={31B2F340-016D-11D2-945F-00C04FB984F9},CN=Policies,CN=System,DC=corp,DC=example'; ObjectGUID = '{2}'
+    ObjectClass = 'groupPolicyContainer'; AttributeLDAPDisplayName = 'versionNumber'; AttributeSyntaxOID = '2.5.5.9'
+    AttributeValue = '65538'; OperationType = '%%14674' }
+  $e = ConvertTo-AfaEvent (New-MockEvent 5136 $d) 'Security'
+  ($e.target_info -like 'CN={31B2F340*Policies*') -and ($e.properties -eq 'Value Added versionNumber=65538 (class groupPolicyContainer)') -and
+  ($e.subject_user -eq 'svc_backup')
+}
+
+Check '5140 / 5145: who touched which share and file, from where' {
+  $d = [ordered]@{ SubjectUserSid = 'S-1-5-21-1'; SubjectUserName = 'svc_backup'; SubjectDomainName = 'CORP'; SubjectLogonId = '0x9f'
+    ObjectType = 'File'; IpAddress = '::ffff:192.0.2.11'; IpPort = '50200'; ShareName = '\\*\Finance'; ShareLocalPath = '\??\D:\Finance'
+    RelativeTargetName = 'Q3\ledger.xlsx'; AccessMask = '0x120089'; AccessList = '%%1538'; AccessReason = '-' }
+  $e = ConvertTo-AfaEvent (New-MockEvent 5145 $d) 'Security'
+  ($e.user -eq 'svc_backup') -and ($e.src_ip -eq '192.0.2.11') -and ($e.target_info -eq '\\*\Finance') -and
+  ($e.target_file -eq 'Q3\ledger.xlsx') -and ($e.properties -like 'ShareLocalPath=*D:\Finance; AccessMask=0x120089') -and
+  ($e.detail -like '*\\*\Finance\Q3\ledger.xlsx by svc_backup from 192.0.2.11')
+}
+
+Check '4728 / 4738: a privileged group add keeps the group SID; an account change keeps only what changed' {
+  $g = ConvertTo-AfaEvent (New-MockEvent 4728 ([ordered]@{ MemberName = 'CN=svc_backup,CN=Users,DC=corp,DC=example'; MemberSid = 'S-1-5-21-1-2-3-1104'
+         TargetUserName = 'Domain Admins'; TargetDomainName = 'CORP'; TargetSid = 'S-1-5-21-1-2-3-512'; SubjectUserSid = 'S-1-5-21-1'
+         SubjectUserName = 'admin'; SubjectDomainName = 'CORP'; SubjectLogonId = '0x77'; PrivilegeList = '-' })) 'Security'
+  $c = ConvertTo-AfaEvent (New-MockEvent 4738 ([ordered]@{ Dummy = '-'; TargetUserName = 'svc_backup'; TargetDomainName = 'CORP'; TargetSid = 'S-1'
+         SubjectUserSid = 'S-1'; SubjectUserName = 'admin'; SubjectDomainName = 'CORP'; SubjectLogonId = '0x77'; PrivilegeList = '-'
+         SamAccountName = '-'; DisplayName = '%%1793'; PasswordLastSet = '5/2/2026 9:40:01 AM'; UserAccountControl = '%%2089' })) 'Security'
+  ($g.user -eq 'CN=svc_backup,CN=Users,DC=corp,DC=example') -and ($g.target_info -eq 'Domain Admins') -and
+  ($g.properties -eq 'TargetSid=S-1-5-21-1-2-3-512') -and ($g.detail -like '*global group: CN=svc_backup*-> Domain Admins') -and
+  ($c.user -eq 'svc_backup') -and ($c.subject_user -eq 'admin') -and ($c.properties -eq 'PasswordLastSet=5/2/2026 9:40:01 AM; UserAccountControl=%%2089')
+}
+
+Check 'Defender 1116 / 5007: threat, path, process; an exclusion is called out' {
+  $det = [ordered]@{ 'Product Name' = 'Microsoft Defender Antivirus'; 'Detection ID' = '{9}'; 'Threat Name' = 'HackTool:Win64/Mimikatz'
+    'Severity Name' = 'High'; 'Category Name' = 'Tool'; 'Path' = 'file:_C:\Users\Public\m.exe'; 'Origin Name' = 'Local machine'
+    'Process Name' = 'C:\Windows\explorer.exe'; 'Detection User' = 'CORP\jdoe'; 'Action Name' = 'Not Applicable' }
+  $a = ConvertTo-AfaEvent (New-MockEvent 1116 $det) $DefenderLog
+  $x = ConvertTo-AfaEvent (New-MockEvent 5007 ([ordered]@{ 'Product Name' = 'Microsoft Defender Antivirus'; 'Old Value' = ''
+         'New Value' = 'HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths\C:\Users\Public = 0x0' })) $DefenderLog
+  $off = ConvertTo-AfaEvent (New-MockEvent 5001 ([ordered]@{ 'Product Name' = 'Microsoft Defender Antivirus' })) $DefenderLog
+  ($a.target_info -eq 'HackTool:Win64/Mimikatz') -and ($a.cmdline -eq 'file:_C:\Users\Public\m.exe') -and ($a.process -eq 'explorer.exe') -and
+  ($a.user -eq 'CORP\jdoe') -and ($a.detail -eq 'Microsoft Defender detected HackTool:Win64/Mimikatz (High) in file:_C:\Users\Public\m.exe') -and
+  ($x.detail -like '*Exclusions\Paths\C:\Users\Public = 0x0 (an exclusion)') -and
+  ($off.detail -eq 'Microsoft Defender real-time protection was turned off')
+}
+
+Check 'inbound RDP: 1149 authentication and 21 session logon, read from UserData' {
+  $u1149 = '<EventXML xmlns="Event_NS"><Param1>admin</Param1><Param2>CORP</Param2><Param3>192.0.2.11</Param3></EventXML>'
+  $u21 = '<EventXML xmlns="Event_NS"><User>CORP\admin</User><SessionID>2</SessionID><Address>192.0.2.11</Address></EventXML>'
+  $a = ConvertTo-AfaEvent (New-MockEvent 1149 ([ordered]@{ Param1 = 'admin'; Param2 = 'CORP'; Param3 = '192.0.2.11' }) -UserData $u1149) $RcmLog
+  $b = ConvertTo-AfaEvent (New-MockEvent 21 ([ordered]@{ User = 'CORP\admin'; SessionID = '2'; Address = '192.0.2.11' }) -UserData $u21) $LsmLog
+  ($a.user -eq 'admin') -and ($a.target_domain -eq 'CORP') -and ($a.src_ip -eq '192.0.2.11') -and
+  ($a.detail -eq 'Remote Desktop network authentication succeeded: CORP\admin from 192.0.2.11') -and
+  ($b.user -eq 'CORP\admin') -and ($b.logon_id -eq '2') -and ($b.src_ip -eq '192.0.2.11') -and
+  ($b.detail -eq 'Remote Desktop session logon succeeded: CORP\admin from 192.0.2.11 (session 2)')
+}
+
+Check 'classic PowerShell 400: the engine''s HostApplication (the whole command line); its own engine set aside' {
+  $details = "`tNewEngineState=Available`r`n`tPreviousEngineState=None`r`n`r`n`tHostName=ConsoleHost`r`n`tHostApplication=powershell.exe -nop -w hidden -enc SQBFAFgA`r`n`tEngineVersion=5.1.17763.1`r`n`tRunspaceId=1"
+  $e = ConvertTo-AfaEvent (New-MockEvent 400 ([ordered]@{ NewEngineState = 'Available'; PreviousEngineState = 'None'; Details = $details })) $ClassicPsLog
+  $t400 = $EventTargets | Where-Object { $_.Id -eq 400 } | Select-Object -First 1
+  ($e.cmdline -eq 'powershell.exe -nop -w hidden -enc SQBFAFgA') -and ($e.process -eq 'powershell.exe') -and
+  ($e.properties -eq 'EngineVersion=5.1.17763.1') -and ($e.detail -eq 'PowerShell engine started: powershell.exe -nop -w hidden -enc SQBFAFgA') -and
+  ((Get-SkipReason $t400 (New-MockEvent 400 ([ordered]@{ a = '1' }) -ProcessId $PID)) -eq 'self') -and
+  ((Get-SkipReason $t400 (New-MockEvent 400 ([ordered]@{ a = '1' }) -ProcessId 1)) -eq '')
+}
+
+# ---- the package writer (top level of the script, outside the collection scriptblock) ----
+foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                               $n.Name -in @('New-PackageDir', 'New-RawRecord', 'Get-LocalRawLogs', 'Write-Package') }, $false)) {
+  . ([scriptblock]::Create($fn.Extent.Text))
+}
+
+Check 'package writer: a local run''s raw logs are custody-listed, hashed and described in the manifest' {
+  $OutputPath = Join-Path ([System.IO.Path]::GetTempPath()) ("afa-pkgtest-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  New-Item -ItemType Directory -Force -Path $OutputPath | Out-Null
+  $CaseId = 'IR-TEST'; $Operator = 'tester'; $CollectionProfile = 'quick'; $CollectorSha256 = ('A' * 64); $NoRawLogs = $false
+  $dir = New-PackageDir 'WS:01'
+  New-Item -ItemType Directory -Force -Path (Join-Path $dir 'evtx') | Out-Null
+  $raw = Join-Path (Join-Path $dir 'evtx') 'Security.evtx'
+  [System.IO.File]::WriteAllBytes($raw, [byte[]](1..64))
+  $sha = (Get-FileHash -LiteralPath $raw -Algorithm SHA256).Hash
+  $res = [ordered]@{
+    host = [ordered]@{ computer = 'WS01'; time_source = 'x'; last_sync = 'y' }
+    events = @([ordered]@{ ts = '2026-05-02T09:30:00Z'; event_id = 4624; record_id = 5 }); registry = @(); processes = @()
+    network = @(); users = @(); services = @(); programs = @(); prefetch = @(); shimcache = @(); filesystem = @()
+    browser = @(); wmi = @(); tasks = @(); sysmon = @(); coverage = [ordered]@{ events = @() }
+    extra = @{ channel_counts = @{} }; warnings = @()
+    raw_logs = @(
+      [ordered]@{ channel = 'Security'; file = 'Security.evtx'; size = 64; source_sha256 = $sha; exported_at = 'now'; error = '' },
+      [ordered]@{ channel = 'Windows PowerShell'; file = 'Windows PowerShell.evtx'; size = 0; source_sha256 = ''; exported_at = ''; error = 'access denied' })
+    raw_stage = (Join-Path $dir 'evtx')
+  }
+  $collection = [ordered]@{ method = 'local'; workstation = 'WS01'; account = 'x'; started_at = 'a'; finished_at = ''; parameters = [ordered]@{ days = 7 } }
+  $rawInfo = Get-LocalRawLogs $res $dir
+  $zip = Write-Package $res $dir ([ordered]@{ method = 'none' }) $collection $rawInfo 6>$null 3>$null
+  $m = Get-Content -Raw (Join-Path $dir 'manifest.json') | ConvertFrom-Json
+  $names = @($m.files | ForEach-Object { $_.name })
+  $ok = ((Split-Path $dir -Leaf) -like 'IR-TEST_WS_01_*') -and (Test-Path -LiteralPath $zip) -and
+        ($names -contains 'evtx/Security.evtx') -and ($names -notcontains 'evtx/Windows PowerShell.evtx') -and
+        (@($m.raw_logs).Count -eq 2) -and ((@($m.raw_logs) | Where-Object { $_.channel -eq 'Security' }).match -eq $true) -and
+        ((@($m.raw_logs) | Where-Object { $_.channel -eq 'Windows PowerShell' }).error -eq 'access denied') -and
+        ($m.raw_logs_staging.mode -eq 'package') -and ($m.collector_sha256 -eq ('A' * 64)) -and ($m.collection.parameters.days -eq 7)
+  Remove-Item -LiteralPath $OutputPath -Recurse -Force -ErrorAction SilentlyContinue
+  $ok
 }
 
 if ($script:failed) { exit 1 } else { exit 0 }

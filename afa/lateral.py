@@ -45,7 +45,7 @@ from __future__ import annotations
 import re
 
 from . import timeutil
-from .normalize import image_name
+from .normalize import image_name, is_log_clear
 from .tools import _remote_exec_label
 
 SUCCESS_LOGON, FAILED_LOGON, EXPLICIT_CREDS = 4624, 4625, 4648
@@ -680,7 +680,7 @@ def why_no_logon(dest: dict | None, cred: dict) -> str:
     if not dest:
         return "the destination is not in this case"
     name, ts = dest["host"], cred["ts"]
-    clears = [e for e in dest["_ev"].events if e.get("event_id") in LOG_CLEARED
+    clears = [e for e in dest["_ev"].events if is_log_clear(e)
               and (timeutil.seconds_between(e.get("ts"), ts) or -1) > 0]
     if clears:
         first = min(clears, key=lambda e: timeutil.key(e.get("ts")))

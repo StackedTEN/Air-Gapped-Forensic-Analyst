@@ -20,6 +20,8 @@ from typing import Any
 
 from . import sysmon, timeutil
 from .loader import Evidence
+from .normalize import is_log_clear
+from .sources import suffix as _source_suffix
 
 # Indicators of attacker activity used by a couple of heuristic tools.
 SUSPICIOUS_PATHS = ("\\users\\public\\", "\\windows\\temp\\", "\\appdata\\local\\temp\\")
@@ -119,7 +121,7 @@ def timeline(ev: Evidence, around: str | None = None, minutes: int = 60) -> dict
                  if (d := timeutil.parse(x.get("ts"))) is not None and lo <= d <= hi]
     return {"count": len(items),
             "items": [{"ts": x["ts"], "event_id": x["event_id"], "process": x["process"],
-                       "detail": x["detail"]} for x in items]}
+                       "detail": x["detail"], "source": x.get("source", "")} for x in items]}
 
 
 # --------------------------------------------------------------------------
@@ -196,7 +198,7 @@ def logon_sessions(ev: Evidence) -> dict:
             "scope": scope.get("scope", ""), "technique": scope.get("id", ""),
             "basis": scope.get("basis", ""),
             "provenance": f"{e.get('ts') or ''} {e.get('computer') or ev.host} event 4624: "
-                          f"{e.get('detail', '')}",
+                          f"{e.get('detail', '')}{_source_suffix(e)}",
         })
     local = [i for i in items if i["scope"] == "local"]
     domain = [i for i in items if i["scope"] == "domain"]
@@ -853,7 +855,7 @@ def detect_antiforensics(ev: Evidence) -> dict:
     and history clearing — each with its host, source, and ATT&CK technique. When
     a log was cleared, it also quantifies the resulting visibility blind spot.
     """
-    log_clears = [x for x in ev.events if x.get("event_id") in ANTIFORENSIC_EVENT_IDS]
+    log_clears = [x for x in ev.events if is_log_clear(x)]
     items: list[dict] = []
     for e in log_clears:
         eid = e.get("event_id")
@@ -862,8 +864,8 @@ def detect_antiforensics(ev: Evidence) -> dict:
             "label": "Security audit log cleared" if eid == 1102 else "System event log cleared",
             "command": "", "host": e.get("computer") or ev.host, "ts": e.get("ts") or "",
             "source": f"event {eid}", "event_id": eid,
-            "provenance": f"{e.get('ts','')} {e.get('computer') or ev.host} event {eid}: "
-                          f"{e.get('detail','')}".strip(),
+            "provenance": (f"{e.get('ts','')} {e.get('computer') or ev.host} event {eid}: "
+                           f"{e.get('detail','')}".strip() + _source_suffix(e)),
         })
     for rec in _command_records(ev, include_scriptblocks=True):
         low = (rec["text"] or "").lower()
@@ -974,7 +976,8 @@ TACTIC_ORDER = [
 
 
 def _e(e: dict) -> str:
-    return f"{e['ts']} {e['process'] or 'event ' + str(e['event_id'])} — {e['detail'] or e.get('cmdline', '')}"
+    return (f"{e['ts']} {e['process'] or 'event ' + str(e['event_id'])} — {e['detail'] or e.get('cmdline', '')}"
+            f"{_source_suffix(e)}")
 
 
 def _r(r: dict) -> str:
@@ -1060,10 +1063,13 @@ ATTACK_RULES = [
     {"id": "T1562.001", "name": "Impair Defenses: Disable or Modify Tools",
      "tactics": ["Defense Evasion"],
      "match": lambda ev: [_r(r) for r in ev.registry if "defender" in (r.get("key") or "").lower() and "disable" in (r.get("value_name") or "").lower()]
-                         + _intent_ev(ev, "T1562.001") + _antiforensic_ev(ev, "T1562.001")},
+                         + _intent_ev(ev, "T1562.001") + _antiforensic_ev(ev, "T1562.001")
+                         + [_e(e) for e in ev.events if _in_channel(e, DEFENDER_LOG)
+                            and (e["event_id"] == 5001 or (e["event_id"] == 5007 and
+                                 "\\exclusions\\" in (e.get("target_info") or "").lower()))]},
     {"id": "T1070.001", "name": "Indicator Removal: Clear Windows Event Logs",
      "tactics": ["Defense Evasion"],
-     "match": lambda ev: [_e(e) for e in ev.events if e["event_id"] in ANTIFORENSIC_EVENT_IDS]
+     "match": lambda ev: [_e(e) for e in ev.events if is_log_clear(e)]
                          + _antiforensic_ev(ev, "T1070.001")},
     {"id": "T1071.001", "name": "Application Layer Protocol: Web Protocols",
      "tactics": ["Command and Control"],
@@ -1211,6 +1217,309 @@ def map_attack(ev: Evidence) -> dict:
 # --------------------------------------------------------------------------
 # Tool registry: name -> (callable, spec) for both the LLM and the dispatcher
 # --------------------------------------------------------------------------
+# --------------------------------------------------------------------------
+# v2.8: where a finding came from, and the event types the collector now reads.
+# Each tool states facts from its events and says plainly when a log was not
+# collected, so "nothing found" is never read as "nothing happened".
+# --------------------------------------------------------------------------
+DEFENDER_LOG = "Microsoft-Windows-Windows Defender/Operational"
+RCM_LOG = "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational"
+LSM_LOG = "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational"
+CLASSIC_PS_LOG = "Windows PowerShell"
+
+REPLICATION_RIGHTS = {
+    "1131f6aa-9c07-11d1-f79f-00c04fc2dcd2": "DS-Replication-Get-Changes",
+    "1131f6ad-9c07-11d1-f79f-00c04fc2dcd2": "DS-Replication-Get-Changes-All",
+    "89e95b76-444d-4c62-991a-0facbeda640c": "DS-Replication-Get-Changes-In-Filtered-Set",
+}
+# Privileged groups, by well-known SID first (names are localized), then by name.
+PRIVILEGED_GROUP_SIDS = {"S-1-5-32-544": "Administrators", "S-1-5-32-548": "Account Operators",
+                         "S-1-5-32-549": "Server Operators", "S-1-5-32-550": "Print Operators",
+                         "S-1-5-32-551": "Backup Operators"}
+PRIVILEGED_DOMAIN_RIDS = {"512": "Domain Admins", "518": "Schema Admins", "519": "Enterprise Admins",
+                          "520": "Group Policy Creator Owners", "526": "Key Admins",
+                          "527": "Enterprise Key Admins"}
+PRIVILEGED_GROUP_NAMES = {"administrators", "domain admins", "enterprise admins", "schema admins",
+                          "account operators", "backup operators", "server operators",
+                          "print operators", "group policy creator owners", "dnsadmins",
+                          "key admins", "enterprise key admins"}
+KERBEROS_ENCRYPTION = {"0x1": "DES-CBC-CRC", "0x3": "DES-CBC-MD5", "0x11": "AES128", "0x12": "AES256",
+                       "0x17": "RC4-HMAC", "0x18": "RC4-HMAC-EXP"}
+KERBEROS_STATUS = {"0x0": "success", "0x6": "unknown account", "0x12": "account disabled, expired or locked out",
+                   "0x17": "password expired", "0x18": "wrong password", "0x25": "clock skew too great"}
+NTLM_STATUS = {"0x0": "success", "0xc000006a": "wrong password", "0xc0000064": "unknown account",
+               "0xc0000234": "account locked out", "0xc0000072": "account disabled",
+               "0xc000006f": "outside allowed logon hours", "0xc0000070": "workstation not allowed",
+               "0xc0000193": "account expired", "0xc0000071": "password expired",
+               "0xc0000224": "password must change"}
+
+
+def _in_channel(e: dict, channel: str) -> bool:
+    return str(e.get("channel") or "").strip().lower() == channel.lower()
+
+
+def _channel_state(ev: Evidence, channel: str, ids: tuple = ()) -> str:
+    """'read' (the collector read this log), 'absent' (not on the host) or 'unknown'
+    (no coverage recorded: an older package or your own exports)."""
+    rows = [r for r in ((ev.coverage or {}).get("events") or [])
+            if str(r.get("log", "")).lower() == channel.lower()
+            and (not ids or r.get("event_id") in ids)]
+    if not rows:
+        return "unknown"
+    if all("not found" in str(r.get("error", "")) for r in rows):
+        return "absent"
+    return "read"
+
+
+def _ref(e: dict) -> str:
+    return e.get("source", "") or ""
+
+
+def _acct(e: dict) -> str:
+    u, d = e.get("user") or "", e.get("target_domain") or ""
+    return f"{d}\\{u}" if d and u and "\\" not in u and "@" not in u else u
+
+
+def event_source(ev: Evidence, record_id: int, channel: str = "") -> dict:
+    """Where one collected event came from: its record in the original log, the raw .evtx it sits in (with its SHA-256), and the command that shows it again."""
+    from . import sources as _sources
+    rows = _sources.locate(ev.events, record_id, channel)
+    if not rows:
+        where = f" in the {channel} log" if channel else ""
+        return {"count": 0, "items": [],
+                "note": (f"no collected event carries record number {record_id}{where}; packages from "
+                         "collectors before 2.8 and some exports carry none")}
+    items = [{"record_id": e.get("record_id"), "channel": e.get("channel", ""),
+              "event_id": e.get("event_id"), "ts": e.get("ts", ""), "detail": e.get("detail", ""),
+              "source": e.get("source", ""), "source_file": e.get("source_file", ""),
+              "source_sha256": e.get("source_sha256", ""), "reproduce": e.get("reproduce", "")}
+             for e in rows]
+    note = ("record numbers are unique within one log, not across logs: name the log to pick one"
+            if len(items) > 1 and not channel else "")
+    return {"count": len(items), "items": items, "note": note}
+
+
+def defender_detections(ev: Evidence) -> dict:
+    """Microsoft Defender's own log: what it detected (1116), the action it took (1117), real-time protection turned off (5001) and configuration changes such as added exclusions (5007)."""
+    rows = sorted((e for e in ev.events if _in_channel(e, DEFENDER_LOG)), key=lambda e: timeutil.key(e.get("ts")))
+    det = [{"ts": e.get("ts", ""), "event_id": e["event_id"], "threat": e.get("target_info", ""),
+            "path": e.get("cmdline", ""), "process": e.get("process", ""), "user": e.get("user", ""),
+            "action": e.get("status", ""), "details": e.get("properties", ""), "detail": e.get("detail", ""),
+            "ref": _ref(e)} for e in rows if e["event_id"] in (1116, 1117)]
+    off = [{"ts": e.get("ts", ""), "detail": e.get("detail", ""), "ref": _ref(e)}
+           for e in rows if e["event_id"] == 5001]
+    changes = [{"ts": e.get("ts", ""), "setting": e.get("target_info", ""),
+                "exclusion": "\\exclusions\\" in (e.get("target_info") or "").lower(),
+                "detail": e.get("detail", ""), "ref": _ref(e)} for e in rows if e["event_id"] == 5007]
+    state = _channel_state(ev, DEFENDER_LOG)
+    note = ""
+    if not rows and state == "absent":
+        note = ("Defender's log is not on this host (another antivirus, or Defender removed): "
+                "no detection here is not a clean result")
+    elif not rows and state == "unknown":
+        note = "Defender's log was not collected (collector before 2.8, or your own exports)"
+    return {"present": bool(rows) or state == "read", "state": state, "count": len(det), "items": det,
+            "protection_off": off, "config_changes": changes,
+            "exclusions": [c for c in changes if c["exclusion"]], "note": note}
+
+
+def inbound_rdp(ev: Evidence) -> dict:
+    """Remote Desktop sessions INTO this host from the two Terminal Services logs that survive a cleared Security log: 1149 (authentication, with the source address) and 21 / 24 / 25 (session logon, disconnect, reconnect)."""
+    kinds = {21: "session logon", 24: "disconnected", 25: "reconnected"}
+    items = []
+    for e in ev.events:
+        if _in_channel(e, RCM_LOG) and e["event_id"] == 1149:
+            kind = "authenticated"
+        elif _in_channel(e, LSM_LOG) and e["event_id"] in kinds:
+            kind = kinds[e["event_id"]]
+        else:
+            continue
+        items.append({"ts": e.get("ts", ""), "event_id": e["event_id"], "kind": kind, "account": _acct(e),
+                      "from": e.get("src_ip") or e.get("src_host") or "", "session": e.get("logon_id", ""),
+                      "detail": e.get("detail", ""), "ref": _ref(e)})
+    items.sort(key=lambda i: timeutil.key(i["ts"]))
+    state = "read" if items else max((_channel_state(ev, RCM_LOG), _channel_state(ev, LSM_LOG)),
+                                      key=("unknown", "absent", "read").index)
+    note = "" if items else (
+        "no inbound Remote Desktop session recorded in the window" if state == "read"
+        else "the Terminal Services logs were not collected (collector before 2.8, or your own exports)")
+    return {"count": len(items), "items": items,
+            "sources": sorted({i["from"] for i in items if i["from"]}),
+            "accounts": sorted({i["account"] for i in items if i["account"]}),
+            "state": state, "note": note}
+
+
+def _group_sid(e: dict) -> str:
+    m = re.search(r"TargetSid=(\S+)", e.get("properties") or "")
+    return m.group(1).rstrip(";") if m else ""
+
+
+def privileged_group(name: str, sid: str = "") -> str:
+    """Why a group is privileged ('' when it is not): by well-known SID, then by name."""
+    if sid in PRIVILEGED_GROUP_SIDS:
+        return f"well-known SID {sid} ({PRIVILEGED_GROUP_SIDS[sid]})"
+    m = re.match(r"^S-1-5-21-\d+-\d+-\d+-(\d+)$", sid or "")
+    if m and m.group(1) in PRIVILEGED_DOMAIN_RIDS:
+        return f"well-known RID {m.group(1)} ({PRIVILEGED_DOMAIN_RIDS[m.group(1)]})"
+    if (name or "").strip().lower() in PRIVILEGED_GROUP_NAMES:
+        return f"group name {name}"
+    return ""
+
+
+def group_changes(ev: Evidence) -> dict:
+    """Group membership adds (4728 global, 4732 local, 4756 universal), flagged when the group is privileged by its well-known SID or name, plus account changes (4738) and password resets by another account (4724)."""
+    scopes = {4728: "global", 4732: "local", 4756: "universal"}
+    adds, changes, resets = [], [], []
+    for e in sorted(ev.events, key=lambda x: timeutil.key(x.get("ts"))):
+        eid = e.get("event_id")
+        if eid in scopes and not _in_channel(e, DEFENDER_LOG):
+            sid = _group_sid(e)
+            why = privileged_group(e.get("target_info", ""), sid)
+            adds.append({"ts": e.get("ts", ""), "event_id": eid, "member": e.get("user", ""),
+                         "group": e.get("target_info", ""), "group_sid": sid, "scope": scopes[eid],
+                         "privileged": bool(why), "basis": why, "by": e.get("subject_user", ""),
+                         "detail": e.get("detail", ""), "ref": _ref(e)})
+        elif eid == 4738:
+            changes.append({"ts": e.get("ts", ""), "account": _acct(e), "by": e.get("subject_user", ""),
+                            "changed": e.get("properties", ""), "ref": _ref(e)})
+        elif eid == 4724:
+            resets.append({"ts": e.get("ts", ""), "account": _acct(e), "by": e.get("subject_user", ""),
+                           "ref": _ref(e)})
+    return {"count": len(adds) + len(changes) + len(resets), "group_adds": adds,
+            "privileged_adds": [a for a in adds if a["privileged"]],
+            "account_changes": changes, "password_resets": resets}
+
+
+def dc_authentication(ev: Evidence) -> dict:
+    """Authentication a domain controller (or the local SAM) recorded: Kerberos TGTs (4768), service tickets (4769, with their encryption type), pre-authentication failures (4771) and NTLM validations (4776), grouped by account."""
+    ids = (4768, 4769, 4771, 4776)
+    rows = sorted((e for e in ev.events if e.get("event_id") in ids and _in_channel(e, "Security")
+                   or (e.get("event_id") in ids and not e.get("channel"))),
+                  key=lambda e: timeutil.key(e.get("ts")))
+    per: dict[str, dict] = {}
+    rc4, failures = [], []
+    for e in rows:
+        eid, acct = e["event_id"], (e.get("user") or "").strip()
+        st = (e.get("status") or "").lower()
+        a = per.setdefault(acct.lower(), {"account": acct, "tgt": 0, "service_tickets": 0,
+                                          "rc4_service_tickets": 0, "services": set(),
+                                          "preauth_failures": 0, "ntlm": 0, "ntlm_failures": 0,
+                                          "sources": set(), "first": e.get("ts", ""), "last": ""})
+        a["last"] = e.get("ts", "")
+        if e.get("src_ip") or e.get("src_host"):
+            a["sources"].add(e.get("src_ip") or e.get("src_host"))
+        enc = (e.get("encryption_type") or "").lower()
+        if eid == 4768:
+            a["tgt"] += 1
+        elif eid == 4769:
+            a["service_tickets"] += 1
+            if e.get("target_info"):
+                a["services"].add(e["target_info"])
+            if enc in ("0x17", "0x18") and st in ("", "0x0"):
+                a["rc4_service_tickets"] += 1
+                rc4.append({"ts": e.get("ts", ""), "account": acct, "service": e.get("target_info", ""),
+                            "encryption": KERBEROS_ENCRYPTION.get(enc, enc), "from": e.get("src_ip", ""),
+                            "ref": _ref(e)})
+        elif eid == 4771:
+            a["preauth_failures"] += 1
+        elif eid == 4776:
+            a["ntlm"] += 1
+            if st not in ("", "0x0"):
+                a["ntlm_failures"] += 1
+        if (eid in (4768, 4769, 4771) and st not in ("", "0x0")) or (eid == 4776 and st not in ("", "0x0")):
+            table = NTLM_STATUS if eid == 4776 else KERBEROS_STATUS
+            failures.append({"ts": e.get("ts", ""), "event_id": eid, "account": acct, "status": st,
+                             "meaning": table.get(st, "see Microsoft's status-code table"),
+                             "from": e.get("src_ip") or e.get("src_host") or "", "ref": _ref(e)})
+    accounts = [{**a, "services": sorted(a["services"])[:50], "sources": sorted(a["sources"])}
+                for a in per.values()]
+    accounts.sort(key=lambda a: -(a["tgt"] + a["service_tickets"] + a["preauth_failures"] + a["ntlm"]))
+    state = _channel_state(ev, "Security", ids)
+    note = "" if rows else (
+        "no Kerberos or NTLM validation events: domain controllers write these (4776 also for "
+        "local accounts), so this host may not be a DC, or the auditing was off"
+        if state == "read" else "these events were not collected (collector before 2.8, or your own exports)")
+    return {"count": len(rows), "accounts": accounts, "rc4_service_tickets": rc4,
+            "failures": failures, "state": state, "note": note}
+
+
+def directory_changes(ev: Evidence) -> dict:
+    """Active Directory access and changes: 4662 operations on directory objects (naming any replication rights a DCSync requests) and 5136 attribute changes (Group Policy objects called out)."""
+    access, mods = [], []
+    for e in sorted(ev.events, key=lambda x: timeutil.key(x.get("ts"))):
+        if e.get("event_id") == 4662:
+            props = (e.get("properties") or "").lower()
+            rights = sorted(name for guid, name in REPLICATION_RIGHTS.items() if guid in props)
+            access.append({"ts": e.get("ts", ""), "account": e.get("subject_user") or e.get("user", ""),
+                           "object": e.get("target_info", ""), "replication_rights": rights, "ref": _ref(e)})
+        elif e.get("event_id") == 5136:
+            obj = e.get("target_info", "")
+            gpo = "cn=policies,cn=system" in obj.lower() or "grouppolicycontainer" in (e.get("properties") or "").lower()
+            mods.append({"ts": e.get("ts", ""), "by": e.get("subject_user", ""), "object": obj,
+                         "change": e.get("properties", ""), "gpo": gpo, "ref": _ref(e)})
+    state = _channel_state(ev, "Security", (4662, 5136))
+    note = "" if (access or mods) else (
+        "no directory access or change events: they are written on domain controllers with "
+        "Directory Service Access / Changes auditing on" if state == "read"
+        else "these events were not collected (collector before 2.8, or your own exports)")
+    return {"count": len(access) + len(mods), "object_access": access,
+            "replication_requests": [a for a in access if a["replication_rights"]],
+            "modifications": mods, "gpo_changes": [m for m in mods if m["gpo"]],
+            "state": state, "note": note}
+
+
+def share_access(ev: Evidence) -> dict:
+    """Network share access (5140) and files touched on a share (5145), grouped by account, source and share, with the accesses the collector counted past its per-ID cap."""
+    groups: dict[tuple, dict] = {}
+
+    def _g(acct: str, src: str, share: str) -> dict:
+        k = (acct.lower(), src, share.lower())
+        return groups.setdefault(k, {"account": acct, "from": src, "share": share, "kept": 0,
+                                     "counted_past_cap": 0, "files": set(), "first": "", "last": "",
+                                     "refs": []})
+    for e in sorted(ev.events, key=lambda x: timeutil.key(x.get("ts"))):
+        if e.get("event_id") not in (5140, 5145):
+            continue
+        g = _g(e.get("user", ""), e.get("src_ip", ""), e.get("target_info", ""))
+        g["kept"] += 1
+        g["first"] = g["first"] or e.get("ts", "")
+        g["last"] = e.get("ts", "")
+        if e.get("target_file"):
+            g["files"].add(e["target_file"])
+        if len(g["refs"]) < 5 and _ref(e):
+            g["refs"].append(_ref(e))
+    for r in ((ev.coverage or {}).get("events") or []):
+        if r.get("event_id") in (5140, 5145):
+            for rep in r.get("repeats") or []:
+                g = _g(str(rep.get("account", "")), str(rep.get("src_ip", "")), str(rep.get("share", "")))
+                g["counted_past_cap"] += int(rep.get("count") or 0)
+    items = [{**g, "files": sorted(g["files"])[:200], "file_count": len(g["files"]),
+              "total": g["kept"] + g["counted_past_cap"]} for g in groups.values()]
+    items.sort(key=lambda i: -i["total"])
+    state = _channel_state(ev, "Security", (5140, 5145))
+    note = "" if items else (
+        "no share access recorded: File Share / Detailed File Share auditing is off by default"
+        if state == "read" else "share access was not collected (collector before 2.8, or your own exports)")
+    return {"count": len(items), "items": items, "state": state, "note": note}
+
+
+def powershell_engine(ev: Evidence) -> dict:
+    """PowerShell engine starts from the Windows PowerShell log (400), each with the engine's full command line (HostApplication), which is written even when script block logging is off; hidden or encoded launches are called out and decoded."""
+    items = []
+    for e in sorted(ev.events, key=lambda x: timeutil.key(x.get("ts"))):
+        if not (_in_channel(e, CLASSIC_PS_LOG) and e.get("event_id") == 400):
+            continue
+        cmd = e.get("cmdline", "") or ""
+        low = cmd.lower()
+        flags = [label for rx, label in _STEALTH_RE if re.search(rx, low)]
+        decoded, was = _decode_command(cmd)
+        items.append({"ts": e.get("ts", ""), "command": cmd, "host_process": e.get("process", ""),
+                      "flags": flags, "encoded": was, "decoded": decoded if was else "", "ref": _ref(e)})
+    return {"count": len(items), "items": items,
+            "notable": [i for i in items if i["flags"] or i["encoded"]],
+            "state": _channel_state(ev, CLASSIC_PS_LOG)}
+
+
 _REGISTRY = {
     "list_autoruns": (list_autoruns, {}),
     "query_registry": (query_registry, {"pattern": {"type": "string", "description": "substring to search for"}}),
@@ -1255,9 +1564,20 @@ _REGISTRY = {
     "detect_lineage_anomalies": (detect_lineage_anomalies, {}),
     "detect_timestomping": (detect_timestomping, {}),
     "map_attack": (map_attack, {}),
+    # v2.8
+    "event_source": (event_source, {
+        "record_id": {"type": "integer", "description": "the event's record number (EventRecordID)"},
+        "channel": {"type": "string", "description": "the log it is in, e.g. Security (optional)"}}),
+    "defender_detections": (defender_detections, {}),
+    "inbound_rdp": (inbound_rdp, {}),
+    "group_changes": (group_changes, {}),
+    "dc_authentication": (dc_authentication, {}),
+    "directory_changes": (directory_changes, {}),
+    "share_access": (share_access, {}),
+    "powershell_engine": (powershell_engine, {}),
 }
 
-_REQUIRED = {"query_registry": ["pattern"], "find_indicator": ["value"]}
+_REQUIRED = {"query_registry": ["pattern"], "find_indicator": ["value"], "event_source": ["record_id"]}
 
 
 def tool_specs() -> list[dict]:

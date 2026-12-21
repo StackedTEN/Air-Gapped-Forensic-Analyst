@@ -15,6 +15,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from . import sources
 from .loader import Evidence
 from .normalize import (normalize_browser, normalize_events, normalize_mft,
                         normalize_prefetch, normalize_shimcache, normalize_sysmon,
@@ -29,6 +30,30 @@ def _sha256(path: Path) -> str:
     return h.hexdigest().upper()
 
 
+def _safe_extract(z: zipfile.ZipFile, dest: Path) -> None:
+    """Extract a package zip. Windows PowerShell 5.1's Compress-Archive writes entry names
+    with backslashes (evtx\\Security.evtx), which other systems would extract as one
+    oddly named file, so both separators are treated as folders. Absolute paths and '..'
+    are dropped: nothing is ever written outside the destination."""
+    root = dest.resolve()
+    for info in z.infolist():
+        parts = [p for p in info.filename.replace("\\", "/").split("/") if p not in ("", ".", "..")]
+        if parts and ":" in parts[0]:          # a drive letter ("C:"): never a path here
+            parts = parts[1:]
+        if not parts:
+            continue
+        target = root.joinpath(*parts)
+        if root not in target.resolve().parents and target.resolve() != root:
+            continue
+        if info.is_dir() or info.filename.endswith(("/", "\\")):
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with z.open(info) as src, target.open("wb") as out:
+            for chunk in iter(lambda: src.read(1 << 20), b""):
+                out.write(chunk)
+
+
 def _resolve_dir(path: str | Path) -> tuple[Path, tempfile.TemporaryDirectory | None]:
     p = Path(path)
     if p.is_dir():
@@ -36,7 +61,7 @@ def _resolve_dir(path: str | Path) -> tuple[Path, tempfile.TemporaryDirectory | 
     if p.suffix.lower() == ".zip":
         tmp = tempfile.TemporaryDirectory()
         with zipfile.ZipFile(p) as z:
-            z.extractall(tmp.name)
+            _safe_extract(z, Path(tmp.name))
         root = Path(tmp.name)
         # collector zips the contents directly; handle a nested folder too
         inner = [d for d in root.iterdir() if d.is_dir()]
@@ -56,7 +81,8 @@ def verify_package(path: str | Path) -> dict:
             fp = root / entry["name"]
             actual = _sha256(fp) if fp.exists() else None
             results.append({"name": entry["name"], "expected": entry["sha256"],
-                            "actual": actual, "ok": actual == entry["sha256"].upper()})
+                            "actual": actual, "ok": actual == entry["sha256"].upper(),
+                            "raw": bool(entry.get("raw"))})
         return {"ok": all(r["ok"] for r in results), "manifest": manifest, "files": results}
     finally:
         if tmp:
@@ -77,6 +103,26 @@ def _load_obj(root: Path, name: str) -> dict:
         return {}
     data = json.loads(fp.read_text(encoding="utf-8-sig"))
     return data if isinstance(data, dict) else {}
+
+
+def method_of(manifest: dict) -> dict:
+    """How the package was made: the collector, its exact hash, the settings it ran with,
+    and what happened to the raw logs. Empty values for packages that predate a field."""
+    coll = manifest.get("collection", {}) or {}
+    return {
+        "collector_version": str(manifest.get("collector_version", "")),
+        "collector_sha256": str(manifest.get("collector_sha256", "")),
+        "operator": str(manifest.get("operator", "")),
+        "case_id": str(manifest.get("case_id", "")),
+        "profile": str(manifest.get("profile", "")),
+        "collection_method": str(coll.get("method", "")),
+        "workstation": str(coll.get("workstation", "")),
+        "account": str(coll.get("account", "")),
+        "started_at": str(coll.get("started_at", "")),
+        "finished_at": str(coll.get("finished_at", "")),
+        "parameters": dict(coll.get("parameters", {}) or {}),
+        "raw_logs_staging": dict(manifest.get("raw_logs_staging", {}) or {}),
+    }
 
 
 def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]:
@@ -113,7 +159,11 @@ def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]
             host_meta=manifest.get("host", {}) or {},
             source=str(path),
             host_name=(manifest.get("host", {}) or {}).get("computer", ""),
+            raw_logs=list(manifest.get("raw_logs", []) or []),
+            method=method_of(manifest),
         )
+        # v2.8: every event with a record number points at its row in the original log
+        sources.annotate(ev.events, ev.raw_logs, ev.host)
         return ev, manifest
     finally:
         if tmp:

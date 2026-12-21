@@ -450,10 +450,32 @@ def build_coverage(host: str, events: list, sysmon_events: list | None = None) -
             "sysmon_present": bool(sysmon_events), "sysmon_events_collected": len(sysmon_events or [])}
 
 
+# v2.8: each event carries its EventRecordID, numbered per log in the order the host wrote
+# them (a real log interleaves other events, hence the gaps). These are synthetic, so the
+# packages carry no raw .evtx: a finding cites "Security log #48217", the row's number in
+# the host's own log, never a file that does not exist.
+RECORD_BASE = {"Security": 48210, "System": 2140, "Microsoft-Windows-PowerShell/Operational": 910}
+
+
+def with_record_ids(events: list[dict], host: str) -> list[dict]:
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from afa import timeutil
+    out = [dict(e) for e in events]
+    count: dict[str, int] = {}
+    for e in sorted(out, key=lambda x: timeutil.key(x.get("ts"))):
+        ch = e.get("channel") or "Security"
+        n = count.get(ch, 0)
+        e["record_id"] = RECORD_BASE.get(ch, 300) + 7 * n + sum(map(ord, host)) % 50
+        count[ch] = n + 1
+    return out
+
+
 def write_package(host: str, files: dict, dirname: str) -> None:
     pkg = OUT / dirname
     pkg.mkdir(parents=True, exist_ok=True)
     files = dict(files)
+    files["events.json"] = with_record_ids(files["events.json"], host)
     files["coverage.json"] = build_coverage(host, files["events.json"], files.get("sysmon.json"))
     os_cap, role = HOST_ROLE[host]
     entries = []
@@ -463,7 +485,7 @@ def write_package(host: str, files: dict, dirname: str) -> None:
         sha = hashlib.sha256(path.read_bytes()).hexdigest().upper()
         entries.append({"name": name, "sha256": sha, "count": len(data) if isinstance(data, list) else 1})
     manifest = {
-        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.4.0",
+        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.8.0",
         "profile": "quick",
         "host": {"computer": host, "os": os_cap, "os_version": "10.0.20348",
                  "boot_time": at(host, "2026-05-01T22:00:00Z"), "current_user": "OPS\\ir-collector",
@@ -477,8 +499,14 @@ def write_package(host: str, files: dict, dirname: str) -> None:
         # who collected, from where: the collector's own session, set aside by the analyzer
         "collection": {"method": "winrm", "workstation": "OPS-WS-04", "workstation_ips": ["192.0.2.40"],
                        "account": "OPS\\ir-collector", "started_at": "2026-05-02T10:29:00Z",
-                       "finished_at": "2026-05-02T10:31:00Z"},
+                       "finished_at": "2026-05-02T10:31:00Z",
+                       "parameters": {"profile": "quick", "case_id": "IR-2026-045", "days": 7,
+                                      "max_events": 2000, "raw_logs": False, "throttle_limit": 16}},
         "warnings": [], "channel_counts": {},
+        "raw_logs": [],
+        "raw_logs_staging": {"mode": "off", "target_path": "", "removed": None,
+                             "note": "synthetic sample (examples/make_sample_case.py): no raw .evtx files; "
+                                     "records are cited by their number in each host's own log"},
         "files": entries,
     }
     (pkg / "manifest.json").write_text(json.dumps(manifest, indent=2))

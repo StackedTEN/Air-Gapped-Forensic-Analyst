@@ -26,7 +26,8 @@
     "task_name": "",
     "client_process_id": "",
     "rpc_locality": "",
-    "account_hash": ""
+    "account_hash": "",
+    "record_id": 48237
   },
   {
     "ts": "2026-05-02T09:50:00Z",
@@ -55,7 +56,8 @@
     "task_name": "",
     "client_process_id": "",
     "rpc_locality": "",
-    "account_hash": ""
+    "account_hash": "",
+    "record_id": 48244
   },
   {
     "ts": "2026-05-02T09:50:01Z",
@@ -84,7 +86,8 @@
     "task_name": "",
     "client_process_id": "",
     "rpc_locality": "",
-    "account_hash": ""
+    "account_hash": "",
+    "record_id": 48251
   },
   {
     "ts": "2026-05-02T09:51:00Z",
@@ -113,7 +116,8 @@
     "task_name": "",
     "client_process_id": "",
     "rpc_locality": "",
-    "account_hash": ""
+    "account_hash": "",
+    "record_id": 48258
   },
   {
     "ts": "2026-05-02T09:55:00Z",
@@ -142,6 +146,7 @@
     "task_name": "",
     "client_process_id": "",
     "rpc_locality": "",
-    "account_hash": ""
+    "account_hash": "",
+    "record_id": 48265
   }
 ]

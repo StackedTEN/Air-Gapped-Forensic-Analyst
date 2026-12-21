@@ -114,6 +114,44 @@ becomes what gets hunted on every host.
   deterministic layout. A test proves no edge dangles, the attack path is the host-to-host backbone,
   and a shared C2 connects the whole fleet.
 
+### Evidence that holds up (`afa/sources.py`, `afa/register.py`, the collector's raw logs)
+
+v2.8 makes every finding traceable to its row in the original log, because a customer report has
+to survive another examiner checking it. These are invariants, each with a test:
+
+- Every event row carries `record_id`: the EventRecordID as an int, or `""` when the source had none
+  (older packages, exports without it). `normalize.record_id()` is the only coercion.
+- `sources.annotate()` cites `"<file> #<record>"` (with the file's SHA-256 and a `Get-WinEvent -Path`
+  reproduce command) ONLY for a raw export that arrived intact (manifest `raw_logs` entry with a
+  `sha256` and no `error`). Otherwise it names the live log (`"Security log #N"`, reproduce with
+  `-LogName ... on <host>, while the record is still in its live log`). A row without a record number
+  gets no reference. Never invent a file or a record.
+- Raw `.evtx` exports are listed in the manifest `files` with `raw: true`, so `verify_package` checks
+  them like every other file; a changed raw log fails custody and blocks analysis.
+- The collector's ONLY write on a remote target is one staging folder,
+  `%SystemRoot%\Temp\AFA-<12 hex>`: exported with `wevtutil epl`, hashed there, copied back with
+  `Copy-Item -FromSession`, hashed here, compared (`match`), then removed. The removal is guarded by
+  the regex `\\Temp\\AFA-[0-9a-f]{12}$` so nothing else can ever be deleted. A local run exports
+  straight into the package's `evtx/` folder. `-NoRawLogs` turns it all off. Every step is recorded
+  in the manifest (`raw_logs`, `raw_logs_staging`).
+- The manifest records the method: `collector_sha256` and `collection.parameters`. The HTML report's
+  *Evidence sources and method* section is built from it (`report.render_sources_section`).
+- Package zips are extracted by `package._safe_extract`: Windows PowerShell 5.1's Compress-Archive
+  writes backslash entry names, so both separators are folders; absolute paths, drive letters and
+  `..` are dropped, and nothing is written outside the destination.
+- A log is cleared only by the Security log's 1102 or the System log's 104 (`normalize.is_log_clear`).
+  The RDP client log has its own, unrelated 1102. Any new event ID that another channel also uses
+  must be matched by channel, never by number alone.
+- The v2.8 tools (`event_source`, `defender_detections`, `inbound_rdp`, `group_changes`,
+  `dc_authentication`, `directory_changes`, `share_access`, `powershell_engine`, and
+  `case_event_source`) state facts from their events. Each reads its log's state from coverage:
+  `read`, `absent` (not on the host) or `unknown` (not collected), and a quiet result on an absent or
+  unknown log is said to be exactly that, never a clean result. Privileged groups are recognized by
+  well-known SID or domain RID first (group names are localized), then by name. Verdicts such as
+  Kerberoasting or DCSync are NOT asserted by these tools; they belong to rules with evidence (v2.9).
+- The evidence register (`afa intake`, `afa register-verify`) is a hash chain: each entry carries the
+  SHA-256 of the entry before it and of its own canonical JSON. It only reads evidence.
+
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
 - Timestamps are compared as instants (`timeutil.key/parse`), never as strings: real collections mix `…Z`, 7-digit fractions and local `-05:00` offsets. Don't reintroduce a string comparison of times anywhere that orders events.
@@ -151,10 +189,12 @@ afa/sysmon.py     Sysmon resolvers (optional, read ONLY when a host ran Sysmon):
                   (2), WMI persistence (19/20/21), lateral named pipes (17/18), raw volume read
                   (9), NTFS ADS (15), masquerade (1) — the image-load / in-memory telemetry
                   built-in auditing cannot record; each grounded, each silent without Sysmon
+afa/sources.py    each event's record in its original log (raw .evtx + SHA-256 + reproduce command)
+afa/register.py   the evidence register: files the customer sends, hashed into a chained record
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (12 tools) for grounded questions across every host,
+afa/case_tools.py the case-level tool belt (13 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
@@ -205,7 +245,8 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 ### CLI commands (`afa/cli.py`)
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
-multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `gui --packages`.
+multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `gui --packages`. The
+evidence register: `intake` · `register-verify`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
 run `--mode offline` (default) or `--mode local`, and refuse cloud. `gui` binds `127.0.0.1:8420` by default.
@@ -236,7 +277,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **254 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **288 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and
@@ -271,7 +312,7 @@ normalizer, add the test that proves it finds the real artifact **and** stays qu
 ## Conventions & gotchas
 
 - **Python ≥ 3.10** (`pyproject.toml`). Validated locally on 3.14.
-- The collector is **strictly read-only** and does **live triage, not disk imaging**. Keep it that way: it must only read OS-native facilities and write solely to its output folder. The clock measurement reads the target's clock (WinRM) or sends one SNTP query (`-TimeReference`); it never sets a clock.
+- The collector is **read-only toward the evidence** and does **live triage, not disk imaging**. Keep it that way: it must only read OS-native facilities, write to its output folder, and on a remote target write nothing but the one guarded raw-log staging folder described above (removed after a verified copy; `-NoRawLogs` for none at all). The clock measurement reads the target's clock (WinRM) or sends one SNTP query (`-TimeReference`); it never sets a clock.
 - **PowerShell `switch` trap (fixed):** inside `switch ($eid) { ... }`, `$_` is the switch value (the event id), not the event. Event parsing now lives in the `ConvertTo-AfaEvent` function, which reads the event through `$evt` and its `Get-EventDataMap` table; `TestCollector.test_reads_the_event_not_the_switch_value` and `tests/collector_functions.ps1` guard it. The collector runs end to end on a Windows PowerShell 5.1 runner in CI (`.github/workflows/collector-live.yml`); a fanned-out run across separate lab hosts is the remaining field check.
 - **Writing JSON arrays:** `ConvertTo-Json` of an empty list writes nothing and of a one-item list writes a bare object, so `Write-Package` always calls `ConvertTo-Json -InputObject @(...)` on a filtered array. A regression here makes `events.json` an object the loader can't read. `tests/collector_functions.ps1` guards the empty/one/many cases.
 - **Encoding boundary (fixed):** Windows PowerShell 5.1's `Out-File -Encoding utf8` writes a UTF-8

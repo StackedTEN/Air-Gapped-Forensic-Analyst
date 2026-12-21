@@ -46,6 +46,7 @@ from .clock import clock_info, corrected_evidence, describe
 from .lateral import TECHNIQUES as LATERAL_TECHNIQUES
 from .lateral import corroborate, is_local_address
 from .package import load_package, verify_package
+from .sources import suffix as _source_suffix
 from .rootcause import build_reconstruction
 from .tools import (TACTIC_ORDER, _is_external, _is_suspicious_path, _remote_host,
                     account_changes, corroborated_c2, map_attack)
@@ -354,7 +355,7 @@ def _logon_edges(hosts: list[dict]) -> tuple[list[dict], list[dict], list[dict]]
                 "src_ip": src_ip, "src_host": src_host,
                 "outcome": "success" if eid == SUCCESS_LOGON else "failed",
                 "evidence": f"{dest} {e.get('channel','Security')} event {eid}: "
-                            f"{e.get('detail','')}",
+                            f"{e.get('detail','')}{_source_suffix(e)}",
                 "package": h["package"],
             }
             if raw_user and not is_pivot_account(raw_user):
@@ -497,6 +498,8 @@ def _timeline(hosts: list[dict]) -> list[dict]:
                 "event_id": e.get("event_id"), "process": e.get("process", ""),
                 "detail": e.get("detail", ""),
             }
+            if e.get("source"):
+                entry["source"] = e["source"]       # its record in the original log (v2.8)
             if e.get("ts_host") and e.get("ts_host") != e.get("ts"):
                 entry["ts_host"] = e["ts_host"]      # as the host's own clock wrote it
             if e.get("src_ip") or e.get("src_host"):

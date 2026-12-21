@@ -320,6 +320,48 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
 
 
 @app.command()
+def intake(paths: list[Path] = typer.Argument(..., help="files or folders the customer sent"),
+           register: Path = typer.Option(..., "--register", help="the case's evidence register (JSON lines)"),
+           case_id: str = typer.Option("", "--case", help="case id"),
+           received_from: str = typer.Option("", "--from", help="who sent it (name and role)"),
+           received_via: str = typer.Option("", "--via", help="how it arrived (SFTP, share link, USB, email)"),
+           note: str = typer.Option("", "--note", help="anything else worth recording"),
+           recorded_by: str = typer.Option("", "--by", help="who is recording it")):
+    """Record evidence as it arrives: hash every file and chain it into the case's register."""
+    from .register import intake as _intake
+    try:
+        entries = _intake(paths, register, case_id, received_from, received_via, note, recorded_by)
+    except FileNotFoundError as exc:
+        typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    for e in entries:
+        cust = e.get("package_custody")
+        tag = ""
+        if cust and cust.get("checked"):
+            tag = "  [package custody: " + ("verified" if cust["ok"] else "FAILED " + ", ".join(cust["failed"])) + "]"
+        typer.echo(f"  #{e['seq']:<4} {e['sha256']}  {e['size']:>12,}  {e['file']}{tag}")
+    typer.echo(f"\n  {len(entries)} file(s) recorded in {register}\n")
+
+
+@app.command("register-verify")
+def register_verify(register: Path = typer.Option(..., "--register", help="the case's evidence register"),
+                    rehash: bool = typer.Option(False, "--rehash", help="also re-hash every file still on disk")):
+    """Check the evidence register's hash chain (and, with --rehash, the files themselves)."""
+    from .register import verify as _verify
+    r = _verify(register, rehash=rehash)
+    for p in r["chain_problems"]:
+        typer.secho(f"  CHAIN  {p}", fg=typer.colors.RED)
+    for p in r["files_changed"]:
+        typer.secho(f"  CHANGED  {p}", fg=typer.colors.RED)
+    for p in r["files_missing"]:
+        typer.echo(f"  not at its recorded path (moved or removed): {p}")
+    verdict = "register intact" if r["ok"] else "register FAILED verification"
+    typer.echo(f"\n  {verdict}: {r['entries']} entr{'y' if r['entries'] == 1 else 'ies'}"
+               f"{', files re-hashed' if rehash else ''}\n")
+    raise typer.Exit(0 if r["ok"] else 1)
+
+
+@app.command()
 def tools():
     """List the forensic tools available to the agent."""
     for n in tool_names():

@@ -1428,7 +1428,7 @@ class TestCaseTools:
         names = set(case_tool_names())
         assert names == {"case_overview", "case_lateral_movement", "case_clocks", "case_shared_indicators",
                          "case_find_indicator", "case_timeline", "case_attack", "case_coverage",
-                         "case_sysmon", "case_ioc_sweep", "case_host_findings"}
+                         "case_sysmon", "case_ioc_sweep", "case_auto_sweep", "case_host_findings"}
         assert {s["function"]["name"] for s in case_tool_specs()} == names
         assert "error" in case_dispatch("nope", {}, self.case)
         assert "error" in case_dispatch("case_find_indicator", {"bogus": 1}, self.case)
@@ -2502,7 +2502,8 @@ class TestSysmonPlanner:
 # report which indicators are clean. The enterprise "I have intel, sweep the
 # fleet" capability.
 # --------------------------------------------------------------------------
-from afa.case_tools import case_ioc_sweep, sweep_indicators
+from afa.case_tools import (case_auto_sweep, case_ioc_sweep, gather_case_indicators,
+                            sweep_indicators)
 from afa.intel import classify, parse_intel
 
 
@@ -2589,9 +2590,64 @@ class TestIocSweep:
         from typer.testing import CliRunner
 
         from afa.cli import app
-        res = CliRunner().invoke(app, ["sweep", "--packages", CASE,
+        res = CliRunner().invoke(app, ["sweep", "--packages", CASE, "--manual-only",
                                        "--ioc", "203.0.113.45", "--ioc", "198.51.100.99"])
         assert res.exit_code == 0
         assert "IOC SWEEP" in res.stdout
         assert "HIT" in res.stdout and "203.0.113.45" in res.stdout
         assert "MISS" in res.stdout
+
+
+class TestAutoSweep:
+    """The sweep seeded from the forensic analysis's own indicators (the closed DFIR loop)."""
+
+    def setup_method(self):
+        self.case = open_case(CASE)
+
+    def test_gather_pulls_the_analysis_own_indicators_with_origin(self):
+        g = gather_case_indicators(self.case)
+        by_value = {i["value"]: i for i in g}
+        # the C2, the dropper hash and the reused account the analysis extracted are all present
+        assert "203.0.113.45" in by_value
+        assert "svc_backup" in by_value
+        assert any(v.upper().startswith("A94A8FE5") for v in by_value)
+        # each indicator records WHERE it came from, and a shared one names both sources
+        assert by_value["203.0.113.45"]["origins"], "every gathered indicator carries its origin"
+        acct = by_value["svc_backup"]["origins"]
+        assert any("analysis of" in o for o in acct) and any("shared across" in o for o in acct)
+
+    def test_auto_sweep_finds_the_planted_indicators_across_the_fleet(self):
+        r = case_auto_sweep(self.case)
+        assert r["from_analysis"] is True and r["ioc_count"] >= 6
+        by_value = {x["value"]: x for x in r["results"]}
+        # the C2 the analysis surfaced is swept and confirmed on all three hosts
+        c2 = by_value["203.0.113.45"]
+        assert c2["hit"] and {h["host"] for h in c2["hosts"]} == {"WEB-01", "DB-02", "DC-01"}
+        # and it is corroborated: more than one independent source pointed at it / it spreads
+        assert c2["corroboration"]["corroborated"] and c2["corroboration"]["sources"] >= 2
+
+    def test_a_single_host_finding_is_shown_spreading_to_the_fleet(self):
+        # svc_backup is first surfaced by WEB-01's analysis; the sweep must show the spread
+        r = case_auto_sweep(self.case)
+        acct = {x["value"]: x for x in r["results"]}["svc_backup"]
+        assert acct["host_count"] == 3, "the reused account reaches every host once swept"
+        # the per-host correlation view lists which indicators cluster on each machine
+        assert {b["host"] for b in r["by_host"]} == {"WEB-01", "DB-02", "DC-01"}
+        assert any("svc_backup" in b["indicators"] for b in r["by_host"])
+
+    def test_analyst_intel_merges_on_top_without_losing_analysis_origin(self):
+        # a clean analyst IOC is added; a value also in the analysis gains an analyst origin
+        r = case_auto_sweep(self.case, iocs=["198.51.100.99", "203.0.113.45"])
+        by_value = {x["value"]: x for x in r["results"]}
+        assert not by_value["198.51.100.99"]["hit"]  # analyst-only, clean
+        origins = by_value["203.0.113.45"]["origins"]
+        assert any("analysis of" in o for o in origins) and any("analyst intel" in o for o in origins)
+
+    def test_cli_auto_sweep_is_the_default(self):
+        from typer.testing import CliRunner
+
+        from afa.cli import app
+        res = CliRunner().invoke(app, ["sweep", "--packages", CASE])
+        assert res.exit_code == 0
+        assert "seeded from the forensic analysis" in res.stdout
+        assert "corroborated" in res.stdout and "CORRELATION" in res.stdout

@@ -711,21 +711,35 @@ def render_sweep_terminal(result: dict, case_id: str = "") -> str:
     if result.get("error"):
         return f"IOC sweep: {result['error']}"
     hosts_n = len(result.get("hosts_searched", []))
+    seeded = "  ·  seeded from the forensic analysis" if result.get("from_analysis") else ""
     out = [f"IOC SWEEP{('  ·  case ' + case_id) if case_id else ''}"
-           f"  ·  {result['ioc_count']} indicator(s) across {hosts_n} host(s)"]
+           f"  ·  {result['ioc_count']} indicator(s) across {hosts_n} host(s){seeded}"]
     affected = result.get("hosts_affected", [])
     out.append(f"  {result['hits']} hit · {result['clean']} clean"
+               f" · {result.get('corroborated', 0)} corroborated"
                + (f"  ·  hosts affected: {', '.join(affected)}" if affected else ""))
     out.append("")
     for r in result.get("results", []):
         label = f"  ({r['label']})" if r.get("label") else ""
         if r["hit"]:
             hosts = ", ".join(h["host"] for h in r["hosts"])
-            out.append(f"HIT   {r['value'][:48]:<48} {r['type']:<9} {r['host_count']} host(s): {hosts}{label}")
-            for ex in r["examples"][:3]:
-                out.append(f"         {ex['host']} {ex['artifact']}  {ex['what'][:92]}")
+            mark = "  [corroborated]" if r.get("corroboration", {}).get("corroborated") else ""
+            out.append(f"HIT   {r['value'][:48]:<48} {r['type']:<9} {r['host_count']} host(s): {hosts}{label}{mark}")
+            for o in r.get("origins", [])[:3]:
+                out.append(f"         from: {o}")
+            for ex in r["examples"][:2]:
+                out.append(f"         seen: {ex['host']} {ex['artifact']}  {ex['what'][:84]}")
         else:
             out.append(f"MISS  {r['value'][:48]:<48} {r['type']:<9} clean{label}")
+            for o in r.get("origins", [])[:2]:
+                out.append(f"         from: {o}")
+    corr = result.get("by_host", [])
+    if corr and result.get("from_analysis"):
+        out.append("")
+        out.append("CORRELATION  ·  indicators seen per host")
+        for b in corr:
+            out.append(f"  {b['host']:<10} {len(b['indicators'])} indicator(s): "
+                       f"{', '.join(v[:28] for v in b['indicators'][:6])}")
     return "\n".join(out)
 
 
@@ -760,6 +774,17 @@ _SWEEP_CSS = """
     background:var(--ink2); border:1px solid var(--line); border-left:3px solid var(--gold);
     border-radius:7px; padding:5px 9px; margin:5px 0 0; word-break:break-word; }
   .prov .p1 { color:var(--ember); }
+  .origin { font-size:11.5px; color:var(--muted); margin:4px 0 0; padding-left:10px;
+    border-left:2px solid var(--line); }
+  .origin b { color:var(--gold); font-weight:600; }
+  .cor { display:inline-block; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10.5px;
+    padding:2px 7px; border-radius:999px; margin-top:5px; color:var(--gold);
+    border:1px solid rgba(138,97,16,.4); background:rgba(138,97,16,.07); }
+  h2 { font-size:15px; margin:30px 0 4px; }
+  .corr-note { color:var(--muted); font-size:12.5px; margin:0 0 8px; }
+  .chip { display:inline-block; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px;
+    padding:3px 8px; border-radius:6px; border:1px solid var(--line); margin:0 5px 5px 0;
+    background:var(--ink2); }
   footer { margin-top:28px; color:var(--faint); font-size:12px; }
 """
 
@@ -770,26 +795,45 @@ def render_sweep_html(result: dict, case_id: str = "") -> str:
     for r in result.get("results", []):
         cls = "hit" if r["hit"] else "miss"
         label = f'<span class="lbl">{_html.escape(r["label"])}</span>' if r.get("label") else ""
+        origins = "".join(
+            f'<div class="origin"><b>from</b> {_html.escape(o)}</div>' for o in r.get("origins", [])[:4])
         if r["hit"]:
             hosts = ", ".join(_html.escape(h["host"]) for h in r["hosts"])
             prov = "".join(
                 f'<div class="prov"><span class="p1">{_html.escape(e["host"])} · {_html.escape(e["artifact"])}</span> '
                 f'{_html.escape(e["what"])}</div>' for e in r["examples"][:4])
             cell = f"{hosts}{prov}"
-            state = f"HIT · {r['host_count']}"
+            c = r.get("corroboration", {})
+            badge = (f'<br><span class="cor">corroborated · {c["sources"]} source(s) · '
+                     f'{c["hosts"]} host(s) · {c["artifact_types"]} artifact type(s)</span>'
+                     if c.get("corroborated") else "")
+            state = f"HIT · {r['host_count']}{badge}"
         else:
             cell = "—"
             state = "clean"
         rows.append(
-            f'<tr class="{cls}"><td class="v">{_html.escape(r["value"])} {label}</td>'
+            f'<tr class="{cls}"><td class="v">{_html.escape(r["value"])} {label}{origins}</td>'
             f'<td class="t">{_html.escape(r["type"])}</td>'
             f'<td class="s">{state}</td><td>{cell}</td></tr>')
     if result.get("error"):
         rows = [f'<tr><td colspan="4">{_html.escape(result["error"])}</td></tr>']
     affected = ", ".join(_html.escape(h) for h in result.get("hosts_affected", [])) or "none"
+    seeded = " · seeded from the forensic analysis" if result.get("from_analysis") else ""
     sub = (f"{result.get('ioc_count', 0)} indicators · "
            f"{result.get('hits', 0)} hit · {result.get('clean', 0)} clean · "
-           f"{len(result.get('hosts_searched', []))} hosts searched · hosts affected: {affected}")
+           f"{result.get('corroborated', 0)} corroborated · "
+           f"{len(result.get('hosts_searched', []))} hosts searched · hosts affected: {affected}{seeded}")
+    corr_block = ""
+    by_host = result.get("by_host", [])
+    if by_host and result.get("from_analysis"):
+        cards = "".join(
+            f'<p class="corr-note"><b>{_html.escape(b["host"])}</b> · {len(b["indicators"])} indicator(s)</p>'
+            + "".join(f'<span class="chip">{_html.escape(v)}</span>' for v in b["indicators"])
+            for b in by_host)
+        corr_block = ('<h2>Correlation · indicators per host</h2>'
+                      '<p class="corr-note">Which of the swept indicators cluster on each host, '
+                      'so a shared foothold shows up as the same indicators recurring across machines.</p>'
+                      + cards)
     head = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             f"<title>IOC sweep{(' · ' + case_id) if case_id else ''}</title><style>"
@@ -800,6 +844,7 @@ def render_sweep_html(result: dict, case_id: str = "") -> str:
             '<table><thead><tr><th>Indicator</th><th>Type</th><th>Result</th>'
             '<th>Hosts &amp; evidence</th></tr></thead><tbody>'
             + "".join(rows) + "</tbody></table>"
+            + corr_block +
             '<footer>Every hit traces to a collected, custody-checked artifact. '
             'A clean result means the indicator was not present in what was collected, '
             "bounded by each host's collection coverage.</footer></div></body></html>")

@@ -207,7 +207,8 @@ $EventTargets = @(
 
 # ---- the collection scriptblock; runs locally or on a remote host ----
 $CollectCore = {
-  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $RawLogs, $StageDir)
+  # $ExportRawLogs, not $RawLogs: PowerShell names are case-insensitive, and $rawLogs below is the list
+  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir)
 
   $warnings = New-Object System.Collections.ArrayList
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -1264,7 +1265,7 @@ $CollectCore = {
   # Windows\Temp, which the collecting workstation copies back, hash-checks and deletes.
   $rawLogs = New-Object System.Collections.ArrayList
   $rawStage = ''
-  if ($RawLogs) {
+  if ($ExportRawLogs) {
     $rawStage = if ($StageDir) { $StageDir } else {
       Join-Path $env:SystemRoot ('Temp\AFA-' + ([guid]::NewGuid().ToString('N').Substring(0, 12))) }
     try { New-Item -ItemType Directory -Force -Path $rawStage -ErrorAction Stop | Out-Null }

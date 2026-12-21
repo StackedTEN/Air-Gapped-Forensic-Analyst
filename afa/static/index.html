@@ -227,6 +227,39 @@
   .elabel.shared{fill:var(--gold)} .elabel.off{fill:var(--faint)}
   .legend{font-family:var(--mono);font-size:10.5px;color:var(--faint);display:flex;flex-wrap:wrap;gap:18px;margin:0 0 6px}
   .legend .l-pivot{color:var(--ember)} .legend .l-off{color:var(--faint)} .legend .l-shared{color:var(--gold)}
+  /* interactive network graph screen */
+  .glayout{display:grid;grid-template-columns:1fr 300px;gap:16px;align-items:start}
+  @media(max-width:1100px){.glayout{grid-template-columns:1fr}}
+  .gcanvas-card{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:6px;overflow:hidden}
+  svg.ggraph{width:100%;height:auto;display:block;touch-action:none;user-select:none}
+  .ggraph .gedge{fill:none;stroke:var(--line);stroke-width:1.2}
+  .ggraph .gedge.seen{stroke:var(--gold);stroke-opacity:.5}
+  .ggraph .gedge.pivot{stroke:var(--ember);stroke-width:2}
+  .ggraph .gedge.pivot.off{stroke:var(--faint);stroke-width:1.3;stroke-dasharray:2 4}
+  .ggraph .gedge.dim{stroke-opacity:.07}
+  .ggraph .elabel.pivot{fill:var(--ember)}
+  .ggraph .gnode{cursor:pointer}
+  .ggraph .gnode.dim{opacity:.16}
+  .ggraph .ghost rect{fill:var(--ink2);stroke:var(--line);stroke-width:1.5}
+  .ggraph .ghost.entry rect{stroke:var(--ember);stroke-width:2;fill:var(--ember-soft)}
+  .ggraph .ghost text.n{fill:var(--text-strong);font-family:var(--mono);font-size:13px;font-weight:600;text-anchor:middle}
+  .ggraph .ghost text.ip{fill:var(--muted);font-family:var(--mono);font-size:9.5px;text-anchor:middle}
+  .ggraph .gioc circle{fill-opacity:.16;stroke-width:1.6}
+  .ggraph .gioc.corrob circle{stroke-width:3}
+  .ggraph .gioc text{fill:var(--text);font-family:var(--mono);font-size:10px;text-anchor:middle}
+  .ggraph .gnode.sel rect,.ggraph .gnode.sel circle{stroke:var(--teal);stroke-width:3}
+  .gside{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:14px 16px;position:sticky;top:12px}
+  .gside .ghead{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ember);margin:0 0 4px;word-break:break-word}
+  .gside .gsub{font-family:var(--mono);font-size:10px;color:var(--faint);margin:0 0 10px}
+  .gside .gempty{color:var(--faint);font-size:12.5px;line-height:1.6}
+  .gside .gk{font-family:var(--mono);font-size:10px;color:var(--faint);letter-spacing:.04em;text-transform:uppercase;margin:12px 0 3px}
+  .gside .gv{font-size:13px;word-break:break-word}
+  .gside .gorigin{border-left:2px solid var(--gold);padding:2px 0 2px 9px;margin:5px 0;font-size:12px;color:var(--muted);line-height:1.5}
+  .gside .gp{font-family:var(--mono);font-size:10.5px;color:var(--faint);word-break:break-word;margin:3px 0}
+  .gside .gcorr{display:inline-block;font-family:var(--mono);font-size:10px;color:var(--gold);border:1px solid var(--ember-line);border-radius:999px;padding:2px 8px;margin-top:6px}
+  .glegend{font-family:var(--mono);font-size:10.5px;color:var(--faint);display:flex;flex-wrap:wrap;gap:16px;margin:12px 2px 0;align-items:center}
+  .glegend .sw{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:middle;margin-right:5px;border:1.5px solid currentColor;background:currentColor;opacity:.85}
+  .glegend .ln{display:inline-block;width:18px;height:0;border-top:2px solid currentColor;vertical-align:middle;margin-right:5px}
   .hgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
   .hcard{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:var(--panel);
     display:flex;flex-direction:column;gap:6px}
@@ -294,7 +327,7 @@ const NAV_GROUPS=[
     ["services_inst","Service installs"],["tasks_inst","Scheduled tasks"],["creds","Explicit credentials"]]]
 ];
 const CAMP_NAV=[
-  ["Campaign",[["c_overview","Overview"],["c_path","Attack path"],["c_leads","Leads & attempts"],
+  ["Campaign",[["c_overview","Overview"],["c_path","Attack path"],["c_graph","Network graph"],["c_leads","Leads & attempts"],
     ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_attack","ATT&CK rollup"],
     ["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
@@ -415,6 +448,7 @@ function show(id){
   }
   if(TABLE_VIEWS.includes(id)) wireFilter();
   if(id==="c_timeline") wireHostFilter();
+  if(id==="c_graph") wireGraph();
   const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
   try{ history.replaceState(null,"","#"+addr); }catch(e){}
   window.scrollTo(0,0);
@@ -425,6 +459,134 @@ function wireHostFilter(){
     const on=new Set([...document.querySelectorAll(".hchip.on")].map(x=>x.dataset.h));
     document.querySelectorAll("#tbody tr").forEach(tr=>{ tr.style.display=on.has(tr.dataset.h)?"":"none"; });
   }));
+}
+
+// ---- interactive campaign network graph (hosts + indicators, every edge grounded) ----
+const SVGNS="http://www.w3.org/2000/svg";
+const GTYPE_VAR={ipv4:"--ember",ipv6:"--ember",domain:"--teal",url:"--teal",email:"--teal",
+  sha256:"--gold",sha1:"--gold",md5:"--gold",account:"--text-strong",path:"--muted",
+  filename:"--muted",registry:"--muted"};
+const gcol=t=>`var(${GTYPE_VAR[t]||"--faint"})`;
+function gShort(n){
+  if(n.kind==="host") return n.label;
+  const v=n.label;
+  if(n.type==="path"||n.type==="filename"){ const p=v.split(/[\\/]/); return p[p.length-1]||v; }
+  return v.length>16?v.slice(0,14)+"…":v;
+}
+async function wireGraph(){
+  const host=$("#gcanvas"); if(!host) return;
+  let g=window.__graph;
+  if(!g){ try{ g=await (await fetch("/api/graph")).json(); window.__graph=g; }
+    catch(e){ if($("#gcanvas")) $("#gcanvas").textContent="Could not load the graph."; return; } }
+  if(!$("#gcanvas")) return;                 // navigated away while fetching
+  const W=920,H=470,BAND=Math.round(H*0.52),PADX=92,TOP=56,BOT=H-44;
+  const byId={}; g.nodes.forEach(n=>byId[n.id]=n);
+  // hosts fixed on the attack-order backbone; indicators settle around them
+  const order=attackOrder().map(h=>"host:"+h.host).filter(id=>byId[id]);
+  g.nodes.filter(n=>n.kind==="host"&&!order.includes(n.id)).forEach(n=>order.push(n.id));
+  order.forEach((id,i)=>{ const n=byId[id]; n.x=PADX+(W-2*PADX)*(order.length>1?i/(order.length-1):0.5); n.y=BAND; n.fixed=true; });
+  const iocs=g.nodes.filter(n=>n.kind==="indicator");
+  const connHosts=n=>g.edges.filter(e=>e.source===n.id).map(e=>byId[e.target]).filter(Boolean);
+  iocs.forEach((n,k)=>{ const hs=connHosts(n); const mx=hs.length?hs.reduce((s,h)=>s+h.x,0)/hs.length:W/2;
+    n.x=mx+((k%2)?26:-26); n.y=(k%2)?TOP+((k*53)%130):BOT-((k*53)%130); });
+  // deterministic relaxation: indicators repel each other, spring to their hosts, keep off the band
+  for(let it=0; it<340; it++){
+    iocs.forEach(a=>{ let fx=0,fy=0;
+      iocs.forEach(b=>{ if(a===b)return; let dx=a.x-b.x,dy=a.y-b.y,d=Math.hypot(dx,dy)||0.5; const f=9000/(d*d); fx+=dx/d*f; fy+=dy/d*f; });
+      g.nodes.filter(n=>n.kind==="host").forEach(h=>{ let dx=a.x-h.x,dy=a.y-h.y,d=Math.hypot(dx,dy)||0.5; if(d<120){ const f=5200/(d*d); fx+=dx/d*f; fy+=dy/d*f; } });
+      connHosts(a).forEach(h=>{ let dx=h.x-a.x,dy=h.y-a.y,d=Math.hypot(dx,dy)||0.5; const f=(d-120)*0.016; fx+=dx/d*f; fy+=dy/d*f; });
+      if(Math.abs(a.y-BAND)<52) fy+=(a.y<BAND?-1:1)*2.2;
+      a.x+=Math.max(-16,Math.min(16,fx)); a.y+=Math.max(-16,Math.min(16,fy));
+      a.x=Math.max(PADX/2,Math.min(W-PADX/2,a.x)); a.y=Math.max(TOP,Math.min(BOT,a.y));
+    });
+  }
+  iocs.forEach(n=>{ n.x=Math.round(n.x); n.y=Math.round(n.y); });
+
+  const mk=(tag,at,parent)=>{ const e=document.createElementNS(SVGNS,tag); for(const k in at) e.setAttribute(k,at[k]); if(parent)parent.appendChild(e); return e; };
+  host.innerHTML="";
+  const svg=mk("svg",{viewBox:`0 0 ${W} ${H}`,class:"ggraph",role:"img","aria-label":"campaign network graph"},host);
+  const defs=mk("defs",{},svg);
+  const m1=mk("marker",{id:"garrow",markerWidth:11,markerHeight:11,refX:9,refY:5,orient:"auto"},defs);
+  mk("path",{d:"M0,0 L10,5 L0,10 z",fill:"var(--ember)"},m1);
+  const m2=mk("marker",{id:"garrowoff",markerWidth:11,markerHeight:11,refX:9,refY:5,orient:"auto"},defs);
+  mk("path",{d:"M0,0 L10,5 L0,10 z",fill:"var(--faint)"},m2);
+  const gEdges=mk("g",{},svg), gNodes=mk("g",{},svg);
+
+  const edges=g.edges.map(e=>{ const s=byId[e.source],t=byId[e.target];
+    const cls="gedge "+(e.kind==="pivot"?("pivot"+(e.on_path?"":" off")):"seen");
+    const el=mk("path",{class:cls},gEdges); if(e.kind==="pivot") el.setAttribute("marker-end",e.on_path?"url(#garrow)":"url(#garrowoff)");
+    let lbl=null; if(e.kind==="pivot"&&e.label){ lbl=mk("text",{class:"elabel pivot"},gEdges); lbl.textContent=((e.ts||"").slice(11,16)+" "+e.label).trim(); }
+    return {raw:e,s,t,kind:e.kind,el,lbl}; });
+  function setGeom(e){ const a=e.s,b=e.t; if(!a||!b)return;
+    if(e.kind==="pivot"){ const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy)||1,ux=dx/d,uy=dy/d;
+      const sx=a.x+ux*68,sy=a.y+uy*68,ex=b.x-ux*76,ey=b.y-uy*76,cx=(a.x+b.x)/2,cy=Math.min(a.y,b.y)-54;
+      e.el.setAttribute("d",`M${sx.toFixed(1)},${sy.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}`);
+      if(e.lbl){ e.lbl.setAttribute("x",cx); e.lbl.setAttribute("y",cy-4); }
+    } else { e.el.setAttribute("d",`M${a.x},${a.y} L${b.x},${b.y}`); } }
+
+  const nodeEls=g.nodes.map(n=>{
+    const g1=mk("g",{class:"gnode "+(n.kind==="host"?("ghost"+(n.entry?" entry":"")):("gioc"+(n.corroborated?" corrob":""))),tabindex:0},gNodes);
+    mk("title",{},g1).textContent=n.kind==="host"?(n.label+(n.ip?" · "+n.ip:"")):(n.label+" ("+n.type+")");
+    if(n.kind==="host"){ mk("rect",{x:-64,y:-24,width:128,height:48,rx:10},g1);
+      mk("text",{class:"n",y:n.ip?-3:5},g1).textContent=n.label;
+      if(n.ip) mk("text",{class:"ip",y:15},g1).textContent=n.ip;
+      if(n.entry) mk("text",{class:"ip",y:-32,fill:"var(--ember)"},g1).textContent="entry";
+    } else { const r=n.corroborated?11:9; const c=mk("circle",{r,cx:0,cy:0},g1); c.setAttribute("fill",gcol(n.type)); c.setAttribute("stroke",gcol(n.type));
+      mk("text",{y:r+13},g1).textContent=gShort(n); }
+    return {n,g:g1}; });
+
+  edges.forEach(setGeom);
+  const posNode=n=>{ const x=nodeEls.find(e=>e.n===n); if(x)x.g.setAttribute("transform",`translate(${n.x},${n.y})`); };
+  g.nodes.forEach(posNode);
+
+  // highlight: focus a node -> dim everything not adjacent to it
+  const incident={}; edges.forEach(e=>{ (incident[e.raw.source]=incident[e.raw.source]||[]).push(e); (incident[e.raw.target]=incident[e.raw.target]||[]).push(e); });
+  function focus(id){
+    if(!id){ nodeEls.forEach(x=>x.g.classList.remove("dim")); edges.forEach(e=>e.el.classList.remove("dim")); return; }
+    const keep=new Set([id]); (incident[id]||[]).forEach(e=>{ keep.add(e.raw.source); keep.add(e.raw.target); });
+    nodeEls.forEach(x=>x.g.classList.toggle("dim",!keep.has(x.n.id)));
+    edges.forEach(e=>e.el.classList.toggle("dim",!(e.raw.source===id||e.raw.target===id)));
+  }
+  let SEL=null;
+  const esc2=s=>esc(String(s==null?"":s));
+  function side(id){
+    const el=$("#gside"); if(!el)return; const n=byId[id];
+    if(!n){ el.innerHTML=`<div class="ghead">Campaign graph</div><p class="gempty">Hover a node to trace its links. Click one for its evidence. Drag to rearrange.</p>`; return; }
+    const seen=(incident[id]||[]);
+    if(n.kind==="host"){
+      const ins=seen.filter(e=>e.kind==="pivot"&&e.raw.target===id), outs=seen.filter(e=>e.kind==="pivot"&&e.raw.source===id);
+      const ind=seen.filter(e=>e.kind==="seen");
+      let h=`<div class="ghead">${esc2(n.label)}</div><div class="gsub">host · ${esc2(n.role)}${n.ip?" · "+esc2(n.ip):""}</div>`;
+      if(ins.length||outs.length){ h+=`<div class="gk">Lateral movement</div>`;
+        ins.forEach(e=>h+=`<div class="gp">← from ${esc2(byId[e.raw.source].label)} · ${esc2(e.raw.label)}${e.raw.on_path?"":" · off path"}</div>`);
+        outs.forEach(e=>h+=`<div class="gp">→ to ${esc2(byId[e.raw.target].label)} · ${esc2(e.raw.label)}${e.raw.on_path?"":" · off path"}</div>`); }
+      h+=`<div class="gk">Indicators seen here (${ind.length})</div>`;
+      ind.length?ind.forEach(e=>{ const io=byId[e.raw.source]; h+=`<div class="gv">${esc2(io.label)}</div><div class="gp">${esc2((e.raw.artifacts||[]).join(", "))} · ${e.raw.hits} hit(s)</div>`; }):h+=`<p class="gp">none</p>`;
+      el.innerHTML=h;
+    } else {
+      const c=n.corroboration||{};
+      let h=`<div class="ghead">${esc2(n.label)}</div><div class="gsub">indicator · ${esc2(n.type)} · seen on ${n.host_count} host(s)</div>`;
+      if(c.corroborated) h+=`<div class="gcorr">corroborated · ${c.sources} source(s) · ${c.hosts} host(s) · ${c.artifact_types} artifact type(s)</div>`;
+      h+=`<div class="gk">Where it came from</div>`; (n.origins||[]).forEach(o=>h+=`<div class="gorigin">${esc2(o)}</div>`);
+      h+=`<div class="gk">Seen on</div>`;
+      seen.filter(e=>e.kind==="seen").forEach(e=>{ const ho=byId[e.raw.target]; h+=`<div class="gv">${esc2(ho.label)}</div><div class="gp">${esc2((e.raw.artifacts||[]).join(", "))} · ${e.raw.hits} hit(s)${e.raw.first_seen?" · first "+esc2(e.raw.first_seen):""}</div>`; });
+      el.innerHTML=h;
+    }
+  }
+  function setSel(id){ SEL=id; nodeEls.forEach(x=>x.g.classList.toggle("sel",x.n.id===id)); focus(id); side(id); }
+
+  // interactions: hover to trace, click for evidence, drag to rearrange
+  let drag=null;
+  const toSvg=ev=>{ const r=svg.getBoundingClientRect(),s=W/r.width; return {x:(ev.clientX-r.left)*s,y:(ev.clientY-r.top)*s}; };
+  nodeEls.forEach(x=>{
+    x.g.addEventListener("mouseenter",()=>{ if(!drag) focus(x.n.id); });
+    x.g.addEventListener("mouseleave",()=>{ if(!drag) focus(SEL); });
+    x.g.addEventListener("pointerdown",ev=>{ ev.preventDefault(); ev.stopPropagation(); drag={n:x.n,moved:false}; try{ svg.setPointerCapture(ev.pointerId); }catch(e){} });
+  });
+  svg.addEventListener("pointerdown",()=>{ if(!drag) setSel(null); });
+  svg.addEventListener("pointermove",ev=>{ if(!drag)return; const p=toSvg(ev); drag.n.x=Math.max(20,Math.min(W-20,p.x)); drag.n.y=Math.max(20,Math.min(H-20,p.y)); drag.moved=true; posNode(drag.n); (incident[drag.n.id]||[]).forEach(setGeom); });
+  svg.addEventListener("pointerup",()=>{ if(drag){ if(!drag.moved) setSel(drag.n.id); drag=null; } });
+  svg.addEventListener("pointercancel",()=>{ drag=null; });
 }
 
 const RENDER={
@@ -520,6 +682,26 @@ const RENDER={
       </div></div>`;
     }).join("");
     return `<p class="vhead">Attack path — walked forward in time from the entry host</p>${rows}`;
+  },
+  c_graph(){
+    return `<p class="vhead">Network graph — hosts and the indicators that connect them</p>
+      <div class="glayout">
+        <div>
+          <div class="gcanvas-card"><div id="gcanvas">Loading the graph…</div></div>
+          <div class="glegend">
+            <span style="color:var(--ember)"><span class="ln"></span>attack-path pivot</span>
+            <span style="color:var(--faint)"><span class="ln" style="border-top-style:dashed"></span>logon off the path</span>
+            <span style="color:var(--gold)"><span class="ln" style="opacity:.6"></span>indicator seen on host</span>
+            <span style="color:var(--ember)"><span class="sw"></span>address</span>
+            <span style="color:var(--gold)"><span class="sw"></span>hash</span>
+            <span style="color:var(--teal)"><span class="sw"></span>domain / URL</span>
+            <span style="color:var(--muted)"><span class="sw"></span>account / path</span>
+            <span style="color:var(--text)">thick ring = corroborated</span>
+          </div>
+        </div>
+        <div class="gside" id="gside"><div class="ghead">Campaign graph</div>
+          <p class="gempty">Every line is a grounded hit: a host-to-host pivot from the attack path, or an indicator found on a host, traced to the artifact it hit in.<br><br>Hover a node to trace its links. Click one for its evidence. Drag to rearrange.</p></div>
+      </div>`;
   },
   c_leads(){
     const c=CAMP, all=c.unconfirmed_lateral||[];

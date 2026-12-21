@@ -2083,10 +2083,26 @@ class TestConsoleCaseMode:
                                           "host": "DB-02"}).json()
         assert a["grounded"] and a["tool_calls"][0]["name"] == "service_installs" and "PSEXESVC" in a["text"]
 
+    def test_graph_endpoint_is_grounded_and_served_offline(self):
+        g = self.c.get("/api/graph").json()
+        ids = {n["id"] for n in g["nodes"]}
+        # every edge connects two real nodes — nothing dangling, nothing invented
+        assert all(e["source"] in ids and e["target"] in ids for e in g["edges"])
+        # the attack path appears as host-to-host pivot edges, labeled with the method
+        pivots = [e for e in g["edges"] if e["kind"] == "pivot"]
+        assert {e["label"] for e in pivots} == {"PsExec", "WinRM"}
+        assert all(e["source"].startswith("host:") and e["target"].startswith("host:") for e in pivots)
+        # the shared C2 is one indicator node tied to all three hosts by grounded "seen" edges
+        c2 = next(n for n in g["nodes"] if n["id"] == "ioc:203.0.113.45")
+        assert c2["kind"] == "indicator" and c2["corroborated"]
+        c2_hosts = {e["target"] for e in g["edges"] if e["source"] == c2["id"] and e["kind"] == "seen"}
+        assert c2_hosts == {"host:WEB-01", "host:DB-02", "host:DC-01"}
+
     def test_campaign_routes_need_a_case(self):
         single = TestClient(create_app({"package": PKG}))
         assert single.get("/api/mode").json()["mode"] == "host"
         assert single.get("/api/campaign").status_code == 404
+        assert single.get("/api/graph").status_code == 404
 
     def test_page_is_light_by_default_offline_and_themeable(self):
         html = self.c.get("/").text
@@ -2502,8 +2518,8 @@ class TestSysmonPlanner:
 # report which indicators are clean. The enterprise "I have intel, sweep the
 # fleet" capability.
 # --------------------------------------------------------------------------
-from afa.case_tools import (case_auto_sweep, case_ioc_sweep, gather_case_indicators,
-                            sweep_indicators)
+from afa.case_tools import (build_case_graph, case_auto_sweep, case_ioc_sweep,
+                            gather_case_indicators, sweep_indicators)
 from afa.intel import classify, parse_intel
 
 
@@ -2651,3 +2667,43 @@ class TestAutoSweep:
         assert res.exit_code == 0
         assert "seeded from the forensic analysis" in res.stdout
         assert "corroborated" in res.stdout and "CORRELATION" in res.stdout
+
+
+class TestCaseGraph:
+    """The campaign network graph that the console draws — every edge traced to evidence."""
+
+    def setup_method(self):
+        self.g = build_case_graph(open_case(CASE))
+
+    def test_hosts_and_the_attack_path_are_the_backbone(self):
+        hosts = {n["id"]: n for n in self.g["nodes"] if n["kind"] == "host"}
+        assert set(hosts) == {"host:WEB-01", "host:DB-02", "host:DC-01"}
+        assert hosts["host:WEB-01"]["entry"] and hosts["host:WEB-01"]["role"] == "entry"
+        pivots = [e for e in self.g["edges"] if e["kind"] == "pivot"]
+        # the two hops appear as directed host-to-host edges, in order, labeled with the method
+        assert [(e["source"], e["target"], e["label"]) for e in pivots] == [
+            ("host:WEB-01", "host:DB-02", "PsExec"), ("host:DB-02", "host:DC-01", "WinRM")]
+
+    def test_every_edge_is_grounded_no_dangling_nodes(self):
+        ids = {n["id"] for n in self.g["nodes"]}
+        assert all(e["source"] in ids and e["target"] in ids for e in self.g["edges"])
+        # every "seen" edge carries the artifacts it hit in — it traces to a row
+        for e in self.g["edges"]:
+            if e["kind"] == "seen":
+                assert e["artifacts"] and e["hits"] >= 1
+
+    def test_a_shared_indicator_connects_the_whole_fleet(self):
+        c2 = next(n for n in self.g["nodes"] if n["id"] == "ioc:203.0.113.45")
+        assert c2["kind"] == "indicator" and c2["type"] == "ipv4" and c2["corroborated"]
+        hosts = {e["target"] for e in self.g["edges"] if e["source"] == c2["id"]}
+        assert hosts == {"host:WEB-01", "host:DB-02", "host:DC-01"}
+        # the C2's origins name the analysis that surfaced it, so the node is traceable
+        assert any("analysis of" in o for o in c2["origins"])
+
+    def test_only_indicators_that_hit_become_nodes(self):
+        # a clean/absent value (never in the evidence) must not appear as a node
+        assert not any(n["label"] == "198.51.100.99" for n in self.g["nodes"])
+        # every indicator node has at least one edge — nothing floats unconnected
+        ind = [n["id"] for n in self.g["nodes"] if n["kind"] == "indicator"]
+        linked = {e["source"] for e in self.g["edges"]} | {e["target"] for e in self.g["edges"]}
+        assert all(i in linked for i in ind)

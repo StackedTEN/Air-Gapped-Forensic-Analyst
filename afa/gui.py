@@ -132,6 +132,11 @@ def create_app(source: dict | None = None):
         c = _case().campaign
         return {**c, "graph_svg": _case_graph_svg(c)}
 
+    @lru_cache(maxsize=1)
+    def _graph_payload():
+        from .case_tools import build_case_graph
+        return build_case_graph(_case())
+
     @lru_cache(maxsize=64)
     def _host_view(name: str):
         case = _case()
@@ -172,6 +177,11 @@ def create_app(source: dict | None = None):
     def campaign():
         _need_case()
         return _campaign_payload()
+
+    @app.get("/api/graph")
+    def graph():
+        _need_case()
+        return _graph_payload()
 
     @app.get("/api/host/{name}")
     def host(name: str):

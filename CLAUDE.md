@@ -106,6 +106,13 @@ becomes what gets hunted on every host.
   analysis's own C2/hash/account with origin, that a single-host finding is shown spreading across
   the fleet, that analyst intel merges without losing the analysis origin, and that the CLI runs
   (analysis-seeded by default, `--manual-only` to sweep just the IOCs you pass).
+- `build_case_graph(case)` turns the same data into the console's Network graph: host nodes +
+  indicator nodes, `pivot` edges from the attack path and `seen` edges from grounded sweep hits
+  (each carrying the artifacts it hit in). Only indicators that hit a host become nodes, so every
+  edge is a real finding; it is a view over the engine, never a new source of claims. Served at
+  `/api/graph` (case-only) and drawn client-side in `static/index.html` with a dependency-free,
+  deterministic layout. A test proves no edge dangles, the attack path is the host-to-host backbone,
+  and a shared C2 connects the whole fleet.
 
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
@@ -155,7 +162,8 @@ afa/providers.py  offline planner · case offline planner · local Ollama agent 
 afa/egress.py     the air-gap guard (loopback allowed; remote refused unless AFA_ALLOW_EGRESS=1)
 afa/report.py     terminal output + standalone HTML investigation report
 afa/gui.py        local FastAPI web console (binds 127.0.0.1, no egress) + static/index.html SPA;
-                  one host (--package) or a case (--packages: campaign view + each host's pages)
+                  one host (--package) or a case (--packages: campaign view, the Network graph
+                  screen /api/graph, and each host's pages)
 afa/cli.py        Typer CLI entrypoint (see commands below)
 
 artifacts/                 synthetic Windows evidence (registry.json + events.jsonl); all IPs are RFC 5737
@@ -228,7 +236,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **249 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **254 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and
@@ -242,7 +250,9 @@ IOC sweep runs across every host and proves the planted indicators hit the right
 that appears only in Sysmon) while the clean indicators miss; and that the analysis-seeded sweep
 gathers the analysis's own C2/hash/account with their origin, shows a single-host finding spreading
 across the fleet, merges analyst intel without losing that origin, and runs from the CLI
-(analysis-seeded by default). The collector's event-parsing functions are also run under PowerShell against mock events
+(analysis-seeded by default). The console's Network graph (`/api/graph`) is proven grounded too: no
+edge dangles, the attack path is the host-to-host backbone, and a shared C2 connects the whole fleet.
+The collector's event-parsing functions are also run under PowerShell against mock events
 (`tests/collector_functions.ps1`, skipped when no PowerShell is present). On a single host, it proves the tools find the real persistence/USB/C2/
 scheduled-task/account/anti-forensic artifacts (and stay quiet on absent ones); that the
 Detection-Depth detectors catch LOLBin abuse, base64-decoded/obfuscated commands, anomalous

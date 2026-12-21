@@ -224,10 +224,17 @@ def case_tools_cmd():
 
 @app.command()
 def sweep(packages: str = _CASE_PKGS,
-          iocs: Path = typer.Option(None, "--iocs", help="an intel list file (one IOC per line)"),
-          ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to sweep (repeatable)"),
+          iocs: Path = typer.Option(None, "--iocs", help="an intel list file (one IOC per line) to merge in"),
+          ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to sweep (repeatable), merged in"),
+          from_analysis: bool = typer.Option(
+              True, "--from-analysis/--manual-only",
+              help="seed the sweep from the indicators the analysis itself surfaced (default); "
+                   "--manual-only sweeps only the IOCs you pass"),
           out: Path = typer.Option(None, help="optional standalone HTML sweep report")):
-    """Sweep an intel list across EVERY host in a case: where each IOC hits (grounded), and which are clean."""
+    """Sweep indicators across EVERY host in a case: where each hits (grounded), which are clean, and
+    the corroboration behind each. By default the sweep is seeded from the forensic analysis's own
+    indicators (per-host IOC extraction + cross-host shared indicators); --iocs/--ioc add analyst
+    intel on top, and --manual-only sweeps just those."""
     from .case_tools import case_ioc_sweep
     from .intel import parse_intel
     from .report import render_sweep_html, render_sweep_terminal
@@ -236,11 +243,12 @@ def sweep(packages: str = _CASE_PKGS,
         items += parse_intel(str(iocs))
     if ioc:
         items += parse_intel(list(ioc))
-    if not items:
-        typer.secho("\n  provide indicators with --iocs <file> and/or --ioc <value>\n", fg=typer.colors.RED)
+    if not items and not from_analysis:
+        typer.secho("\n  --manual-only needs indicators: pass --iocs <file> and/or --ioc <value>,"
+                    "\n  or drop --manual-only to seed from the analysis.\n", fg=typer.colors.RED)
         raise typer.Exit(1)
     case = _open_case_or_exit(packages)
-    result = case_ioc_sweep(case, iocs=items)
+    result = case_ioc_sweep(case, iocs=items or None, from_analysis=from_analysis)
     typer.echo("\n" + render_sweep_terminal(result, case.campaign.get("case_id", "")) + "\n")
     if out:
         out.write_text(render_sweep_html(result, case.campaign.get("case_id", "")), encoding="utf-8")

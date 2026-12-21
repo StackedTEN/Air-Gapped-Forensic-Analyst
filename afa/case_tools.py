@@ -192,14 +192,17 @@ def _resolve_iocs(iocs=None, intel_path=None) -> list[dict]:
 
 def sweep_indicators(items: list[tuple], iocs: list) -> dict:
     """Run every IOC across the given packages. `items`: [(host, Evidence, package)]; `iocs`:
-    [{value,type,label}] or raw strings. Grounded per-IOC hits, and which IOCs came back clean."""
+    [{value,type,label,origins}] or raw strings. Each result carries where the indicator came
+    from (`origins`) and a `corroboration` summary: the independent sources that point at it,
+    the hosts it spreads to, and how many artifact types it shows up in."""
     norm = []
     for i in iocs:
         if isinstance(i, str):
-            norm.append({"value": i.strip(), "type": _classify_ioc(i), "label": ""})
+            norm.append({"value": i.strip(), "type": _classify_ioc(i), "label": "", "origins": []})
         else:
             v = str(i.get("value", "")).strip()
-            norm.append({"value": v, "type": i.get("type") or _classify_ioc(v), "label": i.get("label", "")})
+            norm.append({"value": v, "type": i.get("type") or _classify_ioc(v),
+                         "label": i.get("label", ""), "origins": list(i.get("origins", []))})
     norm = [i for i in norm if i["value"]]
     results, affected = [], set()
     for ioc in norm:
@@ -207,22 +210,101 @@ def sweep_indicators(items: list[tuple], iocs: list) -> dict:
         hosts = _by_host(hits)
         for h in hosts:
             affected.add(h["host"])
+        arts = sorted({h["artifact"] for h in hits})
+        origins = ioc["origins"]
+        corr = {"sources": len(origins), "hosts": len(hosts), "artifact_types": len(arts),
+                "corroborated": bool(len(origins) > 1 or len(hosts) >= 2 or len(arts) >= 2)}
         results.append({"value": ioc["value"], "type": ioc["type"], "label": ioc["label"],
-                        "hit": bool(hits), "hit_count": len(hits), "host_count": len(hosts),
+                        "origins": origins, "hit": bool(hits), "hit_count": len(hits),
+                        "host_count": len(hosts), "artifact_types": arts, "corroboration": corr,
                         "hosts": hosts, "examples": hits[:8]})
     hit_n = sum(1 for r in results if r["hit"])
+    corr_by_host: dict[str, list[str]] = {}
+    for r in results:
+        for h in r["hosts"]:
+            corr_by_host.setdefault(h["host"], []).append(r["value"])
     return {"ioc_count": len(norm), "hits": hit_n, "clean": len(norm) - hit_n,
+            "corroborated": sum(1 for r in results if r["corroboration"]["corroborated"]),
             "hosts_searched": sorted(h for h, _, _ in items),
-            "hosts_affected": sorted(affected), "results": results}
+            "hosts_affected": sorted(affected),
+            "by_host": [{"host": k, "indicators": v} for k, v in sorted(corr_by_host.items())],
+            "results": results}
 
 
-def case_ioc_sweep(case: Case, iocs=None, intel_path=None) -> dict:
-    """Sweep an intel list across every host in the case: where each IOC hits (grounded), and which are clean."""
-    parsed = _resolve_iocs(iocs, intel_path)
-    if not parsed:
-        return {"error": "no IOCs provided (pass iocs=[...] or intel_path=...)",
+def gather_case_indicators(case: Case) -> list[dict]:
+    """The indicators the forensic analysis itself surfaced, each tagged with its origin:
+    per-host IOC extraction (rootcause.extract_iocs) plus the campaign's cross-host shared
+    indicators. Deduped by value, origins merged, so an indicator two sources name is marked once
+    with both. This is what seeds the auto-sweep, so analysis output becomes fleet-wide hunting."""
+    from .rootcause import extract_iocs
+    bag: dict[str, dict] = {}
+    order: list[str] = []
+
+    def add(value: str, typ, origin: str) -> None:
+        v = (value or "").strip()
+        if not v:
+            return
+        key = v.lower()
+        slot = bag.get(key)
+        if slot is None:
+            slot = {"value": v, "type": typ or _classify_ioc(v), "origins": []}
+            bag[key] = slot
+            order.append(key)
+        if origin not in slot["origins"]:
+            slot["origins"].append(origin)
+
+    for host, ev in sorted(case.evidence.items()):
+        iocs = extract_iocs(ev)
+        for ip in iocs.get("external_ips", []):
+            add(ip, "ipv4", f"analysis of {host}: C2 / external address")
+        for h in iocs.get("file_hashes", []):
+            add(h, None, f"analysis of {host}: suspect file hash")
+        for p in iocs.get("suspicious_paths", []):
+            add(p, "path", f"analysis of {host}: suspect path")
+        for a in iocs.get("accounts", []):
+            add(a, "account", f"analysis of {host}: account change")
+        for u in iocs.get("download_urls", []):
+            add(u, "url", f"analysis of {host}: download cradle")
+    shared = (case.campaign or {}).get("shared_indicators", {})
+    for cat, lbl in (("c2", "shared C2 / address"), ("hash", "shared file hash"), ("account", "shared account")):
+        for item in shared.get(cat, []):
+            where = ", ".join(sorted({m["host"] for m in item.get("hosts", [])}))
+            add(item.get("value", ""), None, f"shared across {where}: {lbl}")
+    return [bag[k] for k in order]
+
+
+def case_ioc_sweep(case: Case, iocs=None, intel_path=None, from_analysis: bool = False) -> dict:
+    """Sweep indicators across every host: where each hits (grounded), which are clean, and the
+    corroboration behind each. With `from_analysis`, seed from what the analysis surfaced
+    (`gather_case_indicators`); analyst intel from `iocs`/`intel_path` is merged on top."""
+    seed = gather_case_indicators(case) if from_analysis else []
+    by_value = {s["value"].lower(): s for s in seed}
+    for a in _resolve_iocs(iocs, intel_path):
+        v = str(a.get("value", "")).strip()
+        if not v:
+            continue
+        origin = "analyst intel" + (f": {a['label']}" if a.get("label") else "")
+        slot = by_value.get(v.lower())
+        if slot:
+            if origin not in slot["origins"]:
+                slot["origins"].append(origin)
+        else:
+            s = {"value": v, "type": a.get("type") or _classify_ioc(v), "origins": [origin]}
+            by_value[v.lower()] = s
+            seed.append(s)
+    if not seed:
+        return {"error": "no IOCs provided (use from_analysis=True, or pass iocs=[...] / intel_path=...)",
                 "ioc_count": 0, "hits": 0, "clean": 0, "results": []}
-    return sweep_indicators(_case_items(case), parsed)
+    out = sweep_indicators(_case_items(case), seed)
+    out["from_analysis"] = from_analysis
+    return out
+
+
+def case_auto_sweep(case: Case, iocs=None, intel_path=None) -> dict:
+    """Seed the sweep from the indicators the forensic analysis itself surfaced (per-host IOC
+    extraction + cross-host shared indicators), optionally merged with analyst intel, then sweep
+    the whole fleet. Closes the loop: what the analysis found becomes what gets hunted everywhere."""
+    return case_ioc_sweep(case, iocs=iocs, intel_path=intel_path, from_analysis=True)
 
 
 def case_timeline(case: Case, host: str | None = None, contains: str | None = None,
@@ -323,6 +405,10 @@ _CASE_REGISTRY = {
         "iocs": {"type": "array", "items": {"type": "string"},
                  "description": "IOC values to sweep (hashes, IPs, domains, file names, registry keys, accounts)"},
         "intel_path": {"type": "string", "description": "path to an intel list file (one IOC per line)"}}),
+    "case_auto_sweep": (case_auto_sweep, {
+        "iocs": {"type": "array", "items": {"type": "string"},
+                 "description": "optional analyst IOCs to merge on top of the analysis-derived ones"},
+        "intel_path": {"type": "string", "description": "optional intel list file to merge in"}}),
     "case_host_findings": (case_host_findings, {
         "host": {"type": "string", "description": "a host name in the case"}}),
 }

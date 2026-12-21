@@ -459,6 +459,9 @@ _COVERAGE = ("coverage", "how far back", "reach back", "far enough", "complete b
 _SYSMON = ("sysmon", "inject", "injection", "remote thread", "hollow", "sideload", "side-load",
            "side load", "dll load", "image load", "unsigned dll", "unsigned module", "lsass access",
            "process access", "process tampering")
+_SWEEP = ("sweep", "hunt", "hunt the fleet", "fleet", "everywhere else", "anywhere else",
+          "where else do the indicators", "spread the indicators", "which hosts have the indicators",
+          "run the indicators", "corroborat", "correlat")
 
 
 def _has(text: str, words) -> bool:
@@ -513,6 +516,8 @@ class CaseOfflinePlanner:
         if ind:
             plan = [("case_find_indicator", {"value": ind})]
             return plan + [("case_lateral_movement", {})] if lateral else plan
+        if _has(ql, _SWEEP):
+            return [("case_auto_sweep", {})]
         if _has(ql, _CLOCK):
             return [("case_clocks", {})]
         if _has(ql, _COVERAGE):
@@ -681,6 +686,21 @@ class CaseOfflinePlanner:
                 else:
                     parts.append(f"{where}{miss}. No injection, side-loading, C2 or persistence was "
                                  f"flagged in the Sysmon telemetry collected.")
+            elif c.name in ("case_auto_sweep", "case_ioc_sweep"):
+                if r.get("error"):
+                    parts.append(r["error"] + ".")
+                    continue
+                seeded = (" (seeded from the forensic analysis's own indicators)"
+                          if r.get("from_analysis") else "")
+                head = (f"Swept {r['ioc_count']} indicator(s){seeded} across "
+                        f"{len(r['hosts_searched'])} host(s): {r['hits']} hit, {r['clean']} clean, "
+                        f"{r.get('corroborated', 0)} corroborated.")
+                hits = [x for x in r["results"] if x["hit"]]
+                lines = "; ".join(
+                    f"{x['value']} on {', '.join(h['host'] for h in x['hosts'])}"
+                    + (" [corroborated]" if x.get("corroboration", {}).get("corroborated") else "")
+                    for x in hits[:8])
+                parts.append(head + (f" {lines}." if lines else ""))
         return " ".join(p for p in parts if p) if parts else "No tools produced a result."
 
 

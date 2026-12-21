@@ -75,19 +75,37 @@ Security-event tools. The collector's own process activity is set aside by PID, 
 
 ### Fleet hunt: the IOC sweep (`afa/intel.py`, `afa/case_tools.py`)
 
-The sweep runs an analyst's intel list across every package in a case, one grounded search per
-IOC, and reports which indicators hit and which came back clean. This is the enterprise
-"I have intel, sweep the fleet" path.
+The sweep runs an IOC list across every package in a case, one grounded search per IOC, and
+reports which indicators hit, which came back clean, and the corroboration behind each. Two ways
+to seed it: analyst intel ("I have intel, sweep the fleet"), or — by default — the indicators the
+forensic analysis itself surfaced, which closes the DFIR loop: what the analysis found on one host
+becomes what gets hunted on every host.
 
+- `gather_case_indicators(case)` is the auto-seed: it pulls each host's own extracted IOCs
+  (`rootcause.extract_iocs` — external/C2 addresses, file hashes, suspect paths, accounts, download
+  cradles) plus the campaign's cross-host `shared_indicators`, dedupes by value, and tags each with
+  its **origin** (which host's analysis surfaced it, and whether it is shared). `case_auto_sweep`
+  seeds from this; `case_ioc_sweep(..., from_analysis=True)` does the same and merges analyst intel
+  on top. No indicator is ever invented — the seed is only what a deterministic resolver already
+  produced.
 - It reuses the exact search `case_find_indicator` uses (`_scan_one` over `ARTIFACTS`), so a hit
   always names the host, the package, the artifact and the matching row; the sweep adds no new way
-  to match, only orchestration over a list. `ARTIFACTS` now includes `sysmon` and `tasks`, so an
-  IOC that appears only in Sysmon (a C2 domain in event 22) or in a scheduled task is found.
+  to match, only orchestration over a list. `ARTIFACTS` includes `sysmon` and `tasks`, so an IOC
+  that appears only in Sysmon (a C2 domain in event 22) or in a scheduled task is found.
+- Corroboration is a list of what converges, never a fabricated score: each result carries its
+  `origins` and a `corroboration` summary (`sources` = independent origins, `hosts` = fleet spread,
+  `artifact_types` = distinct artifacts it appears in); `corroborated` is true only when more than
+  one independent source points at it, it spreads to ≥2 hosts, or it shows in ≥2 artifact types.
+  The result also carries a `by_host` correlation view — which indicators cluster on each host, so a
+  shared foothold reads as the same indicators recurring across machines.
 - A clean result means the indicator was NOT present in what was collected, bounded by each host's
   collection coverage — never a proven absence. The IOC type is classified for display only
   (`afa/intel.py`); matching never depends on it, so a wrong type guess cannot hide a real hit.
-- Each case tool stays deterministic and custody-bound; a test proves the planted IOCs hit the
-  right hosts AND the clean ones miss, that a Sysmon-only IOC is found, and that the CLI runs.
+- Each case tool stays deterministic and custody-bound; tests prove the planted IOCs hit the right
+  hosts AND the clean ones miss, that a Sysmon-only IOC is found, that the auto-seed gathers the
+  analysis's own C2/hash/account with origin, that a single-host finding is shown spreading across
+  the fleet, that analyst intel merges without losing the analysis origin, and that the CLI runs
+  (analysis-seeded by default, `--manual-only` to sweep just the IOCs you pass).
 
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
@@ -129,8 +147,9 @@ afa/sysmon.py     Sysmon resolvers (optional, read ONLY when a host ran Sysmon):
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (11 tools) for grounded questions across every host,
-                  including the IOC sweep (run an intel list across every package in the case)
+afa/case_tools.py the case-level tool belt (12 tools) for grounded questions across every host,
+                  including the IOC sweep (analyst intel or, by default, the analysis's own
+                  indicators) run across every package, with origin + corroboration + correlation
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
 afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
 afa/egress.py     the air-gap guard (loopback allowed; remote refused unless AFA_ALLOW_EGRESS=1)
@@ -189,7 +208,8 @@ python -m afa.cli rootcause --package examples/sample-collection
 python -m afa.cli gui       --package examples/sample-collection   # http://127.0.0.1:8420
 python -m afa.cli case      --packages examples/sample-case --out campaign.html
 python -m afa.cli case-ask  "Where else does 203.0.113.45 appear?" --packages examples/sample-case
-python -m afa.cli sweep     --packages examples/sample-case --iocs examples/sample-iocs.txt  # fleet IOC sweep
+python -m afa.cli sweep     --packages examples/sample-case   # fleet sweep, seeded from the analysis's own IOCs
+python -m afa.cli sweep     --packages examples/sample-case --iocs examples/sample-iocs.txt  # + analyst intel
 python -m afa.cli gui       --packages examples/sample-case            # campaign view in the console
 ```
 
@@ -208,7 +228,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **244 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **249 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and
@@ -218,9 +238,11 @@ field; a busy host's logon coverage reported back to the time it is complete to;
 resolver firing on its real event and silent on a host without Sysmon, sysmon.json custody-checked,
 and the PsExec pipe attributed to the pivot target), the console serves the campaign and each host's
 pages offline, and case questions are answered only from the case tools with no network calls. The
-IOC sweep runs an intel list across every host and proves the planted indicators hit the right hosts
-(including one that appears only in Sysmon) while the clean indicators miss, with the CLI exercised
-too. The collector's event-parsing functions are also run under PowerShell against mock events
+IOC sweep runs across every host and proves the planted indicators hit the right hosts (including one
+that appears only in Sysmon) while the clean indicators miss; and that the analysis-seeded sweep
+gathers the analysis's own C2/hash/account with their origin, shows a single-host finding spreading
+across the fleet, merges analyst intel without losing that origin, and runs from the CLI
+(analysis-seeded by default). The collector's event-parsing functions are also run under PowerShell against mock events
 (`tests/collector_functions.ps1`, skipped when no PowerShell is present). On a single host, it proves the tools find the real persistence/USB/C2/
 scheduled-task/account/anti-forensic artifacts (and stay quiet on absent ones); that the
 Detection-Depth detectors catch LOLBin abuse, base64-decoded/obfuscated commands, anomalous

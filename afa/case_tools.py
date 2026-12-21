@@ -307,6 +307,74 @@ def case_auto_sweep(case: Case, iocs=None, intel_path=None) -> dict:
     return case_ioc_sweep(case, iocs=iocs, intel_path=intel_path, from_analysis=True)
 
 
+def build_case_graph(case: Case) -> dict:
+    """The campaign as one connected graph, every edge traced to evidence.
+
+    Nodes are the case hosts and the indicators the forensic analysis surfaced (via the
+    analysis-seeded sweep). Edges are of two kinds, and neither is ever invented:
+      * `pivot`  — a host-to-host attack-path logon, from the campaign's directed edges, labeled
+        with how the hop was made and flagged when it is off the path.
+      * `seen`   — an indicator was found on a host, from a grounded sweep hit; it carries the
+        artifacts it hit in and the count, so the edge traces straight to the row.
+    Only indicators that hit at least one host become nodes, so every indicator node connects to
+    something. This is a view over the deterministic engine, not a new source of claims."""
+    from .report import method_short
+    camp = case.campaign
+    hostset = {h["host"] for h in camp.get("hosts", [])}
+    reached = {s.get("to") for s in camp.get("pivot_chain", []) if s.get("kind") == "pivot"}
+    footholds = set(camp.get("other_footholds", []))
+
+    def role(h: dict) -> str:
+        if h["host"] == camp.get("entry_host"):
+            return "entry"
+        if h["host"] in reached:
+            return "reached"
+        if h["host"] in footholds:
+            return "foothold"
+        return "compromised" if h.get("compromised") else "clean"
+
+    nodes: list[dict] = []
+    for h in camp.get("hosts", []):
+        nodes.append({"id": f"host:{h['host']}", "kind": "host", "label": h["host"],
+                      "ip": (h["ips"][0] if h.get("ips") else ""), "role": role(h),
+                      "entry": h["host"] == camp.get("entry_host")})
+
+    edges: list[dict] = []
+    for e in camp.get("directed_edges", []):
+        if e["source"] in hostset and e["dest"] in hostset:
+            when = (e.get("ts") or "")[11:16]
+            edges.append({"source": f"host:{e['source']}", "target": f"host:{e['dest']}",
+                          "kind": "pivot", "on_path": e.get("on_attack_path", True),
+                          "label": method_short(e), "ts": e.get("ts", ""),
+                          "evidence": [f"{e['source']} \u2192 {e['dest']} \u00b7 {method_short(e)}"
+                                       + (f" \u00b7 {when}" if when else "")
+                                       + ("" if e.get("on_attack_path", True) else " \u00b7 off path")]})
+
+    sweep = case_auto_sweep(case)
+    for r in sweep["results"]:
+        if not r["hit"]:
+            continue
+        nodes.append({"id": f"ioc:{r['value']}", "kind": "indicator", "label": r["value"],
+                      "type": r["type"], "origins": r.get("origins", []),
+                      "host_count": r["host_count"],
+                      "corroborated": r.get("corroboration", {}).get("corroborated", False),
+                      "corroboration": r.get("corroboration", {})})
+        for b in r["hosts"]:
+            arts = [a.rsplit(".", 1)[0] for a in b.get("artifacts", [])]
+            edges.append({"source": f"ioc:{r['value']}", "target": f"host:{b['host']}",
+                          "kind": "seen", "artifacts": arts, "hits": b.get("hits", 0),
+                          "first_seen": b.get("first_seen", ""),
+                          "evidence": [f"{b['host']} \u00b7 {a}" for a in b.get("artifacts", [])]})
+
+    return {"case_id": camp.get("case_id", ""), "entry_host": camp.get("entry_host", ""),
+            "from_analysis": True, "nodes": nodes, "edges": edges,
+            "counts": {"hosts": len(hostset),
+                       "indicators": sum(1 for n in nodes if n["kind"] == "indicator"),
+                       "pivots": sum(1 for e in edges if e["kind"] == "pivot"),
+                       "seen": sum(1 for e in edges if e["kind"] == "seen"),
+                       "corroborated": sweep.get("corroborated", 0)}}
+
+
 def case_timeline(case: Case, host: str | None = None, contains: str | None = None,
                   around: str | None = None, minutes: int = 60) -> dict:
     """The unified cross-host timeline, optionally narrowed to a host, a keyword or a time window."""

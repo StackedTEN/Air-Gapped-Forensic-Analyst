@@ -185,7 +185,7 @@ class TestExfiltration:
         assert got("dmz")["findings"][0]["technique"] == "T1048"
         assert got("nowhere")["findings"][0]["technique"] == "T1567"
         inside = got("vault")                                  # a server inside the network: a lead, never swept as an indicator
-        assert not inside["findings"] and "internal address" in inside["leads"][0]["needs"][1]
+        assert not inside["findings"] and "internal network" in inside["leads"][0]["needs"][1]
 
     def test_srum_is_matched_by_path_not_by_name(self):
         def net(path, n):

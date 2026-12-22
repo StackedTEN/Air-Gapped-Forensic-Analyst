@@ -66,14 +66,16 @@ def _join(words: list[str]) -> str:
     return words[0] if len(words) == 1 else " ".join(f'"{w}"' if re.search(r"[\s;&|]", w) else w for w in words)
 
 
-def _inner(words: list[str], quoted_title: bool) -> str | None:
+def _inner(words: list[str], seg: str) -> str | None:
     """The command a shell was asked to run; '' when these words are not a shell; None for a script file."""
     shell, rest = file_name(words[0]).removesuffix(".exe"), words[1:]
     if shell == "cmd":
-        i = next((i for i, w in enumerate(rest) if w[:2] in ("/c", "/k")), None)
-        return None if i is None or i + 1 >= len(rest) else _join(rest[i + 1:])
+        m = re.search(r"\s/[ck]\s+(.+)$", seg)          # as written, so a quoted window title stays quoted
+        whole = m.group(1).strip() if m else ""
+        t = tokens(whole)
+        return t[0] if len(t) == 1 else whole or None
     if shell == "start":
-        rest = rest[1:] if quoted_title and len(rest) > 1 else rest
+        rest = rest[1:] if re.match(r"^\S+\s+\"", seg) and len(rest) > 1 else rest
         while rest and rest[0].startswith("/"):
             rest = rest[2:] if rest[0] == "/d" else rest[1:]
         return _join(rest) if rest else None
@@ -105,7 +107,7 @@ def parse_transfer(low: str, depth: int = 0) -> dict | None:
             words = words[1:]
         if not words:
             continue
-        inner = _inner(words, bool(re.match(r"^\S+\s+\"", seg)))
+        inner = _inner(words, seg)
         found = parse_transfer(inner, depth + 1) if inner else None if inner is None else _copy_out(words)
         if found:
             return found

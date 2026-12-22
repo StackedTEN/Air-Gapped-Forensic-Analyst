@@ -142,6 +142,9 @@ def attacker_toolkit(ev, tool: str | None = None) -> dict:
                 and (not rest or not e["path"] or _place(e["path"])[1] == rest)]
         same = [e for e in same if e["path"]] or same
         e = same[0] if len(same) == 1 else entry(t, prog if rest else "", name)
+        if rest and not e["path"]:                    # the log kept only the name; the command says which file
+            e["path"] = prog
+            e["notes"] = [n for n in e["notes"] if n != "the source records only the name"]
         e["ran"] = e["ran"] or c["how"] in ("was run", "was running at collection")
         e["commands"].append(c["cite"])
         if shape and "its command line has the form of" not in " ".join(e["notes"]):

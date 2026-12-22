@@ -8,7 +8,7 @@ Newest entry first.
 - **LSASS itself is not read yet.** This run was started with instructions that forbid any read of it, so it was left out. During the run the plan was updated: the owner confirmed the check of its code pages. A run whose own instructions allow it builds it.
 - **v2.14, the change journal in our own collector** (pull request 31): about 318,000 records on the Windows runner, loaded in 3 seconds, with paths put together for folders that were renamed or are gone. The encryption that the collector's unit tests imitate is found and dated from it. Velociraptor is optional now.
 - **v3.0 item 3, Linux hosts from UAC collections** (this pull request): logins, commands, cron and units, keys and accounts, as leads beside the attack path. The vCenter appliance part of the item is not done.
-- **Fixed on the way:** the VPN reader did not load on Python 3.10 and 3.11, which the project supports.
+- **Fixed on the way:** the VPN reader did not load on Python 3.10 and 3.11, which the project supports. Zone names such as `America/Chicago` did not work on Windows, which has no list of them: `tzdata` is now installed there. **Update an existing installation with `pip install -r requirements.txt`.**
 - **Tests:** 1427 pass on Python 3.13 and 3.10, with PowerShell. Fresh reviewers went over each part twice. The points that were defects were fixed, or their limit is stated.
 
 Known limits:

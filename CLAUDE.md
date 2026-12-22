@@ -532,6 +532,7 @@ normalizer, add the test that proves it finds the real artifact **and** stays qu
 
 ## Conventions & gotchas
 
+- **Time zone names** need a database that Windows does not have, so `tzdata` (Apache-2.0, data only) is a dependency there. Without it a name is refused with a message, never guessed.
 - **Python ≥ 3.10** (`pyproject.toml`). The same quote inside an f-string's braces needs 3.12: it broke `vpn.py` on 3.10 once, and the runner's 3.12 does not show it. Validated locally on 3.14.
 - The collector is **read-only toward the evidence** and does **live triage, not disk imaging**. Keep it that way: it must only read OS-native facilities, write to its output folder, and on a remote target write nothing but the one guarded raw-log staging folder described above (removed after a verified copy; `-NoRawLogs` for none at all). The clock measurement reads the target's clock (WinRM) or sends one SNTP query (`-TimeReference`); it never sets a clock.
 - **PowerShell `switch` trap (fixed):** inside `switch ($eid) { ... }`, `$_` is the switch value (the event id), not the event. Event parsing now lives in the `ConvertTo-AfaEvent` function, which reads the event through `$evt` and its `Get-EventDataMap` table; `TestCollector.test_reads_the_event_not_the_switch_value` and `tests/collector_functions.ps1` guard it. The collector runs end to end on a Windows PowerShell 5.1 runner in CI (`.github/workflows/collector-live.yml`); a fanned-out run across separate lab hosts is the remaining field check.

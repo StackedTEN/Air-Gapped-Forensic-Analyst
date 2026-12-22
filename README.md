@@ -316,7 +316,7 @@ To know whether code was really put into a process or changed there, the memory 
 .\collector\Invoke-AfaCollect.ps1 -ComputerName web-01 -CaseId IR-2026-014 -LiveMemorySeconds 120 -ProcessMemorySeconds 300
 ```
 
-It reads the start of executable memory that no file explains, and compares the code of every loaded program file with the file on disk. It only reads: there is no code to write, inject, suspend, dump or load a driver. **LSASS is never read**, and no memory content is kept, only addresses, sizes, hashes and what each check found. A finding is a process whose own program was replaced in memory, or code of one of Windows' own files replaced right where a thread starts. Security products change Windows' functions too, so short jumps into an installed program are listed and not counted. On a clean Windows Server 2022 test machine it read 112 processes in about 20 seconds. A security product may report it, so tell the customer's SOC first. Keep `collector/AfaProcessMemory.ps1` beside the other two files.
+It reads the start of executable memory that no file explains, and compares the code of every loaded program file with the file on disk. It only reads: there is no code to write, inject, suspend, dump or load a driver. **LSASS is never read**, and no memory content is kept, only addresses, sizes, hashes and what each check found. A finding is a process whose own program was replaced in memory, or code of one of Windows' own files replaced right where a thread starts. Security products change Windows' functions too, so short jumps into an installed program are listed and not counted. On a clean Windows Server 2022 test machine it read 118 processes in about 31 seconds (37 MiB), and nothing there stood out. A security product may report it, so tell the customer's SOC first. Keep `collector/AfaProcessMemory.ps1` beside the other two files.
 
 ```bash
 python -m afa.cli ask "Was code changed in memory?" --package examples/sample-case/web-01
@@ -506,6 +506,11 @@ On the way to v3.0, beyond Windows:
 
 - **VPN logs.** Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. The address a VPN gave out is joined to the Windows logons from it, within the session's time (`afa vpn`, `case --vpn`, `case_vpn`, the console and the campaign report).
 - **ESXi host logs.** Logins, typed commands, servers stopped and snapshots removed, from auth.log, shell.log, hostd.log and vobd.log or a support bundle (`afa esxi`, `case --esxi`, `case_esxi`, the console and the campaign report).
+
+Shipped in v2.13, reading process memory:
+
+- **Was code put there, or changed?** With its own switch, the collector compares the code of every loaded program file with the file on disk, and looks at what unexplained executable memory starts like. It only reads, keeps no memory content, and never reads LSASS. The Windows workflow runs it over WinRM beside a harmless program that changes its own memory: that is found, and nothing else on the clean host is.
+- **What is loaded into LSASS.** The security packages and password filters set up in the registry, with who signed each file.
 
 Shipped in v2.12, file system journals:
 

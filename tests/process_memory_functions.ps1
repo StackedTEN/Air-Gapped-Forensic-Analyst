@@ -285,7 +285,7 @@ Check 'a relocation table made to stall is given up on' {
 }
 $live.not_read = @()
 Check 'a budget that runs out names what was not reached' {
-  $s = Read-ProcessMemoryTier $api $live 0 $map 'C:\x'; -not $s.complete -and $s.processes_read -eq 0 -and @($s.not_read | Where-Object { $_.state -eq 'time' }).Count -eq $live.processes.Count
+  $s = Read-ProcessMemoryTier $api $live -1 $map 'C:\x'; -not $s.complete -and $s.processes_read -eq 0 -and @($s.not_read | Where-Object { $_.state -eq 'time' }).Count -eq $live.processes.Count
 }
 Check 'a damaged file on disk ends nothing' {
   $p = New-Prog 38 'app.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A)); Add-Image $p 'lib.dll' $L ([FakeMemory]::Load($lib, $L)) @(0x1000)

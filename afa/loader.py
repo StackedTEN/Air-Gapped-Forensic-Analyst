@@ -28,6 +28,10 @@ class Evidence:
     wmi: list[dict] = field(default_factory=list)           # WMI event-subscription persistence
     tasks: list[dict] = field(default_factory=list)         # scheduled tasks present at collection
     sysmon: list[dict] = field(default_factory=list)        # Sysmon events (optional; [] when not deployed)
+    amcache: list[dict] = field(default_factory=list)       # Amcache.hve: files and drivers inventoried
+    srum: list[dict] = field(default_factory=list)          # SRUDB.dat: bytes and resource use per program
+    raw_files: list[dict] = field(default_factory=list)     # files copied whole (manifest raw_files)
+    parsed_files: dict = field(default_factory=dict)        # what parsing each of them gave (afa/execution.py)
     collection_warnings: list[str] = field(default_factory=list)
     # what the event-log reading reached, per log and per event ID (collector 2.3+);
     # and who/where/when the collection ran, so the collector's own logon is set aside

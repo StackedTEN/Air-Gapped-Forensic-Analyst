@@ -19,3 +19,7 @@ packages = ["afa"]
 
 [tool.setuptools.package-data]
 afa = ["static/*.html"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

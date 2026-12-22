@@ -322,7 +322,8 @@ let CASE=null, CAMP=null, MODE="host", HOSTVIEW="";
 const NAV_GROUPS=[
   ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ask","Ask the analyst"]]],
   ["Artifacts",[["processes","Processes"],["network","Network"],["persistence","Persistence"],["events","Events"],
-    ["logons","Logons"],["accounts","Accounts"],["programs","Programs"],["prefetch","Prefetch"],["shimcache","Shimcache"],
+    ["logons","Logons"],["accounts","Accounts"],["programs","Programs"],["execution","Execution evidence"],["prefetch","Prefetch"],["shimcache","Shimcache"],
+    ["amcache","Amcache"],["srum","SRUM traffic"],
     ["filesystem","Files ($MFT)"],["browser","Browser"],["wmi","WMI"],
     ["services_inst","Service installs"],["tasks_inst","Scheduled tasks"],["creds","Explicit credentials"]]]
 ];
@@ -331,7 +332,7 @@ const CAMP_NAV=[
     ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_attack","ATT&CK rollup"],
     ["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
-const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","prefetch",
+const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
   "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds"];
 
 function dur(s){
@@ -603,9 +604,33 @@ const RENDER={
   logons(){ return table("Remote logons to this host (4624 type 3/10)",CASE.artifacts.logons,
     [["ts","Time"],["account","Account"],["domain","Domain"],["logon_type","Type"],["auth_package","Auth"],["src_host","From"],["src_ip","Source IP"]],
     r=> r.scope==="local"?`<span class="tag susp">local account (T1078.003)</span>`:(r.scope==="domain"?`<span class="tag ext">domain account (T1078.002)</span>`:"")); },
+  execution(){
+    const x=CASE.execution||{}, rows=CASE.artifacts.execution||[];
+    const blind=(x.blind_spots||[]).map(b=>`<li>${esc(b)}</li>`).join("");
+    return `<div class="callout"><span class="lab">Ran or only present</span><p>${x.ran||0} of ${x.total||0} programs are shown to have run. The rest are only shown to have been on the host: Amcache and Shimcache record a file's presence, not that it ran.${(x.total||0)>rows.length?` The first ${rows.length} are listed; ask about a program by name for any other.`:""}</p></div>
+      ${blind?`<h2 class="sec">What could not answer on this host</h2><ul class="list">${blind}</ul>`:""}`
+      +table("Execution evidence",rows,[["program","Program"],["statement","What the evidence shows"],["sources","Sources"],["first","First seen by"],["path","Path"]],
+        r=> r.statement==="ran"?`<span class="tag ext">ran</span>`:""); },
+  amcache(){
+    const x=CASE.execution||{}, rows=CASE.artifacts.amcache||[];
+    const note=x.amcache_note?`<div class="callout"><span class="lab">Not a clean result</span><p>${esc(x.amcache_note)}</p></div>`:
+      ((x.amcache_total||0)>rows.length?`<p class="subnote">The ${rows.length} most recent of ${x.amcache_total} entries.</p>`:"");
+    return note+table("Amcache (presence, not proof of execution)",rows,
+      [["recorded","Recorded"],["kind","Kind"],["name","File"],["path","Path"],["sha1","SHA-1"],["publisher","Publisher"]],
+      r=> r.signed==="no"?`<span class="tag susp">unsigned driver</span>`:""); },
+  srum(){
+    const s=(CASE.execution||{}).srum||{}, c=s.covers||{};
+    const span=c.network_from?`Covers ${esc(c.network_from)} to ${esc(c.network_to)}. ${esc(s.limits)}`:esc(s.note||"No network records.");
+    return `<div class="callout"><span class="lab">Read this first</span><p>${span}${c.network_from&&s.note?" "+esc(s.note):""}</p></div>`
+      +table("SRUM: bytes per program and account",(CASE.artifacts.srum||[]).map(r=>({program:r.program,account:r.account,bytes_sent:(+r.bytes_sent).toLocaleString("en-US"),bytes_received:(+r.bytes_received).toLocaleString("en-US"),first:r.first,last:r.last,path:r.path})),
+      [["program","Program"],["account","Account"],["bytes_sent","Bytes sent"],["bytes_received","Bytes received"],["first","First record"],["last","Last record"],["path","Path"]]); },
   coverage(){
-    const cov=CASE.coverage||{};
-    if(!cov.recorded) return `<p class="vhead">Collection coverage</p><div class="dnone">— ${esc(cov.note||"coverage was not recorded for this package")}</div>`;
+    const cov=CASE.coverage||{}, src=CASE.sources||{items:[]};
+    const cls={read:"ok",partial:"susp",denied:"susp",locked:"susp",failed:"susp"};
+    const srcRows=(src.items||[]).map(r=>`<tr><td>${esc(r.source)}</td><td>${esc(r.location)}</td><td><span class="tag ${cls[r.state]||"ext"}">${esc(r.state)}</span></td><td>${esc(r.count)}</td><td>${esc(r.detail)}</td></tr>`).join("");
+    const srcTable=srcRows?`<h2 class="sec">What happened to each source</h2><p class="subnote">A source that was denied, locked, failed or only partly read is never a clean one.</p>
+      <table><thead><tr><th>Source</th><th>Where</th><th>State</th><th>Rows</th><th>Detail</th></tr></thead><tbody>${srcRows}</tbody></table>`:"";
+    if(!cov.recorded) return `<p class="vhead">Collection coverage</p>${srcTable}<div class="dnone">— ${esc(cov.note||"coverage was not recorded for this package")}</div>`;
     const w=cov.window||{};
     const rows=(cov.items||[]).map(r=>{
       const tag=r.error?`<span class="tag ext">error</span>`:(r.capped?`<span class="tag susp">capped</span>`:`<span class="tag ok">whole window</span>`);
@@ -617,7 +642,7 @@ const RENDER={
       <div class="callout"><span class="lab">Window</span><p>${w.days} day(s) back, newest ${w.max_events} events per event ID kept in full. Past that, the first event of each account/source/type combination is kept and repeats are counted.</p></div>
       ${notes?`<h2 class="sec">What did not cover the whole window</h2><ul class="list">${notes}</ul>`:`<div class="custody ok" style="font-size:13px;padding:9px 13px">✓ every event ID was read for the whole window; the per-ID cap was not reached</div>`}
       <h2 class="sec">Per event ID</h2>
-      <table><thead><tr><th>Event ID</th><th>Log</th><th>Coverage</th><th>Complete</th><th>Kept/read</th></tr></thead><tbody>${rows}</tbody></table>`;
+      <table><thead><tr><th>Event ID</th><th>Log</th><th>Coverage</th><th>Complete</th><th>Kept/read</th></tr></thead><tbody>${rows}</tbody></table>${srcTable}`;
   },
   sysmon(){
     const s=CASE.sysmon||{present:false,findings:[],groups:[],by_event_id:{}};

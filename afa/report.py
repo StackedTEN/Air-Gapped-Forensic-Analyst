@@ -105,13 +105,30 @@ def render_sources_section(ev: Evidence) -> str:
         f'<span class="ta">{esc(r.get("channel", ""))}</span>'
         f'<span class="tr">{esc(r.get("error") or ("SHA-256 " + str(r.get("sha256", "")) + (" · matches the hash taken on the target" if r.get("match") else "")))}</span></div>'
         for r in ev.raw_logs)
+    raws += "".join(
+        f'<div class="tc"><span class="tn">{esc(r.get("name", ""))}</span>'
+        f'<span class="ta">{esc(r.get("path", ""))}</span>'
+        f'<span class="tr">{esc(r.get("error") or ("SHA-256 " + str(r.get("sha256", "")) + " · " + str(r.get("method", "")) + (" · " + str(r["note"]) if r.get("note") else "")))}</span></div>'
+        for r in ev.raw_files)
+    # v2.9: what happened to each source that was not simply read, refusals first
+    from . import coverage as _cov
+    order = ("denied", "locked", "failed", "partial", "skipped", "off")
+    rows = sorted((r for r in _cov.source_rows(ev) if r.get("state") in order),
+                  key=lambda r: order.index(r["state"]))
+    states = "".join(
+        f'<div class="tc"><span class="tn">{esc(str(r.get("source", "")))}: {esc(str(r.get("state", "")))}</span>'
+        f'<span class="ta">{esc(str(r.get("location", "")))}</span>'
+        f'<span class="tr">{esc(str(r.get("detail", "")))}</span></div>' for r in rows)
+    if states:
+        states = ('<p class="sub">Sources that were not read in full. Finding nothing in one of them is '
+                  f'not a clean result.</p><div class="prov">{states}</div>')
     how = ("Each finding cites its record as <code>file #record</code>. To see one again, from the "
            "package folder: <code>Get-WinEvent -Path '.\\evtx\\Security.evtx' -FilterXPath "
            "'*[System[EventRecordID=N]]'</code>. Without a raw log, the record number names the row "
            "in the host's live log until that log wraps past it.")
     return ('<section class="attack-wrap"><div class="attack-head"><h2>Evidence sources and method</h2>'
             '<span class="attack-meta">what was collected, how, and where every cited record sits</span></div>'
-            f'<div class="prov">{meth}{raws}</div><p class="sub">{how}</p></section>')
+            f'<div class="prov">{meth}{raws}</div>{states}<p class="sub">{how}</p></section>')
 
 
 def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = None,

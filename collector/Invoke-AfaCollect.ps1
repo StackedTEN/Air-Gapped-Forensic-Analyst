@@ -1148,7 +1148,7 @@ $CollectCore = {
     domain_joined = $(if ($cs) { [bool]$cs.PartOfDomain } else { $null })
     domain_role = $(if ($cs) { [int]$cs.DomainRole } else { $null })   # 4/5 = domain controller
     netbios_domain = ''
-    ips = @()
+    ips = @(); profiles = @()
   }
   if ($cs -and $cs.PartOfDomain) {
     try {
@@ -1161,6 +1161,13 @@ $CollectCore = {
   try {
     $host_info.ips = @(Get-NetIPAddress -ErrorAction Stop | ForEach-Object { "$($_.IPAddress)" -replace '%\d+$', '' } |
       Where-Object { $_ -and $_ -notmatch '^(127\.|169\.254\.|::1$|fe80:|0\.0\.0\.0$)' } | Select-Object -Unique)
+  } catch { }
+  # the accounts that have a profile here, SID to folder: SRUM names accounts by SID only
+  try {
+    $host_info.profiles = @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction Stop | ForEach-Object {
+      $pp = (Get-ItemProperty -LiteralPath $_.PSPath -Name ProfileImagePath -ErrorAction SilentlyContinue).ProfileImagePath
+      if ($pp) { [ordered]@{ sid = "$($_.PSChildName)"; path = "$pp" } }
+    })
   } catch { }
   # where this host takes its time from (read-only query; English output, best-effort).
   # "Local CMOS Clock" means it was not synchronizing at all.
@@ -1402,7 +1409,11 @@ $CollectCore = {
             mft_modified = ''; size = [int64]$_.Length; is_directory = $false })
         }
       $n = $filesystem.Count - $before
-      Add-ListSource 'file listing' $d $n $srcErr $(if ($n -ge 200) { 'only the first 200 files were listed' } else { '' })
+      Add-ListSource 'file listing' $d $n $srcErr
+      if ($n -ge 200) {   # the cap is a limit of this listing, so the folder was not read whole
+        $sources[$sources.Count - 1].state = 'partial'
+        $sources[$sources.Count - 1].detail = ("only the first 200 files were listed. $($sources[$sources.Count - 1].detail)").Trim()
+      }
     }
   }
 

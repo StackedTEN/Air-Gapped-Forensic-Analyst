@@ -130,6 +130,28 @@ def validate(pkg: Path, args) -> None:
     check("Amcache.hve, SRUDB.dat and the shimcache value were collected",
           {"raw/Amcache.hve", "raw/SRUDB.dat", "raw/AppCompatCache.bin"} <= have, str(sorted(have)))
 
+    # v2.9: the analyzer reads the real files (its test fixtures are synthetic, so this is
+    # where the readers meet what Windows itself wrote)
+    about = ev.parsed_files
+    for key, info in about.items():
+        print(f"   parsed {key}: {info}")
+    check("Amcache, SRUM and shimcache all parse", {"amcache", "srum", "shimcache"} <= set(about)
+          and all(i.get("parsed") for i in about.values()))
+    check("Amcache names files with SHA-1 values", sum(bool(r["sha1"]) for r in ev.amcache) > 100,
+          f"{len(ev.amcache)} rows, {about.get('amcache', {}).get('damaged_cells')} damaged cells")
+    ran = [r for r in ev.srum if r["kind"] == "resource"]
+    check("SRUM shows Windows' own programs running", any(r["program"].lower() == "svchost.exe" for r in ran),
+          f"{len(ran)} program/account pairs, {about.get('srum', {}).get('damaged_pages')} damaged pages")
+    check("SRUM times are real dates", all(r["first"].startswith("20") for r in ran))
+    check("the shimcache has entries with dates", sum(r["last_modified"].startswith("20") for r in ev.shimcache) > 50,
+          f"{len(ev.shimcache)} entries")
+    from afa.regf import log_entries
+    folder = pkg if pkg.is_dir() else None
+    if folder and (folder / "raw" / "Amcache.hve.LOG1").is_file():
+        n = sum(len(log_entries((folder / "raw" / f).read_bytes())) for f in ("Amcache.hve.LOG1", "Amcache.hve.LOG2")
+                if (folder / "raw" / f).is_file())
+        check("real transaction log entries pass their checksums", n > 0, f"{n} entries")
+
     # coverage was recorded and parses
     check("coverage.json present and parses", cov.has_coverage(ev),
           f"{len(cov.event_rows(ev))} event IDs recorded")

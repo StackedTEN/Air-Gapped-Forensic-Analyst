@@ -20,6 +20,7 @@ from pathlib import Path
 from .brief import build_brief, render_brief
 from .execution import amcache_entries, execution_evidence, srum_usage
 from .exfil import staging_exfiltration
+from .journal import file_journal
 from .livemem import live_memory
 from .loader import load_evidence
 from .memory import memory_analysis
@@ -107,6 +108,7 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
         "sources": collection_sources(ev),
         "back_half": {"escalation": privilege_escalation(ev), "exfil": staging_exfiltration(ev),
                       "encryption": encryption_activity(ev), "toolkit": attacker_toolkit(ev)},
+        "journal": file_journal(ev),
         "memory": {"live": live_memory(ev), "image": memory_analysis(ev)},
         "execution": {"blind_spots": ran["blind_spots"], "total": ran["count"], "ran": ran["ran_count"],
                       "amcache_total": len(ev.amcache), "amcache_note": amcache_entries(ev)["note"],
@@ -128,6 +130,9 @@ def create_app(source: dict | None = None):
         if source.get("package"):
             ev, manifest = load_package(source["package"])
             ev.memory = source.get("memory") or {}
+            if source.get("journal"):
+                from .journal import attach
+                attach(ev, source["journal"])
             custody = verify_package(source["package"])
             return ev, manifest, {"ok": custody["ok"], "files": custody["files"]}
         ev = load_evidence(source.get("dir"), events_path=source.get("events"),
@@ -146,7 +151,7 @@ def create_app(source: dict | None = None):
     @lru_cache(maxsize=1)
     def _case():
         from .correlate import open_case
-        return open_case(source["packages"])
+        return open_case(source["packages"], velociraptor=source.get("velociraptor"))
 
     @lru_cache(maxsize=1)
     def _campaign_payload():

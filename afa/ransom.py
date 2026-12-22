@@ -7,7 +7,8 @@ developer tools also add extensions and repeat small files.
 
 The window is read from the files' last-modified times. Encryptors usually change them as
 they write, but can keep or set them, so the window says when these files were last written,
-not when the attacker acted. The change journal ($UsnJrnl) settles that.
+not when the attacker acted. The change journal ($UsnJrnl) settles that: when a Velociraptor
+collection is given beside the package (afa/journal.py), the window comes from the renames in it.
 """
 
 from __future__ import annotations
@@ -62,12 +63,21 @@ def _window(a: dict) -> dict:
 def encryption_activity(ev) -> dict:
     """Signs of ransomware encryption on disk: files that gained the same extension, the note repeated beside them, and the window they were written in. States what file times can and cannot show."""
     scan = ev.file_scan or {}
+    journal = ((getattr(ev, "journal", None) or {}).get("journal")) or {}
+    renames = {a["extension"]: a for a in journal.get("appended_extensions") or []}
     items, windows = [], []
     repeated = [n for n in scan.get("repeated_files") or [] if int(n.get("folders") or 0) >= NOTE_FOLDERS]
-    for a in scan.get("appended_extensions") or []:
+    have = {n["name"].lower() for n in repeated}
+    repeated += [{**n, "where": f"[{n['source']}]"} for n in journal.get("repeated_files") or []
+                 if n["name"].lower() not in have and int(n.get("folders") or 0) >= NOTE_FOLDERS]
+    on_disk = {a.get("extension") for a in scan.get("appended_extensions") or []}
+    for a in list(scan.get("appended_extensions") or []) + [{**a, "journal_only": True} for x, a in renames.items() if x not in on_disk]:
+        seen = renames.get(a.get("extension")) or {}
+        if int(seen.get("count") or 0) < MASS_FILES:
+            seen = {}
         if int(a.get("count") or 0) < MASS_FILES or int(a.get("folders") or 0) < MASS_FOLDERS:
             continue
-        w = _window(a)
+        w = _window(seen or a)                  # the journal's own times, when it holds the renames
         if w["files"] < MASS_FILES:
             continue                            # a few files a night for months is a backup, not an encryptor
         notes = []
@@ -81,8 +91,14 @@ def encryption_activity(ev) -> dict:
         plain = bool(notes) and all(re.split(r"[.\-_ ]", n["name"].lower())[0] in [x.split("_")[0] for x in ORDINARY_NAMES] for n in notes)
         text = (f"{int(a['count']):,} files in {int(a['folders']):,}{'+' if int(a['folders']) >= 5000 else ''} folders on {ev.host} "
                 f"gained the extension .{a['extension']}")
-        evidence = [f"{w['start']} {ev.host} file_scan.json: {s}" for s in (a.get("samples") or [])[:3]]
-        span = f"{w['files']:,} of them were last written between {w['start']} and {w['end']}"
+        evidence = ([f"{s['ts']} {ev.host} change journal: {s['path']} -> {s['new_name']} [{s['source']}]" for s in (seen.get("samples") or [])[:3]]
+                    + ([] if a.get("journal_only") else [f"{'' if seen else w['start'] + ' '}{ev.host} file_scan.json: {s}" for s in (a.get("samples") or [])[:3]]))
+        span = (f"the change journal records {w['files']:,} of these renames between {w['start']} and {w['end']}" if seen else
+                f"{w['files']:,} of them were last written between {w['start']} and {w['end']}")
+        begun = next((d for d in journal.get("drives") or [] if seen and timeutil.seconds_between(w["start"], d["first_created"]) is not None
+                      and 0 <= timeutil.seconds_between(w["start"], d["first_created"]) < 60), None)
+        if begun:
+            span += ". The journal's own first record is from that minute, so it may have begun earlier"
         kw = dict(extension=a["extension"], files=int(a["count"]), bytes=int(a.get("bytes") or 0), window=w,
                   notes=[{"name": n["name"], "folders": n["folders"], "first_created": n.get("first_created", ""),
                           "sha256": n.get("sha256", ""), "sample": n.get("sample", ""), "text": n.get("text", "")} for n in notes[:3]])
@@ -97,8 +113,9 @@ def encryption_activity(ev) -> dict:
             n = notes[0]
             items.append(item("encryption", "T1486", "finding", w["start"],
                               f"{text}, and the same file '{n['name']}' was left in {int(n['folders']):,} folders. {span[0].upper() + span[1:]}",
-                              evidence, support=[f"{n.get('first_created', '')} {ev.host} file_scan.json: {n.get('sample', '')}"],
-                              caveat="File times show when these files were last written. An encryptor can keep or change them.", **kw))
+                              evidence, support=[f"{n.get('first_created', '')} {ev.host} {'change journal' if n.get('where') else 'file_scan.json'}: {n.get('sample', '')} {n.get('where', '')}".rstrip()],
+                              caveat="The journal's times are written by Windows at each rename, on the host's own clock." if seen else
+                                     "File times show when these files were last written. An encryptor can keep or change them.", **kw))
         else:
             items.append(item("encryption", "T1486", "lead", w["start"], f"{text}. {span[0].upper() + span[1:]}", evidence,
                               caveat="Backup, sync and developer tools also add an extension to many files.",
@@ -107,6 +124,8 @@ def encryption_activity(ev) -> dict:
     note = _cov.source_note(ev, "file scan", "The file scan")
     if not note and not scan:
         note = "The file scan holds nothing, so encryption on disk could not be looked for: not a clean result."
+    if journal and not scan:
+        note = "The file scan holds nothing. The change journal shows only renames within the time it covers."
     return {"count": len(items), "items": items, "findings": [i for i in items if i["level"] == "finding"],
             "leads": [i for i in items if i["level"] == "lead"], "windows": windows, "state": state,
             "scan": {k: scan.get(k) for k in ("files", "folders", "complete", "seconds", "folders_left", "folders_denied")} if scan else {},

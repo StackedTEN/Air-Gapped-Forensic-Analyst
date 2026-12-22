@@ -27,7 +27,7 @@ from .rootcause import build_reconstruction, phase_when
 # the artifact lists on Evidence that an indicator search covers
 ARTIFACTS = ("events", "processes", "network", "registry", "services", "drivers", "programs",
              "prefetch", "shimcache", "filesystem", "browser", "wmi", "users",
-             "sysmon", "tasks", "amcache", "srum", "file_scan", "transfer_tools", "live_memory")
+             "sysmon", "tasks", "amcache", "srum", "file_scan", "transfer_tools", "live_memory", "journal")
 
 # per artifact: where its timestamp lives, and the fields worth quoting in an answer
 _WHEN = {"events": ("ts",), "processes": ("created",), "programs": ("first_run",),
@@ -35,7 +35,7 @@ _WHEN = {"events": ("ts",), "processes": ("created",), "programs": ("first_run",
          "filesystem": ("created", "modified"), "browser": ("timestamp",),
          "registry": ("last_write",), "users": ("last_logon",), "sysmon": ("ts",),
          "amcache": ("recorded",), "srum": ("ts", "first"),
-         "file_scan": ("created", "first_created"), "transfer_tools": ("created",)}
+         "file_scan": ("created", "first_created"), "journal": ("ts", "created"), "transfer_tools": ("created",)}
 _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "processes": ("name", "path", "user"),
          "network": ("process", "local", "remote", "state"),
@@ -55,6 +55,7 @@ _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "file_scan": ("path", "name", "size", "sha256", "sample"),
          "transfer_tools": ("tool", "kind", "path", "remotes"),
          "live_memory": ("path", "mapped_in"),
+         "journal": ("path", "new_path", "what"),
          "tasks": ("task_name", "name", "path", "command", "action", "execute", "arguments", "author")}
 
 # file-system times ($STANDARD_INFORMATION, and the Shimcache copy of it) can be
@@ -194,12 +195,18 @@ def _file_of(art: str, ev) -> str:
     """The package file a row came from, so a hit names a file that is really there."""
     if art == "shimcache" and not ((ev.parsed_files or {}).get("shimcache") or {}).get("parsed"):
         return "shimcache.json"
+    if art == "journal":
+        return str((ev.journal or {}).get("file") or "journal")
     return _RAW_FILE.get(art, f"{art}.json")
 
 
 def rows_of(art: str, ev) -> list[dict]:
     """An artifact's rows. The file scan is one object: its named files, archives and repeated
     files are the rows an indicator can match. Live memory gives its mapped files, with the processes."""
+    if art == "journal":
+        from .journal import file_journal
+        f = file_journal(ev)
+        return [{**r, "what": w} for w, k in (("deleted", "deletions"), ("renamed", "renames"), ("created", "creations"), ("$MFT", "mft_rows")) for r in f[k]]
     if art == "live_memory":
         live = ev.live_memory or {}
         names = {p.get("pid"): p.get("name") for p in live.get("processes") or []}

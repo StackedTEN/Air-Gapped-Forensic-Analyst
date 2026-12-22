@@ -265,7 +265,7 @@ def _host_model(path: Path, ev, manifest: dict, custody: dict, clock: dict | Non
 # --------------------------------------------------------------------------
 # loading a case (with custody enforcement)
 # --------------------------------------------------------------------------
-def load_case(spec, verify: bool = True) -> tuple[list[dict], list[dict]]:
+def load_case(spec, verify: bool = True, journals: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
     """Load every package in the case, verifying custody. Returns (hosts, rejected).
 
     A package failing custody is rejected and named — never silently analyzed.
@@ -288,6 +288,10 @@ def load_case(spec, verify: bool = True) -> tuple[list[dict], list[dict]]:
             continue
         ev, manifest = load_package(p, verify=verify)
         clock = clock_info(manifest)
+        for j in journals or []:            # on the host's own clock, so it is corrected with everything else
+            if j["host"] and not j.get("beside") and j["host"].split(".")[0].lower() == ev.host.split(".")[0].lower():
+                ev.journal, j["beside"] = j, ev.host
+                break
         hosts.append(_host_model(p, corrected_evidence(ev, clock), manifest, custody, clock))
     # an address that belongs to a host in this case is that host, never C2
     case_ips = {ip for h in hosts for ip in h["ips"]}
@@ -891,10 +895,22 @@ class Case:
         return ""
 
 
-def open_case(spec, verify: bool = True) -> Case:
-    """Load + verify a case and keep each host's evidence for case-level questions."""
-    hosts, rejected = load_case(spec, verify=verify)
-    return Case(campaign=_build_campaign(hosts, rejected),
+def open_case(spec, verify: bool = True, velociraptor=None) -> Case:
+    """Load + verify a case and keep each host's evidence for case-level questions. `velociraptor` is a
+    collection or a folder of them; each goes beside the host it names itself."""
+    journals = []
+    if velociraptor:
+        from .journal import collections
+        journals = collections(velociraptor)
+    hosts, rejected = load_case(spec, verify=verify, journals=journals)
+    campaign = _build_campaign(hosts, rejected)
+    for j in journals:
+        if j["error"]:
+            campaign["notes"].append(f"Velociraptor collection {j['file']} {j['error']}. It was not used.")
+        elif not j.get("beside"):
+            campaign["notes"].append(f"Velociraptor collection {j['file']} " + (f"is from {j['host']}, and no package in this case is, or another collection of that host was used"
+                                     if j["host"] else "does not name its host") + ". It was not used.")
+    return Case(campaign=campaign,
                 evidence={h["host"]: h["_ev"] for h in hosts},
                 packages={h["host"]: h["package"] for h in hosts})
 

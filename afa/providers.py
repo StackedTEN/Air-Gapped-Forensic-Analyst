@@ -80,6 +80,9 @@ class OfflinePlanner:
             return [("collection_sources", {})]
         if any(w in ql for w in ("volatility", "malfind", "ldrmodules", "netscan")):
             return [("memory_analysis", {})]
+        if any(w in ql for w in ("change journal", "usn journal", "usnjrnl", "velociraptor", "file system journal", "renamed", "$mft journal")) or (
+                ev.journal and any(w in ql for w in ("deleted", "journal"))):
+            return [("file_journal", {})]
         given = ([("memory_analysis", {})] if ev.memory.get("files") else []) + ([("live_memory", {})] if ev.live_memory else [])
         if any(w in ql for w in _MEMORY) or (given and re.search(r"\bmemory\b", ql)):
             return given or [("live_memory", {})]
@@ -769,6 +772,26 @@ def _say_live_memory(r: dict) -> str:
     return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What this cannot show: " + " ".join(r["limits"])])
 
 
+def _say_journal(r: dict) -> str:
+    if not r["present"]:
+        return r["note"]
+    out = [r["note"]]
+    for key, words in (("deletions", "Deleted programs and archives from places users can write, and event logs"), ("renames", "Renamed programs there"),
+                       ("creations", "New programs there")):
+        rows = r[key]
+        if rows:
+            out.append(f"{words} ({len(rows)}): " + "; ".join(f"{x['ts']} {x['path']}{' -> ' + x['new_path'] if x.get('new_path') else ''} [{x['source']}]" for x in rows[:10])
+                       + (f"; and {len(rows) - 10} more" if len(rows) > 10 else "") + ".")
+    gone = [x for x in r["mft_rows"] if x["deleted"]]
+    if gone:
+        out.append(f"Deleted, with an $MFT record left ({len(gone)}): " + "; ".join(f"{x['path']}, created {x['created'] or 'at an unknown time'} [{x['source']}]" for x in gone[:10]) + ".")
+    big = [a for a in r["appended"] if a["count"] >= 100]
+    if big:
+        out.append("Extensions added to many files: " + "; ".join(f".{a['extension']}, {a['count']:,} files in {a['folders']:,} folders, {a['first_modified']} to {a['last_modified']}" for a in big[:5]) + ".")
+    out.append("These are records of what happened to files. Installers and updaters also create, rename and delete programs in such places.")
+    return " ".join(out + ["What this cannot show: " + " ".join(r["limits"])] + ([f"SHA-256 of {r['file']['file']}: {r['file']['sha256']}."] if r["file"].get("sha256") else []))
+
+
 def _say_exfil(r: dict) -> str:
     out = _say_items(r)
     if not out:
@@ -828,7 +851,7 @@ _V28_COMPOSE = {"event_source": _say_event_source, "defender_detections": _say_d
                 "amcache_entries": _say_amcache, "srum_usage": _say_srum,
                 "privilege_escalation": _say_privesc, "attacker_toolkit": _say_toolkit,
                 "staging_exfiltration": _say_exfil, "encryption_activity": _say_encryption,
-                "execution_evidence": _say_execution, "memory_analysis": _say_memory, "live_memory": _say_live_memory, "collection_sources": _say_sources}
+                "execution_evidence": _say_execution, "memory_analysis": _say_memory, "live_memory": _say_live_memory, "file_journal": _say_journal, "collection_sources": _say_sources}
 
 
 # --------------------------------------------------------------------------

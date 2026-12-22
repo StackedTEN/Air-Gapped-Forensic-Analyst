@@ -247,6 +247,16 @@ to survive another examiner checking it. These are invariants, each with a test:
   can hide an outlier, so add one only for a part that differs on every ordinary machine. An address in a
   command line is never leveled (it once was, as a "version").
 
+### File system journals (`afa/journal.py`, `afa journal`)
+
+- AFA reads a Velociraptor collection the operator ran. It never runs, bundles or downloads Velociraptor. Results are known by their columns.
+- Rows are added up as they stream past; a journal has hundreds of thousands. Lists are capped at `KEEP` and what is over is counted and said.
+- Created, renamed and deleted programs are **facts** and map to no technique: installers do the same all day. Renames feed `ransom.py`, whose
+  rules do not change; only the window's source does, and its wording says which one it was.
+- The reach (first and last record per drive) goes with every answer. A window that starts with the journal may have begun earlier.
+- A collection that names another host is refused; one that names none is the operator's statement. In a case it goes to the host it names,
+  before the clock correction, because its times are that host's.
+
 ### The live memory tier (`collector/AfaLiveMemory.ps1`, `afa/livemem.py`)
 
 - **Off unless asked for** (`-LiveMemorySeconds`, 0 by default). The script is a file of its own: only its text travels with a run
@@ -328,6 +338,7 @@ afa/case_tools.py the case-level tool belt (16 tools) for grounded questions acr
                   indicators) run across every package, with origin + corroboration + correlation
 afa/livemem.py    the live memory tier read back: mapped files, unexplained code, LSASS handles; leads
 afa/memory.py     an existing Volatility 3 run (malfind, ldrmodules, netscan), read offline
+afa/journal.py    a Velociraptor collection's $UsnJrnl and $MFT: renames, deletions, reach; raw $J too
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have, as leads
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
 afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
@@ -345,10 +356,11 @@ examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc
                            DC with capped 4624 coverage, one blocked attempt at dc-01; web-01 and db-02
                            ran Sysmon, dc-01 did not), from make_sample_case.py
 examples/sample-fleet/     eight quiet hosts with one planted outlier, for stacking, from make_sample_fleet.py
+examples/sample-velociraptor/  a synthetic Velociraptor collection for the sample case's db-02, from make_sample_journal.py
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -384,7 +396,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
 multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `stack` · `gui --packages`. The
-evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`.
+evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. A Velociraptor collection: `journal`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
 run `--mode offline` (default) or `--mode local`, and refuse cloud. `gui` binds `127.0.0.1:8420` by default.
@@ -416,7 +428,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **767 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **794 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

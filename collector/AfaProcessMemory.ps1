@@ -7,6 +7,8 @@
 #   - the first page of each loaded program file, and those pages of its CODE that Windows says
 #     are no longer shared with the file, to compare them with the file on disk
 #   - eight bytes that say where the process's own program file is meant to be
+#   - the process's own list of loaded files, which Windows reads for this script (EnumProcessModulesEx),
+#     to find a mapped file that was taken off it
 #
 # Hard limits, each of them a property of the calls used, not a promise:
 #   - It only reads. PROCESS_VM_READ (0x10) and PROCESS_QUERY_INFORMATION (0x400) are the only
@@ -561,6 +563,27 @@ function Read-MainImage($c, [string]$path) {
   return $r
 }
 
+# Which loaded program files are not in the list that the process keeps itself? $null when the list
+# was not given. Windows takes it from the process's memory, so LSASS is never asked for it.
+function Get-LoadedList($c) {
+  $cb = 65536; $b = New-Object byte[] $cb; $need = [uint32]0
+  $c.stats.lists_asked++
+  if (-not $c.api::EnumProcessModulesEx($c.handle, $b, [uint32]$cb, [ref]$need, [uint32]3)) { return $null }          # 3: 32-bit and 64-bit files
+  $have = @{}; for ($i = 0; $i + 8 -le [math]::Min([int64]$need, [int64]$cb); $i += 8) { $have[[BitConverter]::ToInt64($b, $i)] = $true }
+  if (-not $have.Count -or $need -gt $cb) { return $null }                  # too long to have been given whole
+  return $have
+}
+
+function Find-UnlistedFiles($c, $images) {
+  $have = Get-LoadedList $c; if ($null -eq $have) { return $null }
+  $loose = @($images | Where-Object { -not $have.ContainsKey($_.base) })
+  if ($loose.Count) {                                                       # files come and go while this runs: is it still there, and still not listed?
+    $have = Get-LoadedList $c; if ($null -eq $have) { return $null }
+    $loose = @($loose | Where-Object { -not $have.ContainsKey($_.base) -and (Get-AddressOwner $c $_.base).type -eq 'image' })
+  }
+  return ,@(foreach ($m in $loose) { [ordered]@{ path = $m.path; base = ('0x{0:x}' -f $m.base); runnable = [bool]@($m.regions | Where-Object { $_.protect -band 0xF0 }).Count } })
+}
+
 # LSASS's own program file, from the names of what is loaded: where Windows says it is stands in
 # a data page, and those are not read there.
 function Find-OwnImage($c, $images, [string]$path) {
@@ -589,7 +612,7 @@ function Get-StartTime($api, $handle) {
 
 function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$lsassPath, [bool]$noLsass = $false, [int]$lsaPid = 0) {
   $clock = [System.Diagnostics.Stopwatch]::StartNew(); $limitMs = 1000.0 * $seconds
-  $stats = @{ reads = 0; failed = 0; left_alone = 0; bytes = [int64]0; pages_asked = 0; pages_compared = 0; paged_out = 0; signatures = 0 }
+  $stats = @{ reads = 0; failed = 0; left_alone = 0; bytes = [int64]0; pages_asked = 0; pages_compared = 0; paged_out = 0; signatures = 0; lists_asked = 0 }
   $out = [ordered]@{ asked_seconds = $seconds; seconds = 0; complete = $true; read_at = (Get-Date).ToUniversalTime().ToString('o'); processes_listed = 0; processes_read = 0
                      not_read = @(); processes = @(); files_not_compared = @(); totals = $null }
   $rows = New-Object System.Collections.ArrayList; $notRead = New-Object System.Collections.ArrayList
@@ -634,11 +657,12 @@ function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$l
       $changed = New-Object System.Collections.ArrayList; $starts = New-Object System.Collections.ArrayList; $regions = New-Object System.Collections.ArrayList
       $row = [ordered]@{ pid = $id; name = "$($k.name)"; path = $(if ($now) { $now } else { $path }); created = "$($k.created)"; complete = $false; error = ''
                          main = $null; regions_total = 0; regions_looked_at = 0; regions_unread = 0; regions = @(); starts_total = 0; thread_starts = @()
-                         code_only = [bool]$isLsass; reads_withheld = 0; loaded_files = @(); left_out = @(); listed_whole = $false
+                         code_only = [bool]$isLsass; reads_withheld = 0; loaded_files = @(); left_out = @(); listed_whole = $false; files_unlisted = @(); list_read = $false
                          files_loaded = 0; files_compared = 0; files_late = 0; files_in_part = 0; files_unnamed = 0; changed = @(); reads_refused = 0; threads_unread = 0 }
       [void]$rows.Add($row)
       $space = Read-AddressSpace $c; $row.listed_whole = $space.complete
       $row.main = $(if ($isLsass) { Find-OwnImage $c $space.images $now } else { Read-MainImage $c $now })
+      if (-not $isLsass) { $loose = Find-UnlistedFiles $c $space.images; if ($null -ne $loose) { $row.list_read = $true; $row.files_unlisted = @($loose) } }
       # 1. what the live tier could not explain
       $odd = @($k.odd_threads | Where-Object { $_ })
       if ($isLsass) {                                                       # the live tier leaves LSASS's threads alone
@@ -681,7 +705,7 @@ function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$l
   $out.files_not_compared = @(foreach ($p in @($missed.Keys | Sort-Object)) { [ordered]@{ path = $p; why = "$($files[$p].why)"; main = $missed[$p].main; pids = @($missed[$p].pids) } })
   $out.complete = -not (@($notRead | Where-Object { $_.state -eq 'time' }).Count + @($rows | Where-Object { -not $_.complete }).Count)
   $out.totals = [ordered]@{ reads = $stats.reads; reads_refused = $stats.failed; reads_left_alone = $stats.left_alone; bytes_read = $stats.bytes; code_pages_asked = $stats.pages_asked; code_pages_compared = $stats.pages_compared
-                            pages_not_resident = $stats.paged_out; files_on_disk = $files.Count }
+                            pages_not_resident = $stats.paged_out; files_on_disk = $files.Count; file_lists_asked = $stats.lists_asked }
   $out.seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
   return $out
 }
@@ -701,6 +725,7 @@ $readApi = New-NativeApi 'AfaMemoryRead' @(
   @{ d = 'kernel32.dll'; n = 'ReadProcessMemory'; r = [bool]; p = @($ptr, $ptr, $b, $ptr, $ptr.MakeByRefType()) },
   @{ d = 'kernel32.dll'; n = 'QueryFullProcessImageNameW'; r = [bool]; p = @($ptr, $u, $b, $i.MakeByRefType()) },
   @{ d = 'psapi.dll'; n = 'GetMappedFileNameW'; r = $u; p = @($ptr, $ptr, $b, $u) },
+  @{ d = 'psapi.dll'; n = 'EnumProcessModulesEx'; r = [bool]; p = @($ptr, $b, $u, $u.MakeByRefType(), $u) },
   @{ d = 'psapi.dll'; n = 'QueryWorkingSetEx'; r = [bool]; p = @($ptr, [long[]], $i) },
   @{ d = 'ntdll.dll'; n = 'NtQueryInformationThread'; r = $i; p = @($ptr, $i, $b, $i, $i.MakeByRefType()) },
   @{ d = 'ntdll.dll'; n = 'NtQueryInformationProcess'; r = $i; p = @($ptr, $i, $b, $i, $i.MakeByRefType()) }

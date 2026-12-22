@@ -266,6 +266,33 @@
       "detail": ""
     },
     {
+      "source": "process lists compared",
+      "location": "the system, WMI, and every number asked for",
+      "state": "read",
+      "count": 5,
+      "denied_items": 0,
+      "method": "",
+      "detail": ""
+    },
+    {
+      "source": "loaded drivers",
+      "location": "EnumDeviceDrivers",
+      "state": "read",
+      "count": 3,
+      "denied_items": 0,
+      "method": "",
+      "detail": ""
+    },
+    {
+      "source": "named pipes",
+      "location": "\\\\.\\pipe\\",
+      "state": "read",
+      "count": 3,
+      "denied_items": 0,
+      "method": "",
+      "detail": ""
+    },
+    {
       "source": "live memory",
       "location": "running processes",
       "state": "partial",

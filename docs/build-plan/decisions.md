@@ -2,6 +2,15 @@
 
 Newest entry first.
 
+## 2026-12-22: what a reboot erases
+
+- **Always on.** It takes seconds, reads only lists, and is what a responder loses first.
+- **Hidden means: it answers, it still runs afterwards, and the system's list had it neither before nor after.** Processes start and end all the time, so anything less would name them.
+- **Exit code and exit time together say whether something still runs.** 259 means "still running" and is also an exit code a program can choose.
+- **Asked numbers go to 8,192 above the highest one in use**, at most for 20 seconds. A program can have a higher number only if it was given out and hidden.
+- **The loader's own list is compared only when process memory is read**, because Windows takes that list from the process's memory. For LSASS it is not asked at all.
+- **`pslist` and `psscan` of Volatility are not read.** They have the same columns, and a plugin is known by its columns only. `psxview` compares the two itself.
+
 ## 2026-12-22: was LSASS dumped
 
 - **"Dumped" needs a file that names LSASS, or a record of one next to a program that opened it.** A command alone shows the attempt and stays "signs only", although the command itself is a finding.

@@ -321,7 +321,8 @@ to survive another examiner checking it. These are invariants, each with a test:
 
 - **Off unless asked for** (`-ProcessMemorySeconds`, which needs `-LiveMemorySeconds`). The source row, the manifest and the report say that memory was read.
 - **It only reads.** Rights: 0x410 (query and read), 0x1000, and 0x40 for threads. Never add a call that writes, allocates, protects, suspends, starts, duplicates,
-  dumps or loads a driver. A test lists the rights and the calls. All reads go through `Read-Memory`, so all of them are counted.
+  dumps or loads a driver. A test lists the rights and the calls. All reads go through `Read-Memory`, so all of them are counted. The one exception is `EnumProcessModulesEx`: Windows itself reads the
+  process's list of loaded files for us. It is counted apart (`file_lists_asked`) and never called for LSASS.
 - **In LSASS only code is read**: pages that can run, and the first page of each loaded file. Its data pages, where credentials live, are never read. `Test-CodePage` inside `Read-Memory` enforces it, so
   no caller can ask for more; never add a read beside it. It asks before and after the read and wipes what stopped being code in between. A file's page that can be written is not read either; executable memory of no file is (one page, 512 bytes at a thread start).
   LSASS is known by the number in `Lsa\LsaPid` as well as by its path, because its file can be renamed. Its process block is a data page too, so its own program is found by name. No part of LSASS is hashed, a section that is code and data in one is left alone,
@@ -344,6 +345,15 @@ to survive another examiner checking it. These are invariants, each with a test:
 - A dump file and a program that opened LSASS belong together only by LSASS's name in the file name, or when that program is a finding and wrote the file itself; never when the file's own list names another program. The crash reporter and its folders make a lead.
 - File times never date it. The dump's own header does. The earliest record of a group comes first, because `evidence[0]` dates the technique.
 - "Used afterwards" counts from the dump, else from a finding, else from the leads, and says whether the domain agrees or only the name.
+
+### What a reboot erases (`afa/volatile.py`, collector `Compare-ProcessLists`, `Get-LoadedDrivers`)
+
+- **Read before anything slow**, right after the process list, in the order it goes. A new volatile source goes there and gets its line in `read_order`. A test holds the order.
+- Leads and facts only, no technique. A process or thread counts as hidden only when it answers, is still running afterwards (exit code **and** exit time, because 259 is a real code too), and is in none of three lists. "The lists agree" is said only when listed ones answered too (`control_*`), nothing was refused and no row is damaged. WMI is asked a second time, and a WMI that fails is "not compared", never a lead.
+- Rights asked for: 0x1000 for processes and 0x800 for threads. Never more. A test lists them.
+- Windows' `dump_*.sys` copies have no file. One is ordinary only in `System32\drivers` with its original loaded and on disk, or when it is in `_CRASH_OWN`; all are named. A path form that is not understood is "not known", never "not on disk".
+- "A program in the kernel can lie to every list" is on every answer.
+- LSASS is never asked for its own list of loaded files: Windows would read it from LSASS's data.
 
 ### An existing Volatility 3 run (`afa/memory.py`, `afa memory`)
 
@@ -408,14 +418,15 @@ afa/register.py   the evidence register: files the customer sends, hashed into a
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (21 tools) for grounded questions across every host,
+afa/case_tools.py the case-level tool belt (22 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
 afa/livemem.py    the live memory tier read back: mapped files, unexplained code, LSASS handles; leads
 afa/procmem.py    what reading process memory showed: replaced programs, changed code, hidden programs; two finding rules
 afa/lsa.py        the packages Windows is told to load into LSASS, and who signed them
 afa/lsass.py      was LSASS dumped: one of four answers, what was missing, the accounts at risk
-afa/memory.py     an existing Volatility 3 run (malfind, ldrmodules, netscan), read offline
+afa/volatile.py   what a reboot erases: lists compared, loaded drivers, programs without a file, pipes, sessions
+afa/memory.py     an existing Volatility 3 run (malfind, ldrmodules, netscan, psxview, drivermodule, callbacks, ssdt), read offline
 afa/journal.py    the change journal our collector saved (or a Velociraptor collection's, with $MFT): renames, deletions, paths, reach
 afa/vpn.py        VPN logs of five vendors: sessions, inside addresses, rejected logins, the 4624s behind them; leads
 afa/esxi.py       ESXi host logs: logins, commands (secrets left out), servers stopped; one finding rule, leads
@@ -442,7 +453,7 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -457,7 +468,7 @@ A **collection package** = normalized artifact JSON files (`events.json`, `regis
 `processes.json`, `network.json`, `users.json`, `services.json`, `drivers.json` (collector 2.10+), `programs.json`, plus
 `prefetch/shimcache/filesystem/browser/wmi/tasks.json`, a `sysmon.json` when the host ran Sysmon
 (collector 2.4+), and a `coverage.json`, and with collector 2.9+ `file_scan.json`, `transfer_tools.json`, with 2.14+ `journal.json`, and a `raw/`
-folder of copied files, and a `live_memory.json` and `process_memory.json` when those were asked for) plus a
+folder of copied files, with 2.15+ `volatile.json`, and a `live_memory.json` and `process_memory.json` when those were asked for) plus a
 `manifest.json` carrying chain-of-custody (case id, operator, host, collector version, time),
 the host's measured `clock` offset (collector 2.2+), the host's domain membership and the
 `collection` record of who collected from where (collector 2.3+), and a SHA-256 per file.
@@ -511,7 +522,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1515 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1559 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

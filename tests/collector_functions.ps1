@@ -549,6 +549,57 @@ Check 'v2.15 Defender, crash, Code Integrity and package events' {
   if ($asr.target_info -like '9E6C*' -and $asr.properties -like '*Program=C:\Users\Public\x.exe*' -and $asr.detail -like '*blocked*' -and $ci.target_file -like '*sso.dll' -and $ci.process -eq 'lsass.exe' -and $crash.detail -eq 'LSASS crashed' -and
       $pack.target_info -like '*Kerberos' -and $ppl.detail -like '*protected process*') { $true } else { ConvertTo-Json @($asr, $ci, $crash, $pack, $ppl) -Compress }
 }
+# v2.15: lists of processes and threads asked for in more than one way, against a stand-in
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Reflection; using System.Runtime.InteropServices; using System.Text;
+public static class FakeLists {
+  public static HashSet<int> Alive = new HashSet<int>(), Ended = new HashSet<int>(), Refuse = new HashSet<int>(); public static Dictionary<int, int> Threads = new Dictionary<int, int>();
+  public static List<uint> Asked = new List<uint>(); public static int Open = 0; static Dictionary<long, int> h = new Dictionary<long, int>(); static long next = 0x100;
+  [DllImport("kernel32.dll", EntryPoint = "SetLastError", SetLastError = true)] static extern void Native(uint e);
+  static void Fail(int code) { MethodInfo m = typeof(Marshal).GetMethod("SetLastPInvokeError"); if (m != null) m.Invoke(null, new object[] { code }); else Native((uint)code); }
+  static IntPtr Give(int id) { next += 4; h[next] = id; Open++; return new IntPtr(next); }
+  public static IntPtr OpenProcess(uint a, bool i, int id) { Asked.Add(a); if (Refuse.Contains(id)) { Fail(5); return IntPtr.Zero; } if (Alive.Contains(id) || Ended.Contains(id)) return Give(id); Fail(87); return IntPtr.Zero; }
+  public static IntPtr OpenThread(uint a, bool i, int id) { Asked.Add(a); if (Threads.ContainsKey(id)) return Give(id); Fail(87); return IntPtr.Zero; }
+  public static bool CloseHandle(IntPtr p) { Open--; return h.Remove(p.ToInt64()); }
+  public static bool GetExitCodeProcess(IntPtr p, ref int x) { x = Ended.Contains(h[p.ToInt64()]) ? 0 : 259; return true; }
+  public static bool GetExitCodeThread(IntPtr p, ref int x) { x = 259; return true; }
+  public static HashSet<int> Late = new HashSet<int>();                       // ended with the exit code 259
+  static bool Times(IntPtr p, ref long a, ref long b) { a = 100; b = Late.Contains(h[p.ToInt64()]) ? 200 : 0; return true; }
+  public static bool GetProcessTimes(IntPtr p, ref long a, ref long b, ref long c, ref long d) { return Times(p, ref a, ref b); }
+  public static bool GetThreadTimes(IntPtr p, ref long a, ref long b, ref long c, ref long d) { return Times(p, ref a, ref b); }
+  public static int GetProcessIdOfThread(IntPtr p) { return Threads[h[p.ToInt64()]]; }
+  public static bool QueryFullProcessImageNameW(IntPtr p, uint f, byte[] b, ref int n) { string s = "C:\\Users\\Public\\hidden.exe"; Encoding.Unicode.GetBytes(s).CopyTo(b, 0); n = s.Length; return true; }
+  public static bool EnumDeviceDrivers(long[] a, uint cb, ref uint need) { a[0] = 0x1000; a[1] = 0x2000; a[2] = 0; need = 24; return true; }
+  public static uint GetDeviceDriverFileNameW(IntPtr p, byte[] b, uint n) { string s = p.ToInt64() == 0x1000 ? "\\SystemRoot\\System32\\drivers\\a.sys" : "\\??\\C:\\Temp\\evil.sys"; Encoding.Unicode.GetBytes(s).CopyTo(b, 0); return (uint)s.Length; }
+}
+'@
+Check 'v2.15 a process or thread that the lists leave out is found, and one that came or went is not' {
+  foreach ($i in 100, 104, 200, 300) { [void][FakeLists]::Alive.Add($i) }; [void][FakeLists]::Ended.Add(400); [void][FakeLists]::Refuse.Add(500); foreach ($t in 108, 600, 604, 608, 612, 616) { [FakeLists]::Threads[$t] = 100 }; [FakeLists]::Threads[616] = 104
+  [void][FakeLists]::Alive.Add(320); [void][FakeLists]::Late.Add(320); [void][FakeLists]::Late.Add(608)      # both ended, with a code that looks like "still running"
+  $script:n = 0
+  $lists = { $script:n++; @{ processes = $(if ($script:n -eq 1) { @{ 0 = 'Idle'; 4 = 'System'; 100 = 'a'; 104 = 'b' } } else { @{ 0 = 'Idle'; 4 = 'System'; 100 = 'a'; 104 = 'b'; 200 = 'new' } }); threads = $(if ($script:n -eq 1) { @{ 108 = 100 } } elseif ($script:n -eq 2) { @{ 108 = 100; 604 = 100 } } else { @{ 108 = 100; 604 = 100; 612 = 100 } }); no_threads = @{ 104 = $true } } }
+  $r = Compare-ProcessLists ([FakeLists]) $lists @(4, 100) { @(4, 100, 999) } 60
+  $late = Compare-ProcessLists ([FakeLists]) $lists @(4, 100, 104) { $null } -1
+  $dumb = Compare-ProcessLists ([FakeLists]) $lists @(4) { $null } 60; $none = Compare-ProcessLists ([FakeLists]) $lists $null { throw 'never asked' } 60
+  if ($r.complete -and ($r.processes | ForEach-Object { $_.pid }) -join ',' -eq '300,500' -and $r.processes[0].path -like '*hidden.exe' -and $r.processes[1].refused -and @($r.threads).Count -eq 1 -and $r.threads[0].tid -eq 600 -and $r.threads[0].process -eq 'a' -and
+      @($r.not_in_wmi).Count -eq 1 -and $r.not_in_wmi[0].pid -eq 104 -and [FakeLists]::Open -eq 0 -and (@([FakeLists]::Asked | Sort-Object -Unique) -join ',') -eq '2048,4096' -and -not $late.complete -and -not @($late.not_in_wmi).Count -and
+      $r.control_asked -eq 3 -and $r.control_answered -eq 3 -and $r.wmi_compared -and $r.threads_not_listed_for -eq 1 -and -not $dumb.wmi_compared -and -not @($dumb.not_in_wmi).Count -and -not $none.wmi_compared -and -not @($none.not_in_wmi).Count) { $true } else { (ConvertTo-Json $r -Depth 4 -Compress) + [FakeLists]::Open + (ConvertTo-Json $late -Compress) }
+}
+Check 'v2.15 loaded drivers with their files, and one without an address' {
+  $env:WINDIR = 'C:\Windows'; $d = Get-LoadedDrivers ([FakeLists])
+  if ($d.Count -eq 3 -and $d[0].path -eq 'C:\Windows\System32\drivers\a.sys' -and $d[1].path -eq 'C:\Temp\evil.sys' -and $d[1].on_disk -eq $false -and $d[2].base -eq '0x0' -and $d[2].path -eq '' -and $null -eq $d[2].on_disk -and
+      (ConvertFrom-DriverPath 'x.sys') -eq 'C:\Windows\System32\drivers\x.sys' -and (ConvertFrom-DriverPath '\Device\HarddiskVolume3\x.sys') -eq '' -and (ConvertFrom-DriverPath '\\?\C:\a\x.sys') -eq 'C:\a\x.sys' -and
+      (ConvertFrom-DriverPath '\??\Volume{1}\x.sys') -eq '\\?\Volume{1}\x.sys') { $true } else { ConvertTo-Json $d -Compress }
+}
+if ([System.Environment]::OSVersion.Platform -eq 'Win32NT') {
+  Check 'v2.15 on real Windows the lists agree, and drivers have their files' {
+    $api = Get-NativeListApi; try { [System.Diagnostics.Process]::EnterDebugMode() } catch { }
+    $r = Compare-ProcessLists $api { Get-SystemLists } @(Get-CimInstance Win32_Process | ForEach-Object { $_.ProcessId }) { @(Get-CimInstance Win32_Process | ForEach-Object { $_.ProcessId }) } 60
+    $d = Get-LoadedDrivers $api; $there = @($d | Where-Object { $_.on_disk }).Count
+    Write-Output "   $(ConvertTo-Json $r -Depth 4 -Compress); $($d.Count) drivers, $there on disk; not: $(@($d | Where-Object { -not $_.on_disk } | ForEach-Object { $_.raw }) -join ', ')" | Out-Host
+    if ($r.complete -and $r.control_answered -gt 0.9 * $r.control_asked -and $r.wmi_compared -and -not @($r.not_in_wmi).Count -and $r.processes_listed -gt 20 -and -not @($r.processes).Count -and -not @($r.threads).Count -and $d.Count -gt 50 -and $there -gt 0.9 * $d.Count) { $true } else { 'see the line above' }
+  }
+}
 # v2.14: the change journal through a stand-in for the volume queries
 Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Reflection; using System.Runtime.InteropServices; using System.Text;

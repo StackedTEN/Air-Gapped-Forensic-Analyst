@@ -17,7 +17,7 @@ from afa.gui import create_app
 from afa.loader import Evidence
 from afa.lsa import lsa_packages
 from afa.package import load_package
-from afa.procmem import CODE, DATA, HIDDEN, IN_LSASS, OTHER, SLEEPS, OWN, SHUT, START, process_memory
+from afa.procmem import CODE, DATA, HIDDEN, IN_LSASS, OTHER, SLEEPS, UNLISTED, OWN, SHUT, START, process_memory
 from afa.providers import CaseOfflinePlanner, OfflinePlanner
 from afa.report import render_html
 from afa.tools import map_attack
@@ -37,7 +37,7 @@ class TestTheCollector:
         assert len(opened) == len(re.findall(r"::Open(?:Process|Thread)\(", code))
         assert set(re.findall(r"n = '(\w+)'; r = ", code)) == {
             "OpenProcess", "OpenThread", "CloseHandle", "VirtualQueryEx", "ReadProcessMemory", "QueryFullProcessImageNameW", "GetMappedFileNameW",
-            "QueryWorkingSetEx", "NtQueryInformationThread", "NtQueryInformationProcess", "GetProcessTimes"}
+            "QueryWorkingSetEx", "EnumProcessModulesEx", "NtQueryInformationThread", "NtQueryInformationProcess", "GetProcessTimes"}
         assert "Add-Type" not in code and code.count("::ReadProcessMemory(") == 1      # one place reads, so every read is counted
 
     def test_lsass_is_read_under_its_own_rule_only(self):
@@ -72,7 +72,7 @@ class TestTheCollector:
         assert by[(34, OWN)] == "finding" and by[(36, OWN)] == "lead" and by[(31, SHUT)] == "lead" and by[(32, CODE)] == "lead" and by[(35, OTHER)] == "lead"
         hidden = next(i for i in r["items"] if i["kind"] == HIDDEN)
         assert "app.exe (30)" in hidden["statement"] and "app.exe (37)" in hidden["statement"] and "header at 0x500000" in " ".join(hidden["evidence"])
-        assert "1 refused: csrss.exe (5)" in r["note"] and not r["quiet"]
+        assert "1 refused: csrss.exe (5)" in r["note"] and "matched its files" not in r["quiet"] and "started like" not in r["quiet"]
         # LSASS, from its code and file headers
         ev = Evidence(host_name="H", process_memory=json.loads(Path(f"{out}.3").read_text(encoding="utf-8-sig")))
         r = process_memory(ev)
@@ -280,6 +280,18 @@ def inside(**kw):
 
 def held(name, signature="Valid", microsoft=True, folder=W):
     return {"path": folder + name, "signature": signature, "signer": "O=Example" if not microsoft else "CN=Microsoft Windows", "microsoft": microsoft}
+
+
+class TestTheLoadersList:
+    def test_a_file_taken_off_the_list(self):
+        loose = {"path": "C:\\Users\\Public\\x.dll", "base": "0x7ff900000000", "runnable": True}
+        ev = host(proc(files_unlisted=[loose], list_read=True), proc(pid=11, files_unlisted=[{**loose, "path": W + "en-US\\x.mui", "runnable": False}, {**loose, "path": W + "a.dll"}], list_read=True))
+        r = process_memory(ev)
+        assert shown(ev) == [(UNLISTED, "lead", "")] and "plain.exe (10)" in r["items"][0]["statement"] and "2 other mapped file(s)" in r["note"] and "own list of loaded files" not in r["quiet"]
+
+    def test_an_agreeing_list_and_one_that_was_not_read(self):
+        assert "own list of loaded files" in process_memory(host(proc(files_unlisted=[], list_read=True)))["quiet"]
+        assert "own list of loaded files" not in process_memory(host(proc()))["quiet"]
 
 
 class TestLsass:

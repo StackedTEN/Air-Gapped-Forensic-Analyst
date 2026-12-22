@@ -1,0 +1,128 @@
+{
+  "read_order": [
+    {
+      "what": "TCP connections",
+      "at": "2026-05-02T11:29:08Z"
+    },
+    {
+      "what": "UDP endpoints",
+      "at": "2026-05-02T11:29:08Z"
+    },
+    {
+      "what": "addresses of the local network",
+      "at": "2026-05-02T11:29:09Z"
+    },
+    {
+      "what": "named pipes",
+      "at": "2026-05-02T11:29:09Z"
+    },
+    {
+      "what": "lists of processes and threads, compared",
+      "at": "2026-05-02T11:29:13Z"
+    },
+    {
+      "what": "loaded drivers",
+      "at": "2026-05-02T11:29:13Z"
+    }
+  ],
+  "udp": [
+    {
+      "local": "0.0.0.0:123",
+      "pid": 1188,
+      "process": "svchost.exe"
+    },
+    {
+      "local": "192.0.2.11:137",
+      "pid": 4,
+      "process": "System"
+    }
+  ],
+  "neighbors": [
+    {
+      "ip": "192.0.2.12",
+      "mac": "00-00-5E-00-53-12",
+      "state": "Reachable",
+      "interface": "Ethernet"
+    },
+    {
+      "ip": "192.0.2.13",
+      "mac": "00-00-5E-00-53-13",
+      "state": "Stale",
+      "interface": "Ethernet"
+    }
+  ],
+  "pipes": [
+    "lsass",
+    "ntsvcs",
+    "spoolss"
+  ],
+  "smb_sessions": [],
+  "smb_open_files": [],
+  "logon_sessions": [
+    {
+      "user": "WEB-01\\jdoe",
+      "logon_type": "2",
+      "logon_id": "0x1a2b3",
+      "auth_package": "Negotiate",
+      "created": "2026-05-02T09:00:12Z"
+    }
+  ],
+  "program_files": [],
+  "program_files_checked": 4,
+  "program_files_skipped": 1,
+  "drivers": [
+    {
+      "base": "0xfffff80210000000",
+      "raw": "\\SystemRoot\\System32\\drivers\\disk.sys",
+      "path": "C:\\Windows\\System32\\drivers\\disk.sys",
+      "on_disk": true,
+      "signature": "Valid",
+      "signer": "CN=Microsoft Windows, O=Microsoft Corporation",
+      "microsoft": true
+    },
+    {
+      "base": "0xfffff80210050000",
+      "raw": "\\SystemRoot\\System32\\drivers\\storahci.sys",
+      "path": "C:\\Windows\\System32\\drivers\\storahci.sys",
+      "on_disk": true,
+      "signature": "Valid",
+      "signer": "CN=Microsoft Windows, O=Microsoft Corporation",
+      "microsoft": true
+    },
+    {
+      "base": "0xfffff80210100000",
+      "raw": "\\SystemRoot\\System32\\drivers\\tcpip.sys",
+      "path": "C:\\Windows\\System32\\drivers\\tcpip.sys",
+      "on_disk": true,
+      "signature": "Valid",
+      "signer": "CN=Microsoft Windows, O=Microsoft Corporation",
+      "microsoft": true
+    },
+    {
+      "base": "0xfffff80210200000",
+      "raw": "\\SystemRoot\\System32\\drivers\\dump_storahci.sys",
+      "path": "C:\\Windows\\System32\\drivers\\dump_storahci.sys",
+      "on_disk": false,
+      "signature": "",
+      "signer": "CN=Microsoft Windows, O=Microsoft Corporation",
+      "microsoft": true
+    }
+  ],
+  "lists": {
+    "processes_listed": 5,
+    "threads_listed": 61,
+    "asked_up_to": 12288,
+    "highest_listed": 4096,
+    "control_asked": 54,
+    "control_answered": 54,
+    "refused_threads": 0,
+    "threads_not_listed_for": 0,
+    "threads_found": 0,
+    "wmi_compared": true,
+    "complete": true,
+    "seconds": 2.1,
+    "processes": [],
+    "threads": [],
+    "not_in_wmi": []
+  }
+}

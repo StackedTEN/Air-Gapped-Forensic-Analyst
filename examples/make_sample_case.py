@@ -586,6 +586,21 @@ def process_memory(host: str) -> dict:
                                                  "pages_not_resident": 0, "files_on_disk": 236}}
 
 
+def volatile(host: str) -> dict:
+    """What a reboot erases, as collector 2.15 writes it: read first, and every list agrees here."""
+    def driver(base, name):
+        path = f"C:\\Windows\\System32\\drivers\\{name}"
+        return {"base": base, "raw": f"\\SystemRoot\\System32\\drivers\\{name}", "path": path, "on_disk": not name.startswith("dump_"), "signature": "" if name.startswith("dump_") else "Valid",
+                "signer": "CN=Microsoft Windows, O=Microsoft Corporation", "microsoft": True}
+    return {"read_order": [{"what": w, "at": at(host, f"2026-05-02T10:29:{s:02d}Z")} for w, s in (("TCP connections", 1), ("UDP endpoints", 1), ("addresses of the local network", 2), ("named pipes", 2), ("lists of processes and threads, compared", 6), ("loaded drivers", 6))],
+            "udp": [{"local": "0.0.0.0:123", "pid": 1188, "process": "svchost.exe"}, {"local": "192.0.2.11:137", "pid": 4, "process": "System"}],
+            "neighbors": [{"ip": HOST_IP["DB-02"], "mac": "00-00-5E-00-53-12", "state": "Reachable", "interface": "Ethernet"}, {"ip": HOST_IP["DC-01"], "mac": "00-00-5E-00-53-13", "state": "Stale", "interface": "Ethernet"}],
+            "pipes": ["lsass", "ntsvcs", "spoolss"], "smb_sessions": [], "smb_open_files": [],
+            "logon_sessions": [{"user": "WEB-01\\jdoe", "logon_type": "2", "logon_id": "0x1a2b3", "auth_package": "Negotiate", "created": at(host, "2026-05-02T08:00:05Z")}],
+            "program_files": [], "program_files_checked": 4, "program_files_skipped": 1, "drivers": [driver("0xfffff80210000000", "disk.sys"), driver("0xfffff80210050000", "storahci.sys"), driver("0xfffff80210100000", "tcpip.sys"), driver("0xfffff80210200000", "dump_storahci.sys")],
+            "lists": {"processes_listed": 5, "threads_listed": 61, "asked_up_to": 12288, "highest_listed": 4096, "control_asked": 54, "control_answered": 54, "refused_threads": 0, "threads_not_listed_for": 0, "threads_found": 0, "wmi_compared": True, "complete": True, "seconds": 2.1, "processes": [], "threads": [], "not_in_wmi": []}}
+
+
 def back_half(host: str) -> tuple[dict, dict, list, list]:
     """(json files, raw files, sources, profiles) that collector 2.9 adds for this host."""
     from synthetic_files import build_amcache, build_shimcache, build_srum
@@ -607,6 +622,8 @@ def back_half(host: str) -> tuple[dict, dict, list, list]:
             _src("srum", "C:\\Windows\\System32\\sru\\SRUDB.dat", method="volume read",
                  detail="the file was locked by another process, so its clusters were read from the volume while it was in use"),
             _src("shimcache", "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\AppCompatCache", method="registry value")]
+    if host == "WEB-01":
+        srcs += [_src("process lists compared", "the system, WMI, and every number asked for", "read", 5), _src("loaded drivers", "EnumDeviceDrivers", "read", 3), _src("named pipes", "\\\\.\\pipe\\", "read", 3)]
     if host == "WEB-01":        # the one host where the live memory tier was asked for
         srcs += [_src("live memory", "running processes", "partial", 3, "3 of 5 processes, 6.4 s; no process's memory was read, only what is mapped in it; refused: csrss.exe (540)"),
                  _src("LSASS handles", "system handle table", "read", 2, "48210 open handles on the host"),
@@ -614,7 +631,7 @@ def back_half(host: str) -> tuple[dict, dict, list, list]:
     if host != "DB-02":
         def own(rows, key):     # this host's own clock wrote these times
             return [{**r, key: at(host, r[key])} for r in rows]
-        return ({"file_scan.json": _scan(), "transfer_tools.json": [], "live_memory.json": live_memory(host), "process_memory.json": process_memory(host)},
+        return ({"file_scan.json": _scan(), "transfer_tools.json": [], "live_memory.json": live_memory(host), "process_memory.json": process_memory(host), "volatile.json": volatile(host)},
                 {"Amcache.hve": build_amcache(own(apps, "time")),
                  "SRUDB.dat": build_srum(own(quiet, "ts"), own([{"ts": q["ts"], "app": q["app"], "sid": q["sid"]} for q in quiet], "ts"), state=2)},
                 srcs, [])

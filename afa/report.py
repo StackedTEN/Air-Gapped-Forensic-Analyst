@@ -81,10 +81,11 @@ def render_memory_section(ev: Evidence) -> str:
     from .memory import memory_analysis
     from .lsa import lsa_packages
     from .procmem import NOT_ASKED, process_memory
+    from .volatile import volatile_state
     code, lsa = process_memory(ev), lsa_packages(ev)
     esc = html.escape
     parts = []
-    for title, given, r in (("At collection, from Windows itself", bool(ev.live_memory), live_memory(ev)),
+    for title, given, r in (("What a reboot erases: compared lists, loaded drivers and running programs", bool(ev.volatile), volatile_state(ev)), ("At collection, from Windows itself", bool(ev.live_memory), live_memory(ev)),
                             ("Code in process memory, compared with the files on disk", code["present"] or code["note"] != NOT_ASKED, code),       # asked for and refused is said too
                             ("What Windows is told to load into LSASS", lsa["present"], lsa),
                             ("In the memory image, from Volatility 3", bool((ev.memory or {}).get("files")), memory_analysis(ev))):

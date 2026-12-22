@@ -669,6 +669,136 @@ $CollectCore = {
     return @{ read = $n; missed = $missed; late = $late; denied = $denied; elsewhere = $elsewhere }
   }
 
+  # ---- what a reboot erases, read before anything slow (v2.15) ----
+  # Lists of processes, threads and drivers asked for in more than one way: what one has and another
+  # lacks is a lead. Only names, numbers and times come back; no right to read memory is asked for.
+  function Get-NativeListApi {
+    if ('AfaListQuery' -as [type]) { return ('AfaListQuery' -as [type]) }
+    $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'AfaListQuery'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+    $tb = $asm.DefineDynamicModule('AfaListQuery').DefineType('AfaListQuery', 'Public, Class'); $di = [System.Runtime.InteropServices.DllImportAttribute]
+    $fields = [System.Reflection.FieldInfo[]]@($di.GetField('SetLastError'), $di.GetField('CharSet'), $di.GetField('PreserveSig'), $di.GetField('ExactSpelling')); $values = [object[]]@($true, [System.Runtime.InteropServices.CharSet]::Unicode, $true, $true)
+    $ptr = [IntPtr]; $u = [uint32]; $i = [int]; $b = [byte[]]; $t = [int64].MakeByRefType()
+    foreach ($s in @(@{ d = 'kernel32.dll'; n = 'OpenProcess'; r = $ptr; p = @($u, [bool], $i) }, @{ d = 'kernel32.dll'; n = 'OpenThread'; r = $ptr; p = @($u, [bool], $i) }, @{ d = 'kernel32.dll'; n = 'CloseHandle'; r = [bool]; p = @($ptr) },
+        @{ d = 'kernel32.dll'; n = 'GetExitCodeProcess'; r = [bool]; p = @($ptr, $i.MakeByRefType()) }, @{ d = 'kernel32.dll'; n = 'GetExitCodeThread'; r = [bool]; p = @($ptr, $i.MakeByRefType()) }, @{ d = 'kernel32.dll'; n = 'GetProcessTimes'; r = [bool]; p = @($ptr, $t, $t, $t, $t) }, @{ d = 'kernel32.dll'; n = 'GetThreadTimes'; r = [bool]; p = @($ptr, $t, $t, $t, $t) }, @{ d = 'kernel32.dll'; n = 'GetProcessIdOfThread'; r = $i; p = @($ptr) },
+        @{ d = 'kernel32.dll'; n = 'QueryFullProcessImageNameW'; r = [bool]; p = @($ptr, $u, $b, $i.MakeByRefType()) }, @{ d = 'psapi.dll'; n = 'EnumDeviceDrivers'; r = [bool]; p = @([long[]], $u, $u.MakeByRefType()) },
+        @{ d = 'psapi.dll'; n = 'GetDeviceDriverFileNameW'; r = $u; p = @($ptr, $b, $u) })) {
+      $m = $tb.DefineMethod($s.n, 'Public, Static, PinvokeImpl', $s.r, [type[]]$s.p)
+      $m.SetCustomAttribute((New-Object System.Reflection.Emit.CustomAttributeBuilder($di.GetConstructor([type[]]@([string])), [object[]]@($s.d), $fields, $values)))
+    }
+    return $tb.CreateType()
+  }
+
+  # One snapshot from the system: process numbers with their names, and thread numbers with their process
+  function Get-SystemLists {
+    $r = @{ processes = @{}; threads = @{}; no_threads = @{} }
+    foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
+      try { $r.processes[[int]$p.Id] = "$($p.ProcessName)"; foreach ($t in $p.Threads) { $r.threads[[int]$t.Id] = [int]$p.Id } } catch { $r.no_threads[[int]$p.Id] = $true } finally { $p.Dispose() }
+    }
+    return $r
+  }
+
+  # Running, by its exit code (259: none yet) and by its exit time, because 259 can be a real code too.
+  function Test-StillAlive($api, [int]$id, [bool]$thread) {
+    $h = $(if ($thread) { $api::OpenThread([uint32]0x800, $false, $id) } else { $api::OpenProcess([uint32]0x1000, $false, $id) })
+    if ($h -eq [IntPtr]::Zero) { return $false }
+    try {
+      $x = [int]0; $born = [int64]0; $end = [int64]0; $a = [int64]0; $b = [int64]0
+      $ok = $(if ($thread) { $api::GetExitCodeThread($h, [ref]$x) } else { $api::GetExitCodeProcess($h, [ref]$x) })
+      if (-not $ok -or $x -ne 259) { return $false }
+      $timed = $(if ($thread) { $api::GetThreadTimes($h, [ref]$born, [ref]$end, [ref]$a, [ref]$b) } else { $api::GetProcessTimes($h, [ref]$born, [ref]$end, [ref]$a, [ref]$b) })
+      return -not ($timed -and $born -gt 0 -and $end -ge $born)
+    } finally { [void]$api::CloseHandle($h) }
+  }
+
+  # Every number a process or thread can have is asked for by itself, and what answers is compared
+  # with the system's own lists from before and after. $wmi: the process numbers WMI gave, $null when
+  # that list was not whole. $askWmi gives them again, or $null.
+  function Compare-ProcessLists($api, [scriptblock]$lists, $wmi, [scriptblock]$askWmi, [double]$seconds) {
+    $marshal = [System.Runtime.InteropServices.Marshal]; [void]$marshal::GetLastWin32Error()
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); $before = & $lists
+    $highest = 0; foreach ($k in @($before.processes.Keys) + @($before.threads.Keys)) { if ($k -gt $highest) { $highest = $k } }
+    $most = [math]::Min($highest + 8192, 1048576)
+    $r = [ordered]@{ processes_listed = $before.processes.Count; threads_listed = $before.threads.Count; asked_up_to = 0; highest_listed = $highest; control_asked = 0; control_answered = 0; refused_threads = 0; threads_not_listed_for = 0
+                     complete = ($highest -le $most); wmi_compared = $false; seconds = 0; processes = @(); threads = @(); threads_found = 0; not_in_wmi = @() }
+    # does asking work here at all? Listed ones have to answer: up to fifty processes and fifty threads
+    foreach ($kind in 'processes', 'threads') {
+      foreach ($id in @($before[$kind].Keys | Where-Object { $_ -gt 4 -and ($kind -eq 'processes' -or $before.threads[$_] -gt 4) } | Select-Object -First 50)) {
+        $r.control_asked++; $h = $(if ($kind -eq 'threads') { $api::OpenThread([uint32]0x800, $false, $id) } else { $api::OpenProcess([uint32]0x1000, $false, $id) })
+        if ($h -ne [IntPtr]::Zero) { $r.control_answered++; [void]$api::CloseHandle($h) }
+      }
+    }
+    $odd = New-Object System.Collections.ArrayList; $oddThreads = New-Object System.Collections.ArrayList
+    for ($id = 8; $id -le $most; $id += 4) {                                  # process and thread numbers are multiples of four
+      if ($id % 1024 -eq 0 -and $sw.Elapsed.TotalSeconds -gt $seconds) { $r.complete = $false; break }
+      $r.asked_up_to = $id
+      if ($before.threads.ContainsKey($id) -or $before.processes.ContainsKey($id)) { continue }
+      $h = $api::OpenProcess([uint32]0x1000, $false, $id); $code = $marshal::GetLastWin32Error()
+      if ($h -ne [IntPtr]::Zero) { [void]$api::CloseHandle($h); [void]$odd.Add(@{ id = $id; refused = $false }); continue }
+      if ($code -eq 5) { [void]$odd.Add(@{ id = $id; refused = $true }); continue }
+      $h = $api::OpenThread([uint32]0x800, $false, $id); $code = $marshal::GetLastWin32Error()
+      if ($h -ne [IntPtr]::Zero) { $owner = [int]$api::GetProcessIdOfThread($h); [void]$api::CloseHandle($h); [void]$oddThreads.Add(@{ id = $id; owner = $owner }) }
+      elseif ($code -eq 5) { $r.refused_threads++ }
+    }
+    $after = & $lists; $silent = @{}; foreach ($k in @($before.no_threads.Keys) + @($after.no_threads.Keys)) { if ($null -ne $k) { $silent[$k] = $true } }
+    $r.threads_not_listed_for = $silent.Count
+    # started or ended in between, or ended and only kept by an open handle: no contradiction
+    $odd = @($odd | Where-Object {
+      if ($after.processes.ContainsKey($_.id)) { return $false }
+      if (-not $_.refused) { return (Test-StillAlive $api $_.id $false) }
+      $h = $api::OpenProcess([uint32]0x1000, $false, $_.id); $code = $marshal::GetLastWin32Error()
+      if ($h -ne [IntPtr]::Zero) { [void]$api::CloseHandle($h); return $false }; return $code -eq 5
+    })
+    $oddThreads = @($oddThreads | Where-Object { -not $after.threads.ContainsKey($_.id) -and -not $silent.ContainsKey($_.owner) -and (Test-StillAlive $api $_.id $true) })
+    if ($odd.Count + $oddThreads.Count) {                                     # numbers are given out again: one more look at the lists
+      $last = & $lists; $odd = @($odd | Where-Object { -not $last.processes.ContainsKey($_.id) }); $oddThreads = @($oddThreads | Where-Object { -not $last.threads.ContainsKey($_.id) -and -not $last.no_threads.ContainsKey($_.owner) })
+    }
+    $r.processes = @(foreach ($o in $odd) {
+      $path = ''; $h = $api::OpenProcess([uint32]0x1000, $false, $o.id)
+      if ($h -ne [IntPtr]::Zero) { try { $b = New-Object byte[] 65536; $n = [int]32768; if ($api::QueryFullProcessImageNameW($h, [uint32]0, $b, [ref]$n)) { $path = [System.Text.Encoding]::Unicode.GetString($b, 0, $n * 2) } } finally { [void]$api::CloseHandle($h) } }
+      [ordered]@{ pid = $o.id; path = $path; refused = $o.refused }
+    })
+    $r.threads_found = $oddThreads.Count
+    $r.threads = @(foreach ($o in @($oddThreads | Select-Object -First 500)) { [ordered]@{ tid = $o.id; pid = $o.owner; process = $(if ($after.processes.ContainsKey($o.owner)) { $after.processes[$o.owner] } else { '' }) } })
+    if (@($wmi | Where-Object { $null -ne $_ }).Count) {
+      $have = @{}; foreach ($w in $wmi) { $have[[int]$w] = $true }
+      $lacks = @($before.processes.Keys | Where-Object { $_ -ne 0 -and -not $have.ContainsKey($_) -and $after.processes.ContainsKey($_) })
+      $r.wmi_compared = $true
+      if ($lacks.Count) {                                                     # the first list was older: ask once more, for all of them
+        $again = & $askWmi
+        if (@($again | Where-Object { $null -ne $_ }).Count) { $have = @{}; foreach ($w in $again) { $have[[int]$w] = $true }; $lacks = @($lacks | Where-Object { -not $have.ContainsKey($_) }) } else { $r.wmi_compared = $false; $lacks = @() }
+      }
+      $r.not_in_wmi = @($lacks | ForEach-Object { [ordered]@{ pid = $_; name = $before.processes[$_] } })
+    }
+    $r.seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+    return $r
+  }
+
+  # Where a loaded driver's file is, as a drive path: \SystemRoot\System32\drivers\x.sys, \??\C:\x.sys
+  # '' and a path that starts with \? are forms this cannot turn into a drive path
+  function ConvertFrom-DriverPath([string]$p) {
+    if ($p -match '^\\\?\?\\Volume\{') { return "\\?\$($p.Substring(4))" }
+    if ($p -match '^\\\\\?\\[A-Za-z]:\\') { return $p.Substring(4) }
+    if ($p -match '^\\Device\\|GLOBALROOT') { return '' }
+    if ($p -match '^\\SystemRoot\\(.*)$') { return "$env:WINDIR\$($Matches[1])" }
+    if ($p -match '^\\\?\?\\(.*)$') { return $Matches[1] }
+    if ($p -match '^\\Windows\\(.*)$') { return "$env:WINDIR\$($Matches[1])" }
+    if ($p -match '^system32\\') { return "$env:WINDIR\$p" }
+    if ($p -and $p -notmatch '\\') { $in = "$env:WINDIR\System32\$p"; return $(if ([System.IO.File]::Exists($in)) { $in } else { "$env:WINDIR\System32\drivers\$p" }) }
+    return $p
+  }
+
+  function Get-LoadedDrivers($api) {
+    $a = New-Object long[] 4096; $need = [uint32]0; $out = New-Object System.Collections.ArrayList
+    if (-not $api::EnumDeviceDrivers($a, [uint32](8 * $a.Length), [ref]$need)) { throw "the list of loaded drivers could not be read (error $([System.Runtime.InteropServices.Marshal]::GetLastWin32Error()))" }
+    $n = [math]::Min([int]($need / 8), $a.Length); $b = New-Object byte[] 2048
+    for ($i = 0; $i -lt $n; $i++) {
+      $k = $(if ($a[$i]) { [int]$api::GetDeviceDriverFileNameW([IntPtr]$a[$i], $b, [uint32]1024) } else { 0 })
+      $raw = $(if ($k -gt 0) { [System.Text.Encoding]::Unicode.GetString($b, 0, 2 * $k) } else { '' }); $path = ConvertFrom-DriverPath $raw
+      [void]$out.Add([ordered]@{ base = ('0x{0:x}' -f $a[$i]); raw = $raw; path = $path; on_disk = $(if ($path) { [System.IO.File]::Exists($path) } else { $null }); signature = ''; signer = ''; microsoft = $false })
+    }
+    return ,$out
+  }
+
   # ---- the file scan (v2.9): names, sizes and times only ----
   # One pass over the fixed drives within a time budget, breadth first. It keeps what a
   # ransomware case turns on: large archives, the usual tools by name, copies of ntds.dit,
@@ -1873,7 +2003,76 @@ $CollectCore = {
     }
   })
 
-  Add-ListSource 'processes' 'Win32_Process' $processes.Count $srcErr
+  Add-ListSource 'processes' 'Win32_Process' $processes.Count $srcErr; $wmiWhole = $processes.Count -gt 0 -and -not @($srcErr | Where-Object { $_ }).Count
+
+  # ---- what a reboot erases, in the order it goes (v2.15) ----
+  $procById = @{}; foreach ($p in $processes) { $procById[[int]$p.pid] = $p.name }
+  $volatile = [ordered]@{ read_order = (New-Object System.Collections.ArrayList); udp = @(); neighbors = @(); pipes = @(); smb_sessions = @(); smb_open_files = @(); logon_sessions = @(); program_files = @(); program_files_checked = 0; program_files_skipped = 0; lists = $null; drivers = @() }
+  $took = { param($what) [void]$volatile.read_order.Add([ordered]@{ what = $what; at = (Get-Date).ToUniversalTime().ToString('o') }) }
+  # network connections joined to owning process
+  $network = @(Get-NetTCPConnection -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
+    [ordered]@{
+      proto = 'tcp'; local = "$($_.LocalAddress):$($_.LocalPort)"
+      remote = "$($_.RemoteAddress):$($_.RemotePort)"; state = "$($_.State)"
+      pid = $_.OwningProcess; process = $procById[[int]$_.OwningProcess]
+    }
+  })
+  Add-ListSource 'network connections' 'Get-NetTCPConnection' $network.Count $srcErr; & $took 'TCP connections'
+  $volatile.udp = @(Get-NetUDPEndpoint -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object { [ordered]@{ local = "$($_.LocalAddress):$($_.LocalPort)"; pid = $_.OwningProcess; process = $procById[[int]$_.OwningProcess] } })
+  Add-ListSource 'UDP endpoints' 'Get-NetUDPEndpoint' $volatile.udp.Count $srcErr; & $took 'UDP endpoints'
+  $dnsRows = @()
+  if ($CollectionProfile -eq 'full') {
+    $dnsRows = @(Get-DnsClientCache -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
+      [ordered]@{ entry = "$($_.Entry)"; data = "$($_.Data)"; type = "$($_.Type)" } })
+    Add-ListSource 'DNS cache' 'Get-DnsClientCache' $dnsRows.Count $srcErr; & $took 'DNS cache'
+  }
+  $volatile.neighbors = @(Get-NetNeighbor -ErrorAction SilentlyContinue -ErrorVariable srcErr | Where-Object { "$($_.LinkLayerAddress)" -replace '[-:0]', '' -and "$($_.State)" -notin 'Unreachable', 'Permanent' } | ForEach-Object {
+    [ordered]@{ ip = "$($_.IPAddress)" -replace '%\d+$', ''; mac = "$($_.LinkLayerAddress)"; state = "$($_.State)"; interface = "$($_.InterfaceAlias)" } })
+  Add-ListSource 'local network addresses' 'Get-NetNeighbor' $volatile.neighbors.Count $srcErr; & $took 'addresses of the local network'
+  if (Get-Command Get-SmbSession -ErrorAction SilentlyContinue) {
+    $volatile.smb_sessions = @(Get-SmbSession -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object { [ordered]@{ client = "$($_.ClientComputerName)".Trim('[', ']'); user = "$($_.ClientUserName)"; opens = $_.NumOpens; seconds = $_.SecondsExists; idle = $_.SecondsIdle } })
+    Add-ListSource 'file-share sessions' 'Get-SmbSession' $volatile.smb_sessions.Count $srcErr
+    $volatile.smb_open_files = @(Get-SmbOpenFile -ErrorAction SilentlyContinue -ErrorVariable srcErr | Select-Object -First 5000 | ForEach-Object { [ordered]@{ client = "$($_.ClientComputerName)".Trim('[', ']'); user = "$($_.ClientUserName)"; path = "$($_.Path)" } })
+    Add-ListSource 'open shared files' 'Get-SmbOpenFile' $volatile.smb_open_files.Count $srcErr $(if ($volatile.smb_open_files.Count -ge 5000) { 'only the first 5,000' } else { '' }); & $took 'file-share sessions and open files'
+  } else { Add-Source 'file-share sessions' 'Get-SmbSession' 'absent' 0 'this Windows has no such command'; Add-Source 'open shared files' 'Get-SmbOpenFile' 'absent' 0 'this Windows has no such command' }
+  try {
+    $volatile.pipes = @([System.IO.Directory]::GetFiles('\\.\pipe\') | ForEach-Object { ($_ -replace '^\\\\\.\\pipe\\', '') } | Sort-Object)
+    Add-Source 'named pipes' '\\.\pipe\' 'read' $volatile.pipes.Count
+  } catch { Add-Source 'named pipes' '\\.\pipe\' (Get-FailureState $_) 0 "$($_.Exception.GetBaseException().Message)" }
+  & $took 'named pipes'
+  # a running program whose file is gone, or was made after the program started
+  $volatile.program_files = @(foreach ($p in $processes) {
+    if ("$($p.path)" -notmatch '^[A-Za-z]:\\' -or -not $p.created) { $volatile.program_files_skipped++; continue }
+    $volatile.program_files_checked++
+    try {
+      $f = New-Object System.IO.FileInfo "$($p.path)"
+      if (-not $f.Exists) { if (-not [System.IO.Directory]::Exists($f.DirectoryName) -or $f.Directory.GetFileSystemInfos($f.Name).Count -eq 0) { [ordered]@{ pid = $p.pid; name = $p.name; path = $p.path; created = $p.created; state = 'gone'; file_created = '' } } }
+      elseif ($f.CreationTimeUtc -gt [DateTime]::Parse("$($p.created)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal).AddSeconds(5)) {
+        [ordered]@{ pid = $p.pid; name = $p.name; path = $p.path; created = $p.created; state = 'replaced'; file_created = $f.CreationTimeUtc.ToString('o') } }
+    } catch { [ordered]@{ pid = $p.pid; name = $p.name; path = $p.path; created = $p.created; state = 'not known'; file_created = '' } }
+  })
+  & $took 'files of the running programs'
+  try {
+    $listApi = Get-NativeListApi
+    try { [System.Diagnostics.Process]::EnterDebugMode() } catch { }           # Windows 11 24H2 and later gives driver addresses only with this privilege
+    $volatile.lists = Compare-ProcessLists $listApi { Get-SystemLists } $(if ($wmiWhole) { @($processes | ForEach-Object { $_.pid }) } else { $null }) { try { @(Get-CimInstance Win32_Process -Property ProcessId -OperationTimeoutSec 30 -ErrorAction Stop | ForEach-Object { $_.ProcessId }) } catch { $null } } 20
+    $l = $volatile.lists
+    Add-Source 'process lists compared' 'the system, WMI, and every number asked for' $(if ($l.complete) { 'read' } else { 'partial' }) $l.processes_listed "$($l.control_answered) of $($l.control_asked) listed ones answered; $($l.processes_listed) processes and $($l.threads_listed) threads listed; numbers up to $($l.asked_up_to) asked for, $($l.seconds) s"
+  } catch { Add-Source 'process lists compared' 'the system, WMI, and every number asked for' (Get-FailureState $_) 0 "$($_.Exception.GetBaseException().Message)" }
+  & $took 'lists of processes and threads, compared'
+  try {
+    $volatile.drivers = Get-LoadedDrivers (Get-NativeListApi)
+    Add-Source 'loaded drivers' 'EnumDeviceDrivers' $(if (@($volatile.drivers | Where-Object { $_.base -eq '0x0' }).Count) { 'partial' } else { 'read' }) $volatile.drivers.Count
+  } catch { Add-Source 'loaded drivers' 'EnumDeviceDrivers' (Get-FailureState $_) 0 "$($_.Exception.GetBaseException().Message)" }
+  & $took 'loaded drivers'
+  try {
+    $sessions = @(Get-CimInstance Win32_LogonSession -OperationTimeoutSec 60 -ErrorAction Stop); $who = @{}; $named = ''
+    try { foreach ($x in @(Get-CimInstance Win32_LoggedOnUser -OperationTimeoutSec 60 -ErrorAction Stop)) { $who["$($x.Dependent.LogonId)"] = "$($x.Antecedent.Domain)\$($x.Antecedent.Name)" } } catch { $named = "whose they are could not be read: $($_.Exception.GetBaseException().Message)" }
+    $volatile.logon_sessions = @($sessions | ForEach-Object {
+      [ordered]@{ user = "$($who["$($_.LogonId)"])"; logon_type = "$($_.LogonType)"; logon_id = ('0x{0:x}' -f [int64]"$($_.LogonId)"); auth_package = "$($_.AuthenticationPackage)"; created = $(if ($_.StartTime) { $_.StartTime.ToUniversalTime().ToString('o') } else { '' }) } })
+    Add-Source 'logon sessions' 'Win32_LogonSession' $(if ($named) { 'partial' } else { 'read' }) $volatile.logon_sessions.Count $named
+  } catch { Add-Source 'logon sessions' 'Win32_LogonSession' (Get-FailureState $_) 0 "$($_.Exception.GetBaseException().Message)" }
+  & $took 'logon sessions'
 
   # ---- the live memory tier (v2.11), only when asked for ----
   $liveMemory = $null
@@ -1934,18 +2133,6 @@ $CollectCore = {
       }
     }
   }
-
-  # network connections joined to owning process
-  $procById = @{}; foreach ($p in $processes) { $procById[[int]$p.pid] = $p.name }
-  $network = @(Get-NetTCPConnection -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
-    [ordered]@{
-      proto = 'tcp'; local = "$($_.LocalAddress):$($_.LocalPort)"
-      remote = "$($_.RemoteAddress):$($_.RemotePort)"; state = "$($_.State)"
-      pid = $_.OwningProcess; process = $procById[[int]$_.OwningProcess]
-    }
-  })
-
-  Add-ListSource 'network connections' 'Get-NetTCPConnection' $network.Count $srcErr
 
   # autoruns / registry persistence (normalized rows)
   $registry = New-Object System.Collections.ArrayList
@@ -2024,6 +2211,13 @@ $CollectCore = {
                 start=$_.StartMode; state=$_.State; type=$_.ServiceType }
   })
   Add-ListSource 'drivers' 'Win32_SystemDriver' $drivers.Count $srcErr
+  # who signed each driver that is loaded (listed above, before anything slow), for as long as 30 seconds
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  foreach ($d in @($volatile.drivers)) {
+    if (-not $d.on_disk) { continue }
+    if ($sw.Elapsed.TotalSeconds -gt 30) { $d.signature = 'not reached'; continue }
+    try { $g = Get-AuthenticodeSignature -LiteralPath $d.path -ErrorAction Stop; $d.signature = "$($g.Status)"; $d.microsoft = [bool]$g.IsOSBinary; if ($g.SignerCertificate) { $d.signer = "$($g.SignerCertificate.Subject)" } } catch { $d.signature = 'not read' }
+  }
 
   # program-execution evidence: distinct process images + executables dropped in
   # user-writable directories (the high-value triage subset; full disk = $MFT/Amcache later)
@@ -2417,13 +2611,6 @@ $CollectCore = {
     } catch { Add-Source 'change journal' 'fixed drives' (Get-FailureState $_) 0 "$($_.Exception.Message)" }
   }
 
-  $dnsRows = @()
-  if ($CollectionProfile -eq 'full') {
-    $dnsRows = @(Get-DnsClientCache -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
-      [ordered]@{ entry = "$($_.Entry)"; data = "$($_.Data)"; type = "$($_.Type)" } })
-    Add-ListSource 'DNS cache' 'Get-DnsClientCache' $dnsRows.Count $srcErr
-  }
-
   # ---- the file scan and the transfer tools' settings (v2.9) ----
   $fileScan = [ordered]@{}
   if ($FileScanSeconds -le 0) { Add-Source 'file scan' 'fixed drives' 'skipped' 0 '-FileScanSeconds 0' }
@@ -2540,7 +2727,7 @@ $CollectCore = {
     prefetch = $prefetch; shimcache = $shimcache; filesystem = $filesystem
     browser = $browser; wmi = $wmi; tasks = $tasks; coverage = $coverage
     raw_logs = $rawLogs; raw_stage = $rawStage; raw_files = $rawFiles; app_compat_cache = $appCompat
-    file_scan = $fileScan; transfer_tools = $transferTools; live_memory = $liveMemory; process_memory = $processMemory; journals = $journals
+    file_scan = $fileScan; transfer_tools = $transferTools; live_memory = $liveMemory; process_memory = $processMemory; volatile = $volatile; journals = $journals
     warnings = $warnings
   }
 }
@@ -2772,7 +2959,7 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
   [System.IO.File]::WriteAllText($scanPath, (ConvertTo-Json -InputObject $result.file_scan -Depth 8), $utf8)
   $entries += [ordered]@{ name='file_scan.json'; sha256=(Get-FileHash -LiteralPath $scanPath -Algorithm SHA256).Hash; count=1 }
   # the live memory tier and what was read of process memory, only when they ran
-  foreach ($tier in 'live_memory', 'process_memory') {
+  foreach ($tier in 'volatile', 'live_memory', 'process_memory') {
     if (-not $result.$tier) { continue }
     $tierPath = Join-Path $dir "$tier.json"
     [System.IO.File]::WriteAllText($tierPath, (ConvertTo-Json -InputObject $result.$tier -Depth 8), $utf8)

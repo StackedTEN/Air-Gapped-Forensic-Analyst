@@ -307,6 +307,10 @@ def _at_risk(ev, when: list[str]) -> list[dict]:
         if last and timeutil.key(ts) > timeutil.key(last) or boot and timeutil.key(ts) < timeutil.key(boot):
             continue
         add(e.get("user"), _HELD[str(e.get("logon_type"))], ts, cite(e, ev.host), str(e.get("target_domain") or ""))
+    for s in _rows((getattr(ev, "volatile", None) or {}).get("logon_sessions")):
+        ts = str(s.get("created") or "")
+        if str(s.get("logon_type")) in _HELD and (not last or not ts or timeutil.key(ts) <= timeutil.key(last)):
+            add(s.get("user"), f"a session still open at collection, {_HELD[str(s.get('logon_type'))]}", ts, f"{ts} {ev.host} volatile.json: {s.get('user')}, logon type {s.get('logon_type')}, session {s.get('logon_id')}")
     for s in ev.services:
         if _low(s.get("state")) == "running":
             add(s.get("account"), "a running service", "", f"{ev.host} services.json: {s.get('name')} runs as {s.get('account')}")

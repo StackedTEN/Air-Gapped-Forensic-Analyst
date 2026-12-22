@@ -47,6 +47,37 @@ def test_executable_memory_alone_is_a_lead_and_maps_to_nothing(tmp_path):
     assert ".NET" in memory.memory_analysis(ev)["items"][0]["caveat"]
 
 
+def test_what_the_kernel_hides(tmp_path):
+    def ps(pid, name, listed=True, ended=""):
+        return {"__children": [], "Offset(Virtual)": 1, "Name": name, "PID": pid, "pslist": listed, "psscan": True, "thrdscan": True, "csrss": listed, "Exit Time": ended}
+    drv = {"__children": [], "Offset": 4096, "Known Exception": False, "Driver Name": "\\Driver\\odd", "Service Key": "odd", "Alternative Name": None}
+    cb = {"__children": [], "Type": "PspCreateProcessNotifyRoutine", "Callback": 4096, "Module": "tcpip", "Symbol": None, "Detail": None}
+    sys = {"__children": [], "Index": 0, "Address": 4096, "Module": "ntoskrnl", "Symbol": "NtOpenProcess"}
+    clean = memory.memory_analysis(run(tmp_path, psxview=[ps(4, "System"), ps(9, "old.exe", False, "2026-05-02 09:00:00")], drivermodule=[{**drv, "Known Exception": True}], callbacks=[cb], ssdt=[sys, {**sys, "Index": 1, "Module": "win32k"}]))
+    assert not clean["items"] and clean["ended"][0]["process"] == "old.exe" and all(w in clean["quiet"] for w in ("psxview ran", "drivermodule ran", "callbacks ran", "ssdt ran"))
+    for f in tmp_path.iterdir():
+        f.unlink()
+    ev = run(tmp_path, psxview=[ps(66, "ghost.exe", False)], drivermodule=[drv], callbacks=[{**cb, "Module": None}], ssdt=[{**sys, "Module": "odd"}])
+    r = memory.memory_analysis(ev)
+    assert sorted(i["kind"] for i in r["items"]) == ["driver without a module", "hidden process", "kernel hook", "kernel hook"] and {i["level"] for i in r["items"]} == {"lead"}
+    assert not map_attack(ev)["techniques"] and " ran and lists" not in r["quiet"] and "Not given, or not usable: malfind, ldrmodules, netscan" in r["note"]
+
+
+def test_a_gap_in_the_system_calls_and_rows_that_are_not_clear(tmp_path):
+    calls = [{"Index": n, "Address": 1, "Module": "ntoskrnl", "Symbol": None} for n in (0, 1, 3)]
+    ps = {"Name": "g.exe", "PID": 5, "pslist": False, "psscan": False, "thrdscan": False, "csrss": True, "Exit Time": ""}
+    r = memory.memory_analysis(run(tmp_path, ssdt=calls, psxview=[ps]))
+    assert sorted(i["kind"] for i in r["items"]) == ["hidden process", "kernel hook"] and "numbers 2" in str(r["items"]) and "ssdt ran and lists" not in r["quiet"]
+    r = memory.memory_analysis(run(tmp_path, ssdt=[], psxview=[{**ps, "pslist": None}]))
+    assert "psxview ran and lists" not in r["quiet"] and "1 psxview row(s)" in r["note"]
+
+
+def test_one_hook_does_not_silence_or_speak_for_the_other_plugin(tmp_path):
+    cb = {"Type": "x", "Callback": 1, "Module": "tcpip", "Symbol": None, "Detail": None}
+    r = memory.memory_analysis(run(tmp_path, callbacks=[cb], ssdt=[{"Index": 0, "Address": 4096, "Module": "odd", "Symbol": None}]))
+    assert "callbacks ran and lists no kernel callback" in r["quiet"] and "ssdt ran and lists" not in r["quiet"]
+
+
 S8 = {"event_id": 8, "ts": "2026-05-02T09:32:00Z", "target_pid": "5210", "target_image": "C:\\Windows\\System32\\svchost.exe",
       "detail": "CreateRemoteThread"}
 

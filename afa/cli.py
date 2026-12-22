@@ -471,7 +471,7 @@ def memory(package: Path = typer.Option(..., "--package", help="the host's colle
            vol: list[Path] = typer.Option(..., "--vol", help="Volatility 3 JSON output: a file (repeatable) or a folder"),
            register: Path = typer.Option(None, "--register", help="also record the files in this evidence register"),
            question: str = typer.Option("What does the memory analysis show?", "--ask", help="a question to answer with the memory output loaded")):
-    """Read an existing Volatility 3 run (malfind, ldrmodules, netscan) beside a host's package. Takes no memory image."""
+    """Read an existing Volatility 3 run (malfind, ldrmodules, netscan, psxview, drivermodule, callbacks, ssdt) beside a host's package. Takes no memory image."""
     from . import memory as _memory
     ev, _ = load_package(package, verify=True)
     try:

@@ -64,6 +64,8 @@ The owner decided on 2026-12-22 that AFA must not rely on Velociraptor. The coll
 
 ### v2.15 Was LSASS dumped, and what a reboot would erase
 
+Built on 2026-12-22.
+
 The owner requires both (2026-12-22): the product must find injected code, hidden modules and other traces that vanish at a reboot, and must be able to tell whether LSASS was dumped. Built after the LSASS check of v2.13 item 3 and v2.14, and before the rest of v3.0. Each event, registry value and format is checked against its vendor's page first and cited in the code.
 
 **Part A. Was LSASS dumped?** One answer per host, in a tool, the report and the console, from every source together:

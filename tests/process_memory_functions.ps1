@@ -86,6 +86,12 @@ public static class FakeMemory {
     if (cls == 26) { BitConverter.GetBytes(Of(h).Peb32).CopyTo(b, 0); return 0; }
     if (cls != 0) return -1; Array.Clear(b, 0, len); BitConverter.GetBytes(Of(h).Peb).CopyTo(b, 8); return 0; }
 
+  public static HashSet<long> Unlisted = new HashSet<long>(); public static List<int> ListAsked = new List<int>();
+  public static bool EnumProcessModulesEx(IntPtr h, byte[] b, uint cb, ref uint need, uint filter) {
+    int n = 0; ListAsked.Add(open[h.ToInt64()]);
+    foreach (Mem r in Of(h).Map) if (r.Type == 0x1000000 && r.Base == r.Alloc && !Unlisted.Contains(r.Base)) { BitConverter.GetBytes(r.Base).CopyTo(b, n); n += 8; }
+    need = (uint)n; return true;
+  }
   public static bool GetProcessTimes(IntPtr h, ref long a, ref long b, ref long c, ref long d) { a = Of(h).Born; return a > 0; }
   static void U32(byte[] b, int at, long v) { BitConverter.GetBytes((uint)v).CopyTo(b, at); }
   static void U16(byte[] b, int at, int v) { BitConverter.GetBytes((ushort)v).CopyTo(b, at); }
@@ -237,7 +243,7 @@ Check 'an address too large for its place is not judged' {
 }
 Check 'few bytes are read, and all of them are counted' {
   $n = [int64]0; foreach ($r in [FakeMemory]::Reads) { $n += $r[2] }
-  $out.totals.reads -eq [FakeMemory]::Reads.Count -and $out.totals.bytes_read -eq $n
+  $out.totals.file_lists_asked -gt 5 -and $out.totals.reads -eq [FakeMemory]::Reads.Count -and $out.totals.bytes_read -eq $n
 }
 Check 'no memory content is in the result' {
   $keys = @([regex]::Matches($json, '"(\w+)":') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
@@ -354,6 +360,11 @@ Check 'LSASS comes last, and a thread that could not be asked about leaves it in
   $p = New-Prog 701 'app.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A)); [FakeMemory]::Reads.Clear(); $threadsOf[700] = @(1, 2, 3, 99)
   $s = Read-ProcessMemoryTier $api $live 600 $map $lsass; $live.processes = @(); $threadsOf[700] = @(1, 2, 3)
   if ([FakeMemory]::Reads[0][0] -eq 701 -and [FakeMemory]::Reads[[FakeMemory]::Reads.Count - 1][0] -eq 700 -and @($s.processes)[1].threads_unread -eq 1 -and -not @($s.processes)[1].complete) { $true } else { Show $s }
+}
+Check 'the process list of loaded files is compared, and LSASS is never asked for its own' {
+  $p = New-Prog 702 'app.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A)); Add-Image $p 'lib.dll' $L ([FakeMemory]::Load($lib, $L)); [void][FakeMemory]::Unlisted.Add($L); [FakeMemory]::ListAsked.Clear()
+  $s = Read-ProcessMemoryTier $api $live 600 $map $lsass; $live.processes = @(); [FakeMemory]::Unlisted.Clear(); $x = @($s.processes | Where-Object { $_.pid -eq 702 })[0]
+  if ($x.list_read -and @($x.files_unlisted).Count -eq 1 -and $x.files_unlisted[0].path -like '*lib.dll' -and $x.files_unlisted[0].runnable -and -not [FakeMemory]::ListAsked.Contains(700) -and [FakeMemory]::ListAsked.Contains(702)) { $true } else { Show $s }
 }
 Check 'only the rights to ask and to read, for LSASS as well' {
   $rights = (@([FakeMemory]::Asked | ForEach-Object { ($_ -split ' ')[0] + ' ' + ($_ -split ' ')[2] } | Sort-Object -Unique) -join ','); if ($rights -eq 'process 0x1000,process 0x410,thread 0x40') { $true } else { $rights }

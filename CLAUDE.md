@@ -2,6 +2,8 @@
 
 Guidance for working in this repo. Read the `README.md` for the product pitch; this file is the engineering contract.
 
+Planned work and how unattended builds run: `docs/build-plan/plan.md`. Read it before starting a roadmap item.
+
 ## The core rule (non-negotiable)
 
 **Every analytical claim must trace to a deterministic tool. No ungrounded assertions.**

@@ -582,10 +582,11 @@ Check 'v2.14 the second set of times from a file record' {
   $b = New-Object byte[] 1024; ([byte[]](0x46, 0x49, 0x4C, 0x45)).CopyTo($b, 0); $b[0x14] = 0x38
   $t = { param($s) [BitConverter]::GetBytes([DateTime]::Parse($s).ToFileTimeUtc()) }
   $b[0x38] = 0x10; $b[0x3C] = 0x60; $b[0x4C] = 0x18; (& $t '2026-05-02T10:00:03.1234567Z').CopyTo($b, 0x38 + 0x18 + 16)
-  $o = 0x98; foreach ($name in 2, 1) { $b[$o] = 0x30; $b[$o + 4] = 0x70; $b[$o + 20] = 0x18; (& $t "2026-05-0${name}T10:00:00.7654321Z").CopyTo($b, $o + 0x18 + 8); (& $t '2026-05-02T10:00:02Z').CopyTo($b, $o + 0x18 + 16); $b[$o + 0x18 + 65] = $name; $o += 0x70 }
+  $o = 0x98; foreach ($name in 2, 1) { $b[$o] = 0x30; $b[$o + 4] = 0x70; $b[$o + 20] = 0x18; (& $t "2026-05-0${name}T10:00:00.7654321Z").CopyTo($b, $o + 0x18 + 8); (& $t '2026-05-02T10:00:02Z').CopyTo($b, $o + 0x18 + 16); $b[$o + 0x18 + 65] = $name; $b[$o + 0x18 + 64] = 5; [System.Text.Encoding]::Unicode.GetBytes('a.exe').CopyTo($b, $o + 0x18 + 66); $o += 0x70 }
   ([byte[]](0xFF, 0xFF, 0xFF, 0xFF)).CopyTo($b, $o)
-  $r = ConvertFrom-FileRecord $b 0 1024
-  if ($r.created -eq '2026-05-01T10:00:00.7654321Z' -and $r.changed -eq '2026-05-02T10:00:03.1234567Z' -and $null -eq (ConvertFrom-FileRecord (New-Object byte[] 1024) 0 1024)) { $true } else { "$($r.created) $($r.changed)" }
+  $r = ConvertFrom-FileRecord $b 0 1024 'A.EXE'
+  if ((ConvertFrom-FileRecord $b 0 1024 'other.exe').created) { return 'another name was taken for this one' }
+  if ($r.created -eq '2026-05-01T10:00:00.7654321Z' -and $r.changed -eq '2026-05-02T10:00:03.1234567Z' -and $null -eq (ConvertFrom-FileRecord (New-Object byte[] 1024) 0 1024 'a.exe')) { $true } else { "$($r.created) $($r.changed)" }
 }
 
 if ($elevated) {

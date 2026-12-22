@@ -13,11 +13,12 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from afa.case_tools import case_find_indicator
-from afa.cli import app
+from afa.cli import _checked_collection, app
 from afa.clock import corrected_evidence
 from afa.correlate import open_case
 from afa.gui import create_app
-from afa.journal import attach, collections, file_journal, load, usn_records
+from afa.coverage import source_state
+from afa.journal import UNKNOWN, _Paths, attach, collections, file_journal, load, usn_records
 from afa.loader import Evidence
 from afa.package import load_package
 from afa.providers import OfflinePlanner
@@ -417,7 +418,7 @@ class TestOurOwnCollectorsJournal:
         r = file_journal(load_package(packed(tmp_path, [rec("evil.exe", 0x200, parent=(41, 1), usn=4096)]))[0])
         assert [(d["path"], d["source"]) for d in r["deletions"]] == [("C:\\Users\\Public\\evil.exe", "raw/UsnJrnl_C.bin, USN 4096")]
         assert r["present"] and "Read from the host itself by AFA's collector" in r["note"] and "operator's statement" not in r["note"]
-        assert r["file"]["sha256"] and any("names they had at collection" in x for x in r["limits"])
+        assert r["file"]["sha256"] and any("the name it had when the change happened" in x for x in r["limits"])
 
     def test_the_same_rules_date_the_encryption(self, tmp_path):
         rows = []
@@ -487,6 +488,60 @@ class TestOurOwnCollectorsJournal:
         rows = [rec("a.txt", 0x2, at=T0 - timedelta(days=2)), rec("evil.exe", 0x200, parent=(41, 1)), rec("a.txt", 0x80000002, at=T0 + timedelta(hours=1))]
         d = file_journal(load_package(packed(tmp_path, rows))[0])["drives"][0]
         assert d["records"] == 3 and d["first_created"].startswith("2026-04-30T10:00:00") and d["last_created"].startswith("2026-05-02T11:00:00")
+
+    def test_what_happened_in_a_folder_before_it_was_moved_keeps_its_old_path(self, tmp_path):
+        rows = [rec("kit", 0x100, (70, 1), (41, 1), folder=True, usn=10), rec("a.exe", 0x100, (300, 1), (70, 1), usn=20), rec("a.exe", 0x200, (300, 1), (70, 1), usn=30),
+                rec("kit", 0x1000, (70, 1), (41, 1), folder=True, usn=40), rec("kit2", 0x2000, (70, 1), (42, 1), folder=True, usn=50), rec("b.exe", 0x200, (301, 1), (70, 1), usn=60)]
+        folders = FOLDERS + rec("Windows", 0, (42, 1), TOP, folder=True) + rec("kit2", 0, (70, 1), (42, 1), folder=True)
+        ev = load_package(packed(tmp_path / "1", rows, folders))[0]
+        r = file_journal(ev)
+        assert [d["path"] for d in r["deletions"]] == ["C:\\Users\\Public\\kit\\a.exe"] and [c["path"] for c in r["creations"]] == ["C:\\Users\\Public\\kit\\a.exe"]
+        # without its first records, the old half of the rename still tells
+        assert file_journal(load_package(packed(tmp_path / "2", rows[2:], folders))[0])["deletions"][0]["path"] == "C:\\Users\\Public\\kit\\a.exe"
+
+    def test_a_very_deep_tree_does_not_fill_the_memory(self, monkeypatch):
+        monkeypatch.setattr("afa.journal.MAX_PATHS", 1 << 20)
+        n = 3000
+        paths = _Paths("C:", {(1 << 48) + 100 + i: ("d", (1 << 48) + 99 + i if i else 5 << 48 | 5) for i in range(n)}, {})
+        for i in range(n):
+            paths.of((1 << 48) + 100 + i, 0)
+        assert sum(map(len, paths.known.values())) <= (1 << 20) + 40000 and UNKNOWN in paths.of((1 << 48) + 100 + n - 1, 0)
+
+    def test_the_collectors_own_staging_folder_is_counted_apart(self, tmp_path):
+        folders = FOLDERS + b"".join([rec("Windows", 0, (42, 1), TOP, folder=True), rec("Temp", 0, (43, 1), (42, 1), folder=True), rec("AFA-0123456789ab", 0, (44, 1), (43, 1), folder=True)])
+        r = file_journal(load_package(packed(tmp_path, [rec("Security.evtx", 0x200, (i, 1), (44, 1), usn=i) for i in range(300, 312)], folders))[0])
+        assert not r["deletions"] and "12 deletion(s) under Windows\\Temp\\AFA-" in r["note"]
+
+    def test_a_time_that_is_damage_is_no_reach(self, tmp_path):
+        bad = bytearray(rec("a.txt", 0x2))
+        bad[32:40] = struct.pack("<q", 2**63 - 1)
+        r = file_journal(load_package(packed(tmp_path, [bytes(bad), rec("evil.exe", 0x200, parent=(41, 1))]))[0])
+        assert r["drives"][0]["first_created"] == r["drives"][0]["last_created"] and "1 row(s) could not be read" in r["note"]
+
+    def test_a_copy_that_was_lost_or_holds_nothing_is_not_read(self, tmp_path):
+        src = [{"source": "change journal", "location": "C:", "state": "read", "count": 1, "detail": ""}]
+        ev = load_package(packed(tmp_path, [b"junk" * 999]))[0]
+        ev.coverage["sources"] = src
+        assert source_state(ev, "change journal") == "failed"
+        ev = Evidence(host_name="H", coverage={"sources": src}, raw_files=[{"path": "C:", "error": "copy failed"}])
+        assert source_state(ev, "change journal") == "failed" and "did not arrive" in file_journal(ev)["note"]
+
+    def test_a_collection_of_one_drive_does_not_push_out_the_others(self, tmp_path):
+        p = packed(tmp_path, [rec("evil.exe", 0x200, parent=(41, 1))])
+        ev = load_package(p)[0]
+        ev.journal["journal"]["drives"].append({"drive": "E:", "records": 1, "first_created": "2026-05-02T10:00:00Z", "last_created": "2026-05-02T10:00:00Z"})
+        attach(ev, load(collection(tmp_path, [usn("x.exe", ["FILE_DELETE"], "C:\\Users\\Public")], host="DB-02")))
+        r = file_journal(ev)
+        assert r["deletions"][0]["path"].endswith("evil.exe") and "covers C: only, so the package's own was used" in r["note"]
+
+    def test_the_console_attaches_it_once(self, tmp_path):
+        p, c = packed(tmp_path, [rec("evil.exe", 0x200, parent=(41, 1))]), collection(tmp_path, mft=[TestTheMft().row("C:\\Users\\Public\\e.exe", False)], host="DB-02")
+        note = TestClient(create_app({"package": str(p), "journal": _checked_collection(c, p)})).get("/api/case").json()["journal"]["note"]
+        assert "set aside" not in note and "c.zip says it is from DB-02" in note and note.startswith("Read from the host itself by AFA's collector (raw/UsnJrnl_C.bin)")
+
+    def test_over_the_limit_the_newest_rows_are_kept_too(self, tmp_path):
+        r = file_journal(load_package(packed(tmp_path, [rec(f"p{i}.exe", 0x200, (1000 + i, 1), (41, 1), usn=i) for i in range(2500)]))[0])
+        assert len(r["deletions"]) == 2000 and r["deletions"][0]["path"].endswith("p0.exe") and r["deletions"][-1]["path"].endswith("p2499.exe") and "500 more deletions" in r["note"]
 
     def test_a_run_that_skipped_it(self):
         ev = Evidence(host_name="H", coverage={"sources": [{"source": "change journal", "location": "fixed drives", "state": "skipped", "detail": "-JournalSeconds 0"}]})

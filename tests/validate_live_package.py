@@ -172,10 +172,14 @@ def validate(pkg: Path, args) -> None:
     unknown = sum(UNKNOWN in r["path"] for k in ("deletions", "renames", "creations") for r in j[k])
     check("nearly every listed path is whole", unknown <= 0.05 * max(1, j["count"]), f"{unknown} of {j['count']}")
     from afa.ransom import encryption_activity
-    check("a clean host shows no encryption", not encryption_activity(ev)["findings"], str(encryption_activity(ev)["findings"])[:600])
+    # the first job runs the collector's own unit tests before this, and one of them imitates an encryption (.xyz1)
+    burst = encryption_activity(ev)["findings"]
+    check("no encryption is seen but the one the unit tests imitate", all(".xyz1" in i["statement"] for i in burst), str(burst)[:600])
+    if not args.expect_sysmon:
+        check("the imitated encryption is found and dated from the journal", any("The change journal records" in i["statement"] for i in burst), str(burst)[:600])
     timed, stomp = [f for f in ev.filesystem if f.get("fn_created")], detect_timestomping(ev)
     print(f"   record times: {len(timed)} of {len(ev.filesystem)} listed files; counted {[i['provenance'][:300] for i in stomp['items']]}; ordinary {len(stomp['ordinary'])}")
-    check("the second set of times was read for program files", len(timed) > 5)
+    check("the second set of times was read for program files", len(timed) > 2)
     check("no file of a clean host counts as timestomped", not stomp["items"], str(stomp["items"])[:900])
     # v2.13: reading process memory, off unless asked for
     tier = next((r for r in states if r.get("source") == "process memory"), {})

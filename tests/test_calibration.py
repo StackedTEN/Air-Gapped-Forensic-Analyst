@@ -386,6 +386,14 @@ class TestOlderTimesThanTheRecord:
         for rows in ([self.DROP] + docs, [self.DROP] * 4):
             assert "T1070.006" in ids(Evidence(host_name="S", filesystem=rows))
 
+    def test_the_collectors_own_listing_never_counts_a_lone_file(self):
+        # one unpacked driver in ProgramData, its installer's other files in a folder the listing does not cover
+        row = mft("C:\\ProgramData\\Vendor\\tool.sys", "2024-03-01T10:22:14.0000000Z", "2026-04-20T09:00:00.1234567Z")
+        assert detect_timestomping(Evidence(host_name="S", filesystem=[row]))["count"] == 1                                  # from a full $MFT it counts
+        ev = Evidence(host_name="S", filesystem=[{**row, "times_from": "live"}])
+        r = detect_timestomping(ev)
+        assert r["count"] == 0 and "covers only a few folders" in r["ordinary"][0]["why"] and not map_attack(ev)["techniques"]
+
     def test_one_mark_is_not_two(self):
         for si, fn in (("2027-07-14T01:14:24Z", "2026-05-02T09:13:00.1234567Z"), ("2024-01-05T10:11:12Z", "2026-05-02T09:13:00Z")):
             r = detect_timestomping(Evidence(host_name="S", filesystem=[mft("E:\\tool.exe", si, fn)]))

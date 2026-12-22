@@ -1021,7 +1021,8 @@ def detect_timestomping(ev: Evidence) -> dict:
     update, an archive and a move from another drive do that too: they keep the times a file had before. So a
     difference alone is listed in `ordinary`. It is counted in `items` for a program file with both marks (created
     before its own record, and whole seconds where the record has fractions) that did not arrive with a set of
-    others like it. Rows without $FILE_NAME times are skipped, never guessed.
+    others like it. Rows without $FILE_NAME times are skipped, never guessed. The collector's own listing (2.14+)
+    covers a few folders only, so such a set would not show there and nothing from it is counted.
     """
     marked = []
     for f in ev.filesystem:
@@ -1051,12 +1052,13 @@ def detect_timestomping(ev: Evidence) -> dict:
         beside = bisect_right(times, at.timestamp() + _STOMP_TOGETHER) - bisect_left(times, at.timestamp() - _STOMP_TOGETHER) - 1 if at else 0
         why = ("only one of the two marks is there" + ("" if _frac(str(f.get("fn_created") or "")) else ", and this export has no fractions of a second to show the other") if not both
                else "it is not a program file" if not _PROGRAM_FILE.search(path)
+               else "the live listing covers only a few folders, so whether it came with an installer or an archive is not known. A full $MFT would show it" if f.get("times_from") == "live"
                else f"{beside} other program files with such times arrived within ten minutes of it, as with an installer, an update or an archive" if beside >= _STOMP_SET else "")
         (ordinary if why else items).append({
             "path": path, "name": f.get("name") or "",
             "si_created": f.get("created") or "", "fn_created": f.get("fn_created") or "", "si_modified": f.get("modified") or "", "fn_modified": f.get("fn_modified") or "",
             "techniques": [] if why else ["T1070.006"], "reasons": reasons, "why": why, "host": ev.host,
-            "source": "filesystem.json ($MFT SI/FN)",
+            "source": "filesystem.json ($MFT SI/FN)", "times_from": f.get("times_from") or "",
             "provenance": f"{ev.host} [$MFT]: {path} \u2014 {'; '.join(reasons)}" + (f". {why}" if why else ""),
         })
     return {"count": len(items), "items": items, "ordinary": ordinary}

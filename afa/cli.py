@@ -53,8 +53,9 @@ def _checked_collection(path, package) -> dict:
     if not path:
         return {}
     ev, _ = load_package(package, verify=True)
-    _collection(path, ev)
-    return ev.journal
+    _collection(path, ev)               # refused here when it is another host's
+    from .journal import load
+    return load(path)
 
 
 def _volatility(paths) -> dict:

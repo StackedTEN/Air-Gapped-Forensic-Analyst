@@ -176,6 +176,8 @@ def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]
         # v2.14: the change journal, with its paths put together from the drive's folder names
         try:
             ev.journal = journal.from_package(root, manifest, ev.host)
+            if ev.journal.get("file"):
+                ev.parsed_files["change journal"] = {"file": ev.journal["file"], "parsed": ev.journal["parsed"], "error": "" if ev.journal["parsed"] else "it holds no valid record"}
         except Exception as exc:  # noqa: BLE001 - one damaged file never stops the rest of a package
             ev.journal = {"file": "journal.json", "sha256": "", "host": ev.host, "read": [], "unread": [], "journal": {}, "mft": {}, "own": True,
                           "error": f"could not be read: {type(exc).__name__}"}

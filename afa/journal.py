@@ -28,7 +28,8 @@ import re
 import struct
 import zipfile
 import zlib
-from collections import Counter
+from bisect import bisect_right
+from collections import Counter, deque
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote
@@ -67,11 +68,13 @@ LIMITS = [
     "Only the files listed here are searched for indicators. The names of ordinary files are counted and not kept.",
 ]
 OWN_LIMITS = LIMITS[:2] + [
-    "Folders have the names they had at collection. A file whose folder was renamed since is shown under the new name.",
+    "A folder has the name it had when the change happened, as far as the journal reaches, and otherwise the one it had at collection.",
     "The records that deleted files leave in $MFT are not read, only what the journal says of them.",
     LIMITS[3]]
 # control characters, and the marks that turn text round on screen
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_STAGING = re.compile(r"(?i)^[a-z]:\\windows\\temp\\afa-[0-9a-f]{12}\\")
+_LATEST = 157_469_184_000_000_000        # 2100 as a FILETIME: a later time is damage
 _ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
 
 
@@ -145,7 +148,9 @@ class _Journal:
         self.ext: dict[str, dict] = {}
         self.made: dict[str, dict] = {}
         self.lists = {"deletions": [], "renames": [], "creations": []}
+        self.newest: dict[str, deque] = {}
         self.over = Counter()
+        self.staging = 0
         self.seen: set = set()
         self.capped: set[str] = set()
         self.ranges: dict[str, list] = {}           # per drive, the record numbers that earlier files held
@@ -157,10 +162,13 @@ class _Journal:
         self.here = {}
 
     def keep(self, which: str, row: dict) -> None:
-        if len(self.lists[which]) < KEEP:
+        """The first half of the room for the oldest rows, the rest for the newest ones."""
+        if len(self.lists[which]) < KEEP // 2:
             self.lists[which].append(row)
-        else:
-            self.over[which] += 1
+            return
+        newest = self.newest.setdefault(which, deque(maxlen=KEEP - KEEP // 2))
+        self.over[which] += len(newest) == newest.maxlen
+        newest.append(row)
 
     def add(self, r: dict, at: str) -> None:
         from .tools import _odd_place
@@ -196,7 +204,9 @@ class _Journal:
             if file[1] is None or (file, "x") not in self.seen:
                 self._once((file, "x"))
                 self.deleted += 1
-                if wanted and _odd_place(path) or ext == ".evtx":
+                if _STAGING.search(path):             # what an earlier run of the collector cleaned up, or something that uses its name
+                    self.staging += 1
+                elif wanted and _odd_place(path) or ext == ".evtx":
                     self.keep("deletions", {"ts": ts, "path": path, "source": cite})
         # one rename is an old name, then a new name; the closing record repeats the new one
         if "RENAME_OLD_NAME" in why and "RENAME_NEW_NAME" not in why:
@@ -283,7 +293,7 @@ class _Journal:
         return {"records": self.records, "skipped": self.skipped, "deleted": self.deleted, "renamed": self.renamed,
                 "drives": sorted(self.drives.values(), key=lambda d: d["drive"]),
                 "appended_extensions": [{**e, "folders": len(e["folders"]), "minutes": [{"minute": m, "count": c} for m, c in sorted(e["minutes"].items())]} for e in ext],
-                "repeated_files": [{**m, "folders": len(m["folders"])} for m in made], **self.lists, "not_listed": dict(self.over),
+                "repeated_files": [{**m, "folders": len(m["folders"])} for m in made], **{k: v + list(self.newest.get(k, ())) for k, v in self.lists.items()}, "own_staging": self.staging, "not_listed": dict(self.over),
                 "capped": sorted(self.capped), "repeated_rows": self.repeated, "shadow_rows": self.shadow}
 
 
@@ -374,7 +384,7 @@ def usn_records(stream, others: dict | None = None):
                 ref, parent = int.from_bytes(buf[pos + 8:pos + 24], "little"), int.from_bytes(buf[pos + 24:pos + 40], "little")
                 refs = (ref & 0xFFFFFFFFFFFF, (ref >> 48) & 0xFFFF, parent & 0xFFFFFFFFFFFF)
             if at >= head and at + n <= size and n and not n % 2 and when > 0:
-                if others is not None and not why & NAMED:
+                if others is not None and not why & NAMED and when < _LATEST:
                     if others:
                         others["n"] += 1
                         others["when"] = (min(others["when"][0], when), max(others["when"][1], when))
@@ -383,7 +393,7 @@ def usn_records(stream, others: dict | None = None):
                         others.update(n=1, when=(when, when), usn=(usn, usn))
                     pos += size
                     continue
-                yield {"Timestamp": _filetime(when), "Filename": buf[pos + at:pos + at + n].decode("utf-16-le", "replace"), "Reason": why,
+                yield {"Timestamp": _filetime(when) if when < _LATEST else "", "Filename": buf[pos + at:pos + at + n].decode("utf-16-le", "replace"), "Reason": why,
                        "MFTId": refs[0], "Sequence": refs[1], "ParentMFTId": refs[2], "ParentSequence": parent >> 48 & 0xFFFF, "Usn": usn}
                 pos += size
             else:
@@ -570,13 +580,22 @@ def attach(ev, given: dict) -> None:
     if given["host"] and not names_host(given, ev.host):
         raise ValueError(f"{given['file']} says it is from {given['host']}, and the package is from {ev.host}")
     own = ev.journal if (ev.journal or {}).get("own") else None
-    if own and given.get("error"):
-        own["unread"].append(f"{given['file']} {given['error']}")
-        return
-    if own and given.get("journal"):
-        given["unread"].append(f"{own['file']}, the journal in the package itself, was set aside for this collection's")
-    elif own:
-        merge(given, own)
+    if own:
+        ours, theirs = ({d["drive"] for d in (g.get("journal") or {}).get("drives") or []} for g in (own, given))
+        if given.get("error"):
+            own["unread"].append(f"{given['file']} {given['error']}")
+            return
+        if ours and not (theirs and ("" in theirs or ours <= theirs)):
+            # the collection has no journal, or not of every drive the package has: the package's own stays
+            own["beside"] = {"file": given["file"], "host": given["host"]}
+            if theirs:
+                own["unread"].append(f"The change journal in {given['file']} covers {', '.join(sorted(theirs))} only, so the package's own was used instead")
+            merge(own, {**given, "journal": {}})
+            return
+        if ours:
+            given["unread"].append(f"{own['file']}, the journal in the package itself, was set aside for this collection's, which covers the same drives")
+        else:
+            given["unread"] += own["unread"]
     ev.journal = given
 
 
@@ -584,47 +603,78 @@ def attach(ev, given: dict) -> None:
 # the journal AFA's own collector saved
 # --------------------------------------------------------------------------
 UNKNOWN = "(folder not known)"
+MAX_PATHS = 300 << 20               # characters of all remembered paths together
 ROOT = 5                            # the record number of every NTFS drive's own top folder
 
 
-def _folders(data: bytes, into: dict, only_new: bool) -> None:
-    """(number, sequence) -> (name, parent's number and sequence) of the folders among USN_RECORD_V2 records."""
-    pos, new = 0, set()
+def _folders(data: bytes, into: dict, changes: dict | None = None) -> None:
+    """Folders among USN_RECORD_V2 records: number and sequence -> (name, parent's number and sequence). With
+    `changes`, from the journal: what each of its records says a folder was called, by record number, because a
+    folder that was renamed or moved had another path when something happened in it."""
+    pos = 0
     while pos + 60 <= len(data):
         size, major = struct.unpack_from("<IH", data, pos)
         if major != 2 or size < 60 or size % 8 or pos + size > len(data):
             pos += 8
             continue
         if data[pos + 52] & 0x10:
-            ref, parent = struct.unpack_from("<QQ", data, pos + 8)
+            ref, parent, usn = struct.unpack_from("<QQq", data, pos + 8)
+            why = struct.unpack_from("<I", data, pos + 40)[0]
             n, at = struct.unpack_from("<HH", data, pos + 56)
-            if n and not n % 2 and at >= 60 and at + n <= size and (not only_new or ref not in into or ref in new):
-                into[ref] = (_text(data[pos + at:pos + at + n].decode("utf-16-le", "replace")), parent)
-                new.add(ref)
+            if n and not n % 2 and at >= 60 and at + n <= size:
+                is_ = (_text(data[pos + at:pos + at + n].decode("utf-16-le", "replace")), parent)
+                if changes is None:
+                    into[ref] = is_
+                else:
+                    changes.setdefault(ref, []).append((usn, bool(why & 0x1000 and not why & 0x2000), is_))
         pos += size
 
 
 class _Paths:
-    """The path of a folder by its number, climbed once and remembered."""
+    """The path a folder had when a record was written. Folders that never changed are climbed once and remembered."""
 
-    def __init__(self, drive: str, names: dict) -> None:
-        self.names, self.known, self.unknown = names, {}, 0
-        self.drive = drive
-
-    def of(self, ref: int) -> str:
-        climbed, at = [], ref
-        while at not in self.known:
-            if at & 0xFFFFFFFFFFFF == ROOT:
-                self.known[at] = self.drive
-            elif at not in self.names or len(climbed) > 255 or at in climbed:
-                self.known[at] = f"{self.drive}\\{UNKNOWN}"
+    def __init__(self, drive: str, names: dict, changes: dict) -> None:
+        self.names, self.drive, self.room = names, drive, MAX_PATHS
+        self.moved = {}
+        for ref, said in changes.items():
+            now = {is_ for _, _, is_ in said} | ({names[ref]} if ref in names else set())
+            if len(now) > 1:
+                self.moved[ref] = sorted(said)
             else:
-                climbed.append(at)
-                at = self.names[at][1]
-        for ref_ in reversed(climbed):
-            if ref_ not in self.known:
-                self.known[ref_] = f"{self.known[self.names[ref_][1]]}\\{self.names[ref_][0]}"
-        return self.known[ref]
+                names[ref] = said[0][2]
+        self.known: dict[int, str] = {}
+
+    def _was(self, ref: int, usn: int):
+        said = self.moved.get(ref)
+        if not said:
+            return self.names.get(ref)
+        n = bisect_right(said, usn, key=lambda x: x[0])
+        if n and not said[n - 1][1]:
+            return said[n - 1][2]
+        return said[n][2] if n < len(said) else self.names.get(ref) or said[-1][2]     # its first record after this one tells what it was
+
+    def of(self, ref: int, usn: int) -> str:
+        climbed, at, fixed = [], ref, True
+        while True:
+            if at in self.known:
+                path = self.known[at]
+                break
+            if at & 0xFFFFFFFFFFFF == ROOT:
+                path = self.drive
+                break
+            was = self._was(at, usn)
+            if was is None or len(climbed) > 255 or any(at == c for c, _, _ in climbed):
+                path, fixed = f"{self.drive}\\{UNKNOWN}", fixed and was is None
+                break
+            climbed.append((at, was[0], at in self.moved))
+            at = was[1]
+        for at, name, moves in reversed(climbed):
+            path = f"{path}\\{name}" if len(path) < 32000 else f"{self.drive}\\{UNKNOWN}"
+            fixed = fixed and not moves
+            if fixed and self.room > 0:
+                self.known[at] = path
+                self.room -= len(path)
+        return path
 
 
 def from_package(root: Path, manifest: dict, host: str) -> dict:
@@ -637,14 +687,14 @@ def from_package(root: Path, manifest: dict, host: str) -> dict:
     good = {str(r.get("name")): r for r in manifest.get("raw_files") or []
             if isinstance(r, dict) and r.get("sha256") and not r.get("error") and r.get("name") in listed and (root / str(r.get("name"))).is_file()}
     rows = json.loads(fp.read_text(encoding="utf-8-sig"))
-    out = {"file": "", "path": str(root), "sha256": "", "host": host, "read": [], "unread": [], "journal": {}, "mft": {}, "error": "", "own": True}
+    out = {"file": "", "path": str(root), "sha256": "", "host": host, "read": [], "unread": [], "journal": {}, "mft": {}, "error": "", "own": True, "part": []}
     usn, unknown, files = _Journal(), 0, []
     for r in rows if isinstance(rows, list) else [rows]:
         if not isinstance(r, dict) or not re.fullmatch(r"[A-Za-z]:", str(r.get("drive") or "")):
             continue
         drive, name = str(r["drive"]).upper(), f"raw/{r.get('file')}"
         if r.get("state") != "read":
-            out["unread"].append(f"The change journal of {drive} was {'read in part' if r.get('state') == 'partial' else 'not read'} ({_text(str(r.get('state')))}: {_text(str(r.get('detail') or 'no detail'))})")
+            out["part" if r.get("state") == "partial" else "unread"].append(f"The change journal of {drive} was {'read in part' if r.get('state') == 'partial' else 'not read'} ({_text(str(r.get('state')))}: {_text(str(r.get('detail') or 'no detail'))})")
         if not r.get("file"):
             continue
         if name not in good:
@@ -653,15 +703,16 @@ def from_package(root: Path, manifest: dict, host: str) -> dict:
         names: dict = {}
         dirs = f"raw/{r.get('folders_file')}"
         if dirs in good:
-            _folders((root / dirs).read_bytes(), names, False)
+            _folders((root / dirs).read_bytes(), names)
         data = (root / name).read_bytes()
-        _folders(data, names, True)                 # folders that are gone by now, from the journal's own records
-        paths, before = _Paths(drive, names), usn.records
+        changes: dict = {}
+        _folders(data, names, changes)              # folders that are gone or were renamed, from the journal's own records
+        paths, before = _Paths(drive, names, changes), usn.records
         usn.next_file()
         others: dict = {}
         for row in usn_records(io.BytesIO(data), others):
             row["Drive"] = drive
-            folder = paths.of(row["ParentSequence"] << 48 | row["ParentMFTId"])
+            folder = paths.of(row["ParentSequence"] << 48 | row["ParentMFTId"], row["Usn"])
             unknown += folder.endswith(UNKNOWN) or f"{UNKNOWN}\\" in folder
             row["OSPath"] = f"{folder}\\{row['Filename']}"
             _add(usn, row, name)
@@ -671,7 +722,8 @@ def from_package(root: Path, manifest: dict, host: str) -> dict:
     out["file"], out["sha256"] = " and ".join(files), " and ".join(str(good[f]["sha256"]).upper() for f in files)
     out["journal"] = usn.result() if usn.records else {}
     if unknown:
-        out["unread"].append(f"{unknown:,} change(s) were in a folder whose name is not known any more, and are shown as {UNKNOWN}")
+        out["part"].append(f"{unknown:,} change(s) were in a folder whose name is not known any more, and are shown as {UNKNOWN}")
+    out["parsed"] = bool(usn.records) or not any((root / f).stat().st_size for f in files)
     return out if files or out["unread"] else {}
 
 
@@ -690,7 +742,7 @@ def file_journal(ev) -> dict:
     g = getattr(ev, "journal", None) or {}
     base = {"count": 0, "present": False, "deletions": [], "renames": [], "creations": [], "appended": [], "mft_rows": [], "drives": [], "file": {}, "limits": LIMITS}
     if g.get("own"):
-        base["limits"] = OWN_LIMITS
+        base["limits"] = [x for x in OWN_LIMITS if not (g.get("mft") and "$MFT" in x)]
     if not g:
         state = coverage.source_state(ev, "change journal")
         if state in ("skipped", "failed", "denied", "off", "absent", "locked"):
@@ -704,7 +756,7 @@ def file_journal(ev) -> dict:
     j, m = g.get("journal") or {}, g.get("mft") or {}
     if g.get("own") and not j and not m:
         return {**base, "file": file, "note": f"{'. '.join(g.get('unread') or ['The change journal holds no records'])}. Nothing is said about deleted and renamed files. That is not a clean result."}
-    notes = [f"Read from the host itself by AFA's collector ({g['file'] or 'no drive'})." if g.get("own") else f"{g['file']} says it is from {g['host']}." if g.get("host") else
+    notes = [f"Read from the host itself by AFA's collector ({', '.join(x['name'] for x in g.get('read') or [] if str(x['name']).startswith('raw/')) or 'no drive'})." if g.get("own") else f"{g['file']} says it is from {g['host']}." if g.get("host") else
              f"{g['file']} does not name its host: that it is from {ev.host} is the operator's statement."]
     if j:
         notes.append("The change journal covers " + "; ".join(f"{d['drive'] or 'one drive (not named)'} {d['first_created']} to {d['last_created']} ({d['records']:,} records)"
@@ -713,6 +765,11 @@ def file_journal(ev) -> dict:
         notes.append("No change journal was read from it, so nothing is said about renamed files.")
     if m:
         notes.append(f"$MFT: {m['records']:,} records, {m['not_in_use']:,} of them no longer in use (deleted files whose record was not reused yet).")
+    if g.get("beside"):
+        notes.append(f"{g['beside']['file']} says it is from {g['beside']['host']}." if g["beside"]["host"] else f"{g['beside']['file']} does not name its host: that it is from {ev.host} is the operator's statement.")
+    notes += [f"{x}." for x in g.get("part") or []]
+    if j.get("own_staging"):
+        notes.append(f"{j['own_staging']:,} deletion(s) under Windows\\Temp\\AFA-<12 characters>, where this collector keeps its own copies until it has fetched them, are counted here and not listed.")
     for u in g.get("unread") or []:
         notes.append(f"{u}. Nothing is said about what it holds.")
     if j.get("shadow_rows"):

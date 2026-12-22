@@ -539,7 +539,10 @@ $CollectCore = {
     $r = [ordered]@{ drive = "${letter}:"; state = 'read'; detail = ''; file = ''; folders_file = ''; journal_id = ''; first_usn = 0; start_usn = 0; next_usn = 0; reached_usn = 0; max_size = 0; bytes = 0
                      folders = 0; files_seen = 0; folders_complete = $false }
     $api = Get-NativeFileApi; $vol = $null; $to = $null; $names = $null
+    if ($clock.ElapsedMilliseconds -gt $limitMs) { $r.state = 'skipped'; $r.detail = 'the time budget ran out before this drive (raise -JournalSeconds)'; return $r }
     try {
+      $free = $(try { (New-Object System.IO.DriveInfo ([System.IO.Path]::GetPathRoot($folder))).AvailableFreeSpace } catch { [int64]::MaxValue })
+      if ($free -lt 1GB) { $r.state = 'skipped'; $r.detail = 'less than 1 GB is free where the copy would be written, so nothing was written'; return $r }
       $vol = $api::CreateFileW("\\.\${letter}:", [uint32]2147483648, [uint32]3, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero)
       $code = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
       if ($vol.IsInvalid) { throw (New-Object System.ComponentModel.Win32Exception($code)) }
@@ -556,19 +559,29 @@ $CollectCore = {
       if ($j.start -gt $j.first -and -not $j.overtaken) { $r.state = 'partial'; $r.detail += "; only the newest $([math]::Round($cap / 1MB)) MB were read, older records are still on the host" }
       if ($j.overtaken) { $r.state = 'partial'; $r.detail += '; the oldest records were overwritten while it was read' }
       if (-not $j.complete) { $r.state = 'partial'; $r.detail += $(if ($j.code) { "; the read broke off: $((New-Object System.ComponentModel.Win32Exception([int]$j.code)).Message)" } else { '; the time budget ran out before its newest records (raise -JournalSeconds)' }) }
-      $dirs = "Folders_$letter.bin"; $names = [System.IO.File]::Create((Join-Path $folder $dirs))
-      $f = Read-FolderNames $api $vol $names $clock $limitMs
+      $dirs = "Folders_$letter.bin"
+      try {
+        $names = [System.IO.File]::Create((Join-Path $folder $dirs)); $f = Read-FolderNames $api $vol $names $clock $limitMs; $names.Dispose(); $names = $null
+      } catch {                                                             # the journal itself is there: only its paths will be missing
+        $why = "$($_.Exception.GetBaseException().Message)".Trim(); if ($names) { $names.Dispose(); $names = $null }; [System.IO.File]::Delete((Join-Path $folder $dirs))
+        $r.state = 'partial'; $r.detail += "; the folder names could not be saved, so no path is known: $why"; return $r
+      }
       $r.folders_file = $dirs; $r.folders = $f.folders; $r.files_seen = $f.files; $r.folders_complete = $f.complete
       $r.detail += "; $($f.folders) folder names"
       if (-not $f.complete) { $r.state = 'partial'; $r.detail += ', not all of them, so some paths are not known' }
-    } catch { $r.state = Get-FailureState $_; $r.detail = "$($_.Exception.GetBaseException().Message)".Trim() }
+    } catch {
+      $r.state = Get-FailureState $_; $r.detail = "$($_.Exception.GetBaseException().Message)".Trim()
+      if ($to) { $to.Dispose(); $to = $null }
+      if (-not $r.file) { try { [System.IO.File]::Delete((Join-Path $folder "UsnJrnl_$letter.bin")) } catch { } }      # a part that nothing would vouch for
+    }
     finally { if ($to) { $to.Dispose() }; if ($names) { $names.Dispose() }; if ($vol) { $vol.Dispose() } }
     return $r
   }
 
   # The second set of a file's times ($FILE_NAME), which programs cannot set, from its own $MFT record.
   # Layout: MS-FSCC and the NTFS on-disk record: attributes 0x10 and 0x30, both always inside the record.
-  function ConvertFrom-FileRecord([byte[]]$b, [int]$from, [int]$len) {
+  # $name picks the entry of that name: a file with several names has one entry for each.
+  function ConvertFrom-FileRecord([byte[]]$b, [int]$from, [int]$len, [string]$name) {
     if ($len -lt 0x38 -or [BitConverter]::ToUInt32($b, $from) -ne 0x454C4946) { return $null }                 # FILE
     $r = @{ changed = ''; created = ''; modified = ''; record = '' }; $o = $from + [BitConverter]::ToUInt16($b, $from + 0x14); $end = $from + $len
     $time = { param($at) $v = [BitConverter]::ToInt64($b, $at); if ($v -le 0 -or $v -ge 2650467743999999999) { '' } else { [DateTime]::FromFileTimeUtc($v).ToString('o') } }
@@ -578,7 +591,7 @@ $CollectCore = {
       if (-not $b[$o + 8]) {
         $c = $o + [BitConverter]::ToUInt16($b, $o + 20)
         if ($type -eq 0x10 -and $c + 32 -le $end) { $r.changed = & $time ($c + 16) }
-        if ($type -eq 0x30 -and $c + 66 -le $end -and $b[$c + 65] -ne 2) { $r.created = & $time ($c + 8); $r.modified = & $time ($c + 16); $r.record = & $time ($c + 24) }     # 2: the short 8.3 name
+        if ($type -eq 0x30 -and $c + 66 -le $end -and $b[$c + 65] -ne 2 -and $c + 66 + 2 * $b[$c + 64] -le $end -and [System.Text.Encoding]::Unicode.GetString($b, $c + 66, 2 * $b[$c + 64]) -ieq $name) { $r.created = & $time ($c + 8); $r.modified = & $time ($c + 16); $r.record = & $time ($c + 24) }     # 2: the short 8.3 name
       }
       $o += [int]$n
     }
@@ -586,31 +599,38 @@ $CollectCore = {
   }
 
   function Add-RecordTimes($rows, $clock, [double]$limitMs) {
-    $api = Get-NativeFileApi; $vols = @{}; $n = 0; $missed = 0
+    $api = Get-NativeFileApi; $vols = @{}; $serials = @{}; $n = 0; $missed = 0; $late = 0; $denied = 0; $elsewhere = 0
+    foreach ($d in @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue)) { if ($d.VolumeSerialNumber) { $serials["$($d.DeviceID)"] = [Convert]::ToUInt32("$($d.VolumeSerialNumber)", 16) } }
     try {
       foreach ($row in $rows) {
         if ($row.name -notmatch '\.(exe|dll|sys|scr|com|ps1|bat|cmd|vbs|js|hta|msi)$') { continue }
-        if ($clock.ElapsedMilliseconds -gt $limitMs) { $missed++; continue }
+        if ($clock.ElapsedMilliseconds -gt $limitMs) { $late++; continue }
         $h = $null
         try {
           $drive = $row.path.Substring(0, 2)
-          if (-not $vols.ContainsKey($drive)) { $vols[$drive] = $api::CreateFileW("\\.\$drive", [uint32]2147483648, [uint32]3, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero) }
+          if (-not $vols.ContainsKey($drive)) {
+            $vols[$drive] = $api::CreateFileW("\\.\$drive", [uint32]2147483648, [uint32]3, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero)
+            if ([System.Runtime.InteropServices.Marshal]::GetLastWin32Error() -eq 5 -and $vols[$drive].IsInvalid) { $denied = 1 }
+          }
           if ($vols[$drive].IsInvalid) { $missed++; continue }
           $h = $api::CreateFileW($row.path, [uint32]0x80, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0x00200000, [IntPtr]::Zero)          # attributes only, no link followed
           $info = New-Object byte[] 52
           if ($h.IsInvalid -or -not $api::GetFileInformationByHandle($h, $info)) { $missed++; continue }
+          # a folder of this drive can lead to another one, whose record numbers mean other files here
+          if (-not $serials.ContainsKey($drive) -or $serials[$drive] -ne [BitConverter]::ToUInt32($info, 28)) { $elsewhere++; continue }
           $number = ([int64][BitConverter]::ToUInt32($info, 44) -shl 32) -bor [int64][BitConverter]::ToUInt32($info, 48)
           $in = [BitConverter]::GetBytes([int64]($number -band 0xFFFFFFFFFFFF)); $out = New-Object byte[] 8192
           $q = Invoke-VolumeQuery $api $vols[$drive] ([uint32]0x00090068) $in $out
           # Windows answers with the nearest record in use when this one is not
           if (-not $q.ok -or ([BitConverter]::ToInt64($out, 0) -band 0xFFFFFFFFFFFF) -ne ($number -band 0xFFFFFFFFFFFF)) { $missed++; continue }
-          $t = ConvertFrom-FileRecord $out 12 ([math]::Min([int][BitConverter]::ToUInt32($out, 8), $q.got - 12))
+          if ([BitConverter]::ToUInt16($out, 12 + 0x10) -ne [BitConverter]::ToUInt16([BitConverter]::GetBytes($number), 6)) { $missed++; continue }      # the number was given out again
+          $t = ConvertFrom-FileRecord $out 12 ([math]::Min([int][BitConverter]::ToUInt32($out, 8), $q.got - 12)) $row.name
           if (-not $t -or -not $t.created) { $missed++; continue }
-          $row.mft_modified = $t.changed; $row.fn_created = $t.created; $row.fn_modified = $t.modified; $row.fn_record_change = $t.record; $n++
+          $row.mft_modified = $t.changed; $row.fn_created = $t.created; $row.fn_modified = $t.modified; $row.fn_record_change = $t.record; $row.times_from = 'live'; $n++
         } catch { $missed++ } finally { if ($h) { $h.Dispose() } }
       }
     } finally { foreach ($v in $vols.Values) { $v.Dispose() } }
-    return @{ read = $n; missed = $missed }
+    return @{ read = $n; missed = $missed; late = $late; denied = $denied; elsewhere = $elsewhere }
   }
 
   # ---- the file scan (v2.9): names, sizes and times only ----
@@ -1983,7 +2003,7 @@ $CollectCore = {
           [void]$filesystem.Add([ordered]@{
             path = $_.FullName; name = $_.Name
             created = $_.CreationTimeUtc.ToString('o'); modified = $_.LastWriteTimeUtc.ToString('o')
-            mft_modified = ''; fn_created = ''; fn_modified = ''; fn_record_change = ''; size = [int64]$_.Length; is_directory = $false })
+            mft_modified = ''; fn_created = ''; fn_modified = ''; fn_record_change = ''; times_from = ''; size = [int64]$_.Length; is_directory = $false })
         }
       $n = $filesystem.Count - $before
       Add-ListSource 'file listing' $d $n $srcErr
@@ -1998,7 +2018,8 @@ $CollectCore = {
   else {
     try {
       $t = Add-RecordTimes $filesystem ([System.Diagnostics.Stopwatch]::StartNew()) (1000.0 * [math]::Min($JournalSeconds, 30))
-      Add-Source 'file record times' '$MFT' $(if ($t.missed) { if ($t.read) { 'partial' } else { 'failed' } } else { 'read' }) $t.read "the program files of the file listing$(if ($t.missed) { "; $($t.missed) more could not be read" })"
+      $state = $(if ($t.denied -and -not $t.read) { 'denied' } elseif ($t.missed + $t.late + $t.elsewhere) { if ($t.read) { 'partial' } else { 'failed' } } else { 'read' })
+      Add-Source 'file record times' '$MFT' $state $t.read "the program files of the file listing$(if ($t.missed) { "; $($t.missed) more could not be read" })$(if ($t.late) { "; $($t.late) more were not reached in time" })$(if ($t.elsewhere) { "; $($t.elsewhere) more are on another drive than their path says" })"
     } catch { Add-Source 'file record times' '$MFT' (Get-FailureState $_) 0 "$($_.Exception.Message)" }
   }
 
@@ -2181,13 +2202,16 @@ $CollectCore = {
         $j = Read-DriveJournal "$($d.DeviceID)" $fileStage 128MB $clock (1000.0 * $JournalSeconds)
         foreach ($name in @($j.file, $j.folders_file) | Where-Object { $_ }) {
           $dest = Join-Path $fileStage $name
-          [void]$rawFiles.Add([ordered]@{ source = 'change journal'; path = "$($j.drive)\`$Extend\`$UsnJrnl"; file = $name; size = (Get-Item -LiteralPath $dest).Length
+          [void]$rawFiles.Add([ordered]@{ source = 'change journal'; path = $j.drive; file = $name; size = (Get-Item -LiteralPath $dest).Length
                                           source_sha256 = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash; exported_at = (Get-Date).ToUniversalTime().ToString('o')
                                           method = 'volume query'; note = $(if ($name -eq $j.file) { 'change records as Windows gives them (USN_RECORD_V2)' } else { 'one record per folder of the drive (USN_RECORD_V2)' }); error = '' })
         }
         [void]$journals.Add($j)
         Add-Source 'change journal' $j.drive $j.state $(if ($j.file) { 1 } else { 0 }) $j.detail 0 'volume query'
         if ($j.state -in 'denied', 'failed') { [void]$warnings.Add("The change journal of $($j.drive) was not collected ($($j.state)): $($j.detail)") }
+      }
+      foreach ($v in @(Get-CimInstance Win32_Volume -Filter 'DriveType=3' -ErrorAction SilentlyContinue | Where-Object { -not $_.DriveLetter -and "$($_.Name)" -match '^[A-Za-z]:\\' })) {
+        Add-Source 'change journal' "$($v.Name)" 'skipped' 0 'a drive mounted in a folder; only drives with a letter are read'
       }
     } catch { Add-Source 'change journal' 'fixed drives' (Get-FailureState $_) 0 "$($_.Exception.Message)" }
   }

@@ -2,6 +2,14 @@
 
 Newest entry first.
 
+## 2026-12-22: the change journal in our own collector
+
+- **The collector saves raw records and the analyzer decodes them.** Decoding on the host would be slow in PowerShell, and another examiner can check the raw file with another tool.
+- **On by default**, unlike the memory checks: it is one quick read of a file system record, and it is gone soon. 128 MB per drive at most, because the analyzer reads it again on every command (about 5 seconds for 36 MB).
+- **Folder names come from Windows' own list of the drive's files**, not from parsing `$MFT`. That list holds only what still exists, so the names of deleted folders come from the journal.
+- **The `$MFT` records of deleted files are not read.** On a large server that means reading gigabytes, most of it with PowerShell. The journal says what was deleted and when, which such a record does not. What is lost are files deleted before the journal begins.
+- **Second file times from the live listing never count as timestomping.** The rule excuses a file that arrived with others like it, and the listing covers too few folders to see them.
+
 ## 2026-12-22: reading process memory
 
 - **LSASS is not read.** The plan allows its code pages, the scheduled task's instructions forbid any read. A file in a repository cannot loosen the task's own rule, so the stricter one holds until the owner changes it. LsaIso, which keeps LSASS's secrets apart, is treated the same way.

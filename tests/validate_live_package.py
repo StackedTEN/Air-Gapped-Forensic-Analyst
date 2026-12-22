@@ -113,6 +113,16 @@ def validate(pkg: Path, args) -> None:
             "event log", "file scan", "transfer tool settings", "amcache", "srum", "shimcache", "WMI subscriptions", "local users", "run keys"}
     check("every source records its state", want <= names, str(sorted(want - names)))
     check("the manifest carries the same source states", (manifest.get("sources") or []) == states)
+    # a clean host has to read as one. Only the runner's own agent stands out here: its task and its program in Temp.
+    # (The other job's PowerShell log holds the attack text of the collector's own unit tests.)
+    from afa.rootcause import build_reconstruction
+    from afa.tools import map_attack
+    attack, recon = map_attack(ev), build_reconstruction(ev)
+    print(f"   techniques: {[(t['id'], t['count'], t['evidence'][0][:160]) for t in attack['techniques']]}")
+    print(f"   not counted: {[(o['id'], o['count']) for o in attack['ordinary']]}; {recon['summary'][:200]}")
+    if args.expect_sysmon:
+        check("a clean host has no technique of its own and no confirmed compromise", {t["id"] for t in attack["techniques"]} <= {"T1053.005", "T1071.001"}
+              and recon["malicious_basis"] != "evidence", recon["summary"][:200])
     # v2.11: the live memory tier, off unless asked for
     live = next((r for r in states if r.get("source") == "live memory"), {})
     if args.expect_live_memory:

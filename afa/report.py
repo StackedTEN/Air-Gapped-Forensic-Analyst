@@ -51,6 +51,7 @@ def render_attack_terminal(attack_map: dict) -> None:
         from rich.console import Console
         from rich.table import Table
         from rich import box
+        from rich.text import Text
     except ImportError:
         print(f"\nATT&CK: {attack_map['technique_count']} techniques / "
               f"{attack_map['tactics_covered']} tactics")
@@ -69,6 +70,8 @@ def render_attack_terminal(attack_map: dict) -> None:
     for t in attack_map["techniques"]:
         table.add_row(t["id"], t["name"], " / ".join(t["tactics"]), str(t["count"]))
     c.print(table)
+    for o in attack_map.get("ordinary", []):
+        c.print(Text(f"  not counted: {o['id']} {o['name']}, {o['count']} record(s): {o['why']}"))
     c.print()
 
 
@@ -98,6 +101,13 @@ def render_memory_section(ev: Evidence) -> str:
         return ""
     return ('<section class="attack-wrap"><div class="attack-head"><h2>Memory</h2><span class="attack-meta">'
             'findings and leads; executable memory alone is never a finding</span></div>' + "".join(parts) + "</section>")
+
+
+def _ordinary_html(attack_map: dict) -> str:
+    """What was recorded and also fits everyday administration: shown, never counted."""
+    rows = "".join(f'<div class="tc"><span class="tn">{html.escape(o["id"])}</span><span class="ta">{html.escape(o["name"])}: '
+                   f'{html.escape(o["why"])}</span><span class="tr">{o["count"]} record(s)</span></div>' for o in attack_map.get("ordinary", []))
+    return f'<p class="sub">Also recorded, and part of everyday administration, so not counted above:</p><div class="prov">{rows}</div>' if rows else ""
 
 
 def render_sources_section(ev: Evidence) -> str:
@@ -238,7 +248,7 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
             '<h2>MITRE ATT&amp;CK</h2>'
             f'<span class="attack-meta">{attack_map["technique_count"]} techniques · '
             f'{attack_map["tactics_covered"]} tactics — every cell traceable to evidence</span></div>'
-            f'<div class="matrix">{"".join(cols)}</div></section>'
+            f'<div class="matrix">{"".join(cols)}</div>{_ordinary_html(attack_map)}</section>'
         )
 
     sysmon_html = ""

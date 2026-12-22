@@ -311,7 +311,10 @@ class OfflinePlanner:
             elif c.name == "map_attack":
                 techs = "; ".join(f"{t['id']} {t['name']} ({'/'.join(t['tactics'])})" for t in r["techniques"])
                 parts.append(f"Mapped {r['technique_count']} ATT&CK technique(s) across "
-                             f"{r['tactics_covered']} tactic(s): {techs}.")
+                             f"{r['tactics_covered']} tactic(s){': ' + techs if techs else ''}.")
+                if r["ordinary"]:
+                    parts.append("Also recorded, and also part of everyday administration, so not counted: "
+                                 + "; ".join(f"{o['name']}, {o['count']} time(s) ({o['why']})" for o in r["ordinary"]) + ".")
             elif c.name == "process_tree":
                 parts.append(f"Process tree ({r['count']} creations):\n{r['tree']}")
             elif c.name == "scheduled_tasks":

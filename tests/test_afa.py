@@ -134,12 +134,13 @@ class TestAttackMapping:
             "T1562.001",  # Impair defenses (Defender disabled)
             "T1070.001",  # Clear event logs
             "T1071.001",  # C2 web protocols
-            "T1052.001",  # USB exfiltration
         }
         assert expected.issubset(ids)
+        # a USB stick was attached: recorded, but no sign that anything was copied to it
+        assert "T1052.001" not in ids and [o["id"] for o in self.m["ordinary"]] == ["T1052.001"]
 
-    def test_covers_six_tactics_in_kill_chain_order(self):
-        assert self.m["tactics_covered"] >= 6
+    def test_covers_five_tactics_in_kill_chain_order(self):
+        assert self.m["tactics_covered"] >= 5
         order = ["Execution", "Persistence", "Privilege Escalation",
                  "Defense Evasion", "Command and Control", "Exfiltration"]
         present = [t for t in order if t in self.m["tactics"]]
@@ -313,7 +314,7 @@ class TestRootCause:
     def test_attack_chain_is_ordered_by_activity_time(self):
         chain = self.recon["chain"]
         phases = [s["phase"] for s in chain]
-        assert "Command and Control" in phases and "Exfiltration" in phases
+        assert "Command and Control" in phases and "Impact" in phases
         # phases run in the order they happened, not in ATT&CK order
         from afa import timeutil
         times = [timeutil.parse(s["ts"]) for s in chain if s["ts"]]
@@ -335,13 +336,13 @@ class TestRootCause:
         from afa.loader import Evidence
         from afa.rootcause import build_reconstruction as br
         ev = Evidence(host_name="T-1", events=[
-            {"ts": "2026-05-02T10:00:00Z", "event_id": 4720, "channel": "Security", "computer": "T-1",
+            {"ts": "2026-05-02T10:00:00Z", "event_id": 1102, "channel": "Security", "computer": "T-1",
              "user": "x", "process": "", "parent_process": "", "cmdline": "", "dst_ip": "",
-             "detail": "A user account was created: x"}],
-            registry=[{"hive": "HKLM", "key": "Disk&Ven_X", "value_name": "FriendlyName",
-                       "value_data": "X USB", "last_write": "", "category": "usbstor"}])
+             "detail": "The audit log was cleared"}],
+            registry=[{"hive": "HKLM", "key": "Run", "value_name": "U",
+                       "value_data": "C:\\Users\\Public\\u.exe", "last_write": "", "category": "run"}])
         chain = br(ev)["chain"]
-        assert [s["phase"] for s in chain] == ["Persistence", "Exfiltration"]
+        assert [s["phase"] for s in chain] == ["Defense Evasion", "Persistence"]
         assert chain[0]["ts"] and not chain[1]["ts"] and not chain[1]["timed"]
 
     def test_iocs_extracted_for_pivoting(self):
@@ -1862,8 +1863,10 @@ class TestServiceAndCredentialTools:
         assert [i["remote_execution"] for i in r["items"]] == ["PsExec", "command shell run as a service", ""]
         ids = {t["id"]: t for t in map_attack(ev)["techniques"]}
         assert ids["T1569.002"]["count"] == 2
-        # a remote-execution service is execution, not persistence
-        assert ids["T1543.003"]["count"] == 1 and "svchost.exe -k netsvcs" in ids["T1543.003"]["evidence"][0]
+        # a remote-execution service is execution, not persistence, and an ordinary one is not counted
+        assert "T1543.003" not in ids
+        plain = next(o for o in map_attack(ev)["ordinary"] if o["id"] == "T1543.003")
+        assert plain["count"] == 1 and "svchost.exe -k netsvcs" in plain["evidence"][0]
 
     def test_quiet_on_ordinary_services(self):
         ev = Evidence(host_name="S-2", events=[

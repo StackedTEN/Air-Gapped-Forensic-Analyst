@@ -13,6 +13,17 @@ This is the whole point of the project, not a style preference. The model orches
 - The forensic facts come from the deterministic tool belt in `afa/tools.py` (plain functions over parsed evidence). The model — when one is used at all — only chooses which tools to call and composes prose from what they return. It never reads raw bytes and guesses.
 - Every answer must be backed by at least one tool result, surfaced as provenance. A test (`tests/test_afa.py`) asserts that a full offline investigation is grounded — each answer built from ≥1 tool call. Don't break that invariant.
 - ATT&CK techniques and root-cause conclusions are produced by **rules that return their supporting evidence** (`ATTACK_RULES` in `afa/tools.py`; correlation logic in `afa/rootcause.py`). A technique with no evidence row must not appear.
+- **A clean host must read as one.** What also fits everyday administration goes in a rule's `ordinary` list (with `why`), shown and
+  never counted: a plain PowerShell start, a service installed from Program Files, a USB stick, Windows' own WMI subscription. A mapped
+  technique needs something in the record that says more. `tests/test_calibration.py` holds what a clean Windows Server really recorded,
+  with an attacker's twin for each row, and the Windows workflow checks a real clean host. A new rule needs both.
+  Ordinary means that **nothing** in the record stands out (`_telling` in `afa/tools.py`): never add a pattern for "ordinary", only for what
+  stands out. Every row lands in one of the two lists. A command that names a place where users can write, another machine or a hidden,
+  encoded or downloading PowerShell is telling, whatever program starts it. `_alarming` is the smaller part that can name a first malicious program.
+- A program that only ran from a temporary folder is a `location` basis: possible, never confirmed, and only when it was connected to another machine.
+- `rootcause.verdict()` is the one place that says what a host's evidence amounts to (confirmed, likely, possible, open, quiet). The summary,
+  the brief, the case notes and the host order all read it, so they cannot disagree. A place alone never confirms anything.
+- Patterns here read text an attacker wrote. Bound every repeat, and add the text to the stalling test.
 - When you can't write a deterministic resolver for a question, that's the signal it's an analyst judgment call — surface it as a stated gap (see `rootcause`'s "what's missing" section), do **not** let the model assert it.
 - Stay calibrated, not confident: root cause carries an explicit confidence and an honest list of missing telemetry. Naming an unsupported root cause is the exact failure this project exists to prevent.
 
@@ -190,7 +201,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 - DCSync needs Get-Changes-All from an account that is not a computer account. Another computer account
   and Entra Connect's sync account are leads. The source is the logon that opened that very session.
 - An admin-group add is a **lead** unless the member was created within `NEW_ACCOUNT` before it: a
-  finding maps to ATT&CK, and any mapped technique makes a host a confirmed compromise. Domain Admins
+  finding maps to ATT&CK, and a mapped technique is what the report calls evidence of an attack. Domain Admins
   joining a local Administrators group (a domain join) is not an item at all.
 - These rules read script blocks from `cmdline` (the whole text), never from `detail` (a 400-character summary).
 - `evidence` dates a finding; `support` (an ordinary ticket, the logon behind it) is shown and never dates it.
@@ -337,7 +348,7 @@ examples/sample-fleet/     eight quiet hosts with one planted outlier, for stack
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -405,7 +416,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **585 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **767 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

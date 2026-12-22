@@ -901,8 +901,9 @@ const RENDER={
           <span class="ct">${x.count}×</span></div>`).join("");
       return `<div class="tcol"><h4>${esc(t)}</h4>${cells}</div>`;
     }).join("");
+    const plain=(a.ordinary||[]).map(o=>`<div class="find"><div class="ft"><b>${esc(o.id)}</b> ${esc(o.name)} <span class="tag ok">${esc(o.count)} record(s)</span></div><div class="fr">${esc(o.why)}</div>${o.evidence.slice(0,3).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("");
     return `<p class="vhead">MITRE ATT&CK — ${a.technique_count} techniques · ${a.tactics_covered} tactics</p>
-      <div class="matrix">${cols}</div>`;
+      <div class="matrix">${cols}</div>${plain?`<h2 class="sec">Also recorded, not counted</h2><p class="subnote">These also happen in everyday administration, and nothing in the record says more.</p>${plain}`:""}`;
   },
   timeline(){
     const ev=(CASE.artifacts.events||[]).slice().sort((a,b)=>String(a.ts).localeCompare(String(b.ts)));

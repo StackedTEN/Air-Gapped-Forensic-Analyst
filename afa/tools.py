@@ -15,6 +15,7 @@ import base64
 import binascii
 import math
 import re
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -1008,38 +1009,57 @@ def _frac(ts: str) -> str:
     return m.group(1).rstrip("0") if m else ""
 
 
-def detect_timestomping(ev: Evidence) -> dict:
-    """Timestomping: $STANDARD_INFORMATION (0x10) vs $FILE_NAME (0x30) disagreement.
+_STOMP_TOGETHER = 600      # s: files that arrived this close to each other came as one set
+_STOMP_SET = 3             # files: a set this large is an installer, an update or an archive
+_PROGRAM_FILE = re.compile(r"\.(?:exe|dll|sys|scr|com|ocx|cpl|ps1|bat|cmd|vbs|js|hta|aspx?|jsp|php)$", re.I)
 
-    Flags a file when its SI-created time precedes its FN-created time (impossible
-    naturally — FN is set at record creation), or when the SI timestamps have
-    zeroed sub-seconds while FN does not (a classic timestomp tell). Cites the
-    SI-vs-FN comparison as evidence. Degrades gracefully: rows without FN (0x30)
-    timestamps are skipped, never guessed.
+
+def detect_timestomping(ev: Evidence) -> dict:
+    """Files whose $STANDARD_INFORMATION times (0x10) look older than their $FILE_NAME times (0x30).
+
+    Windows writes the second set when the record is made, and programs can write the first. An installer, an
+    update, an archive and a move from another drive do that too: they keep the times a file had before. So a
+    difference alone is listed in `ordinary`. It is counted in `items` for a program file with both marks (created
+    before its own record, and whole seconds where the record has fractions) that did not arrive with a set of
+    others like it. Rows without $FILE_NAME times are skipped, never guessed.
     """
-    items: list[dict] = []
+    marked = []
     for f in ev.filesystem:
-        si_c = f.get("created") or ""
-        fn_c = f.get("fn_created") or ""
-        if not fn_c:                       # no $FILE_NAME data — cannot compare
+        si_c, fn_c = f.get("created") or "", f.get("fn_created") or ""
+        if not fn_c:                       # no $FILE_NAME data: cannot compare
             continue
         reasons: list[str] = []
-        if si_c and fn_c and si_c < fn_c:
-            reasons.append(f"SI-created ({si_c}) precedes FN-created ({fn_c}) — impossible naturally")
-        si_m, fn_m = f.get("modified") or "", f.get("fn_modified") or ""
-        if si_c and fn_c and not _frac(si_c) and _frac(fn_c):
+        si_c, fn_c = str(si_c), str(fn_c)
+        lead = timeutil.seconds_between(fn_c, si_c) if si_c else None
+        earlier = lead is not None and lead > 0
+        if earlier:
+            reasons.append(f"SI-created ({si_c}) precedes FN-created ({fn_c}): the file carries a time from before its record was made")
+        si_m, fn_m = str(f.get("modified") or ""), str(f.get("fn_modified") or "")
+        whole = bool(lead is not None and not _frac(si_c) and _frac(fn_c))
+        if whole:
             reasons.append("SI timestamps have zeroed sub-seconds while FN does not")
         elif si_m and fn_m and not _frac(si_m) and _frac(fn_m):
             reasons.append("SI modified has zeroed sub-seconds while FN does not")
         if reasons:
-            items.append({
-                "path": f.get("path") or "", "name": f.get("name") or "",
-                "si_created": si_c, "fn_created": fn_c, "si_modified": si_m, "fn_modified": fn_m,
-                "techniques": ["T1070.006"], "reasons": reasons, "host": ev.host,
-                "source": "filesystem.json ($MFT SI/FN)",
-                "provenance": f"{ev.host} [$MFT]: {f.get('path','')} — {'; '.join(reasons)}",
-            })
-    return {"count": len(items), "items": items}
+            marked.append((f, reasons, earlier and whole, timeutil.parse(fn_c)))
+    # the set a file came with: other program files with both marks. A different file's old time says nothing about this one
+    arrived = sorted({(str(f.get("path") or "").lower(), at.timestamp()) for f, _, both, at in marked if both and at and _PROGRAM_FILE.search(str(f.get("path") or ""))}, key=lambda x: x[1])
+    times = [t for _, t in arrived]
+    items, ordinary = [], []
+    for f, reasons, both, at in marked:
+        path = str(f.get("path") or "")
+        beside = bisect_right(times, at.timestamp() + _STOMP_TOGETHER) - bisect_left(times, at.timestamp() - _STOMP_TOGETHER) - 1 if at else 0
+        why = ("only one of the two marks is there" + ("" if _frac(str(f.get("fn_created") or "")) else ", and this export has no fractions of a second to show the other") if not both
+               else "it is not a program file" if not _PROGRAM_FILE.search(path)
+               else f"{beside} other program files with such times arrived within ten minutes of it, as with an installer, an update or an archive" if beside >= _STOMP_SET else "")
+        (ordinary if why else items).append({
+            "path": path, "name": f.get("name") or "",
+            "si_created": f.get("created") or "", "fn_created": f.get("fn_created") or "", "si_modified": f.get("modified") or "", "fn_modified": f.get("fn_modified") or "",
+            "techniques": [] if why else ["T1070.006"], "reasons": reasons, "why": why, "host": ev.host,
+            "source": "filesystem.json ($MFT SI/FN)",
+            "provenance": f"{ev.host} [$MFT]: {path} \u2014 {'; '.join(reasons)}" + (f". {why}" if why else ""),
+        })
+    return {"count": len(items), "items": items, "ordinary": ordinary}
 
 
 # --- evidence helpers for the ATT&CK rules (per-technique provenance pull) ---
@@ -1064,8 +1084,13 @@ def _antiforensic_ev(ev: Evidence, *ids: str) -> list[str]:
             if any(t in ids for t in i["techniques"])]
 
 
-def _timestomp_ev(ev: Evidence) -> list[str]:
-    return [i["provenance"] for i in detect_timestomping(ev)["items"]]
+def _stomps(ev: Evidence) -> dict:
+    # map_attack compares the times once and keeps the answer on the evidence while its rules run
+    return ev.__dict__.get("_stomped") or detect_timestomping(ev)
+
+
+def _timestomp_ev(ev: Evidence, telling: bool = True) -> list[str]:
+    return [i["provenance"] for i in _stomps(ev)["items" if telling else "ordinary"]]
 
 
 def _deleted_dropper_ev(ev: Evidence) -> list[str]:
@@ -1431,7 +1456,8 @@ ATTACK_RULES = [
      "match": lambda ev: _antiforensic_ev(ev, "T1070.004") + _deleted_dropper_ev(ev)},
     {"id": "T1070.006", "name": "Indicator Removal: Timestomp",
      "tactics": ["Defense Evasion"],
-     "match": lambda ev: _timestomp_ev(ev) + sysmon.timestomp_ev(ev)},
+     "match": lambda ev: _timestomp_ev(ev) + sysmon.timestomp_ev(ev),
+     "ordinary": lambda ev: _timestomp_ev(ev, False), "why": "the two sets of file times differ, as installers, updates, archives and moves between drives also leave them"},
 
     # --- Sysmon-only techniques (image-load / in-memory telemetry that Windows
     # built-in auditing cannot record). Each appears only when a Sysmon event
@@ -1454,16 +1480,18 @@ ATTACK_RULES = [
 
 
 def backdated_times(ev: Evidence) -> set:
-    """$STANDARD_INFORMATION times of files flagged as timestomped (UTC datetimes).
+    """$STANDARD_INFORMATION times that are older than the file's own record (UTC datetimes).
 
-    Those values were written by the attacker, not by the activity, so they are never
-    used to say when something happened; they are labeled where they appear.
+    Written by a program, an installer or an attacker, they do not say when something happened on this host.
+    They are never used to date anything, and are labeled where they appear.
     """
     out = set()
-    for i in detect_timestomping(ev)["items"]:
+    found = _stomps(ev)
+    for i in found["items"] + found["ordinary"]:
+        record = timeutil.parse(i["fn_created"])
         for k in ("si_created", "si_modified"):
             d = timeutil.parse(i.get(k))
-            if d is not None:
+            if d is not None and record is not None and d < record:
                 out.add(d)
     return out
 
@@ -1486,10 +1514,12 @@ def map_attack(ev: Evidence) -> dict:
     PowerShell start with a plain command, a USB stick). It is shown, never counted as a technique.
     """
     ev.__dict__["_intent"] = analyze_command_intent(ev)
+    ev.__dict__["_stomped"] = detect_timestomping(ev)
     try:
         return _map_attack(ev)
     finally:
         ev.__dict__.pop("_intent", None)
+        ev.__dict__.pop("_stomped", None)
 
 
 def _map_attack(ev: Evidence) -> dict:

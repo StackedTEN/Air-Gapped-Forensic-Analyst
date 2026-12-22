@@ -2,6 +2,11 @@
 
 Newest entry first.
 
+## 2026-12-22: older file times
+
+- **A difference between the two sets of NTFS times is not proof.** Counted is a program file that has both marks (created before its own record, and whole seconds where the record has fractions) and did not arrive with three or more other programs like it within ten minutes. The rest is listed with the reason. The numbers are a judgment, kept as constants in `afa/tools.py`.
+- **Every older time stays out of the timeline's dating**, counted or not, because it does not say when something happened on this host.
+
 ## 2026-12-22: ESXi host logs
 
 - **One finding rule, everything else a lead.** Stopping servers, removing snapshots and enabling SSH are ordinary work. The rule needs many servers stopped, a foreign program started, and one more sign, in one hour.

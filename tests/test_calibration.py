@@ -9,7 +9,7 @@ from afa.brief import build_brief
 from afa.loader import Evidence
 from afa.providers import OfflinePlanner
 from afa.rootcause import build_reconstruction
-from afa.tools import analyze_command_intent, map_attack
+from afa.tools import analyze_command_intent, detect_timestomping, map_attack
 
 SYS = "C:\\Windows\\System32\\"
 
@@ -340,3 +340,74 @@ def test_many_techniques_without_a_first_program_are_not_called_quiet():
     r, b = build_reconstruction(ev), build_brief(ev)
     assert r["verdict"] == "likely" and "how it began is open" in r["summary"] and "T1490" in r["summary"]
     assert b["severity"] == "Critical" and "how it began is open" in b["assessment"] and "confirmed" not in b["assessment"]
+
+
+def mft(path, si, fn, mod=""):
+    return {"path": path, "name": path.rsplit("\\", 1)[-1], "created": si, "modified": mod or si, "fn_created": fn, "fn_modified": fn, "deleted": False}
+
+
+class TestOlderTimesThanTheRecord:
+    """Installers, updates, archives and moves keep the times a file had before."""
+
+    DROP = mft(SYS + "drivers\\upd.sys", "2009-07-14T01:14:24Z", "2026-05-02T09:13:00.1234567Z")
+
+    def test_a_lone_program_with_both_marks_counts(self):
+        ev = Evidence(host_name="S", filesystem=[self.DROP])
+        assert "T1070.006" in ids(ev) and "impossible" not in str(map_attack(ev))
+
+    @pytest.mark.parametrize("rows", [
+        [mft(f"C:\\Program Files\\Vendor\\{n}.dll", "2025-11-03T08:00:00Z", f"2026-05-02T09:13:0{n}.1234567Z") for n in range(6)],                 # an installer
+        [mft("E:\\moved\\tool.exe", "2024-01-05T10:11:12.7654321Z", "2026-05-02T09:13:00.1234567Z")],                                                # moved from another drive
+        [mft("C:\\Users\\a\\Documents\\plan.docx", "2024-01-05T10:11:12Z", "2026-05-02T09:13:00.1234567Z")],                                        # out of an archive
+        [mft("C:\\Users\\a\\Downloads\\setup.exe", "2026-05-02T09:13:00.2234567Z", "2026-05-02T09:13:00.1234567Z", "2024-01-05T10:11:12Z")]])      # unzipped: only the modified time is old
+    def test_the_ordinary_causes_are_shown_and_not_counted(self, rows):
+        a = map_attack(Evidence(host_name="S", filesystem=rows))
+        assert not a["techniques"] and [(o["id"], o["count"]) for o in a["ordinary"]] == [("T1070.006", len(rows))]
+
+    def test_times_are_compared_as_instants(self):
+        row = mft("C:\\Tools\\a.exe", "2026-05-02T12:00:00+05:00", "2026-05-02T06:59:59.5Z")        # created half a second after its record, in another zone
+        assert "T1070.006" not in ids(Evidence(host_name="S", filesystem=[row]))
+        row["fn_created"] = "2026-05-02T07:00:01.5Z"
+        assert "T1070.006" in ids(Evidence(host_name="S", filesystem=[row]))
+
+    def test_the_older_times_never_date_a_phase(self):
+        from afa.tools import backdated_times
+        rows = [mft(f"C:\\Program Files\\Vendor\\{n}.dll", "2025-11-03T08:00:00Z", f"2026-05-02T09:13:0{n}.1234567Z") for n in range(6)]
+        assert len(backdated_times(Evidence(host_name="S", filesystem=rows))) == 1
+
+    @pytest.mark.parametrize("others, minute, counted", [(2, "13", 1), (3, "13", 0), (3, "22", 0), (3, "24", 1)])
+    def test_a_set_is_three_others_within_ten_minutes(self, others, minute, counted):
+        rows = [self.DROP] + [mft(f"C:\\Program Files\\V\\{n}.dll", "2025-11-03T08:00:00Z", f"2026-05-02T09:{minute}:00.1234567Z") for n in range(others)]
+        found = [i["path"] for i in detect_timestomping(Evidence(host_name="S", filesystem=rows))["items"]]
+        assert (self.DROP["path"] in found) == bool(counted)
+
+    def test_unrelated_files_and_a_repeated_row_do_not_hide_it(self):
+        docs = [mft(f"C:\\Users\\a\\d{n}.txt", "2026-05-02T09:13:00.1234567Z", "2026-05-02T09:13:00.1234567Z", "2024-01-05T10:11:12Z") for n in range(5)]
+        for rows in ([self.DROP] + docs, [self.DROP] * 4):
+            assert "T1070.006" in ids(Evidence(host_name="S", filesystem=rows))
+
+    def test_one_mark_is_not_two(self):
+        for si, fn in (("2027-07-14T01:14:24Z", "2026-05-02T09:13:00.1234567Z"), ("2024-01-05T10:11:12Z", "2026-05-02T09:13:00Z")):
+            r = detect_timestomping(Evidence(host_name="S", filesystem=[mft("E:\\tool.exe", si, fn)]))
+            assert not r["items"] and r["ordinary"][0]["why"].startswith("only one of the two marks")
+        assert "no fractions" in r["ordinary"][0]["why"]
+
+    def test_damaged_times_cost_nothing(self):
+        bad = [mft("C:\\a.exe", a, b) for a, b in (("garbage", "2026-05-02T09:13:00.1Z"), ("2009-07-14T01:14:24Z", "0001-01-01T00:00:00.5+05:00"), ("0001-01-01T00:00:00+05:00", "2026-05-02T09:13:00.1Z"))]
+        assert "T1070.006" in ids(Evidence(host_name="S", filesystem=bad + [self.DROP]))
+
+    def test_a_good_creation_time_still_dates_the_phase(self):
+        row = {**mft("C:\\Windows\\Temp\\evil.exe", "2026-05-02T09:13:00.2234567Z", "2026-05-02T09:13:00.1234567Z", "2024-01-05T10:11:12Z"), "deleted": True}
+        t = {t["id"]: t for t in map_attack(Evidence(host_name="S", filesystem=[row]))["techniques"]}
+        assert t["T1070.004"]["first_seen"].startswith("2026-05-02T09:13:00.2")
+
+    def test_the_console_gets_both_lists(self, tmp_path):
+        from fastapi.testclient import TestClient
+        from afa.gui import create_app
+        got = TestClient(create_app({"package": "examples/sample-collection"})).get("/api/case").json()
+        assert [i["path"][-10:] for i in got["artifacts"]["timestomp"]["items"]] == ["update.sys"] and got["artifacts"]["timestomp"]["ordinary"] == []
+
+    def test_the_answer_names_both_lists(self):
+        ev = Evidence(host_name="S", filesystem=[self.DROP, mft("E:\\moved\\tool.exe", "2024-01-05T10:11:12.7654321Z", "2026-04-02T09:13:00.1234567Z")])
+        text = OfflinePlanner().investigate("Was any file timestomped?", ev).text
+        assert "Timestomping (1)" in text and "1 more file(s) have two sets of times" in text and "tool.exe" in text

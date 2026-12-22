@@ -344,7 +344,7 @@ function dur(s){
   return h?`${h}h ${p(m)}m ${p(x)}s`:(m?`${m}m ${p(x)}s`:`${x}s`);
 }
 const phaseWhen=s=>(s.ts||"no time recorded")+
-  ((s.backdated&&s.backdated.length)?`; timestomped value ${s.backdated.join(", ")} set aside`:"");
+  ((s.backdated&&s.backdated.length)?`; older file time ${s.backdated.join(", ")} set aside`:"");
 
 // light is the default; the original dark look is one click away and remembered
 function applyTheme(t){
@@ -1075,11 +1075,11 @@ const RENDER={
     }).join(""):none("no track-covering activity");
 
     // Timestomping (SI 0x10 vs FN 0x30)
-    const ts=A.timestomp||[];
+    const stomped=A.timestomp||{},ts=[...(stomped.items||[]),...(stomped.ordinary||[])];
     const tsBody=ts.length?ts.map(i=>`
       <div class="find">
         <div class="ft"><b>${esc(i.path||i.name)}</b></div>
-        <div class="fr">${(i.reasons||[]).map(r=>esc(r)).join("<br>")}</div>
+        <div class="fr">${i.why?`<span class="tag ok">also ordinary</span> ${esc(i.why)}<br>`:""}${(i.reasons||[]).map(r=>esc(r)).join("<br>")}</div>
         <div class="cmd"><span class="lbl">SI (0x10) vs FN (0x30)</span>SI created ${esc(i.si_created||"—")} / FN created ${esc(i.fn_created||"—")}\nSI modified ${esc(i.si_modified||"—")} / FN modified ${esc(i.fn_modified||"—")}</div>
         <div>${chips(i.techniques)}</div>
         ${prov(i.provenance)}
@@ -1101,7 +1101,7 @@ const RENDER={
       ${sec("Suspicious commands",ci.length,ciBody)}
       ${sec("Process-lineage anomalies",lin.length,linBody)}
       ${sec("Anti-forensics",af.length,afBody)}
-      ${sec("Timestomping",ts.length,tsBody)}`;
+      ${sec("Timestomping",(stomped.items||[]).length,tsBody)}`;
   },
   ask(){
     const sugg=["How did the attacker establish persistence?","Is there command-and-control activity?",

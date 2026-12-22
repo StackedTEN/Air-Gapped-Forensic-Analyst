@@ -289,7 +289,10 @@ class OfflinePlanner:
                     lines = "; ".join(f"{i['path']} — {'; '.join(i['reasons'])}" for i in r["items"][:5])
                     parts.append(f"Timestomping ({r['count']}): {lines}.")
                 else:
-                    parts.append("Timestomping: no SI/FN ($MFT 0x10 vs 0x30) discrepancies found.")
+                    parts.append("Timestomping: no file with both marks of a rewritten time was found among those with $FILE_NAME times.")
+                if r["ordinary"]:
+                    parts.append(f"{len(r['ordinary'])} more file(s) have two sets of times that differ in a way that is also ordinary: "
+                                 + "; ".join(f"{i['path']} ({i['why']})" for i in r["ordinary"][:5]) + ".")
             elif c.name == "search_events":
                 items = r["items"][:6]
                 if items:

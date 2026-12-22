@@ -34,6 +34,7 @@ import zipfile
 import zlib
 from collections import Counter
 from datetime import datetime, timezone
+from functools import lru_cache
 from ipaddress import IPv6Address
 from pathlib import Path
 
@@ -43,7 +44,8 @@ from .findings import item
 from .vpn import _Clock, _year_for, _years, zone_of
 
 MAX_FILE, MAX_ALL = 256 << 20, 1 << 30                    # bytes of one file, and of all wanted files together, once unpacked
-MAX_LINE, MAX_ROWS, MAX_FILES, KEEP = 1 << 16, 200_000, 20_000, 500      # characters of a line; logins of one file; files; rows shown
+MAX_LINE, MAX_ROWS, MAX_FILES, KEEP = 1 << 16, 200_000, 20_000, 500      # bytes of a line; rows of one file (rejected logins: one per address and minute); files; rows shown
+MAX_TYPED, MAX_LINES = 5000, 2_000_000                    # commands that stand out, and lines, of one history
 MANY = 10                                                 # rejected logins from one address before an accepted one. A judgment
 _USERS = r"(?:root|home/[^/]{1,64}|var/lib/[^/]{1,64}|export/home/[^/]{1,64})"
 KINDS = [(k, re.compile(p)) for k, p in (
@@ -74,30 +76,30 @@ _ACCOUNT = [(re.compile(p), w, much) for p, w, much in (
 _PROCS = {"sshd", "sshd-session", "sshd-auth", "sudo", "su", "useradd", "adduser", "usermod", "userdel", "passwd", "chpasswd", "gpasswd", "groupadd"}
 
 # What a command does. The words are for an analyst: every one of them is also done by administrators. Case matters: curl -F sends a file, curl -f does not
-_AS = r"(?:(?:sudo|env|/usr/bin/env|nohup|setsid|exec|time|timeout|nice)(?:\s{1,3}(?:-{1,2}[\w-]{1,20}|\w{1,40}=\S{0,100}|\d{1,6}[smhd]?)){0,4}\s{1,3}){0,3}"
+_AS = r"(?:\w{1,40}=[^\s$`\"'(]{0,100}\s{1,3}){0,3}(?:(?:sudo|env|/usr/bin/env|nohup|setsid|exec|time|timeout|nice)(?:\s{1,3}(?:-u\s{1,3}\S{1,64}|-{1,2}[\w-]{1,20}|\w{1,40}=\S{0,100}|\d{1,6}[smhd]?)){0,4}\s{1,3}){0,3}"
 _ODD = r"[\"']?/(?:tmp|var/tmp|dev/shm)/[^\s;&|]"
 _FETCH = r"\b(?:curl|wget)\b"
 _SH = r"(?:/(?:usr/)?(?:local/)?bin/)?(?:ba|z|da|k)?sh\b"
 _RUNS = rf"{_AS}(?:{_SH}|(?:/usr/bin/)?(?:python[\d.]{{0,5}}|perl|php|ruby)\s{{0,3}}(?:-\s{{0,3}})?(?:$|[;&|)\"']))"
-_BY_ITSELF = r"(?:/root|/home/[^/\s]{1,64}|~|\$HOME)?/(?:\.ssh/authorized_keys|etc/cron|var/spool/cron|etc/ld\.so\.preload|etc/systemd/system/|lib/systemd/system/|etc/rc\.local|etc/sudoers|etc/passwd\b|etc/shadow\b)"
+_BY_ITSELF = r"(?:(?:(?:/root|/home/[^/\s]{1,64}|~|\$HOME)/|\./)?\.ssh/authorized_keys|/(?:etc/cron|var/spool/cron|etc/ld\.so\.preload|etc/systemd/system/|lib/systemd/system/|etc/rc\.local|etc/sudoers|etc/passwd(?![\w.-])|etc/shadow(?![\w.-])))"
 _RECORD = r"(?:/var/log/(?:wtmp|btmp|lastlog|auth|secure|syslog|messages|audit|journal|cron)|\S{0,200}_history\b)"
 _WATCH = r"(?:auditd?|rsyslogd?|syslog|falcon-sensor|mdatp|wazuh[\w-]{0,20}|osqueryd?|clamav[\w-]{0,20}|fail2ban|apparmor)\b"
-_START = r"(?:^|[;&|(]\s{0,3}|&&\s{0,3}|\b(?:then|do)\s{1,3})"
+_START = r"(?:^|[;&|(]\s{0,3}|\b(?:sh|bash)\s{1,3}-c\s{1,3}[\"']|&&\s{0,3}|\b(?:then|do)\s{1,3})"
 _DOES = [(sign, re.compile(p), what) for sign, p, what in (
-    ("remote shell", r"/dev/(?:tcp|udp)/[^\s/]{1,255}/\S|\bn(?:c|cat)(?:\.\w{1,20})?\s(?:[^|;&]{0,200}\s)?-\w{0,6}[ec]\s|\bsocat\b[^|;&]{0,300}\b(?:exec|EXEC|system|SYSTEM):|\bmkfifo\b[^\n]{0,300}\bn(?:c|cat)\b|"
+    ("remote shell", r"/dev/(?:tcp|udp)/[^\s/]{1,255}/\S|\bn(?:c|cat)(?:\.\w{1,20})?\s(?:[^|;&]{0,200}\s)?-(?!\w{0,6}z)\w{0,6}[ec]\s|\bsocat\b[^|;&]{0,300}\b(?:exec|EXEC|system|SYSTEM):|\bmkfifo\b[^\n]{0,300}\bn(?:c|cat)\b|"
                      r"\b(?:python[\d.]{0,5}|perl|ruby|php)\s[^\n]{0,400}(?:socket|fsockopen|TCPSocket|Socket)[^\n]{0,600}(?:subprocess|pty\.|dup2|/bin/(?:ba)?sh|exec)", "connects a shell to another machine"),
-    ("download and run", rf"{_FETCH}[^\n]{{0,600}}\|\s{{0,3}}{_RUNS}|{_SH}\s{{1,3}}(?:-c\s{{1,3}})?[\"']?(?:<\(|\$\(|`)\s{{0,3}}{_FETCH}|\beval\s{{1,3}}[\"']?(?:\$\(|`)\s{{0,3}}{_FETCH}", "downloads something and runs it at once"),
-    ("hidden code", rf"\b(?:base64|base32)\s{{1,3}}(?:-d|--decode|-D)\b[^\n]{{0,300}}\|\s{{0,3}}{_RUNS}|\bxxd\s{{1,3}}-r\b[^\n]{{0,300}}\|\s{{0,3}}{_RUNS}", "decodes something and runs it"),
-    ("odd place", rf"{_START}{_AS}(?:{_SH}\s{{1,3}}|\.\s{{1,3}}|source\s{{1,3}}|(?:python[\d.]{{0,5}}|perl)\s{{1,3}})?{_ODD}|\bcd\s{{1,3}}/(?:tmp|var/tmp|dev/shm)\b[^;&|\n]{{0,200}}(?:;|&&)[^\n]{{0,300}}?(?:^|[\s;&])\./\w", "runs a file from a folder everyone can write to"),
-    ("tracks", rf"\bhistory\s{{1,3}}-[cw]{{0,2}}c|\bunset\s{{1,3}}HISTFILE\b|\bHISTFILE=(?:/dev/null|[\"']{{0,2}}(?:\s|;|$))|\bHIST(?:FILE)?SIZE=0\b|\bset\s{{1,3}}\+o\s{{1,3}}history\b|\b(?:rm|shred|truncate|unlink)\b[^;&|]{{0,300}}(?:_history\b|/var/log/)|"
+    ("download and run", rf"{_FETCH}[^\n]{{0,600}}\|\s{{0,3}}{_RUNS}|{_SH}\s{{1,3}}(?:-c\s{{1,3}})?[\"']?(?:<\(|\$\(|`)\s{{0,3}}{_FETCH}|(?:\beval|\bsource|\bpython[\d.]{{0,5}}\s{{1,3}}-c)\s{{1,3}}[\"']?(?:<\(|\$\(|`)\s{{0,3}}{_FETCH}", "downloads something and runs it at once"),
+    ("hidden code", rf"\b(?:base64|base32)\s{{1,3}}(?:-\w{{0,4}}[dD]\w{{0,4}}|--decode)\b[^\n]{{0,300}}\|\s{{0,3}}{_RUNS}|\bopenssl\s{{1,3}}enc\b[^\n|]{{0,300}}\s-d\b[^\n]{{0,300}}\|\s{{0,3}}{_RUNS}|\bxxd\s{{1,3}}-r\b[^\n]{{0,300}}\|\s{{0,3}}{_RUNS}", "decodes something and runs it"),
+    ("odd place", rf"{_START}{_AS}(?:{_SH}\s{{1,3}}(?:-\w{{1,10}}\s{{1,3}}){{0,3}}|\.\s{{1,3}}|source\s{{1,3}}|(?:python[\d.]{{0,5}}|perl)\s{{1,3}})?{_ODD}|\bcd\s{{1,3}}/(?:tmp|var/tmp|dev/shm)\b[^;&|\n]{{0,200}}(?:;|&&)\s{{0,3}}(?:(?:chmod|curl|wget)\s[^;&|\n]{{1,300}}(?:;|&&)\s{{0,3}}){{0,3}}\./\w|\bLD_PRELOAD=/(?:tmp|var/tmp|dev/shm)/", "runs a file from a folder everyone can write to"),
+    ("tracks", rf"\bhistory\s{{1,3}}-[cw]{{0,2}}c|\bunset\s{{1,3}}HISTFILE\b|\bHISTFILE=(?:/dev/null|[\"']{{0,2}}(?:\s|;|$))|\bHIST(?:FILE)?SIZE=0\b|\bset\s{{1,3}}\+o\s{{1,3}}history\b|\b(?:rm|shred|truncate|unlink)\b[^;&|]{{0,300}}(?:_history\b|/var/log(?:/|\s|$))|\bcp\s{{1,3}}/dev/null\s{{1,3}}{_RECORD}|"
                rf"\bsed\s{{1,3}}-i[^;&|]{{0,300}}{_RECORD}|{_START}(?::|true|echo(?:\s{{1,3}}-n)?(?:\s{{1,3}}[\"']{{2}})?|cat\s{{1,3}}/dev/null)?\s{{0,3}}>\s{{0,3}}{_RECORD}|\bln\s[^;&|]{{0,100}}/dev/null\s[^;&|]{{0,200}}_history\b|\bjournalctl\b[^;&|]{{0,100}}--vacuum", "removes or stops a record of what was done"),
     ("watchers off", rf"\b(?:systemctl|service)\b[^;&|]{{0,60}}\b(?:stop|disable|mask)\b[^;&|]{{0,60}}\b{_WATCH}|\bservice\s{{1,3}}{_WATCH}\s{{1,3}}stop\b|\b(?:apt|apt-get|yum|dnf|zypper)\b[^;&|]{{0,60}}\b(?:remove|purge|erase)\b[^;&|]{{0,100}}\b{_WATCH}|"
                      rf"\bsetenforce\s{{1,3}}0\b|\bauditctl\s{{1,3}}(?:-e\s{{0,3}}0|-D)\b|\b(?:pkill|killall)\b[^;&|]{{0,60}}\b{_WATCH}", "stops logging or a security program"),
     ("credentials", r"\b(?:cat|less|more|cp|scp|tar|vi|vim|nano|grep|head|tail|strings|unshadow|curl|base64)\b[^;&|]{0,300}(?:/etc/shadow\b|\.ssh/id_\w{2,10}\b(?!\.pub)|\.aws/credentials\b|\.kube/config\b|/etc/krb5\.keytab\b)", "reads stored credentials or password hashes"),
     ("keeps access", rf">\s{{0,3}}[\"']?{_BY_ITSELF}|\btee\s{{1,3}}(?:-a\s{{1,3}})?[\"']?{_BY_ITSELF}|\b(?:cp|mv|install|ln)\s[^;&|]{{1,300}}\s[\"']?{_BY_ITSELF}[^\s;&|]{{0,200}}\s{{0,3}}(?:$|[;&|])|\bsed\s{{1,3}}-i[^;&|]{{0,300}}{_BY_ITSELF}|"
-                     r"\bchmod\b[^;&|]{0,40}\s(?:[ugoa]{0,4}\+[rwxt]{0,4}s[rwxt]{0,4}|0?[4-7][0-7]{3})\s|\buseradd\b[^;&|]{0,200}(?:\s-o\b|\s-u\s{0,3}0\b)|\b(?:usermod|gpasswd|adduser)\b[^;&|]{0,100}\b(?:sudo|wheel)\b|"
+                     r"\bchmod\b[^;&|]{0,40}\s(?:[ugoa]{0,4}\+[rwxt]{0,4}s[rwxt]{0,4}|0?[4-7][0-7]{3})\s|\buseradd\b[^;&|]{0,200}(?:\s-\w{0,4}o|\s-\w{0,4}u\s{0,3}0\b)|\b(?:usermod|gpasswd|adduser)\b[^;&|]{0,100}\b(?:sudo|wheel|docker|root)\b|"
                      r"\|\s{0,3}crontab\s{1,3}-|\bcrontab\s{1,3}(?:-u\s{1,3}\S{1,64}\s{1,3})?(?![-\s])[^\s;&|]", "changes who can come back, or what runs by itself"),
-    ("moves data", r"\brclone\s{1,3}(?:copy|sync|move|config)\b|\bmega-?(?:put|login|cmd)\b|\bcurl\b[^;&|]{0,300}\s(?:-T|--upload-file|-F|--form)[\s=]|\b(?:scp|rsync|sftp)\b[^;&|]{0,400}\s\S{0,200}@?[\w.-]{1,255}:", "copies files to or from another machine"),
+    ("moves data", r"\brclone\s{1,3}(?:copy|sync|move|config)\b|\bmega-?(?:put|login|cmd)\b|\bcurl\b[^;&|]{0,300}\s(?:-T|--upload-file|-F|--form)[\s=]|\b(?:scp|rsync|sftp)\b[^;&|]{0,400}\s(?!-)(?:[^\s@]{1,200}@)?[\w.-]{1,255}:(?!\s)", "copies files to or from another machine"),
     ("stops servers", r"\bvirsh\s{1,3}(?:destroy|undefine)\b|\bqm\s{1,3}stop\b|\bdocker\s{1,3}(?:rm|kill)\b[^;&|]{0,60}\$\(|\b(?:esxcli|vim-cmd)\b", "stops or removes virtual machines or containers, or steers an ESXi host"))]
 FIRST = ["remote shell", "hidden code", "download and run", "watchers off", "tracks", "keeps access", "odd place", "credentials", "stops servers", "moves data"]
 _TELLING = ("remote shell", "download and run", "hidden code", "odd place", "tracks", "watchers off")       # in something that runs by itself
@@ -115,7 +117,8 @@ LIMITS = ["Root can change every one of these files. A copy that a syslog server
           "Files that UAC was not asked to collect are not known here. The live response part of the collection, the systemd journal and the audit log are not read yet."]
 
 
-def signs(command: str) -> list[tuple[str, str]]:
+@lru_cache(maxsize=20_000)
+def signs(command: str) -> tuple[tuple[str, str], ...]:
     """(sign, what it does) for a command. More than one can fit. A long command is read in overlapping pieces, so that padding hides nothing."""
     out = {}
     for at in range(0, max(1, len(command) - 1000), 3000):
@@ -123,7 +126,7 @@ def signs(command: str) -> list[tuple[str, str]]:
         for s, p, w in _DOES:
             if s not in out and p.search(piece):
                 out[s] = w
-    return [(s, out[s]) for s, _, _ in _DOES if s in out]
+    return tuple((s, out[s]) for s, _, _ in _DOES if s in out)
 
 
 def _show(command: str) -> str:
@@ -163,6 +166,15 @@ def _kind(path: str) -> tuple[str, str]:
         if cut:
             return _kind(cut[1])
     return "", ""
+
+
+class _Member(tarfile.TarInfo):
+    """An archive member whose name record is of a sane size: tarfile would read a huge one into memory at once."""
+
+    def _proc_member(self, t):
+        if self.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK) and self.size > 1 << 20:
+            raise tarfile.ReadError("a name record in it is too large")
+        return super()._proc_member(t)
 
 
 class _Whole:
@@ -231,7 +243,7 @@ def _members(p: Path, notes: list[str], unread: set[str], only=None):
         with p.open("rb") as raw:
             head = raw.read(6)
         opened = gzip.open if head[:2] == b"\x1f\x8b" else bz2.open if head[:3] == b"BZh" else lzma.open if head == b"\xfd7zXZ\0" else open
-        with opened(p, "rb") as plain, tarfile.open(fileobj=(whole := _Whole(plain)), mode="r|") as t:
+        with opened(p, "rb") as plain, tarfile.open(fileobj=(whole := _Whole(plain)), mode="r|", tarinfo=_Member) as t:
             for i in t:
                 if (i.isfile() or i.islnk()) and (got := take(i.name, i.size, lambda i=i: t.extractfile(i), i.islnk())):
                     yield got
@@ -245,7 +257,8 @@ def _text_lines(data: bytes, joined: bool = False):
     held, first = "", 0
     for n, raw in enumerate(io.BytesIO(data), 1):
         line = _clean(raw[:MAX_LINE].decode("utf-8", "replace").rstrip("\r\n"))
-        if joined and line.endswith("\\") and len(held) < MAX_LINE:
+        # an odd number of backslashes at the end, and no comment: those end with their line
+        if joined and (len(line) - len(line.rstrip("\\"))) % 2 and len(held) < MAX_LINE and (held or not line.lstrip().startswith("#")):
             held, first = held + line[:-1] + " ", first or n
             continue
         yield first or n, held + line
@@ -261,7 +274,7 @@ def _sudo(msg: str, e: dict) -> bool:
         return False
     head, _, command = m[2].partition("COMMAND=")
     why = re.match(r"((?!(?:HOST|CHROOT|TTY|PWD|USER)=)[^;=]{1,100}) ; ", head)
-    who = re.findall(r"(?:^| ; )USER=(\S{1,64}) ;", head)
+    who = re.findall(r"(?:^| ; )USER=(\S{1,64})(?= ;)", head)
     sure = len(who) == 1 and " ; USER=" not in command and "COMMAND=" not in command
     e.update(what="command", user=m[1], text=command, refused=bool(why), how=(f"sudo as {who[0]}" if sure else "sudo, as which account is not certain") + (f", refused: {why[1]}" if why else ""))
     return True
@@ -269,7 +282,7 @@ def _sudo(msg: str, e: dict) -> bool:
 
 def _auth(data: bytes, src: str, clock: _Clock, notes: list[str]):
     """(rows, lines read, lines of the kind that is read)."""
-    rows, total, used, logins, unknown, cut, seen, last = [], 0, 0, 0, 0, 0, "", None
+    rows, total, used, unknown, cut, seen, last, tries = [], 0, 0, 0, 0, "", None, {}
     for n, line in _text_lines(data):
         if not line:
             continue
@@ -305,19 +318,25 @@ def _auth(data: bytes, src: str, clock: _Clock, notes: list[str]):
                 if x := rx.search(msg[:2000]):
                     e.update(what="account", text=words.format(*x.groups()), much=much)
                     break
-        if e["what"] in ("login", "failed"):
-            logins += 1
-            if logins > MAX_ROWS:
-                cut += 1
-                continue
-        if e["what"] != "reach" or e["stated"][:10] != seen:         # of the lines that say nothing, the first of each day, for the reach and the year
-            rows.append(e)
-            seen = e["stated"][:10]
         last = e
+        if e["what"] == "failed":                                    # one row for each address and minute: a flood never pushes out a login that worked
+            k = (e["ip"], e["stated"][:16 if m["iso"] else 11])
+            if k in tries:
+                tries[k]["n"] += e["n"]
+                continue
+            tries[k] = e
+        day = e["stated"][:10 if m["iso"] else 5]
+        if e["what"] == "reach" and day == seen:                     # of the lines that say nothing, the first of each day is enough for the reach and the year
+            continue
+        if len(rows) >= MAX_ROWS and e["what"] != "login":
+            cut += e["n"]
+            continue
+        rows.append(e)
+        seen = day
     if last and (not rows or rows[-1] is not last):
         rows.append({**last, "what": "reach"})
     if cut:
-        notes.append(f"{src}: only the first {MAX_ROWS:,} logins and rejected logins were used, {cut:,} more were not.")
+        notes.append(f"{src}: {cut:,} rejected logins, sudo commands or account changes past the first {MAX_ROWS:,} were not used. Every accepted login was.")
     if unknown:
         notes.append(f"{src}: {unknown:,} line(s) about a login or a sudo command are in a form that is not read here.")
     return rows, total, used
@@ -327,14 +346,17 @@ UTMP = struct.Struct("<h2xi32s4s32s256shhiii4I20x")         # utmp(5) on x86-64 
 
 
 def _wtmp(data: bytes, src: str, failed: bool, notes: list[str]):
-    rows, whole = [], len(data) // 384
-    if not whole and data:
+    rows, whole, tries = [], len(data) // 384, {}
+    if data and (not whole or len(data) % 384 and not len(data) % 400):         # 400 bytes: 64-bit times, as on some ARM machines
         return None
     for n in range(whole):
         kind, _, line, _, user, host, _, _, _, sec, _, *addr = UTMP.unpack_from(data, n * 384)
         if not 0 <= kind <= 9:
             return None
         if kind not in ((6, 7) if failed else (7,)) or not _epoch(sec):
+            continue
+        if failed and (k := (host, addr[0], addr[1], addr[2], addr[3], sec // 60)) in tries:
+            tries[k]["n"] += 1
             continue
         if len(rows) >= MAX_ROWS:
             notes.append(f"{src}: only the first {MAX_ROWS:,} sessions were used.")
@@ -344,14 +366,16 @@ def _wtmp(data: bytes, src: str, failed: bool, notes: list[str]):
         ip = _ip(host) or ("" if not any(raw) else ".".join(map(str, raw[:4])) if not any(raw[4:]) else _ip(str(IPv6Address(raw))))
         rows.append({"ts": _epoch(sec), "stated": "", "source": f"{src} record {n + 1}", "named": "", "user": "" if failed else name, "ip": ip, "text": "", "n": 1,
                      "how": "a failed session" if failed else f"a session on {line or 'an unnamed line'}" + (f", host name {host}" if host and host != ip else ""), "what": "failed" if failed else "login"})
+        if failed:
+            tries[k] = rows[-1]
     if len(data) % 384:
         notes.append(f"{src} ends in the middle of a record.")
     return rows
 
 
-def _history(data: bytes, src: str, user: str):
+def _history(data: bytes, src: str, user: str, notes: list[str]):
     """(commands that stand out, how many there are)."""
-    rows, ts, total = [], "", 0
+    rows, ts, total, more = [], "", 0, 0
     for n, line in _text_lines(data, joined=True):
         if m := re.fullmatch(r"#(\d{9,11})", line):
             ts = _epoch(int(m[1]))
@@ -360,9 +384,16 @@ def _history(data: bytes, src: str, user: str):
             ts, line = _epoch(int(m[1])), m[2]
         if line.strip():
             total += 1
+            if total > MAX_LINES:
+                continue
             if signs(line):
+                if len(rows) >= MAX_TYPED:
+                    more += 1
+                    continue
                 rows.append({"ts": ts, "stated": "" if ts else "no time in the file", "source": f"{src} line {n}", "named": "", "user": user, "ip": "", "how": "typed", "text": line, "what": "command", "n": 1})
         ts = ""
+    if more or total > MAX_LINES:
+        notes.append(f"{src}: " + (f"{more:,} more commands that stand out are only counted here. " if more else "") + (f"Only the first {MAX_LINES:,} of its {total:,} commands were looked at." if total > MAX_LINES else ""))
     return rows, total
 
 
@@ -373,7 +404,7 @@ def _owner(path: str) -> str:
 def _started(kind: str, path: str, data: bytes):
     """(line number, command) of what a cron table, a unit, a script or a start file runs."""
     with_user = path == "/etc/crontab" or path.startswith("/etc/cron.d/")
-    for n, line in _text_lines(data, joined=True):
+    for n, line in _text_lines(data, joined=kind != "cron"):             # cron knows no continued line
         t = line.strip()
         if not t or t.startswith(("#", ";")):
             continue
@@ -418,7 +449,7 @@ def _twice(rows: list[dict], clock: _Clock) -> int:
         m = re.fullmatch(r"(?:\d{4}-)?(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)", e["stated"])
         if m and e["ts"] and clock.zone:
             here = datetime.strptime(e["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone(clock.zone).replace(fold=0)
-            n += here.utcoffset() != here.replace(fold=1).utcoffset()
+            n += here.utcoffset() != here.replace(fold=1).utcoffset() or here.strftime("%m-%d %H:%M:%S") != e["stated"][-14:]
     return n
 
 
@@ -469,7 +500,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
             rows, total = found or [], len(data) // 384
             used = len(rows)
         elif kind == "history":
-            rows, total = _history(data, src, _owner(src))
+            rows, total = _history(data, src, _owner(src), r["notes"])
             used = total
             r["typed"] += total
         elif kind in ("cron", "unit", "startup", "script"):
@@ -503,6 +534,8 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                 if line.strip() and not line.strip().startswith("#"):
                     used += 1
                     r["facts"].append(("library forced into every program", f"{_show(line)} is loaded into every program that starts", f"{src} line {n}: {_show(line)}"))
+        if any(len(x) > MAX_LINE for x in io.BytesIO(data)) and kind not in ("wtmp",):
+            r["notes"].append(f"{src} has lines longer than {MAX_LINE:,} characters. Only the start of those was read.")
         r["rows"] += rows
         times = [e["ts"] for e in rows if e["ts"]]
         if times and kind != "history":

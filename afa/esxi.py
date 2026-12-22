@@ -72,6 +72,10 @@ advanced kernel encryption hostd vmsvc getallvms true false admin user stdin""".
 _TAKES_SECRET = re.compile(r"(?i)--?(?:p|c|u|k|w|s|user|h|d|data|header|communities|\w{0,30}(?:pass|pwd|secret|token|psk|key|cred)[\w-]{0,30})$")
 
 
+# with `always`: paths under the usual top folders, and the variables every shell has
+_PLAIN_WORD = re.compile(r"[<>&\d]{0,3}/(?:bin|boot|data|dev|etc|home|lib\d{0,2}|lost\+found|media|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var|vmfs|backup)(?:/[\w./*-]{0,200})?|\$(?:HOME|PATH|USER|SHELL|PWD|HISTFILE|TMPDIR|LOGNAME)|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?|[<>&]{1,2}\d?")
+
+
 def _may_hold(command: str) -> bool:
     if re.search(r"(?i)\b(?:curl|wget)\b", command) and re.search(r"\s(?:-\w{0,10}[ubH]|--user)", command):
         return True
@@ -104,10 +108,13 @@ def _safe(command: str, known: set[str] = _KNOWN, always: bool = False) -> str:
             address = re.search(r"(?:^|@)((?:\d{1,3}\.){3}\d{1,3}|(?<=@)[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,6})(?=[:/]|$)(?!.*@)", core)
             name = re.match(r"([A-Za-z_]\w{0,40}=)", core)
             said = pipes and core.lower() in ("echo", "printf")
-            if glue or core.lower() in known or re.fullmatch(r"[<>&\d]{0,3}/[\w./*-]{1,200}|(?:vmsvc|hostsvc)/[\w./]{1,80}|\$\w{1,20}", core):
+            if always and core[:1] in "$/<>&0123456789" and not glue and not _PLAIN_WORD.fullmatch(core):
+                shown = "[not shown]"
+            elif glue or core.lower() in known or re.fullmatch(r"[<>&\d]{0,3}/[\w./*-]{1,200}|(?:vmsvc|hostsvc)/[\w./]{1,80}|\$\w{1,20}", core):
                 shown = w
             elif always and (url := re.match(r"(\w{2,8}://)(?:[^/@]{0,300}@)?([\w.-]{1,255}(?::\d{1,5})?)(?=[/?#]|$)(.*)", core)):
-                shown = url[1] + url[2] + ("/[not shown]" if len(url[3]) > 1 else url[3])
+                known_host = "." in url[2] or url[2].split(":")[0] == "localhost"          # a single word there can be anything
+                shown = url[1] + (url[2] if known_host else "[not shown]") + ("/[not shown]" if len(url[3]) > 1 else url[3])
             elif name:
                 shown = name[1] + "[not shown]"
             elif address:

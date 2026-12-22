@@ -956,6 +956,8 @@ class CaseOfflinePlanner:
             return [("case_auto_sweep", {})]
         if _has(ql, ("which host first", "host first", "work on first", "look at first", "rank", "priorit", "work order", "start with", "most serious", "worst")):
             return [("case_host_ranking", {})]
+        if re.search(r"\bvpn\b|remote access|anyconnect|globalprotect|fortigate|fortinet|sonicwall|netscaler|netextender", ql):
+            return [("case_vpn", {})]
         if _has(ql, _MEMORY):
             return [("case_live_memory", {})]
         if _has(ql, _CLOCK):
@@ -1069,6 +1071,21 @@ class CaseOfflinePlanner:
                         f"{i['kind']} {i['name'] or i['runs']} ({i['why']})" for i in r["apart"][:10])
                         + (f"; and {len(r['apart']) - 10} more" if len(r["apart"]) > 10 else "") + ".")
                 parts += r["notes"]
+            elif c.name == "case_vpn":
+                if r["present"]:
+                    parts.append(f"The VPN logs hold {r['sessions']} session(s), {r['with_address']} of them with the inside address the client got.")
+                for i in r["items"][:12]:
+                    parts.append(("This may be how the intrusion began: " if i["why"] else "") + i["text"] + "." + (f" Why: {'; '.join(i['why'])}." if i["why"] else "")
+                                 + (f" The same outside address also logged in as {', '.join(sorted({o['user'] for o in i['others']}))}." if i.get("others") else "")
+                                 + (f" It had {i['failed_before']} rejected login(s)." if i.get("failed_before") else ""))
+                if r["count"] > 12:
+                    parts.append(f"{r['count'] - 12} more joined logon(s) are in the case report.")
+                if r["present"] and not r["items"]:
+                    parts.append("No Windows logon in this case came from an address while a VPN session in these logs held it.")
+                if r["failed"]:
+                    parts.append("Rejected VPN logins, most first: " + "; ".join(f"{f['public_ip'] or 'address not recorded'}: {f['count']} for {f['user_count']} user(s), "
+                                 f"{f['first'] or 'no usable time'} to {f['last'] or 'no usable time'} [{f['sources'][0]}]" for f in r["failed"][:5]) + ".")
+                parts += r["notes"] + r["limits"]
             elif c.name == "case_live_memory":
                 if r["read_on"]:
                     from .livemem import LIMITS

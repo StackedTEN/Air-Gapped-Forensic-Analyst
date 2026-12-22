@@ -898,9 +898,9 @@ class Case:
         return ""
 
 
-def open_case(spec, verify: bool = True, velociraptor=None) -> Case:
+def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = None) -> Case:
     """Load + verify a case and keep each host's evidence for case-level questions. `velociraptor` is a
-    collection or a folder of them; each goes beside the host it names itself."""
+    collection or a folder of them; each goes beside the host it names itself. `vpn` is what vpn.load() read."""
     journals = []
     if velociraptor:
         from .journal import collections
@@ -913,6 +913,9 @@ def open_case(spec, verify: bool = True, velociraptor=None) -> Case:
         elif not j.get("beside"):
             campaign["notes"].append(f"Velociraptor collection {j['file']} " + (f"is from {j['host']}, and no package in this case is, or another collection of that host was used"
                                      if j["host"] else "does not name its host") + ". It was not used.")
+    if vpn:
+        from .vpn import join, relate
+        campaign["vpn"] = relate(vpn, campaign, join(vpn, [(h["host"], h["package"], h["_events"]) for h in hosts]))
     return Case(campaign=campaign,
                 evidence={h["host"]: h["_ev"] for h in hosts},
                 packages={h["host"]: h["package"] for h in hosts})
@@ -963,6 +966,21 @@ def render_case_terminal(campaign: dict) -> str:
             kinds = ", ".join(sorted({s["type"] for s in e["shared"]}))
             vals = ", ".join(sorted({s["value"] for s in e["shared"]}))
             lines.append(f"  {e['hosts'][0]} <-> {e['hosts'][1]}  ({kinds}: {vals})")
+        lines.append("")
+    v = campaign.get("vpn")
+    if v:
+        from .vpn import sentence
+        lines.append(f"VPN logs ({v['sessions']} session(s), {v['with_address']} with an inside address):")
+        for r in v["starts"]:
+            lines.append(f"  * may be how it began: {sentence(r)}")
+            lines += [f"       · {w}" for w in r["why"]]
+            lines += [f"       · the same outside address also logged in as {o['user']} at {o['start']} [{o['source']}]" for o in r["others"][:5]]
+            if r["failed_before"]:
+                lines.append(f"       · that address had {r['failed_before']} rejected login(s) in the log")
+        lines += [f"  - {sentence(r)}" for r in v["items"] if not r["why"]][:15]
+        if not v["items"]:
+            lines.append("  No Windows logon in this case came from an address while a VPN session in these logs held it.")
+        lines += [f"  ! {n}" for n in v["notes"] + v["limits"]]
         lines.append("")
     ranking = campaign.get("host_ranking") or {}
     if ranking.get("items"):

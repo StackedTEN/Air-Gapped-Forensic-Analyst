@@ -106,6 +106,9 @@ _BR = typer.Option(None, help="ingest browser history export (.json/.csv — e.g
 _WMI = typer.Option(None, help="ingest WMI subscription export (.json/.csv)")
 _VELO = typer.Option(None, "--velociraptor", help="with --package: a Velociraptor collection (.zip or folder) with Windows.Forensics.Usn and Windows.NTFS.MFT results")
 _VELOS = typer.Option(None, "--velociraptor", help="a Velociraptor collection, or a folder of them; each goes beside the host it names")
+_VPN = typer.Option(None, "--vpn", help="VPN logs of the case: a file (repeatable) or a folder. Cisco ASA, FortiGate, GlobalProtect, SonicWall, NetScaler")
+_VPN_ZONE = typer.Option("", "--vpn-zone", help="the zone of VPN lines that give none, e.g. -06:00 or America/Chicago")
+_VPN_YEAR = typer.Option(None, "--vpn-year", help="the year of VPN lines that give none")
 _VOL = typer.Option(None, "--vol", help="with --package: Volatility 3 JSON output to read beside it, a file (repeatable) or a folder")
 _MODE = typer.Option("offline", help="offline | local | cloud")
 _MODEL = typer.Option(None, help="model name (local/cloud)")
@@ -173,7 +176,7 @@ def rootcause(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _RE
 def case(packages: str = typer.Option(..., "--packages",
                                       help="a set of collection packages: a directory of packages, "
                                            "a single package, or a glob"),
-         velociraptor: Path = _VELOS,
+         velociraptor: Path = _VELOS, vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: int = _VPN_YEAR,
          out: Path = typer.Option(None, help="optional self-contained campaign HTML report")):
     """Correlate a SET of packages into one cross-host campaign (v2).
 
@@ -184,7 +187,7 @@ def case(packages: str = typer.Option(..., "--packages",
     """
     from .correlate import open_case, render_case_terminal
     try:
-        campaign = open_case(packages, velociraptor=velociraptor).campaign
+        campaign = open_case(packages, velociraptor=velociraptor, vpn=_vpn_logs(vpn, vpn_zone, vpn_year)).campaign
     except FileNotFoundError as exc:
         typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
         raise typer.Exit(1)
@@ -206,10 +209,22 @@ _CASE_PKGS = typer.Option(..., "--packages", help="the case: a directory of pack
 _CASE_MODE = typer.Option("offline", help="offline | local (cross-host questions never leave the host)")
 
 
-def _open_case_or_exit(packages: str, velociraptor=None):
+def _vpn_logs(paths, zone: str = "", year: int | None = None) -> dict | None:
+    """VPN logs given beside a case (None when none were)."""
+    if not paths:
+        return None
+    from .vpn import load
+    try:
+        return load(paths, zone, year)
+    except (FileNotFoundError, ValueError) as exc:
+        typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
+
+
+def _open_case_or_exit(packages: str, velociraptor=None, vpn=None):
     from .correlate import open_case
     try:
-        case = open_case(packages, velociraptor=velociraptor)
+        case = open_case(packages, velociraptor=velociraptor, vpn=vpn)
     except FileNotFoundError as exc:
         typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
         raise typer.Exit(1)
@@ -237,10 +252,11 @@ def _case_answerer(mode: str, model: str | None):
 
 @app.command("case-ask")
 def case_ask(question: str = typer.Argument(..., help="a question about the whole case"),
-             packages: str = _CASE_PKGS, velociraptor: Path = _VELOS, mode: str = _CASE_MODE, model: str = _MODEL):
+             packages: str = _CASE_PKGS, velociraptor: Path = _VELOS, vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: int = _VPN_YEAR,
+             mode: str = _CASE_MODE, model: str = _MODEL):
     """Ask one question across EVERY host in a case (grounded in the case tools)."""
     answer = _case_answerer(mode, model)
-    case = _open_case_or_exit(packages, velociraptor)
+    case = _open_case_or_exit(packages, velociraptor, _vpn_logs(vpn, vpn_zone, vpn_year))
     render_terminal(answer(question, case))
 
 
@@ -370,11 +386,16 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
                                      help="open a CASE: a directory of packages, or a glob. Shows the "
                                           "campaign view and every host's own pages"),
         vol: list[Path] = _VOL, velociraptor: Path = _VELO,
+        vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: int = _VPN_YEAR,
         mode: str = _MODE, model: str = _MODEL,
         port: int = typer.Option(8420, help="local port"),
         host: str = typer.Option("127.0.0.1", help="bind address (localhost only by default)")):
     """Launch the local web GUI (runs on 127.0.0.1, no egress)."""
     from .gui import serve
+    vpn_logs = _vpn_logs(vpn, vpn_zone, vpn_year)
+    if vpn_logs and not packages:
+        typer.secho("\n  --vpn goes with --packages: a VPN login is joined to the logons of a case\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
     if packages:
         _open_case_or_exit(packages, velociraptor)   # fail fast on an empty or unreadable case
     if (vol and (packages or not package)) or (velociraptor and not (packages or package)):
@@ -382,7 +403,7 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
         raise typer.Exit(1)
     src = {"dir": evidence, "events": events, "registry": registry, "package": package,
            "prefetch": prefetch, "shimcache": shimcache, "mft": mft, "browser": browser, "wmi": wmi,
-           "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "mode": mode, "model": model}
+           "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "vpn": vpn_logs, "mode": mode, "model": model}
     what = f"case at {packages}" if packages else "one host"
     typer.echo(f"\n  Air-Gapped Forensic Analyst ({what}) — http://{host}:{port}\n  (Ctrl+C to stop)\n")
     serve(src, host=host, port=port)
@@ -448,6 +469,26 @@ def journal(package: Path = typer.Option(..., "--package", help="the host's coll
     render_terminal(_build("offline", None).investigate(question, ev))
     if ev.journal.get("error"):
         raise typer.Exit(1)
+
+
+@app.command()
+def vpn(logs: list[Path] = typer.Argument(..., help="VPN log files or folders"), vpn_zone: str = _VPN_ZONE, vpn_year: int = _VPN_YEAR,
+        user: str = typer.Option("", "--user", help="only sessions of this user or outside address")):
+    """List the logins, addresses and rejected logins in VPN logs. Use `case --vpn` to join them to Windows logons."""
+    v = _vpn_logs(logs, vpn_zone, vpn_year)
+    typer.echo()
+    for s in v["sessions"]:
+        if user and user.lower() not in (s["user"].lower(), s["public_ip"].lower()):
+            continue
+        typer.echo(f"  {s['start'] or s['stated'] + ' (as written)'}  {s['vendor']:<13} {s['user']}  from {s['public_ip'] or '?'}"
+                   f"  inside address {s['assigned_ip'] or 'not in the log'}  until {s['end'] or 'not in the log'}  [{s['sources'][0]}]")
+    for f in v["failed"][:20]:
+        typer.echo(f"  rejected: {f['public_ip'] or 'address not recorded'}  {f['count']} time(s), {f['user_count']} user(s), {f['first'] or '?'} to {f['last'] or '?'}  [{f['sources'][0]}]")
+    for n in v["notes"]:
+        typer.echo(f"  ! {n}")
+    for f in v["files"]:
+        typer.echo(f"  {f['sha256']}  {f['name']}  ({f['used']:,} of {f['lines']:,} lines used)")
+    typer.echo()
 
 
 @app.command("register-verify")

@@ -536,6 +536,23 @@ def _case_graph_svg(campaign: dict) -> str:
     return "".join(parts)
 
 
+def _vpn_html(v: dict | None) -> str:
+    """The case's VPN section: joined logons, what may be the start, rejected logins ('' when no log was given)."""
+    if not v:
+        return ""
+    from .vpn import sentence
+    esc = html.escape
+    rows = "".join(f'<li>{"<b>May be how it began.</b> " if r["why"] else ""}{esc(sentence(r))}. {esc("; ".join(r["why"]))}'
+                   + "".join(f'<span class="cprov">the same outside address also logged in as {esc(o["user"])} at {esc(o["start"])} [{esc(o["source"])}]</span>' for o in r.get("others", [])[:5])
+                   + f'<span class="cprov">{esc(r["evidence"])}</span></li>' for r in v["items"][:60])
+    failed = "".join(f'<li>{esc(f["public_ip"] or "address not recorded")}: {f["count"]} rejected login(s) for {f["user_count"]} user(s) '
+                     f'<span class="cprov">{esc(f["sources"][0])}</span></li>' for f in v["failed"][:10])
+    files = "".join(f'<li>{esc(f["name"])}: {f["used"]:,} of {f["lines"]:,} lines used <span class="cprov">SHA-256 {esc(f["sha256"])}</span></li>' for f in v["files"])
+    return (f'<h2>VPN logins behind the logons</h2><p class="sub">{v["sessions"]} session(s) in the logs, {v["with_address"]} with the inside address the client got. '
+            f'{esc(" ".join(v["notes"] + v["limits"]))}</p><ul class="corr">{rows or "<li>No Windows logon in this case came from an address while a VPN session held it.</li>"}</ul>'
+            + (f'<p class="sub">Rejected logins, most first:</p><ul class="corr">{failed}</ul>' if failed else "") + f'<ul class="corr">{files}</ul>')
+
+
 def render_case_html(campaign: dict) -> str:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     esc = html.escape
@@ -619,6 +636,7 @@ def render_case_html(campaign: dict) -> str:
             + (f'<br>Not everything could be read here: {esc(", ".join(r["unread"]))}' if r["unread"] else "")
             + "</span></div>" for r in ranking["items"])
         rank_html = f'<h2>Which host first</h2><p class="sub">{esc(ranking["note"])}</p>{rows}'
+    vpn_html = _vpn_html(campaign.get("vpn"))
     clocks_html = (f'<h2>Host clocks</h2><p class="sub">Each host\'s clock offset, measured by the '
                    f'collector against one reference at collection and subtracted from every time that '
                    f'host recorded before hosts are compared. The logons recorded at both ends check '
@@ -823,6 +841,7 @@ def render_case_html(campaign: dict) -> str:
   <section>{links or '<p class="sub">No shared indicators across hosts.</p>'}</section>
 
   {rank_html}
+  {vpn_html}
   {clocks_html}
 
   <h2>Unified timeline</h2>

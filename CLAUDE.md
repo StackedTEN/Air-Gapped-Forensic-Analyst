@@ -236,6 +236,15 @@ to survive another examiner checking it. These are invariants, each with a test:
   can hide an outlier, so add one only for a part that differs on every ordinary machine. An address in a
   command line is never leveled (it once was, as a "version").
 
+### An existing Volatility 3 run (`afa/memory.py`, `afa memory`)
+
+- AFA never takes a memory image and never runs Volatility. It reads JSON or JSONL output the operator gives, hashed first.
+- A plugin is recognized by its columns, never by the file name. The one exception is an empty list, which has no columns.
+- malfind alone is a **lead**, because of JIT memory. A finding (T1055) needs a region that starts like a program file
+  **and** a second sign for the same process: a different unlisted module, or Sysmon 8. Two plugins seeing the same region are one sign.
+- An empty file is an error and an empty list is "ran, found nothing". A plugin not given is named.
+- The output names no host, so `same_host` counts matching processes and says the rest is the operator's statement.
+
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
 - Timestamps are compared as instants (`timeutil.key/parse`), never as strings: real collections mix `…Z`, 7-digit fractions and local `-05:00` offsets. Don't reintroduce a string comparison of times anywhere that orders events.
@@ -291,6 +300,7 @@ afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, o
 afa/case_tools.py the case-level tool belt (15 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
+afa/memory.py     an existing Volatility 3 run (malfind, ldrmodules, netscan), read offline
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have, as leads
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
 afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
@@ -311,7 +321,7 @@ examples/sample-fleet/     eight quiet hosts with one planted outlier, for stack
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
@@ -346,7 +356,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
 multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `stack` · `gui --packages`. The
-evidence register: `intake` · `register-verify`.
+evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
 run `--mode offline` (default) or `--mode local`, and refuse cloud. `gui` binds `127.0.0.1:8420` by default.
@@ -378,7 +388,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **522 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **532 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

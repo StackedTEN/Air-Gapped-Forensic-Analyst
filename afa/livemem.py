@@ -160,8 +160,8 @@ def live_memory(ev) -> dict:
 
     needs = ["what the memory holds: a memory image of the host, read with Volatility's malfind",
              "a Sysmon 8 record of a thread started in this process from another one", "whether the same program looks the same on another host"]
-    other_uses = "No engine that compiles code was recognized in this process. Security products, copy protection, some language runtimes "
-                  "and Windows' own desktop programs (a few small regions in explorer.exe and dwm.exe) also do this."
+    other_uses = ("No engine that compiles code was recognized in this process. Security products, copy protection, some language runtimes "
+                  "and Windows' own desktop programs (a few small regions in explorer.exe and dwm.exe) also do this.")
     only_regions: dict = {}
     for p in procs:
         odd, regions, e = _rows(p.get("odd_threads")), _rows(p.get("regions")), engine.get(_num(p.get("pid")))

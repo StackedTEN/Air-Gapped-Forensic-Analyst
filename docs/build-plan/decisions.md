@@ -18,6 +18,10 @@ The numbers were chosen on the sample fleet and on what the clean Windows runner
 - **The same program doing the same on several hosts is one lead** that names them all.
 - **The sample fleet grew by a week of activity.** Stacking's own answers did not change.
 
+## 2026-12-22: name lookups are not command and control by themselves
+
+- **An outside answer no longer makes a lookup (Sysmon 22) evidence of T1071.004.** Every browser and updater does that. The clean Windows runner showed it once its Sysmon also logged name lookups. A lookup counts when the program was started from a folder where users can write, or when the answer is an address that already counts as C2 on that host.
+
 ## 2026-12-22: what a reboot erases
 
 - **Always on.** It takes seconds, reads only lists, and is what a responder loses first.

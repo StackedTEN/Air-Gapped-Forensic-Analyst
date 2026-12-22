@@ -74,7 +74,7 @@ Security-event tools. The collector's own process activity is set aside by PID, 
   (7) loaded from a user-writable path, or unsigned into a signed process, or a system DLL name
   from the wrong directory → T1574.002; an unsigned driver (6) → T1014; per-process network (3)
   and DNS (22) are flagged as C2 only when the process was seen launching from a user-writable
-  path or the result is external, otherwise inventoried not asserted; attributed timestomp (2) →
+  path, or a lookup's answer is an address that already counts as C2 here, otherwise inventoried not asserted; attributed timestomp (2) →
   T1070.006; WMI subscription (19/20/21) → T1546.003; a known remote-exec named pipe (17/18) →
   T1021.002; raw volume read (9) → T1006; NTFS ADS (15) → T1564.004; a system-binary name from
   the wrong directory (1) → T1036.005.
@@ -536,7 +536,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1637 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1639 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

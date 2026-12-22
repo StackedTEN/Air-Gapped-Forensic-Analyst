@@ -419,3 +419,22 @@ class TestOlderTimesThanTheRecord:
         ev = Evidence(host_name="S", filesystem=[self.DROP, mft("E:\\moved\\tool.exe", "2024-01-05T10:11:12.7654321Z", "2026-04-02T09:13:00.1234567Z")])
         text = OfflinePlanner().investigate("Was any file timestomped?", ev).text
         assert "Timestomping (1)" in text and "1 more file(s) have two sets of times" in text and "tool.exe" in text
+
+
+class TestLookups:
+    """Sysmon 22. The clean Windows runner had this one: Sysmon itself asked for a name, and an outside answer was enough to call it C2."""
+
+    @staticmethod
+    def host(image="C:\\Program Files\\Browser\\b.exe", answer="198.51.100.7;", c2=False):
+        evil = "C:\\Users\\Public\\u.exe"
+        rows = [{"event_id": 22, "ts": "2026-05-02T10:00:00Z", "image": image, "query_name": "www.example.com", "query_results": answer}]
+        if c2:
+            rows += [{"event_id": 1, "ts": "2026-05-02T09:00:00Z", "image": evil}, {"event_id": 3, "ts": "2026-05-02T09:01:00Z", "image": evil, "dest_ip": "198.51.100.7", "dest_port": "443"}]
+        return Evidence(host_name="S", sysmon=rows, coverage={"sysmon_present": True})
+
+    def test_an_ordinary_lookup_is_no_technique(self):
+        assert not ids(self.host()) and not ids(self.host("C:\\Windows\\Sysmon64.exe", "type: 12 host.example;::ffff:203.0.113.9;"))
+
+    def test_the_name_of_an_address_that_a_dropped_program_used_is(self):
+        assert "T1071.004" in ids(self.host(c2=True)) and "T1071.004" not in ids(self.host(answer="198.51.100.8;", c2=True))
+        assert "T1071.004" in ids(self.host(answer="::ffff:198.51.100.7;", c2=True))

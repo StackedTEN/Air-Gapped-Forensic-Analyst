@@ -8,4 +8,4 @@
   4. Send back `lab-summary.txt` only. The packages, the activity file and the screen output hold real host data and must never enter this public repository.
   5. Put the settings back (step 7).
 - **Optional: try the new readers on files of your own.** The readers for Velociraptor, Volatility 3, VPN and ESXi logs have only seen made-up data. If you have a lab with any of these, run `afa journal`, `afa memory`, `afa vpn` or `afa esxi` on its export and report only what was misread, in your own words. Never put the files in this public repository. Cost: none. Deadline: none.
-- **Decide on RAM acquisition.** Not needed by any planned release. Until decided, AFA only reads the output of an existing Volatility run.
+- **Decide on full RAM acquisition** (an image of all of a host's memory, which needs a driver). Not needed by any planned release: v2.13 reads single processes instead. Until decided, AFA only reads the output of an existing Volatility run.

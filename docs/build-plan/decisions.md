@@ -2,6 +2,14 @@
 
 Newest entry first.
 
+## 2026-12-22: the owner's decisions on memory and on Velociraptor
+
+- **The collector may read process memory, LSASS included, to tell whether injection happened** (plan, v2.13). The rule that no process's memory is ever read was the build's own choice for v2.11, not the owner's.
+- **It stays read-only and never injects.** Those limits are the owner's.
+- **In LSASS only code and module headers are read** (the build's design, open to the owner's change). Injection shows in code. Credentials live in the data, so leaving that alone loses nothing for this question and keeps AFA from ever holding a customer's passwords.
+- **AFA must not rely on Velociraptor.** The collector gets its own journal and `$MFT` reading (plan, v2.14).
+- **Both come before the rest of v3.0**, because they close gaps in what is already released.
+
 ## 2026-12-22: older file times
 
 - **A difference between the two sets of NTFS times is not proof.** Counted is a program file that has both marks (created before its own record, and whole seconds where the record has fractions) and did not arrive with three or more other programs like it within ten minutes. The rest is listed with the reason. The numbers are a judgment, kept as constants in `afa/tools.py`.

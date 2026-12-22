@@ -43,6 +43,8 @@ Live `$MFT` and `$UsnJrnl` through Velociraptor's offline collector, plus parsin
 
 ### v2.13 Reading process memory to prove injection
 
+Built on 2026-12-22, except the LSASS read in item 3, which waits for the owner (see `owner-actions.md`).
+
 The owner decided this on 2026-12-22: telling whether injection happened needs the memory itself, LSASS included. It is built before the rest of v3.0. AFA stays a forensic tool: it reads, and never writes to, starts a thread in, suspends or injects into another process.
 
 1. **Read what the live tier flags.** For regions, modules and thread starts that v2.11 lists: does the region start like a program file, and what does the code at the thread's start look like. Reads are small, bounded and counted.

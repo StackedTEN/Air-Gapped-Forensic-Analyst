@@ -126,7 +126,7 @@ def corrected_evidence(ev, info: dict):
                 new["ts_host"] = row["ts"]
             rows.append(new)
         changes[attr] = rows
-    for attr in ("file_scan", "transfer_tools", "live_memory", "journal"):
+    for attr in ("file_scan", "transfer_tools", "live_memory", "process_memory", "journal"):
         changes[attr] = _shift_nested(getattr(ev, attr), n)
     return dataclasses.replace(ev, **changes)
 

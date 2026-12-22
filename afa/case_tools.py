@@ -27,7 +27,7 @@ from .rootcause import build_reconstruction, phase_when
 # the artifact lists on Evidence that an indicator search covers
 ARTIFACTS = ("events", "processes", "network", "registry", "services", "drivers", "programs",
              "prefetch", "shimcache", "filesystem", "browser", "wmi", "users",
-             "sysmon", "tasks", "amcache", "srum", "file_scan", "transfer_tools", "live_memory", "journal")
+             "sysmon", "tasks", "amcache", "srum", "file_scan", "transfer_tools", "live_memory", "process_memory", "journal")
 
 # per artifact: where its timestamp lives, and the fields worth quoting in an answer
 _WHEN = {"events": ("ts",), "processes": ("created",), "programs": ("first_run",),
@@ -55,6 +55,7 @@ _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "file_scan": ("path", "name", "size", "sha256", "sample"),
          "transfer_tools": ("tool", "kind", "path", "remotes"),
          "live_memory": ("path", "mapped_in"),
+         "process_memory": ("path", "what", "jumps_to_file", "sha256"),
          "journal": ("path", "new_path", "what"),
          "tasks": ("task_name", "name", "path", "command", "action", "execute", "arguments", "author")}
 
@@ -168,10 +169,8 @@ def case_esxi(case: Case) -> dict:
     return {**v, "present": True}
 
 
-def case_live_memory(case: Case) -> dict:
-    """What the live memory tier found on every host: code outside any program file, unusual mapped files and handles to LSASS, and where the same program looks the same."""
-    from .livemem import live_memory
-    results = {h: live_memory(ev) for h, ev in case.evidence.items()}
+def _memory_tier(case: Case, read) -> dict:
+    results = {h: read(ev) for h, ev in case.evidence.items()}
     same: dict[tuple, set] = {}
     for h, r in results.items():
         for i in r["items"]:
@@ -186,6 +185,18 @@ def case_live_memory(case: Case) -> dict:
             "not_read_on": sorted(h for h, r in results.items() if not r["present"]),
             "notes": [f"{h}: {r['quiet']} {r['note']}".replace("  ", " ") for h, r in results.items() if r["present"]]
                      + [f"{h}: {r['note']}" for h, r in results.items() if not r["present"]]}
+
+
+def case_live_memory(case: Case) -> dict:
+    """What the live memory tier found on every host: code outside any program file, unusual mapped files and handles to LSASS, and where the same program looks the same."""
+    from .livemem import live_memory
+    return _memory_tier(case, live_memory)
+
+
+def case_process_memory(case: Case) -> dict:
+    """What reading process memory showed on every host: programs replaced in memory, code that no longer matches its file, and where the same file looks the same."""
+    from .procmem import process_memory
+    return _memory_tier(case, process_memory)
 
 
 def case_clocks(case: Case) -> dict:
@@ -232,6 +243,15 @@ def rows_of(art: str, ev) -> list[dict]:
         names = {p.get("pid"): p.get("name") for p in live.get("processes") or []}
         return [{"path": m.get("path"), "mapped_in": ", ".join(f"{names.get(i, 'process')} ({i})" for i in (m.get("pids") or [])[:20])}
                 for m in live.get("modules") or []]
+    if art == "process_memory":
+        from .livemem import _rows
+        out = []
+        for p in _rows((ev.process_memory or {}).get("processes")):
+            who = f"{p.get('name')} ({p.get('pid')})"
+            for f in _rows(p.get("changed")):
+                out += [{"path": f.get("path"), "what": f"changed in {who}", "jumps_to_file": r.get("jumps_to_file")} for r in _rows(f.get("runs")) or [{}]]
+            out += [{"path": p.get("path"), "what": f"memory at {r.get('base')} in {who}, no file", "sha256": r.get("sha256")} for r in _rows(p.get("regions"))]
+        return out
     if art == "file_scan":
         scan = ev.file_scan or {}
         return [r for k in ("named", "archives", "repeated_files") for r in scan.get(k) or []]
@@ -591,6 +611,7 @@ _CASE_REGISTRY = {
         "kind": {"type": "string", "description": "service, driver, task, autorun or process (omit for all)"},
         "host": {"type": "string", "description": "limit to one host (optional)"}}),
     "case_live_memory": (case_live_memory, {}),
+    "case_process_memory": (case_process_memory, {}),
     "case_vpn": (case_vpn, {}),
     "case_esxi": (case_esxi, {}),
     "case_shared_indicators": (case_shared_indicators, {

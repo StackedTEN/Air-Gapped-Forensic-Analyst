@@ -2,6 +2,15 @@
 
 Newest entry first.
 
+## 2026-12-22: reading process memory
+
+- **LSASS is not read.** The plan allows its code pages, the scheduled task's instructions forbid any read. A file in a repository cannot loosen the task's own rule, so the stricter one holds until the owner changes it. LsaIso, which keeps LSASS's secrets apart, is treated the same way.
+- **Windows says which code pages changed.** The first write to a page of a loaded file gives the process its own copy, and Windows reports that. Only those pages are compared with the disk, plus the page where each file starts. That keeps the reads to about 37 MiB for 118 processes. Its price: content mapped under a file's name, unchanged where the file starts, can be missed. The output says so.
+- **Two finding rules.** Replaced code counts only in a file signed as part of Windows and only where a thread starts. The folder is not enough, because printer drivers live in System32 and protect themselves.
+- **A short jump into Program Files is a patch, not a lead**, unless it changes a function that reports to the antimalware scan or to event tracing. Security products do change those, and an analyst should still look.
+- **The findings are never dated**, because the memory does not say when it was changed.
+- **The packages set up for LSASS are always collected.** They are registry values and signatures and touch no memory.
+
 ## 2026-12-22: the owner's decisions on memory and on Velociraptor
 
 - **The collector may read process memory, LSASS included, to tell whether injection happened** (plan, v2.13). The rule that no process's memory is ever read was the build's own choice for v2.11, not the owner's.

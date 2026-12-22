@@ -69,6 +69,15 @@
   block is recorded and the collection carries on. The code is in AfaLiveMemory.ps1, beside
   this script.
 
+.PARAMETER ProcessMemorySeconds
+  Reading process memory to tell whether code was put there or changed (v2.13), OFF unless you
+  ask for it: how many seconds it may take on each host (300 is a good start). It needs
+  -LiveMemorySeconds, which says where to look. It reads the start of executable memory that no
+  file explains, and compares the code of each loaded program file with the file on disk. It only
+  reads: no write, no injection, no dump, no driver. LSASS is never read. No memory content is
+  kept, only addresses, sizes, hashes and what each check found. A security product may report
+  it, so tell the customer's SOC first. The code is in AfaProcessMemory.ps1, beside this script.
+
 .PARAMETER ThrottleLimit
   With -ComputerName: how many hosts are collected at the same time (default 16). Each
   host still gets its own session, its own clock measurement and its own sealed package.
@@ -96,11 +105,12 @@ param(
   [switch]$NoRawLogs,
   [ValidateRange(0, 86400)] [int]$FileScanSeconds = 120,
   [ValidateRange(0, 86400)] [int]$LiveMemorySeconds = 0,
+  [ValidateRange(0, 86400)] [int]$ProcessMemorySeconds = 0,
   [ValidateRange(1, 256)] [int]$ThrottleLimit = 16,
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
-$CollectorVersion = '2.11.0'
+$CollectorVersion = '2.13.0'
 
 # The live memory tier is its own script. Its text always goes along, so that script blocks an
 # earlier run of it left in the PowerShell log are recognized; it only runs with -LiveMemorySeconds.
@@ -110,6 +120,14 @@ if (Test-Path -LiteralPath $LiveMemoryPath) {
   $LiveMemoryCode = [System.IO.File]::ReadAllText($LiveMemoryPath)
   $LiveMemorySha256 = (Get-FileHash -LiteralPath $LiveMemoryPath -Algorithm SHA256).Hash
 } elseif ($LiveMemorySeconds -gt 0) { throw "-LiveMemorySeconds needs AfaLiveMemory.ps1 beside this script; it is not at $LiveMemoryPath" }
+# Reading process memory is a third script and a switch of its own, for the same reasons.
+$ProcessMemoryPath = Join-Path $PSScriptRoot 'AfaProcessMemory.ps1'
+$ProcessMemoryCode = ''; $ProcessMemorySha256 = ''
+if ($ProcessMemorySeconds -gt 0 -and $LiveMemorySeconds -le 0) { throw '-ProcessMemorySeconds needs -LiveMemorySeconds as well: the live memory tier says which processes and which memory to look at' }
+if (Test-Path -LiteralPath $ProcessMemoryPath) {
+  $ProcessMemoryCode = [System.IO.File]::ReadAllText($ProcessMemoryPath)
+  $ProcessMemorySha256 = (Get-FileHash -LiteralPath $ProcessMemoryPath -Algorithm SHA256).Hash
+} elseif ($ProcessMemorySeconds -gt 0) { throw "-ProcessMemorySeconds needs AfaProcessMemory.ps1 beside this script; it is not at $ProcessMemoryPath" }
 
 # Tools attackers often bring, by file name. They all have honest uses: finding one is a
 # fact about the host, never a verdict. afa/toolkit.py holds the same list (a test checks).
@@ -246,9 +264,9 @@ $EventTargets = @(
 # ---- the collection scriptblock; runs locally or on a remote host ----
 $CollectCore = {
   # $ExportRawLogs, not $RawLogs: PowerShell names are case-insensitive, and $rawLogs below is the list
-  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode)
+  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode)
 
-  $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)`n$LiveMemoryCode"   # this code, to recognize its own script blocks
+  $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)`n$LiveMemoryCode`n$ProcessMemoryCode"   # this code, to recognize its own script blocks
   $warnings = New-Object System.Collections.ArrayList
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
              ).IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)
@@ -1534,6 +1552,30 @@ $CollectCore = {
     }
   }
 
+  # ---- reading process memory (v2.13), only when asked for ----
+  $processMemory = $null
+  if ($ProcessMemorySeconds -le 0) { Add-Source 'process memory' 'running processes' 'skipped' 0 'off by default; -ProcessMemorySeconds turns it on' }
+  elseif (-not $liveMemory) { Add-Source 'process memory' 'running processes' 'failed' 0 'the live memory tier, which says where to look, did not run' }
+  else {
+    try {
+      $processMemory = @(& ([scriptblock]::Create($ProcessMemoryCode)) $ProcessMemorySeconds $liveMemory $LiveMemoryCode)[-1]
+      $refusedP = @($processMemory.not_read | Where-Object { $_.state -eq 'denied' })
+      $what = "process memory was READ, never changed: $($processMemory.processes_read) processes, $([math]::Round($processMemory.totals.bytes_read / 1MB, 1)) MiB in $($processMemory.totals.reads) reads, $($processMemory.seconds) s; LSASS was not read"
+      if ($refusedP.Count) { $what += "; refused: $(@($refusedP | ForEach-Object { "$($_.name) ($($_.pid))" }) -join ', ')" }
+      $ended = @($processMemory.not_read | Where-Object { $_.state -eq 'gone' }).Count
+      if ($ended) { $what += "; ended before they were read: $ended" }
+      if ($processMemory.totals.reads_refused) { $what += "; $($processMemory.totals.reads_refused) single reads refused" }
+      if (@($processMemory.not_read | Where-Object { $_.state -eq 'time' }).Count) { $what += '; the time budget ran out (raise -ProcessMemorySeconds)' }
+      $state = if (-not $processMemory.processes_read) { if ($refusedP.Count) { 'denied' } else { 'failed' } }
+               elseif (@($processMemory.not_read | Where-Object { $_.state -notin 'gone', 'skipped' }).Count -or -not $processMemory.complete) { 'partial' } else { 'read' }
+      Add-Source 'process memory' 'running processes' $state $processMemory.processes_read $what $refusedP.Count
+    } catch {
+      $why = if ("$($_.FullyQualifiedErrorId)" -like '*ScriptContainedMaliciousContent*') { 'denied' } else { Get-FailureState $_ }
+      Add-Source 'process memory' 'running processes' $why 0 "$($_.Exception.GetBaseException().Message)"
+      [void]$warnings.Add("Process memory was not read ($why): $("$($_.Exception.GetBaseException().Message)".Trim())")
+    }
+  }
+
   # optional: hash process images (slower) for the full profile
   if ($CollectionProfile -eq 'full') {
     foreach ($p in $processes) {
@@ -1577,6 +1619,34 @@ $CollectCore = {
       }
     }
     Add-Source 'run keys' $rk 'read' ($registry.Count - $before)
+  }
+
+  # what Windows is told to load into LSASS (v2.13), and who signed each file. The lists are in the
+  # registry; LSASS itself is not asked and not read.
+  foreach ($at in @('SYSTEM\CurrentControlSet\Control\Lsa', @('Security Packages', 'Authentication Packages', 'Notification Packages')),
+                  @('SYSTEM\CurrentControlSet\Control\Lsa\OSConfig', @('Security Packages')),
+                  @('SYSTEM\CurrentControlSet\Control\SecurityProviders', @('SecurityProviders'))) {
+    $before = $registry.Count
+    try {
+      $props = Get-ItemProperty -LiteralPath "HKLM:\$($at[0])" -ErrorAction Stop
+      foreach ($value in $at[1]) {
+        foreach ($one in @($props.$value | ForEach-Object { "$_" -split ',' })) {
+          $name = "$one".Trim().Trim('"')
+          if (-not $name) { continue }
+          # as LSASS does: a name without an extension means the .dll
+          $file = $(if ($name -match '^[A-Za-z]:\\') { $name } else { "$env:WINDIR\System32\$name" })
+          if ($name -notmatch '\.[^.\\]*$') { $file += '.dll' }
+          if (-not (Test-Path -LiteralPath $file -PathType Leaf -ErrorAction SilentlyContinue)) { $file = '' }
+          $sig = $null
+          if ($file) { try { $sig = Get-AuthenticodeSignature -LiteralPath $file -ErrorAction Stop } catch { } }
+          $subject = $(if ($sig -and $sig.SignerCertificate) { "$($sig.SignerCertificate.Subject)" } else { '' })
+          [void]$registry.Add([ordered]@{ hive = 'HKLM'; key = $at[0]; value_name = $value; value_data = $name; last_write = ''; category = 'lsa'; path = $file
+                                          signature = $(if ($sig) { "$($sig.Status)" } else { '' }); signer = $subject; microsoft = [bool]($sig -and $sig.IsOSBinary) })
+        }
+      }
+      if ($at[0] -like '*\Lsa') { [void]$registry.Add([ordered]@{ hive = 'HKLM'; key = $at[0]; value_name = 'RunAsPPL'; value_data = "$($props.RunAsPPL)"; last_write = ''; category = 'lsa_setting' }) }
+      Add-Source 'LSA packages' "HKLM:\$($at[0])" 'read' ($registry.Count - $before)
+    } catch { Add-Source 'LSA packages' "HKLM:\$($at[0])" (Get-FailureState $_) 0 "$($_.Exception.Message)" }
   }
 
   # services as registry-style rows (ImagePath + start type)
@@ -2045,7 +2115,7 @@ $CollectCore = {
     prefetch = $prefetch; shimcache = $shimcache; filesystem = $filesystem
     browser = $browser; wmi = $wmi; tasks = $tasks; coverage = $coverage
     raw_logs = $rawLogs; raw_stage = $rawStage; raw_files = $rawFiles; app_compat_cache = $appCompat
-    file_scan = $fileScan; transfer_tools = $transferTools; live_memory = $liveMemory
+    file_scan = $fileScan; transfer_tools = $transferTools; live_memory = $liveMemory; process_memory = $processMemory
     warnings = $warnings
   }
 }
@@ -2137,7 +2207,7 @@ $CollectorSha256 = ''
 try { if ($PSCommandPath) { $CollectorSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash } } catch { }
 $Parameters = [ordered]@{
   profile = $CollectionProfile; case_id = $CaseId; operator = $Operator; days = $Days; max_events = $MaxEvents
-  file_scan_seconds = $FileScanSeconds; live_memory_seconds = $LiveMemorySeconds; hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit
+  file_scan_seconds = $FileScanSeconds; live_memory_seconds = $LiveMemorySeconds; process_memory_seconds = $ProcessMemorySeconds; hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit
   time_reference = "$TimeReference"; computer_name = @($ComputerName | Where-Object { $_ })
   credential_user = $(if ($Credential) { $Credential.UserName } else { '' }); output_path = "$OutputPath"
 }
@@ -2275,11 +2345,12 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
   $scanPath = Join-Path $dir 'file_scan.json'
   [System.IO.File]::WriteAllText($scanPath, (ConvertTo-Json -InputObject $result.file_scan -Depth 8), $utf8)
   $entries += [ordered]@{ name='file_scan.json'; sha256=(Get-FileHash -LiteralPath $scanPath -Algorithm SHA256).Hash; count=1 }
-  # the live memory tier, only when it ran
-  if ($result.live_memory) {
-    $livePath = Join-Path $dir 'live_memory.json'
-    [System.IO.File]::WriteAllText($livePath, (ConvertTo-Json -InputObject $result.live_memory -Depth 8), $utf8)
-    $entries += [ordered]@{ name='live_memory.json'; sha256=(Get-FileHash -LiteralPath $livePath -Algorithm SHA256).Hash; count=1 }
+  # the live memory tier and what was read of process memory, only when they ran
+  foreach ($tier in 'live_memory', 'process_memory') {
+    if (-not $result.$tier) { continue }
+    $tierPath = Join-Path $dir "$tier.json"
+    [System.IO.File]::WriteAllText($tierPath, (ConvertTo-Json -InputObject $result.$tier -Depth 8), $utf8)
+    $entries += [ordered]@{ name="$tier.json"; sha256=(Get-FileHash -LiteralPath $tierPath -Algorithm SHA256).Hash; count=1 }
   }
   # every raw .evtx that arrived intact is a custody-checked file like any other
   foreach ($r in @($raw.entries)) {
@@ -2314,6 +2385,7 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
     # the exact collector that ran, so the method can be re-run and checked
     collector_sha256 = $CollectorSha256
     live_memory_sha256 = $(if ($LiveMemorySeconds -gt 0) { $LiveMemorySha256 } else { '' })
+    process_memory_sha256 = $(if ($ProcessMemorySeconds -gt 0) { $ProcessMemorySha256 } else { '' })
     profile = $CollectionProfile; host = $result.host
     collected_at = (Get-Date).ToUniversalTime().ToString('o')
     clock = $clock
@@ -2378,7 +2450,7 @@ if ($ComputerName) {
     Write-Host ("collecting from {0} host(s), up to {1} at a time ..." -f $sessions.Count, $ThrottleLimit)
     $started = (Get-Date).ToUniversalTime().ToString('o')
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
-      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode
     Wait-Job -Job $job | Out-Null
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location
@@ -2412,7 +2484,7 @@ if ($ComputerName) {
   }
   $dir = New-PackageDir $env:COMPUTERNAME
   $stage = if ($NoRawLogs) { '' } else { Join-Path $dir 'evtx' }
-  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode
+  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode
   $raw = Get-LocalRawLogs $res $dir
   Write-Package $res $dir $clock $collection $raw | Out-Null
 }

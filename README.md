@@ -230,7 +230,7 @@ WEB-01 is a DMZ web server whose clock is set an hour wrong, the way a server wi
 
 ### Ask questions across the whole case
 
-The grounding contract holds across hosts. `case-ask` sends a question to eighteen deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
+The grounding contract holds across hosts. `case-ask` sends a question to nineteen deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
 
 ```bash
 python -m afa.cli case-ask "Where else does A94A8FE5CCB19BA61C4C0873D391E987982FBBD3 appear?" --packages examples/sample-case
@@ -256,7 +256,7 @@ python -m afa.cli case-repl --packages examples/sample-case --mode local --model
 
 On its own, DC-01's evidence shows the attacker arrived over WinRM from another machine, but not which one. The case shows it was DB-02, at 09:50, as svc_backup, and the answer says so.
 
-The case tools are `case_overview`, `case_lateral_movement`, `case_clocks`, `case_shared_indicators`, `case_find_indicator`, `case_timeline`, `case_attack`, `case_coverage`, `case_sysmon`, `case_ioc_sweep`, `case_auto_sweep`, `case_host_findings`, `case_event_source`, `case_live_memory` (what the live memory tier showed on each host, and where the same program looks the same), `case_host_ranking` (which host to work on first, with the reason and the record behind each place) and `case_rare_items` (what only one or two hosts have). `case_event_source` finds a record by its number on one host or across the case and returns the raw log it sits in, that file's hash and the command that shows it again. `case_sysmon` reports which hosts ran Sysmon and the injection, side-loading, C2 and persistence it caught on each, naming the hosts that ran no Sysmon rather than calling them clean. `case_auto_sweep` seeds a fleet sweep from the indicators the analysis itself surfaced, and `case_ioc_sweep` runs a whole intel list across every host at once (see below). `case_lateral_movement` returns each hop with its method, account scope and evidence, the failed attempts, the leads and the logons off the path; `case_clocks` returns each host's clock and the logon pairs that check it; `case_coverage` returns how far back each host's event log was read. `case_find_indicator` lists every host and artifact where an IP, hash, file name, account or URL appears, ordered by when it first appeared on each host. File-system times are shown per hit but never used for that ordering, because they can be timestomped. With `--mode local`, a local model gets the same fifteen tools through the same agent loop. Cloud mode isn't offered for a case: cross-host questions stay on the host.
+The case tools are `case_overview`, `case_lateral_movement`, `case_clocks`, `case_shared_indicators`, `case_find_indicator`, `case_timeline`, `case_attack`, `case_coverage`, `case_sysmon`, `case_ioc_sweep`, `case_auto_sweep`, `case_host_findings`, `case_event_source`, `case_live_memory` (what the live memory tier showed on each host, and where the same program looks the same), `case_process_memory` (the same for code changed in memory), `case_host_ranking` (which host to work on first, with the reason and the record behind each place) and `case_rare_items` (what only one or two hosts have). `case_event_source` finds a record by its number on one host or across the case and returns the raw log it sits in, that file's hash and the command that shows it again. `case_sysmon` reports which hosts ran Sysmon and the injection, side-loading, C2 and persistence it caught on each, naming the hosts that ran no Sysmon rather than calling them clean. `case_auto_sweep` seeds a fleet sweep from the indicators the analysis itself surfaced, and `case_ioc_sweep` runs a whole intel list across every host at once (see below). `case_lateral_movement` returns each hop with its method, account scope and evidence, the failed attempts, the leads and the logons off the path; `case_clocks` returns each host's clock and the logon pairs that check it; `case_coverage` returns how far back each host's event log was read. `case_find_indicator` lists every host and artifact where an IP, hash, file name, account or URL appears, ordered by when it first appeared on each host. File-system times are shown per hit but never used for that ordering, because they can be timestomped. With `--mode local`, a local model gets the same fifteen tools through the same agent loop. Cloud mode isn't offered for a case: cross-host questions stay on the host.
 
 ## MITRE ATT&CK mapping
 
@@ -299,7 +299,7 @@ The live tier is off unless you ask for it:
 .\collector\Invoke-AfaCollect.ps1 -ComputerName web-01,db-02 -CaseId IR-2026-014 -LiveMemorySeconds 120
 ```
 
-It asks Windows, for every running process: which program files are mapped, which executable memory no file explains, which threads start in such memory, and who holds a handle to LSASS. **It never reads any process's memory.** No handle it opens asks for that right, LSASS is opened for its name only, and there is no code to dump, inject or load a driver. A security product may report or block the queries. A block is recorded per process, and the collection carries on. The code is a separate file, `collector/AfaLiveMemory.ps1`, so keep both files together.
+It asks Windows, for every running process: which program files are mapped, which executable memory no file explains, which threads start in such memory, and who holds a handle to LSASS. **It never reads any process's memory.** No handle it opens asks for that right, LSASS is opened for its name only, and there is no code to dump, inject or load a driver. A security product may report or block the queries. A block is recorded per process, and the collection carries on. The code is a separate file, `collector/AfaLiveMemory.ps1`, so keep the files together.
 
 ```bash
 python -m afa.cli ask "What does the live memory show?" --package examples/sample-case/web-01
@@ -309,6 +309,20 @@ python -m afa.cli case-ask "Which hosts have executable memory that no file expl
 Almost everything it shows is a lead, because programs that compile code as they run have such memory all day. It becomes a finding only when Sysmon recorded another process starting that very thread. On a clean Windows Server 2022 test machine it read 118 of 132 processes in about two seconds, and Windows refused the rest, which are named. The console, the HTML report and the case tools show the result.
 
 ![Leads from the live memory tier on one host, each with its record](examples/gui_memory.png)
+
+To know whether code was really put into a process or changed there, the memory itself has to be read. That is a second switch, off by default:
+
+```powershell
+.\collector\Invoke-AfaCollect.ps1 -ComputerName web-01 -CaseId IR-2026-014 -LiveMemorySeconds 120 -ProcessMemorySeconds 300
+```
+
+It reads the start of executable memory that no file explains, and compares the code of every loaded program file with the file on disk. It only reads: there is no code to write, inject, suspend, dump or load a driver. **LSASS is never read**, and no memory content is kept, only addresses, sizes, hashes and what each check found. A finding is a process whose own program was replaced in memory, or code of one of Windows' own files replaced right where a thread starts. Security products change Windows' functions too, so short jumps into an installed program are listed and not counted. On a clean Windows Server 2022 test machine it read 118 processes in about 31 seconds (37 MiB), and nothing there stood out. A security product may report it, so tell the customer's SOC first. Keep `collector/AfaProcessMemory.ps1` beside the other two files.
+
+```bash
+python -m afa.cli ask "Was code changed in memory?" --package examples/sample-case/web-01
+```
+
+The collector also lists the security packages and password filters Windows is told to load into LSASS, from the registry, with who signed each file.
 
 AFA takes no memory image. When you already have one and ran Volatility 3 on it, it reads that output beside the host's package:
 
@@ -421,6 +435,7 @@ assert_local("https://api.anthropic.com/v1/messages")  # -> EgressBlocked
 ```
 collector/        Invoke-AfaCollect.ps1 — read-only live triage collector (Windows)
                   AfaLiveMemory.ps1 — the live memory tier, run only with -LiveMemorySeconds
+                  AfaProcessMemory.ps1 — reads process memory, only with -ProcessMemorySeconds
 afa/package.py    load collection packages + verify chain-of-custody (SHA-256)
 afa/rootcause.py  attack-chain reconstruction + root-cause determination + IOCs
 afa/correlate.py  cross-host correlation: a set of packages -> one campaign
@@ -438,6 +453,8 @@ afa/ransom.py     added extensions, ransom notes and the encryption window
 afa/ranking.py    which host to work on first, and why
 afa/coverage.py   how far back each log was read, and what happened to each source
 afa/livemem.py    what each running process had mapped (the live memory tier)
+afa/procmem.py    code put into a process or changed there, from reading its memory
+afa/lsa.py        the packages Windows is told to load into LSASS, and who signed them
 afa/memory.py     an existing Volatility 3 run, read offline beside a package
 afa/journal.py    a Velociraptor collection's change journal and $MFT, read beside a package
 afa/vpn.py        VPN logs, and the Windows logons that came from the addresses they gave out
@@ -460,7 +477,7 @@ afa/cli.py        ask · repl · report · attack · brief · rootcause · verif
                   intake · register-verify · memory · journal · vpn · esxi
 ```
 
-The tools are the substance. They're plain functions over the parsed evidence, 54 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `service_installs`, `explicit_credentials`, `logon_sessions`, `collection_coverage`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `sysmon_events`, `process_injection`, `image_loads`, `dns_queries`, `sysmon_network`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, `map_attack`, and (v2.8) `event_source`, `defender_detections`, `inbound_rdp`, `group_changes` (privileged groups recognized by well-known SID or RID first, since group names are localized), `dc_authentication` (RC4 service tickets and every failure with its status code's meaning), `directory_changes` (replication rights named from their GUIDs, Group Policy objects called out), `share_access` and `powershell_engine` (hidden or encoded launches decoded), and (v2.9) `amcache_entries`, `srum_usage` (bytes sent per program and account, with the period and the limits stated), `execution_evidence` (which programs ran and which were only present), `collection_sources` (what was denied, locked or off) and `privilege_escalation` (admin-group adds, DCSync, NTDS theft and Kerberoasting, each a finding or a lead with what it still needs), `attacker_toolkit`, `staging_exfiltration` and `encryption_activity`, and (v2.11) `memory_analysis` (an existing Volatility 3 run) and `live_memory` (what each running process had mapped), and (v2.12) `file_journal` (deleted, renamed and new files from the change journal). `logon_sessions` names each remote logon's account local or domain with its auth package; `collection_coverage` reports how far back the event log was read; the five Sysmon tools read `sysmon.json` when a host ran Sysmon and otherwise report `present: false` rather than a false all-clear. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The eighteen case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).
+The tools are the substance. They're plain functions over the parsed evidence, 56 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `service_installs`, `explicit_credentials`, `logon_sessions`, `collection_coverage`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `sysmon_events`, `process_injection`, `image_loads`, `dns_queries`, `sysmon_network`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, `map_attack`, and (v2.8) `event_source`, `defender_detections`, `inbound_rdp`, `group_changes` (privileged groups recognized by well-known SID or RID first, since group names are localized), `dc_authentication` (RC4 service tickets and every failure with its status code's meaning), `directory_changes` (replication rights named from their GUIDs, Group Policy objects called out), `share_access` and `powershell_engine` (hidden or encoded launches decoded), and (v2.9) `amcache_entries`, `srum_usage` (bytes sent per program and account, with the period and the limits stated), `execution_evidence` (which programs ran and which were only present), `collection_sources` (what was denied, locked or off) and `privilege_escalation` (admin-group adds, DCSync, NTDS theft and Kerberoasting, each a finding or a lead with what it still needs), `attacker_toolkit`, `staging_exfiltration` and `encryption_activity`, and (v2.11) `memory_analysis` (an existing Volatility 3 run) and `live_memory` (what each running process had mapped), and (v2.13) `process_memory` (code that was put into a process or changed there) and `lsa_packages` (what Windows is told to load into LSASS, and who signed it), and (v2.12) `file_journal` (deleted, renamed and new files from the change journal). `logon_sessions` names each remote logon's account local or domain with its auth package; `collection_coverage` reports how far back the event log was read; the five Sysmon tools read `sysmon.json` when a host ran Sysmon and otherwise report `present: false` rather than a false all-clear. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The nineteen case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).
 
 ## Extending it
 
@@ -489,6 +506,11 @@ On the way to v3.0, beyond Windows:
 
 - **VPN logs.** Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. The address a VPN gave out is joined to the Windows logons from it, within the session's time (`afa vpn`, `case --vpn`, `case_vpn`, the console and the campaign report).
 - **ESXi host logs.** Logins, typed commands, servers stopped and snapshots removed, from auth.log, shell.log, hostd.log and vobd.log or a support bundle (`afa esxi`, `case --esxi`, `case_esxi`, the console and the campaign report).
+
+Shipped in v2.13, reading process memory:
+
+- **Was code put there, or changed?** With its own switch, the collector compares the code of every loaded program file with the file on disk, and looks at what unexplained executable memory starts like. It only reads, keeps no memory content, and never reads LSASS. The Windows workflow runs it over WinRM beside a harmless program that changes its own memory: that is found, and nothing else on the clean host is.
+- **What is loaded into LSASS.** The security packages and password filters set up in the registry, with who signed each file.
 
 Shipped in v2.12, file system journals:
 

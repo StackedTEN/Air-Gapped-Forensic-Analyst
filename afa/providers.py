@@ -44,6 +44,18 @@ FILE_RE = re.compile(r"\b[\w.-]+\.(?:exe|dll|ps1|bat|dit)\b", re.I)
 # questions about what is in a host's memory, for one host and for a case
 _MEMORY = ("live memory", "memory analysis", "memory tier", "memory resident", "memory-resident", "executable memory", "private memory",
            "handle to lsass", "handles to lsass", "loaded modules", "mapped file")
+# questions that only reading process memory answers: was code put there or changed
+_CHANGED = ("process memory", "hollow", "code changed", "changed code", "code was changed", "changed in memory", "patched in memory", "replaced in memory", "module stomp",
+            "inline hook", "api hook", "hooked function", "apis hooked", "reflective dll", "reflectively")
+
+
+def _asks_changed(ql: str) -> bool:
+    return any(w in ql for w in _CHANGED) or bool(re.search(r"\bfunctions?\b[^.?]{0,60}\b(?:hooked|patched)\b|\b(?:hooked|patched)\b[^.?]{0,60}\bfunctions?\b", ql)) or bool(
+        re.search(r"\bmemory\b|\bloaded\b|\bin (?:a|any|which|the) process", ql) and re.search(r"\b(?:code|modules?|dlls?|librar\w+)\b", ql)
+        and re.search(r"\b(?:overwritten|replaced|patched|changed|modified|differs?|match(?:es)?)\b", ql))
+
+
+_LSA = ("security package", "authentication package", "notification package", "password filter", "lsa package", "loaded into lsass", "load into lsass", "runasppl", "lsa protection")
 
 
 class OfflinePlanner:
@@ -84,7 +96,11 @@ class OfflinePlanner:
                 ev.journal and re.search(r"\b(?:deleted|removed|renamed)\b", ql) and re.search(r"\b(?:files?|programs?|tools?|malware|exe|binary|binaries)\b|^what was", ql)
                 and not re.search(r"\b(?:shadow|snapshots?|accounts?|users?|logs?|history|tasks?|services?|keys?)\b", ql)):
             return [("file_journal", {})]
-        given = ([("memory_analysis", {})] if ev.memory.get("files") else []) + ([("live_memory", {})] if ev.live_memory else [])
+        if _has(ql, _LSA):
+            return [("lsa_packages", {})]
+        if _asks_changed(ql) and (ev.process_memory or not ev.sysmon):
+            return [("process_memory", {})] + ([("process_injection", {})] if "hollow" in ql and ev.sysmon else [])
+        given = ([("memory_analysis", {})] if ev.memory.get("files") else []) + ([("live_memory", {})] if ev.live_memory else []) + ([("process_memory", {})] if ev.process_memory and "live" not in ql else [])
         if any(w in ql for w in _MEMORY) or (given and re.search(r"\bmemory\b", ql)):
             return given or [("live_memory", {})]
         prog = fm.group(0) if fm else ""
@@ -776,6 +792,16 @@ def _say_live_memory(r: dict) -> str:
     return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What this cannot show: " + " ".join(r["limits"])])
 
 
+def _say_lsa(r: dict) -> str:
+    if not r["present"]:
+        return r["note"]
+    out = [f"Lead only: {i['statement']} Evidence: {'; '.join(i['evidence'])}. {i['caveat']} It still needs: {'; '.join(i['needs'])}." for i in r["items"][:12]]
+    if len(r["items"]) > 12:
+        out.append(f"Not shown here: {len(r['items']) - 12} more lead(s).")
+    out.append(f"{len(r['packages'])} packages are named: " + ", ".join(dict.fromkeys(str(p["name"]) for p in r["packages"])) + ".")
+    return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What this cannot show: " + " ".join(r["limits"])])
+
+
 def _say_journal(r: dict) -> str:
     if not r["present"]:
         return r["note"]
@@ -855,7 +881,8 @@ _V28_COMPOSE = {"event_source": _say_event_source, "defender_detections": _say_d
                 "amcache_entries": _say_amcache, "srum_usage": _say_srum,
                 "privilege_escalation": _say_privesc, "attacker_toolkit": _say_toolkit,
                 "staging_exfiltration": _say_exfil, "encryption_activity": _say_encryption,
-                "execution_evidence": _say_execution, "memory_analysis": _say_memory, "live_memory": _say_live_memory, "file_journal": _say_journal, "collection_sources": _say_sources}
+                "execution_evidence": _say_execution, "memory_analysis": _say_memory, "live_memory": _say_live_memory, "process_memory": _say_live_memory,
+                "lsa_packages": _say_lsa, "file_journal": _say_journal, "collection_sources": _say_sources}
 
 
 # --------------------------------------------------------------------------
@@ -964,6 +991,8 @@ class CaseOfflinePlanner:
         if re.search(r"\besxi?\b|hypervisor|vsphere|\bsnapshots? (?:were |was )?(?:removed|deleted)|remov\w+ (?:the )?snapshots", ql) or (
                 case.campaign.get("esxi") and re.search(r"virtual machines?\b|\bvms?\b", ql) and re.search(r"stopp|shut|power|snapshot|encrypt|datastore|kill", ql)):
             return [("case_esxi", {})]
+        if _asks_changed(ql) and any(e.process_memory for e in case.evidence.values()):
+            return [("case_process_memory", {})]
         if _has(ql, _MEMORY):
             return [("case_live_memory", {})]
         if _has(ql, _CLOCK):
@@ -1098,9 +1127,10 @@ class CaseOfflinePlanner:
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]
-            elif c.name == "case_live_memory":
+            elif c.name in ("case_live_memory", "case_process_memory"):
                 if r["read_on"]:
-                    from .livemem import LIMITS
+                    from . import livemem, procmem
+                    LIMITS = (livemem if c.name == "case_live_memory" else procmem).LIMITS
                     parts.append(_say_live_memory({"present": True, "items": r["items"], "engines": r["engines"], "quiet": "", "note": " ".join(r["notes"]), "limits": LIMITS}))
                 else:
                     parts += r["notes"]

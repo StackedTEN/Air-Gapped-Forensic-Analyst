@@ -756,6 +756,7 @@ def _coverage_section(hosts: list[dict]) -> tuple[dict, list[str]]:
     rows, notes = [], []
     for h in hosts:
         ev = h["_ev"]
+        notes += [f"{h['host']}: {n}" for n in _coverage.source_notes(ev)]
         if not _coverage.has_coverage(ev):
             rows.append({"host": h["host"], "recorded": False})
             continue

@@ -78,6 +78,87 @@ def event_rows(ev) -> list[dict]:
     return out
 
 
+# ---- what happened to each source (collector 2.9+) ----
+# "not collected" is this module's own word for a package that says nothing about a source.
+NOT_COLLECTED = "not collected"
+UNREAD_STATES = ("denied", "locked", "failed", "skipped", NOT_COLLECTED)
+_STATE_TEXT = {
+    "denied": "was refused to the collector",
+    "locked": "was locked by another process and could not be copied",
+    "failed": "could not be read",
+    "skipped": "was not copied, because the collection ran with -NoRawLogs",
+    NOT_COLLECTED: "was not collected (a collector before 2.9, or your own exports)",
+}
+
+
+def source_rows(ev) -> list[dict]:
+    """Every source the collector recorded a state for: source, location, state, count, detail.
+
+    The state is written on the host. When the copy then failed on its way back, or arrived
+    and could not be parsed, the source was not read after all, and its row says so here."""
+    rows = [dict(r) for r in ((getattr(ev, "coverage", None) or {}).get("sources") or []) if isinstance(r, dict)]
+    lost = {str(f.get("path", "")).lower(): str(f["error"]) for f in getattr(ev, "raw_files", None) or []
+            if f.get("error") and f.get("path")}
+    for r in rows:
+        if r.get("state") != "read":
+            continue
+        parsed = (getattr(ev, "parsed_files", None) or {}).get(str(r.get("source"))) or {}
+        why = lost.get(str(r.get("location", "")).lower())
+        if why:
+            r.update(state="failed", count=0, detail=f"read on the host, but the copy did not arrive: {why}")
+        elif parsed and not parsed.get("parsed"):
+            r.update(state="failed", detail=f"collected, but it could not be parsed: {parsed.get('error', '')}")
+    return rows
+
+
+def source_state(ev, source: str) -> str:
+    """One source's state: read, partial, off, absent, denied, locked, failed or skipped, or
+    'not collected' when the package says nothing. The worst answer wins when a source has
+    several places (a listing refused in one folder is not a clean listing)."""
+    states = [str(r.get("state") or "") for r in source_rows(ev) if r.get("source") == source]
+    if not states:
+        return NOT_COLLECTED
+    if len(set(states)) == 1:
+        return states[0]
+    real = [s for s in states if s != "absent"]
+    return real[0] if len(set(real)) == 1 else "partial"
+
+
+def source_note(ev, source: str, label: str) -> str:
+    """One sentence for a source with nothing to show: why, and that it is not a clean result.
+    '' when the source was read (then nothing found means nothing there)."""
+    state = source_state(ev, source)
+    detail = "; ".join(dict.fromkeys(str(r.get("detail") or "") for r in source_rows(ev)
+                                     if r.get("source") == source and r.get("detail")))
+    if state == "off":
+        return f"{label} is off on this host, so it cannot show whether a program ran" + (f" ({detail})." if detail else ".")
+    if state == "absent":
+        return f"{label} does not exist on this host" + (f" ({detail})." if detail else ".")
+    if state in _STATE_TEXT:
+        why = f" ({detail})" if detail else ""
+        return f"{label} {_STATE_TEXT[state]}{why}: nothing found here is not a clean result."
+    if state == "partial":
+        return f"{label} was read only in part ({detail or 'some items were refused'})."
+    return ""
+
+
+def unread_sources(ev) -> list[dict]:
+    """The sources a responder must not read as clean: refused, locked, failed, partly read."""
+    return [r for r in source_rows(ev) if r.get("state") in ("denied", "locked", "failed", "partial")]
+
+
+def source_notes(ev) -> list[str]:
+    """One line per source that was refused, locked, failed or read only in part."""
+    out = []
+    for r in unread_sources(ev):
+        words = {"denied": "access was refused", "locked": "locked by another process", "failed": "could not be read",
+                 "partial": "read only in part"}[r["state"]]
+        detail = str(r.get("detail") or "").strip()
+        out.append(f"{r.get('source')} ({r.get('location')}): {words}{' - ' + detail if detail else ''}. "
+                   "Nothing found there is not a clean result.")
+    return out
+
+
 def describe_event(row: dict) -> str:
     """One plain sentence about how far one event ID's collection reached."""
     log, eid = row.get("log", ""), row.get("event_id")

@@ -18,7 +18,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import sysmon, timeutil
+from . import execution, sysmon, timeutil
 from .loader import Evidence
 from .normalize import is_log_clear
 from .sources import suffix as _source_suffix
@@ -132,8 +132,13 @@ def find_indicator(ev: Evidence, value: str) -> dict:
     v = value.lower()
     reg_hits = [r for r in ev.registry if v in " ".join(str(x) for x in r.values()).lower()]
     evt_hits = [x for x in ev.events if v in " ".join(str(x) for x in x.values()).lower()]
+    from .case_tools import ARTIFACTS, _file_of   # one list of what "every artifact" means
+    others = [{"artifact": _file_of(art, ev), **r} for art in ARTIFACTS if art not in ("events", "registry")
+              for r in getattr(ev, art, None) or []
+              if isinstance(r, dict) and v in " ".join(str(x) for x in r.values()).lower()]
     return {"indicator": value, "registry_hits": len(reg_hits), "event_hits": len(evt_hits),
-            "registry": reg_hits, "events": evt_hits}
+            "other_hits": len(others), "registry": reg_hits, "events": evt_hits, "others": others[:200],
+            "other_artifacts": sorted({o["artifact"] for o in others})}
 
 
 # detect_antiforensics is defined below (Detection Depth section) — it keeps the
@@ -216,6 +221,18 @@ def collection_coverage(ev: Evidence) -> dict:
     return {"recorded": True, "window": _cov.window(ev), "count": len(rows), "items": rows,
             "capped": [r for r in rows if r["capped"]], "logon": _cov.logon_summary(ev),
             "notes": _cov.notes(ev)}
+
+
+def collection_sources(ev: Evidence) -> dict:
+    """What happened to every source on this host: read, off, absent, denied, locked or failed, with the error. A refused or locked source is not a clean one."""
+    from . import coverage as _cov
+    rows = _cov.source_rows(ev)
+    unread = _cov.unread_sources(ev)
+    return {"recorded": bool(rows), "count": len(rows), "items": rows, "unread": unread,
+            "off": [r for r in rows if r.get("state") == "off"],
+            "skipped": [r for r in rows if r.get("state") == "skipped"], "notes": _cov.source_notes(ev),
+            "note": "" if rows else ("the package does not say what happened to each source (a collector "
+                                     "before 2.9, or your own exports)")}
 
 
 def account_changes(ev: Evidence) -> dict:
@@ -1011,7 +1028,7 @@ def _user_execution_evidence(ev: Evidence) -> list[str]:
             out.append(f"prefetch: {p.get('name','')} ran {p.get('run_count','?')}x, "
                        f"{first}last {p.get('last_run','')} ({p.get('path','')})")
     for s in ev.shimcache:
-        if _is_suspicious_path(s.get("path", "")) and s.get("executed"):
+        if _is_suspicious_path(s.get("path", "")) and s.get("executed") is True:
             out.append(f"shimcache: {s.get('path','')} (present + executed)")
     return out
 
@@ -1268,7 +1285,22 @@ def _channel_state(ev: Evidence, channel: str, ids: tuple = ()) -> str:
         return "unknown"
     if all("not found" in str(r.get("error", "")) for r in rows):
         return "absent"
+    # collector 2.9+ says why a log could not be read; a refused log is never a read one
+    states = {str(r.get("state") or "") for r in rows}
+    for s in ("denied", "locked", "failed", "partial"):
+        if s in states:
+            return s
     return "read"
+
+
+_UNREAD = {"denied": "was refused to the collector", "locked": "was locked", "failed": "could not be read",
+           "partial": "was read only in part"}
+
+
+def _unread_note(state: str, what: str) -> str:
+    """For a log the collector could not read: never let it pass for a quiet one."""
+    return (f"{what} {_UNREAD[state]} (see the collection coverage): nothing found here is not a "
+            "clean result") if state in _UNREAD else ""
 
 
 def _ref(e: dict) -> str:
@@ -1316,6 +1348,8 @@ def defender_detections(ev: Evidence) -> dict:
     if not rows and state == "absent":
         note = ("Defender's log is not on this host (another antivirus, or Defender removed): "
                 "no detection here is not a clean result")
+    elif not rows and state in _UNREAD:
+        note = _unread_note(state, "Defender's log")
     elif not rows and state == "unknown":
         note = "Defender's log was not collected (collector before 2.8, or your own exports)"
     return {"present": bool(rows) or state == "read", "state": state, "count": len(det), "items": det,
@@ -1339,8 +1373,8 @@ def inbound_rdp(ev: Evidence) -> dict:
                       "detail": e.get("detail", ""), "ref": _ref(e)})
     items.sort(key=lambda i: timeutil.key(i["ts"]))
     state = "read" if items else max((_channel_state(ev, RCM_LOG), _channel_state(ev, LSM_LOG)),
-                                      key=("unknown", "absent", "read").index)
-    note = "" if items else (
+                                      key=("unknown", "absent", "read", "partial", "failed", "locked", "denied").index)
+    note = "" if items else _unread_note(state, "a Terminal Services log") or (
         "no inbound Remote Desktop session recorded in the window" if state == "read"
         else "the Terminal Services logs were not collected (collector before 2.8, or your own exports)")
     return {"count": len(items), "items": items,
@@ -1435,7 +1469,7 @@ def dc_authentication(ev: Evidence) -> dict:
                 for a in per.values()]
     accounts.sort(key=lambda a: -(a["tgt"] + a["service_tickets"] + a["preauth_failures"] + a["ntlm"]))
     state = _channel_state(ev, "Security", ids)
-    note = "" if rows else (
+    note = "" if rows else _unread_note(state, "the Security log") or (
         "no Kerberos or NTLM validation events: domain controllers write these (4776 also for "
         "local accounts), so this host may not be a DC, or the auditing was off"
         if state == "read" else "these events were not collected (collector before 2.8, or your own exports)")
@@ -1458,7 +1492,7 @@ def directory_changes(ev: Evidence) -> dict:
             mods.append({"ts": e.get("ts", ""), "by": e.get("subject_user", ""), "object": obj,
                          "change": e.get("properties", ""), "gpo": gpo, "ref": _ref(e)})
     state = _channel_state(ev, "Security", (4662, 5136))
-    note = "" if (access or mods) else (
+    note = "" if (access or mods) else _unread_note(state, "the Security log") or (
         "no directory access or change events: they are written on domain controllers with "
         "Directory Service Access / Changes auditing on" if state == "read"
         else "these events were not collected (collector before 2.8, or your own exports)")
@@ -1497,7 +1531,7 @@ def share_access(ev: Evidence) -> dict:
               "total": g["kept"] + g["counted_past_cap"]} for g in groups.values()]
     items.sort(key=lambda i: -i["total"])
     state = _channel_state(ev, "Security", (5140, 5145))
-    note = "" if items else (
+    note = "" if items else _unread_note(state, "the Security log") or (
         "no share access recorded: File Share / Detailed File Share auditing is off by default"
         if state == "read" else "share access was not collected (collector before 2.8, or your own exports)")
     return {"count": len(items), "items": items, "state": state, "note": note}
@@ -1575,6 +1609,16 @@ _REGISTRY = {
     "directory_changes": (directory_changes, {}),
     "share_access": (share_access, {}),
     "powershell_engine": (powershell_engine, {}),
+    # v2.9
+    "amcache_entries": (execution.amcache_entries, {
+        "contains": {"type": "string", "description": "path, SHA-1, publisher or product to filter on"}}),
+    "srum_usage": (execution.srum_usage, {
+        "program": {"type": "string", "description": "program name or path to filter on"},
+        "start": {"type": "string", "description": "ISO time; only records from then on"},
+        "end": {"type": "string", "description": "ISO time; only records up to then"}}),
+    "execution_evidence": (execution.execution_evidence, {
+        "program": {"type": "string", "description": "program name or path to filter on"}}),
+    "collection_sources": (collection_sources, {}),
 }
 
 _REQUIRED = {"query_registry": ["pattern"], "find_indicator": ["value"], "event_source": ["record_id"]}

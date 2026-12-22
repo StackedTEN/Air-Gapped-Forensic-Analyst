@@ -519,7 +519,8 @@ def normalize_shimcache(path: str | Path) -> list[dict]:
         if "position" in r and ("path" in r or "name" in r):  # native
             row = {k: r.get(k, "") for k in ("position", "name", "path", "last_modified", "executed", "sha1")}
             row["position"] = _to_int(row["position"], i)
-            row["executed"] = bool(row.get("executed"))
+            # None: the source does not say (Windows 10 and later record no execution flag)
+            row["executed"] = None if row.get("executed") is None else bool(row["executed"])
             out.append(row)
             continue
         path_val = _pick(r, ("path", "fullpath", "filepath", "applicationname"))

@@ -57,7 +57,7 @@ def validate(pkg: Path, args) -> None:
           "" if custody["ok"] else str([f["name"] for f in custody["files"] if not f["ok"]]))
     ev, manifest = load_package(pkg)
 
-    check("collector version is 2.8.x", str(manifest.get("collector_version", "")).startswith("2.8"),
+    check("collector version is 2.9.x", str(manifest.get("collector_version", "")).startswith("2.9"),
           manifest.get("collector_version", ""))
     # v2.8: the method is recorded (the collector's own hash and the settings it ran with)
     check("manifest records the collector's SHA-256 and its settings",
@@ -102,6 +102,55 @@ def validate(pkg: Path, args) -> None:
             "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
             "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational"}
     check("the v2.8 logs were read (or reported absent)", want <= logs, str(sorted(want - logs)))
+
+    # v2.9: every source states what happened to it, in coverage and in the manifest
+    states = (ev.coverage or {}).get("sources") or []
+    for r in states:
+        print(f"   source {r.get('source')} [{r.get('location')}]: {r.get('state')} count={r.get('count')} "
+              f"{r.get('method') or ''} {r.get('detail') or ''}"[:400])
+    names = {r.get("source") for r in states}
+    want = {"processes", "network connections", "services", "scheduled tasks", "prefetch", "file listing",
+            "event log", "amcache", "srum", "shimcache", "WMI subscriptions", "local users", "run keys"}
+    check("every source records its state", want <= names, str(sorted(want - names)))
+    check("the manifest carries the same source states", (manifest.get("sources") or []) == states)
+    known = {"read", "partial", "off", "absent", "denied", "locked", "failed", "skipped"}
+    check("source states are the documented ones", all(r.get("state") in known for r in states))
+    check("nothing on this clean, elevated host was refused",
+          not [r for r in states if r.get("state") in ("denied", "failed")],
+          "; ".join(f"{r.get('source')} {r.get('location')}: {r.get('detail')}" for r in states
+                    if r.get("state") in ("denied", "failed"))[:500])
+    files = manifest.get("raw_files") or []
+    for r in files:
+        print(f"   raw file {r.get('name')}: {r.get('size')} bytes, {r.get('method')}, match={r.get('match')} "
+              f"{r.get('error') or ''} {r.get('note') or ''}")
+    good = [r for r in files if r.get("sha256") and not r.get("error")]
+    check("every copied file is in the custody list and matches the hash taken at the source",
+          all(r["name"] in listed and r.get("match") for r in good), f"{len(good)} file(s)")
+    have = {r.get("name") for r in good}
+    check("Amcache.hve, SRUDB.dat and the shimcache value were collected",
+          {"raw/Amcache.hve", "raw/SRUDB.dat", "raw/AppCompatCache.bin"} <= have, str(sorted(have)))
+
+    # v2.9: the analyzer reads the real files (its test fixtures are synthetic, so this is
+    # where the readers meet what Windows itself wrote)
+    about = ev.parsed_files
+    for key, info in about.items():
+        print(f"   parsed {key}: {info}")
+    check("Amcache, SRUM and shimcache all parse", {"amcache", "srum", "shimcache"} <= set(about)
+          and all(i.get("parsed") for i in about.values()))
+    check("Amcache names files with SHA-1 values", sum(bool(r["sha1"]) for r in ev.amcache) > 100,
+          f"{len(ev.amcache)} rows, {about.get('amcache', {}).get('damaged_cells')} damaged cells")
+    ran = [r for r in ev.srum if r["kind"] == "resource"]
+    check("SRUM shows Windows' own programs running", any(r["program"].lower() == "svchost.exe" for r in ran),
+          f"{len(ran)} program/account pairs, {about.get('srum', {}).get('damaged_pages')} damaged pages")
+    check("SRUM times are real dates", all(r["first"].startswith("20") for r in ran))
+    check("the shimcache has entries with dates", sum(r["last_modified"].startswith("20") for r in ev.shimcache) > 50,
+          f"{len(ev.shimcache)} entries")
+    from afa.regf import log_entries
+    folder = pkg if pkg.is_dir() else None
+    if folder and (folder / "raw" / "Amcache.hve.LOG1").is_file():
+        n = sum(len(log_entries((folder / "raw" / f).read_bytes())) for f in ("Amcache.hve.LOG1", "Amcache.hve.LOG2")
+                if (folder / "raw" / f).is_file())
+        check("real transaction log entries pass their checksums", n > 0, f"{n} entries")
 
     # coverage was recorded and parses
     check("coverage.json present and parses", cov.has_coverage(ev),

@@ -71,7 +71,7 @@ Check 'targets: each one event ID, newest-first cap, 4624 and 4672 filtered at t
   ($EventTargets | Where-Object { $_.Id -eq 4624 }).Filter -like "*TargetUserSid']!='S-1-5-18'*" -and
   @($EventTargets | Where-Object { $_.Log -like '*RDPClient*' }).Count -eq 5 -and
   @($EventTargets | Where-Object { $_.Id -in 4698, 4699 -and $_.Log -eq 'Security' }).Count -eq 2 -and
-  $CollectorVersion -eq '2.8.0'
+  $CollectorVersion -eq '2.9.0'
 }
 
 Check 'v2.8 targets: DC authentication, directory, shares, Defender, inbound RDP, classic PowerShell' {
@@ -375,5 +375,82 @@ Check 'package writer: a local run''s raw logs are custody-listed, hashed and de
   Remove-Item -LiteralPath $OutputPath -Recurse -Force -ErrorAction SilentlyContinue
   $ok
 }
+
+Check 'v2.9 failure states: denied, locked, absent and everything else are told apart' {
+  $denied = New-Object System.UnauthorizedAccessException 'Access to the path is denied.'
+  $locked = New-Object System.IO.IOException('in use', -2147024864)
+  $gone = New-Object System.IO.FileNotFoundException 'no such file'
+  $wrapped = New-Object System.Exception('outer', $denied)
+  $win32 = New-Object System.ComponentModel.Win32Exception 5
+  ((Get-FailureState $denied) -eq 'denied') -and ((Get-FailureState $locked) -eq 'locked') -and
+  ((Get-FailureState $gone) -eq 'absent') -and ((Get-FailureState $wrapped) -eq 'denied') -and
+  ((Get-FailureState $win32) -eq 'denied') -and ((Get-FailureState (New-Object System.Exception 'other')) -eq 'failed')
+}
+
+Check 'v2.9 a listing with refusals is partial or denied, never read' {
+  $sources = New-Object System.Collections.ArrayList
+  $refusal = New-Object System.Management.Automation.ErrorRecord((New-Object System.UnauthorizedAccessException 'denied here'), 'x', 'PermissionDenied', $null)
+  Add-ListSource 'a' 'loc' 3 @()
+  Add-ListSource 'b' 'loc' 3 @($refusal)
+  Add-ListSource 'c' 'loc' 0 @($refusal)
+  ("$($sources[0].state),$($sources[1].state),$($sources[2].state)" -eq 'read,partial,denied') -and
+  ($sources[1].denied_items -eq 1) -and ($sources[2].detail -like '*denied here*')
+}
+
+Check 'v2.9 retrieval pointers: extents and sparse runs' {
+  $b = New-Object byte[] 64
+  [BitConverter]::GetBytes([uint32]2).CopyTo($b, 0); [BitConverter]::GetBytes([int64]0).CopyTo($b, 8)
+  [BitConverter]::GetBytes([int64]4).CopyTo($b, 16); [BitConverter]::GetBytes([int64]1000).CopyTo($b, 24)
+  [BitConverter]::GetBytes([int64]6).CopyTo($b, 32); [BitConverter]::GetBytes([int64]-1).CopyTo($b, 40)
+  $r = ConvertFrom-RetrievalPointers $b
+  ($r.extents.Count -eq 2) -and ($r.extents[0].clusters -eq 4) -and ($r.extents[0].lcn -eq 1000) -and
+  ($r.extents[1].clusters -eq 2) -and ($r.extents[1].lcn -eq -1) -and ($r.next_vcn -eq 6)
+}
+
+Check 'v2.9 a file copy: read, absent' {
+  $dir = Join-Path ([System.IO.Path]::GetTempPath()) ('afa-t-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  New-Item -ItemType Directory -Path $dir | Out-Null
+  $src = Join-Path $dir 'a.bin'; [System.IO.File]::WriteAllBytes($src, [byte[]](1..200))
+  $ok = Copy-SourceFile $src (Join-Path $dir 'b.bin')
+  $no = Copy-SourceFile (Join-Path $dir 'none.bin') (Join-Path $dir 'c.bin')
+  $r = ($ok.state -eq 'read') -and ($ok.method -eq 'file read') -and ($no.state -eq 'absent') -and
+       ((Get-FileHash (Join-Path $dir 'b.bin')).Hash -eq (Get-FileHash $src).Hash) -and -not (Test-Path (Join-Path $dir 'c.bin'))
+  Remove-Item -LiteralPath $dir -Recurse -Force
+  $r
+}
+
+# The locked-file path needs Windows and elevation: a file another handle holds exclusively
+# is read from the volume and must come back byte for byte; a file whose access is refused
+# must be recorded as denied and never read another way.
+$elevated = $false
+try { $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator) } catch { }
+if ($elevated) {
+  Check 'v2.9 a locked file is copied from the volume, byte for byte' {
+    $dir = Join-Path $env:SystemDrive ('\afa-t-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $src = Join-Path $dir 'locked.dat'
+    $bytes = New-Object byte[] 3333333; (New-Object Random 7).NextBytes($bytes)
+    [System.IO.File]::WriteAllBytes($src, $bytes)
+    $want = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+    # flush the volume so the clusters hold what was just written
+    Write-VolumeCache -DriveLetter $env:SystemDrive[0] -ErrorAction SilentlyContinue
+    $hold = [System.IO.File]::Open($src, 'Open', 'ReadWrite', 'None')
+    try { $c = Copy-SourceFile $src (Join-Path $dir 'copy.dat') } finally { $hold.Dispose() }
+    $got = if (Test-Path (Join-Path $dir 'copy.dat')) { (Get-FileHash -LiteralPath (Join-Path $dir 'copy.dat') -Algorithm SHA256).Hash } else { 'no copy' }
+    Remove-Item -LiteralPath $dir -Recurse -Force
+    if ($c.state -eq 'read' -and $c.method -eq 'volume read' -and $got -eq $want) { $true } else { "$($c.state) / $($c.method) / $($c.detail) / same=$($got -eq $want)" }
+  }
+  Check 'v2.9 a refused file is recorded as denied and not read another way' {
+    $dir = Join-Path $env:SystemDrive ('\afa-t-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $src = Join-Path $dir 'refused.dat'; [System.IO.File]::WriteAllBytes($src, [byte[]](1..100))
+    & icacls.exe $src /deny '*S-1-1-0:(R)' | Out-Null
+    $c = Copy-SourceFile $src (Join-Path $dir 'copy.dat')
+    $made = Test-Path (Join-Path $dir 'copy.dat')
+    & icacls.exe $src /remove:d '*S-1-1-0' | Out-Null
+    Remove-Item -LiteralPath $dir -Recurse -Force
+    if ($c.state -eq 'denied' -and $c.method -eq 'file read' -and -not $made) { $true } else { "$($c.state) / $($c.method) / made=$made" }
+  }
+} else { Write-Output 'ok (skipped: the locked-file checks need an elevated Windows session)' }
 
 if ($script:failed) { exit 1 } else { exit 0 }

@@ -15,7 +15,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from . import sources
+from . import execution, sources
 from .loader import Evidence
 from .normalize import (normalize_browser, normalize_events, normalize_mft,
                         normalize_prefetch, normalize_shimcache, normalize_sysmon,
@@ -164,6 +164,8 @@ def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]
         )
         # v2.8: every event with a record number points at its row in the original log
         sources.annotate(ev.events, ev.raw_logs, ev.host)
+        # v2.9: Amcache, SRUM and Shimcache, parsed from the hash-checked copies
+        execution.load_raw(root, manifest, ev)
         return ev, manifest
     finally:
         if tmp:

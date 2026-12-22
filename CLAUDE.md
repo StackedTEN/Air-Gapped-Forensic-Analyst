@@ -131,11 +131,12 @@ to survive another examiner checking it. These are invariants, each with a test:
 - Raw `.evtx` exports are listed in the manifest `files` with `raw: true`, so `verify_package` checks
   them like every other file; a changed raw log fails custody and blocks analysis.
 - The collector's ONLY write on a remote target is one staging folder,
-  `%SystemRoot%\Temp\AFA-<12 hex>`: exported with `wevtutil epl`, hashed there, copied back with
+  `%SystemRoot%\Temp\AFA-<12 hex>`, for the raw logs and the copies of Amcache.hve and SRUDB.dat:
+  logs exported with `wevtutil epl`, everything hashed there, copied back with
   `Copy-Item -FromSession`, hashed here, compared (`match`), then removed. The removal is guarded by
   the regex `\\Temp\\AFA-[0-9a-f]{12}$` so nothing else can ever be deleted. A local run exports
-  straight into the package's `evtx/` folder. `-NoRawLogs` turns it all off. Every step is recorded
-  in the manifest (`raw_logs`, `raw_logs_staging`).
+  straight into the package's `evtx/` and `raw/` folders. `-NoRawLogs` turns it all off. Every step is recorded
+  in the manifest (`raw_logs`, `raw_files`, `raw_logs_staging`).
 - The manifest records the method: `collector_sha256` and `collection.parameters`. The HTML report's
   *Evidence sources and method* section is built from it (`report.render_sources_section`).
 - Package zips are extracted by `package._safe_extract`: Windows PowerShell 5.1's Compress-Archive
@@ -153,6 +154,31 @@ to survive another examiner checking it. These are invariants, each with a test:
   Kerberoasting or DCSync are NOT asserted by these tools; they belong to rules with evidence (v2.9).
 - The evidence register (`afa intake`, `afa register-verify`) is a hash chain: each entry carries the
   SHA-256 of the entry before it and of its own canonical JSON. It only reads evidence.
+
+### Execution on servers, and refused sources (`afa/execution.py`, `afa/regf.py`, `afa/ese.py`)
+
+- Amcache and Shimcache prove **presence**, never execution on their own. SRUM, 4688, Sysmon 1,
+  Prefetch and a running process prove a program ran. `execution_evidence` keeps the two apart
+  (`PROVES`); a new source must be put on one side there. It groups by file path, never by name: a
+  namesake that ran proves nothing about another file, and a name-only source gets its own entry.
+- A Shimcache row decoded from the host has `executed: None`. `None` never supports T1204 and never
+  creates an IOC: it only corroborates one.
+- Prefetch off is reported as off, never as "no execution". A SRUM database without the network table
+  is "not recorded", never zero traffic. SRUM bytes always carry their period and `SRUM_LIMITS`.
+- Both readers are standard library only and read-only. A fixed column's place depends on every column
+  before it, so a damaged column list makes that table unusable, never shifted. Transaction log
+  entries are applied to a hive only in sequence and only when both checksums hold. Known damage goes
+  into `file_notes()` and beside every answer from that file. No file can stop a package from loading.
+- Every source the collector reads ends in one state (`read`, `partial`, `off`, `absent`, `denied`,
+  `locked`, `failed`, `skipped`) in `coverage.json` `sources` and the manifest. A new source calls
+  `Add-Source` or `Add-ListSource`; a listing that hit its limit is `partial`. Read states through
+  `coverage.source_rows()`, which also fails a source whose copy did not arrive or did not parse.
+- The collector reads a file from the volume (`Copy-FromVolume`) only for the files in `$wanted`, and
+  only after a sharing violation. **A refusal is recorded and never worked around.** No shadow copy,
+  no service stop, no `Add-Type` (its compiler writes to the target): kernel32 calls are defined in memory.
+- A sweep hit names the real file (`raw/Amcache.hve`), never a `.json` that is not in the package.
+- Fixtures come from `examples/synthetic_files.py`. The live workflow runs the readers on the runner's
+  real files, so a mistake shared by a writer and its reader is caught there.
 
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
@@ -191,6 +217,9 @@ afa/sysmon.py     Sysmon resolvers (optional, read ONLY when a host ran Sysmon):
                   (2), WMI persistence (19/20/21), lateral named pipes (17/18), raw volume read
                   (9), NTFS ADS (15), masquerade (1) — the image-load / in-memory telemetry
                   built-in auditing cannot record; each grounded, each silent without Sysmon
+afa/execution.py  Amcache, SRUM and Shimcache from the copied files: rows, tools, what each proves
+afa/regf.py       registry hive reader (with transaction logs), standard library only
+afa/ese.py        ESE database reader (SRUDB.dat), standard library only
 afa/sources.py    each event's record in its original log (raw .evtx + SHA-256 + reproduce command)
 afa/register.py   the evidence register: files the customer sends, hashed into a chained record
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
@@ -214,8 +243,10 @@ examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc
                            domain account svc_backup, web-01's clock 1h 00m 07s ahead, dc-01 a busy
                            DC with capped 4624 coverage, one blocked attempt at dc-01; web-01 and db-02
                            ran Sysmon, dc-01 did not), from make_sample_case.py
+examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
+docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite
+tests/test_afa.py          the suite (tests/test_execution.py: execution evidence and source states)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
 .github/workflows/collector-live.yml  runs the collector on a Windows PS 5.1 runner, then validates it
@@ -226,7 +257,7 @@ tests/validate_live_package.py the analyzer's check of a package from a real liv
 A **collection package** = normalized artifact JSON files (`events.json`, `registry.json`,
 `processes.json`, `network.json`, `users.json`, `services.json`, `programs.json`, plus
 `prefetch/shimcache/filesystem/browser/wmi/tasks.json`, a `sysmon.json` when the host ran Sysmon
-(collector 2.4+), and a `coverage.json`) plus a
+(collector 2.4+), and a `coverage.json`, and with collector 2.9+ a `raw/` folder of copied files) plus a
 `manifest.json` carrying chain-of-custody (case id, operator, host, collector version, time),
 the host's measured `clock` offset (collector 2.2+), the host's domain membership and the
 `collection` record of who collected from where (collector 2.3+), and a SHA-256 per file.
@@ -279,7 +310,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **288 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **333 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

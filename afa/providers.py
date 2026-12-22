@@ -62,11 +62,30 @@ class OfflinePlanner:
         if ip and ("evidence" in ql or "indicator" in ql or "connect" in ql or "ip" in ql or "c2" in ql):
             return [("find_indicator", {"value": ip.group(0)})]
         fm = FILE_RE.search(q)
+        if fm and re.search(r"\b(?:ran|run|execute|executed)\b", ql):
+            return [("execution_evidence", {"program": fm.group(0)}), ("find_indicator", {"value": fm.group(0)})]
         if fm and ("evidence" in ql or "indicator" in ql or "file" in ql or "ran" in ql):
             return [("find_indicator", {"value": fm.group(0)})]
 
         if any(w in ql for w in ("mitre", "att&ck", "technique", "ttp", "tactic", "kill chain")):
             return [("map_attack", {})]
+        # v2.9: execution and traffic on servers, and what happened to each source
+        if any(w in ql for w in ("denied", "locked source", "locked file", "could not be read", "not collected",
+                                 "sources were", "each source", "which sources", "refused")):
+            return [("collection_sources", {})]
+        prog = fm.group(0) if fm else ""
+        if any(w in ql for w in ("srum", "bytes sent", "bytes per program", "traffic per program", "how much data",
+                                 "sent by each program", "network usage")):
+            return [("srum_usage", {"program": prog} if prog else {})]
+        if "amcache" in ql and "shimcache" not in ql:
+            # always the Amcache tool, so a refused or missing hive is said; an ingested
+            # Shimcache/Amcache export (--shimcache) is shown beside it
+            return [("amcache_entries", {"contains": prog} if prog else {})] + (
+                [("shimcache_entries", {})] if ev.shimcache and not ev.amcache else [])
+        if any(w in ql for w in ("did it run", "did they run", "proof of execution", "execution evidence",
+                                 "evidence of execution", "present or run", "was executed", "actually run")) or (
+                prog and re.search(r"\b(?:did|was|has)\b.*\b(?:run|ran|execute|executed)\b", ql)):
+            return [("execution_evidence", {"program": prog} if prog else {})]
         # v2.8: where a finding came from ("record 51213", "EventRecordID 51213", "#51213")
         rm = re.search(r"(?:eventrecordid|record(?:\s+(?:id|number))?)\s*#?\s*(\d+)|#(\d{2,})", ql)
         if rm and any(w in ql for w in ("record", "source", "where", "came from", "reproduce", "original", "#")):
@@ -263,7 +282,8 @@ class OfflinePlanner:
                 parts.append(f"Timeline ({r['count']} events): {lines}.")
             elif c.name == "find_indicator":
                 parts.append(f"Indicator '{r['indicator']}': {r['registry_hits']} registry hit(s), "
-                             f"{r['event_hits']} event hit(s).")
+                             f"{r['event_hits']} event hit(s)"
+                             + (f", {r['other_hits']} more in {', '.join(r['other_artifacts'])}." if r.get("other_hits") else "."))
             elif c.name == "query_registry":
                 parts.append(f"Registry '{r['pattern']}': {r['count']} match(es).")
             elif c.name == "map_attack":
@@ -582,13 +602,89 @@ def _say_ps_engine(r: dict) -> str:
     if r["count"]:
         return f"PowerShell engine starts: {r['count']}, none hidden or encoded."
     return ("No PowerShell engine starts recorded" +
-            ("" if r["state"] == "read" else " (the Windows PowerShell log was not collected)") + ".")
+            ("" if r["state"] == "read" else " (the Windows PowerShell log " + {
+                "absent": "is not on this host", "denied": "was refused to the collector", "locked": "was locked",
+                "failed": "could not be read",
+                "partial": "was read only in part"}.get(r["state"], "was not collected") + ")") + ".")
+
+
+def size_text(n) -> str:
+    """Bytes as a reader sees them, with the exact figure: '4.2 GB (4,215,000,000 bytes)'."""
+    n = int(n or 0)
+    for unit, step in (("TB", 10**12), ("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
+        if n >= step:
+            return f"{n / step:.1f} {unit} ({n:,} bytes)"
+    return f"{n:,} bytes"
+
+
+def _say_amcache(r: dict) -> str:
+    if not r["count"]:
+        return "Amcache: " + (r["note"] or "no entry matches.")
+    show = (r["unsigned_drivers"] + r["suspicious"] + r["items"])[:8]
+    seen, lines = set(), []
+    for i in show:
+        if i["key"] in seen:
+            continue
+        seen.add(i["key"])
+        lines.append(f"{i['path']} (recorded {i['recorded'] or 'at an unknown time'}"
+                     + (f", SHA-1 {i['sha1']}" if i["sha1"] else "")
+                     + (", unsigned driver" if i["signed"] == "no" else "") + ")")
+    return (f"Amcache lists {r['count']} program(s) and driver(s) on this host: " + "; ".join(lines)
+            + f". What it proves: {r['proves']}." + (f" {r['note']}" if r["note"] else ""))
+
+
+def _say_srum(r: dict) -> str:
+    out = []
+    if r["count"]:
+        c = r["covers"]
+        out.append(f"SRUM network use, {c['network_from']} to {c['network_to']}: " + "; ".join(
+            f"{i['program']} as {i['account'] or 'an unknown account'} sent {size_text(i['bytes_sent'])} and "
+            f"received {size_text(i['bytes_received'])} between {i['first']} and {i['last']}"
+            for i in r["items"][:6]) + f". {r['limits']}")
+    elif r["about"].get("network_table") and r["covers"]["network_from"]:
+        out.append("SRUM recorded no network use for that program or period.")
+    if r["ran_count"] and not r["count"]:
+        out.append(f"SRUM measured {r['ran_count']} program and account pair(s) running, "
+                   f"{r['covers']['resource_from']} to {r['covers']['resource_to']}: "
+                   + ", ".join(list(dict.fromkeys(i["program"] for i in r["ran"]))[:10]) + ".")
+    if r["note"]:
+        out.append(r["note"])
+    return " ".join(out) or "SRUM: nothing recorded."
+
+
+def _say_execution(r: dict) -> str:
+    out = []
+    for i in r["items"][:6]:
+        ev = "; ".join(f"{e['source']} {e['ts'] or 'no time'} ({e['proves'].split(':')[0]})" for e in i["evidence"][:4])
+        out.append(f"{i['path'] or i['program']}: {i['statement']} [{ev}]")
+    head = (f"Execution evidence: {r['ran_count']} program(s) ran and {r['present_only_count']} are only shown "
+            "to be present. " if r["count"] else "No collected source names that program. ")
+    tail = " ".join(["Limits: " + " ".join(r["blind_spots"])] if r["blind_spots"] else [])
+    return (head + (". ".join(out) + ". " if out else "") + tail).strip()
+
+
+def _say_sources(r: dict) -> str:
+    if not r["recorded"]:
+        return f"Collection sources: {r['note']}."
+    good = sum(i.get("state") == "read" for i in r["items"])
+    out = [f"{good} of {r['count']} sources were read in full."]
+    if r["notes"]:
+        out.append("Not fully covered: " + " ".join(r["notes"]))
+    if r["off"]:
+        out.append("Off on this host: " + "; ".join(f"{i['source']} ({i['detail']})" for i in r["off"]) + ".")
+    if r["skipped"]:
+        out.append("Skipped by this run's settings: " + ", ".join(sorted({i["source"] for i in r["skipped"]})) + ".")
+    if not r["notes"]:
+        out.append("No source was refused or locked.")
+    return " ".join(out)
 
 
 _V28_COMPOSE = {"event_source": _say_event_source, "defender_detections": _say_defender,
                 "inbound_rdp": _say_inbound_rdp, "group_changes": _say_groups,
                 "dc_authentication": _say_dc_auth, "directory_changes": _say_directory,
-                "share_access": _say_shares, "powershell_engine": _say_ps_engine}
+                "share_access": _say_shares, "powershell_engine": _say_ps_engine,
+                "amcache_entries": _say_amcache, "srum_usage": _say_srum,
+                "execution_evidence": _say_execution, "collection_sources": _say_sources}
 
 
 # --------------------------------------------------------------------------
@@ -823,6 +919,10 @@ class CaseOfflinePlanner:
                     parts.append(f"No coverage was recorded for {', '.join(nr)} "
                                  f"(collector < 2.3, or own exports).")
                     said = True
+                for u in (r.get("unread_sources") or [])[:12]:
+                    parts.append(f"{u['host']}: {u.get('source')} ({u.get('location')}) is {u.get('state')}"
+                                 f"{': ' + u['detail'] if u.get('detail') else ''}. Nothing found there is "
+                                 "not a clean result.")
                 if not said:
                     parts.append("Every host's event-log collection covered the whole window; no "
                                  "event ID hit the per-ID cap.")
@@ -973,7 +1073,7 @@ class LocalOllamaProvider:
 # Optional cloud provider (refused unless egress is explicitly allowed)
 # --------------------------------------------------------------------------
 class CloudProvider:
-    def __init__(self, model: str = "claude-opus-4-8", api_key: str | None = None):
+    def __init__(self, model: str = "claude-opus-5-6", api_key: str | None = None):
         import os
         self.url = "https://api.anthropic.com/v1/messages"
         assert_local(self.url)  # raises EgressBlocked unless AFA_ALLOW_EGRESS is set
@@ -1013,5 +1113,5 @@ def get_provider(mode: str, model: str | None = None):
     if mode == "local":
         return LocalOllamaProvider(model=model or "llama3.1")
     if mode == "cloud":
-        return CloudProvider(model=model or "claude-opus-4-8")
+        return CloudProvider(model=model or "claude-opus-5-6")
     raise ValueError(f"unknown mode: {mode}")

@@ -14,6 +14,7 @@ import re
 
 from . import timeutil
 from .loader import Evidence
+from . import coverage as _coverage
 from .tools import (SUSPICIOUS_PATHS, TACTIC_ORDER, _is_suspicious_path,
                     _remote_host, account_changes, analyze_command_intent,
                     browser_history, corroborated_c2, detect_antiforensics,
@@ -183,8 +184,12 @@ def extract_iocs(ev: Evidence) -> dict:
     for pr in getattr(ev, "programs", []):
         if pr.get("sha1") and any(s in (pr.get("path") or "").lower() for s in SUSPICIOUS_PATHS):
             hashes.add(pr["sha1"])
-    # deeper sources: shimcache hashes + dropped-file paths from the MFT timeline
+    # deeper sources: shimcache hashes + dropped-file paths from the MFT timeline. A
+    # shimcache decoded from the host itself (executed is None) lists every program Windows
+    # looked at, ordinary installers in Temp included: it corroborates, never creates, an IOC
     for s in shimcache_entries(ev)["suspicious"]:
+        if s.get("executed") is None:
+            continue
         if s.get("sha1"):
             hashes.add(s["sha1"])
         if s.get("path"):
@@ -265,6 +270,11 @@ def _gaps(ev: Evidence, iocs: dict, rc_conf: str) -> list[str]:
         d = fs["earliest_drop"]
         gaps.append(f"File-system timeline confirms the dropper's first write: {d.get('path','')} "
                     f"at {d.get('created','')} (corroborate against $MFT $LogFile for resident-file recovery).")
+    # sources that were refused or locked, and execution evidence this host cannot give
+    gaps += [f"Not covered: {n}" for n in _coverage.source_notes(ev)]
+    if _coverage.source_state(ev, "prefetch") == "off" and not ev.prefetch:
+        gaps.append(_coverage.source_note(ev, "prefetch", "Prefetch") + " Use Amcache, Shimcache, SRUM "
+                    "and process-creation events for execution on this host.")
     if not ev.browser:
         gaps.append("No browser history was collected; if delivery was web-based, the download URL "
                     "and referrer are unconfirmed.")

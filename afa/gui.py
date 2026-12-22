@@ -18,18 +18,20 @@ from functools import lru_cache
 from pathlib import Path
 
 from .brief import build_brief, render_brief
+from .execution import amcache_entries, execution_evidence, srum_usage
 from .loader import load_evidence
 from .package import load_package, verify_package
 from .rootcause import build_reconstruction
 from .sysmon import present as sysmon_present
 from .sysmon import sysmon_events, sysmon_findings
-from .tools import (analyze_command_intent, browser_history, collection_coverage,
+from .tools import (analyze_command_intent, browser_history, collection_coverage, collection_sources,
                     detect_antiforensics, detect_lineage_anomalies, detect_lolbins,
                     detect_timestomping, explicit_credentials, filesystem_timeline, list_autoruns,
                     logon_sessions, map_attack, prefetch_execution, scheduled_tasks,
                     service_installs, shimcache_entries, timeline, wmi_persistence)
 
 STATIC = Path(__file__).parent / "static"
+GUI_ROWS = 3000   # rows a table page shows; the page says how many there are in all
 
 
 def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: str = "",
@@ -38,6 +40,7 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
     recon = build_reconstruction(ev)
     attack = map_attack(ev)
     autoruns = list_autoruns(ev)
+    ran, srum = execution_evidence(ev), srum_usage(ev)
     events = timeline(ev)["items"]
     if corrected:   # keep the host's own stamp beside the corrected one
         own = {(e.get("ts"), e.get("event_id"), e.get("detail")): e.get("ts_host", "") for e in ev.events}
@@ -87,9 +90,18 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
             "explicit_credentials": explicit_credentials(ev)["items"],
             "logons": logon_sessions(ev)["items"],
             "sysmon": ev.sysmon,
+            "amcache": ev.amcache[:GUI_ROWS],
+            "srum": srum["items"],
+            "execution": [{"program": g["program"], "statement": g["statement"], "sources": ", ".join(g["sources"]),
+                           "first": g["evidence"][0]["ts"], "path": g["path"]}
+                          for g in ran["items"]][:GUI_ROWS],
             "sysmon_findings": sysmon_findings(ev)["items"],
         },
         "coverage": collection_coverage(ev),
+        "sources": collection_sources(ev),
+        "execution": {"blind_spots": ran["blind_spots"], "total": ran["count"], "ran": ran["ran_count"],
+                      "amcache_total": len(ev.amcache), "amcache_note": amcache_entries(ev)["note"],
+                      "srum": {k: srum[k] for k in ("covers", "limits", "note", "ran_count")}},
     }
 
 

@@ -15,6 +15,7 @@ import re
 from datetime import timedelta
 from typing import Any
 
+from . import coverage as _coverage
 from . import sysmon as _sysmon
 from . import timeutil
 from .correlate import Case
@@ -25,13 +26,14 @@ from .rootcause import build_reconstruction, phase_when
 # the artifact lists on Evidence that an indicator search covers
 ARTIFACTS = ("events", "processes", "network", "registry", "services", "programs",
              "prefetch", "shimcache", "filesystem", "browser", "wmi", "users",
-             "sysmon", "tasks")
+             "sysmon", "tasks", "amcache", "srum")
 
 # per artifact: where its timestamp lives, and the fields worth quoting in an answer
 _WHEN = {"events": ("ts",), "processes": ("created",), "programs": ("first_run",),
          "prefetch": ("first_run", "last_run"), "shimcache": ("last_modified",),
          "filesystem": ("created", "modified"), "browser": ("timestamp",),
-         "registry": ("last_write",), "users": ("last_logon",), "sysmon": ("ts",)}
+         "registry": ("last_write",), "users": ("last_logon",), "sysmon": ("ts",),
+         "amcache": ("recorded",), "srum": ("ts", "first")}
 _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "processes": ("name", "path", "user"),
          "network": ("process", "local", "remote", "state"),
@@ -45,6 +47,8 @@ _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "wmi": ("filter_name", "consumer_name", "command"),
          "users": ("name", "groups"),
          "sysmon": ("event_id", "detail", "dest_ip", "query_results", "image_loaded", "target_filename", "sha256"),
+         "amcache": ("kind", "path", "sha1", "publisher"),
+         "srum": ("kind", "path", "account", "bytes_sent"),
          "tasks": ("task_name", "name", "path", "command", "action", "execute", "arguments", "author")}
 
 # file-system times ($STANDARD_INFORMATION, and the Shimcache copy of it) can be
@@ -137,6 +141,17 @@ def case_shared_indicators(case: Case, kind: str | None = None) -> dict:
     return {"count": len(items), "kind": kind if kind in shared else "all", "items": items}
 
 
+# artifacts parsed from a copied file, not from a .json the collector wrote
+_RAW_FILE = {"amcache": "raw/Amcache.hve", "srum": "raw/SRUDB.dat", "shimcache": "raw/AppCompatCache.bin"}
+
+
+def _file_of(art: str, ev) -> str:
+    """The package file a row came from, so a hit names a file that is really there."""
+    if art == "shimcache" and not ((ev.parsed_files or {}).get("shimcache") or {}).get("parsed"):
+        return "shimcache.json"
+    return _RAW_FILE.get(art, f"{art}.json")
+
+
 def _case_items(case: Case) -> list[tuple]:
     return [(host, ev, case.packages.get(host, "")) for host, ev in case.evidence.items()]
 
@@ -149,7 +164,7 @@ def _scan_one(items: list[tuple], value: str) -> list[dict]:
         for art in ARTIFACTS:
             for row in getattr(ev, art, None) or []:
                 if isinstance(row, dict) and match(_row_text(row)):
-                    hits.append({"host": host, "artifact": f"{art}.json", "package": package,
+                    hits.append({"host": host, "artifact": _file_of(art, ev), "kind": art, "package": package,
                                  "when": _when(art, row), "what": _what(art, row)})
     return hits
 
@@ -163,8 +178,7 @@ def _by_host(hits: list[dict]) -> list[dict]:
         b["hits"] += 1
         if hit["artifact"] not in b["artifacts"]:
             b["artifacts"].append(hit["artifact"])
-        art = hit["artifact"].rsplit(".", 1)[0]
-        if hit["when"] and art not in _ALTERABLE_TIMES and timeutil.parse(hit["when"]) and \
+        if hit["when"] and hit["kind"] not in _ALTERABLE_TIMES and timeutil.parse(hit["when"]) and \
                 (not b["first_seen"] or timeutil.key(hit["when"]) < timeutil.key(b["first_seen"])):
             b["first_seen"] = hit["when"]
     return sorted(by_host.values(), key=lambda b: (timeutil.key(b["first_seen"]), b["host"]))
@@ -410,6 +424,8 @@ def case_coverage(case: Case) -> dict:
     cov = case.campaign.get("coverage") or {}
     rows = cov.get("hosts", [])
     return {"count": len(rows), "hosts": rows,
+            "unread_sources": [{"host": h, **r} for h in sorted(case.evidence)
+                               for r in _coverage.unread_sources(case.evidence[h])],
             "recorded": [r["host"] for r in rows if r.get("recorded")],
             "not_recorded": [r["host"] for r in rows if not r.get("recorded")]}
 

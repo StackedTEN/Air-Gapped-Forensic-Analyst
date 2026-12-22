@@ -47,6 +47,8 @@ TIME_FIELDS: dict[str, tuple[str, ...]] = {
     "browser": ("timestamp",),
     "users": ("last_logon",),
     "registry": ("last_write",),
+    "amcache": ("recorded",),
+    "srum": ("ts", "first", "last"),
 }
 
 

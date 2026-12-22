@@ -520,12 +520,13 @@ Check 'v2.15 a dump is known by its first bytes, and LSASS by its list of module
   & $save 'lsass-notes.txt' ([System.Text.Encoding]::ASCII.GetBytes('these are only notes about lsass, no dump of it at all')) 0
   & $save 'MEMORY.DMP' ([System.Text.Encoding]::ASCII.GetBytes('PAGEDU64' + ('x' * 100))) 0
   & $save 'big.bin' (New-Object byte[] 100) 2MB
+  & $save 'odd.dmp' (New-Minidump @('C:\Users\Public\lsass.exe')) 0
   $cut = New-Minidump @('C:\Windows\System32\lsass.exe'); & $save 'cut.dmp' ([byte[]]$cut[0..90]) 0
   $wild = New-Minidump @('x'); [BitConverter]::GetBytes([uint32]4294967295).CopyTo($wild, 44); & $save 'wild.dmp' $wild 0
   $r = (Read-FileScan @($dir) 60 $ToolNames @()).dumps; $none = Find-MemoryDumps @(@{ path = "$dir/app.dmp"; size = 1; created = ''; modified = ''; attributes = 4096 }) 9; $late = Find-MemoryDumps @(@{ path = "$dir/app.dmp"; size = 1; created = ''; modified = ''; attributes = 0 }) 0
   [System.IO.Directory]::Delete($dir, $true)
   $by = @{}; foreach ($d in $r.found) { $by[($d.path -split '[\\/]')[-1]] = $d }
-  if ($r.opened -eq 7 -and $by.Count -eq 5 -and $by['report.docx'].lsass -eq $true -and $by['report.docx'].first_module -like '*lsass.exe' -and $by['report.docx'].modules -eq 2 -and $by['report.docx'].written -like '2026-05-02T*' -and
+  if ($r.opened -eq 8 -and $by.Count -eq 6 -and $by['odd.dmp'].lsass -eq $false -and $by['report.docx'].lsass -eq $true -and $by['report.docx'].first_module -like '*lsass.exe' -and $by['report.docx'].modules -eq 2 -and $by['report.docx'].written -like '2026-05-02T*' -and
       $by['report.docx'].sha256.Length -eq 64 -and $by['app.dmp'].lsass -eq $false -and $by['app.dmp'].first_module -like '*harmless.exe' -and $by['MEMORY.DMP'].kind -eq 'system memory' -and $null -eq $by['cut.dmp'].lsass -and
       $null -eq $by['wild.dmp'].lsass -and $none.kept_elsewhere -eq 1 -and $none.opened -eq 0 -and $late.not_reached -eq 1) { $true } else { (ConvertTo-Json $r -Depth 5 -Compress) + (ConvertTo-Json $none -Compress) + (ConvertTo-Json $late -Compress) }
 }

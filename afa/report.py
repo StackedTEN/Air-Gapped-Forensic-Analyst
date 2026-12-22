@@ -119,7 +119,7 @@ def render_lsass_section(ev: Evidence) -> str:
     risk = "".join(f'<div class="tc"><span class="tn">{esc(a["account"])}</span><span class="ta">{esc(", ".join(a["how"]))}</span><span class="tr">{esc(a["evidence"])}</span></div>' for a in r["accounts_at_risk"][:100])
     more = f'<p class="sub">{len(r["items"]) - 40} more are not shown here; the console lists them all.</p>' if len(r["items"]) > 40 else ""
     return (f'<section class="attack-wrap"><div class="attack-head"><h2>Was LSASS dumped?</h2><span class="attack-meta">{esc(r["answer"])}</span></div><p class="sub"><b>{esc(r["text"])}</b></p>'
-            + (f'<div class="prov">{rows}</div>{more}' if rows else "") + (f'<p class="sub">Accounts whose credentials LSASS may have held then. Reset them:</p><div class="prov">{risk}</div>' if risk else "")
+            + (f'<div class="prov">{rows}</div>{more}' if rows else "") + (f'<p class="sub">Accounts whose credentials LSASS may have held then. {"Reset them:" if r["reset"] else "Check them, and reset them if the program that opened LSASS does not belong here:"}</p><div class="prov">{risk}</div>' if risk else "")
             + f'<p class="sub">{esc(r["note"])}</p>' + (f'<p class="sub">How LSASS was protected, which says what was possible: {esc(" ".join(r["protection"]))}</p>' if r["protection"] else "")
             + f'<p class="sub">What this cannot show: {esc(" ".join(r["limits"]))}</p></section>')
 

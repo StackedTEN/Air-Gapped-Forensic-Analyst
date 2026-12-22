@@ -717,7 +717,8 @@ $CollectCore = {
           if ($null -eq $t) { $bad++; continue }
           $name = [System.Text.Encoding]::Unicode.GetString($t).TrimEnd([char]0) -replace '[\x00-\x1f]', '?'
           if ($j -eq 0) { $r.first_module = $name }
-          if (@('lsass.exe', 'lsasrv.dll') -contains ($name -split '[\\/]')[-1]) { $r.lsass = $true }
+          # its own library, or its program in Windows' own folder: a program of that name elsewhere is not LSASS
+          if (($name -split '[\\/]')[-1] -ieq 'lsasrv.dll' -or $name -match '(?i)\\system32\\lsass\.exe$') { $r.lsass = $true }
         }
         if ($bad -and -not $r.lsass) { $r.lsass = $null; $r.note = "$bad name(s) in its list of modules could not be read" }
         return $r
@@ -731,7 +732,7 @@ $CollectCore = {
   # path, size, created, modified, attributes. Names that say so are opened first, then the newest.
   function Find-MemoryDumps($files, [double]$seconds) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $r = [ordered]@{ candidates = @($files).Count; opened = 0; not_reached = 0; kept_elsewhere = 0; failed = 0; seconds = 0; smallest = 1048576; found = @(); not_hashed = 0; list_full = $false }
+    $r = [ordered]@{ candidates = @($files).Count; opened = 0; not_reached = 0; kept_elsewhere = 0; failed = 0; seconds = 0; smallest = 1048576; places_refused = @(); last_access_setting = ''; found = @(); not_hashed = 0; list_full = $false }
     $found = New-Object System.Collections.ArrayList
     foreach ($f in @($files | Sort-Object @{ Expression = { -not ($_.path -match '(?i)\.[mh]?dmp$|lsass') } }, @{ Expression = { $_.created }; Descending = $true })) {
       if ($sw.Elapsed.TotalSeconds -ge $seconds) { $r.not_reached++; continue }
@@ -745,14 +746,21 @@ $CollectCore = {
     }
     foreach ($d in @($found | Sort-Object @{ Expression = { $_.lsass -ne $true } })) {          # LSASS's own first
       if ($sw.Elapsed.TotalSeconds -ge $seconds -or $d.size -gt 4GB) { $r.not_hashed++; continue }
-      try { $d.sha256 = (Get-FileHash -LiteralPath $d.path -Algorithm SHA256 -ErrorAction Stop).Hash } catch { $r.not_hashed++ }
+      $sha = [System.Security.Cryptography.SHA256]::Create(); $fs = $null; $whole = $false
+      try {                                                                  # in pieces, so that one large file cannot run past the time
+        $fs = New-Object System.IO.FileStream($d.path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]'ReadWrite, Delete')); $buf = New-Object byte[] 4194304
+        while ($sw.Elapsed.TotalSeconds -lt $seconds) { $n = $fs.Read($buf, 0, $buf.Length); if ($n -le 0) { $whole = $true; break }; [void]$sha.TransformBlock($buf, 0, $n, $null, 0) }
+        if ($whole) { [void]$sha.TransformFinalBlock($buf, 0, 0); $d.sha256 = [BitConverter]::ToString($sha.Hash) -replace '-', '' }
+      } catch { } finally { if ($fs) { $fs.Dispose() }; $sha.Dispose() }
+      if (-not $whole) { $r.not_hashed++ }
     }
     $r.found = @($found); $r.seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1)
     return $r
   }
 
-  function Read-FileScan([string[]]$roots, [int]$seconds, $toolNames, [string[]]$skip, [string[]]$dumpPlaces = @()) {
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  function Read-FileScan([string[]]$roots, [int]$seconds, $toolNames, [string[]]$skip, [string[]]$dumpPlaces = @(), [string[]]$dumpTrees = @()) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew(); $all = $seconds
+    if ($seconds -gt 0) { $seconds = [int][math]::Ceiling($seconds * 0.8) }        # the rest is for the first bytes of large files
     $tools = @{}; foreach ($t in $toolNames) { $tools["$t".ToLower()] = $true }
     $skipSet = @{}; foreach ($s in $skip) { if ($s) { $skipSet["$s".TrimEnd('\', '/').ToLower()] = $true } }
     $ext = @{}; $appended = @{}; $repeat = @{}
@@ -791,7 +799,7 @@ $CollectCore = {
         $files++
         $n = $f.Name; $e = $f.Extension.ToLower(); $len = [int64]$f.Length
         if ($len -ge 1048576 -or ($len -ge 32 -and ($e -eq '.dmp' -or $e -eq '.mdmp' -or $n -like '*lsass*'))) {
-          if ($large.Count -lt 300000) { [void]$large.Add(@{ path = $f.FullName; size = $len; created = $f.CreationTimeUtc.ToString('o'); modified = $f.LastWriteTimeUtc.ToString('o'); attributes = $attr }) } else { $largeLeft++ }
+          if ($large.Count -lt 100000) { [void]$large.Add(@{ path = $f.FullName; size = $len; created = $f.CreationTimeUtc.ToString('o'); modified = $f.LastWriteTimeUtc.ToString('o'); attributes = $attr }) } else { $largeLeft++ }
         }
         $x = $ext[$e]; if ($null -eq $x) { $ext[$e] = 1 } else { $ext[$e] = $x + 1 }
         $m = $AppendedRx.Match($n)
@@ -855,14 +863,20 @@ $CollectCore = {
                   last_modified = $v.last.ToString('o'); samples = @($v.samples)
                   minutes = @($v.minutes.GetEnumerator() | Sort-Object Name | ForEach-Object { [ordered]@{ minute = "$($_.Name)Z"; count = $_.Value } }) } })
     # the places in the Windows folder where dumps are written, without their subfolders
-    foreach ($d in $dumpPlaces) {
+    $refusedPlaces = New-Object System.Collections.ArrayList
+    foreach ($d in @($dumpPlaces) + @($dumpTrees)) {
       try {
-        foreach ($f in (New-Object System.IO.DirectoryInfo $d).EnumerateFiles()) {
+        $deep = $(if ($dumpTrees -contains $d) { [System.IO.SearchOption]::AllDirectories } else { [System.IO.SearchOption]::TopDirectoryOnly })
+        foreach ($f in (New-Object System.IO.DirectoryInfo $d).EnumerateFiles('*', $deep)) {
+          if ($large.Count -ge 150000) { $largeLeft++; break }
           if ($f.Length -ge 1048576 -or $f.Name -match '(?i)\.[mh]?dmp$|lsass.*\.(?!exe|dll|mui|pf)') { [void]$large.Add(@{ path = $f.FullName; size = [int64]$f.Length; created = $f.CreationTimeUtc.ToString('o'); modified = $f.LastWriteTimeUtc.ToString('o'); attributes = [int]$f.Attributes }) }
         }
-      } catch { }
+      } catch { [void]$refusedPlaces.Add("${d}: $($_.Exception.GetBaseException().Message)") }
     }
-    $dumps = Find-MemoryDumps $large ([math]::Max(5, $seconds / 2)); $dumps.not_reached += $largeLeft; $dumps.places = @($dumpPlaces)
+    $once = @{}; $large = @($large | Where-Object { $k = $_.path.ToLower(); if ($once.ContainsKey($k)) { $false } else { $once[$k] = $true; $true } })
+    $dumps = Find-MemoryDumps $large ([math]::Max($all - $sw.Elapsed.TotalSeconds, 0.1 * $all)); $dumps.not_reached += $largeLeft; $dumps.places = @($dumpPlaces) + @($dumpTrees); $dumps.places_refused = @($refusedPlaces)
+    # opening a file can move its last access time where Windows keeps those: the setting says whether it does
+    try { $dumps.last_access_setting = "$((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name NtfsDisableLastAccessUpdate -ErrorAction Stop).NtfsDisableLastAccessUpdate)" } catch { }
     return [ordered]@{
       dumps = $dumps
       complete = ($queue.Count -eq 0 -and -not $out); links_not_followed = $links
@@ -2265,7 +2279,7 @@ $CollectCore = {
   }
 
   # ---- how LSASS was protected, and who signed the programs that opened it (v2.15) ----
-  $guard = [ordered]@{ settings = @(); asr_rules = @(); security_services_running = $null; readers = @() }
+  $guard = [ordered]@{ settings = @(); asr_rules = @(); security_services_running = $null; readers = @(); readers_left_out = 0 }
   $guard.settings = @(foreach ($at in @('SYSTEM\CurrentControlSet\Control\Lsa', @('RunAsPPL', 'RunAsPPLBoot', 'LsaCfgFlags', 'AuditBaseObjects')),
       @('SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest', @('UseLogonCredential')),
       @('SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\lsass.exe', @('AuditLevel', 'GlobalFlag', 'Debugger')),
@@ -2286,6 +2300,7 @@ $CollectCore = {
   foreach ($s in $sysmon) { if ($s.event_id -eq 10 -and "$($s.target_image)" -like '*\lsass.exe') { $who["$($s.source_image)"] = $true } }
   foreach ($s in $events) { if (@(4656, 4663, 1121, 1122) -contains $s.event_id -and "$($s.properties)" -match 'Program=([A-Za-z]:\\[^;]+)') { $who[$Matches[1].Trim()] = $true } }
   if ($liveMemory) { foreach ($s in @($liveMemory.lsass.holders)) { $who["$($s.path)"] = $true } }
+  $guard.readers_left_out = [math]::Max(0, $who.Count - 200)
   $guard.readers = @(foreach ($p in @($who.Keys | Where-Object { $_ -match '^[A-Za-z]:\\' } | Sort-Object | Select-Object -First 200)) {
     $g = $null; $there = Test-Path -LiteralPath $p -PathType Leaf -ErrorAction SilentlyContinue
     if ($there) { try { $g = Get-AuthenticodeSignature -LiteralPath $p -ErrorAction Stop } catch { } }
@@ -2423,16 +2438,18 @@ $CollectCore = {
       # LocalDumps and SilentProcessExit can name another folder
       $dumpPlaces = @("$env:WINDIR", "$env:WINDIR\System32", "$env:WINDIR\SysWOW64", "$env:WINDIR\Minidump", "$env:WINDIR\LiveKernelReports", "$env:WINDIR\Debug", "$env:WINDIR\Tasks", "$env:WINDIR\System32\config\systemprofile\AppData\Local\CrashDumps",
         "$env:WINDIR\ServiceProfiles\LocalService\AppData\Local\CrashDumps", "$env:WINDIR\ServiceProfiles\NetworkService\AppData\Local\CrashDumps")
-      foreach ($s in $guard.settings) { foreach ($n in 'DumpFolder', 'LocalDumpFolder') { if ($s.values[$n]) { $dumpPlaces += [Environment]::ExpandEnvironmentVariables("$($s.values[$n])") } } }
+      $dumpTrees = @(); foreach ($s in $guard.settings) { foreach ($n in 'DumpFolder', 'LocalDumpFolder') { if ($s.values[$n]) { $dumpTrees += [Environment]::ExpandEnvironmentVariables("$($s.values[$n])") } } }
       $dumpPlaces = @($dumpPlaces | Where-Object { $_ -match '^[A-Za-z]:\\' -and (Test-Path -LiteralPath $_ -PathType Container -ErrorAction SilentlyContinue) } | Select-Object -Unique)
-      $fileScan = Read-FileScan $scanRoots $FileScanSeconds $ToolNames $scanSkip $dumpPlaces
+      # folders named in the registry are read with their subfolders, unless that is a whole drive or Windows' own folder
+      $dumpTrees = @($dumpTrees | Where-Object { $_ -match '^[A-Za-z]:\\[^\\]' -and $_.TrimEnd('\') -ine "$env:WINDIR" -and $_.TrimEnd('\') -ine "$env:WINDIR\System32" -and (Test-Path -LiteralPath $_ -PathType Container -ErrorAction SilentlyContinue) } | Select-Object -Unique)
+      $fileScan = Read-FileScan $scanRoots $FileScanSeconds $ToolNames $scanSkip $dumpPlaces $dumpTrees
       $what = "$($fileScan.files) files in $($fileScan.folders) folders, $($fileScan.seconds) s; the Windows folder is left out except its Temp"
       if (-not $fileScan.complete) { $what += "; the time budget ran out with at least $($fileScan.folders_left) folder(s) not opened (raise -FileScanSeconds)" }
       if ($fileScan.links_not_followed) { $what += "; $($fileScan.links_not_followed) link(s) or mounted volume(s) not followed" }
       if (@($fileScan.lists_full).Count) { $what += "; too many different names to keep every one ($(@($fileScan.lists_full) -join ', '))" }
       if ($fileScan.folders_denied + $fileScan.folders_failed) { $what += "; $($fileScan.folders_denied) folder(s) refused, $($fileScan.folders_failed) unreadable, first: $($fileScan.first_error)" }
       $dp = $fileScan.dumps
-      Add-Source 'memory dump files' "files of 1 MiB or more, and by name" $(if ($dp.not_reached + $dp.failed + $dp.kept_elsewhere -or -not $fileScan.complete -or $dp.list_full) { 'partial' } else { 'read' }) @($dp.found).Count "$($dp.opened) of $($dp.candidates) files opened for their first bytes, $($dp.seconds) s; not reached: $($dp.not_reached), could not be opened: $($dp.failed), kept in the cloud: $($dp.kept_elsewhere)"
+      Add-Source 'memory dump files' "files of 1 MiB or more, and by name" $(if ($dp.not_reached + $dp.failed + $dp.kept_elsewhere + @($dp.places_refused).Count -or -not $fileScan.complete -or $dp.list_full) { 'partial' } else { 'read' }) @($dp.found).Count "$($dp.opened) of $($dp.candidates) files opened for their first bytes, $($dp.seconds) s; not reached: $($dp.not_reached), could not be opened: $($dp.failed), kept in the cloud: $($dp.kept_elsewhere)"
       $state = if ($fileScan.complete -and -not ($fileScan.folders_denied + $fileScan.folders_failed) -and -not @($fileScan.lists_full).Count) { 'read' } else { 'partial' }
       Add-Source 'file scan' ($scanRoots -join ', ') $state $fileScan.files $what $fileScan.folders_denied
     } catch { Add-Source 'file scan' 'fixed drives' (Get-FailureState $_) 0 "$($_.Exception.Message)" }

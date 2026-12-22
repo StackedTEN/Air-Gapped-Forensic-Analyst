@@ -1418,7 +1418,7 @@ ATTACK_RULES = [
      "tactics": ["Credential Access"],
      "match": lambda ev: _lineage_ev(ev, "T1003.001") + lsass.evidence_for(ev)
                          + [_prov(c) for c in _command_records(ev) if _DUMPING.search(c["text"])],
-     "ordinary": lambda ev: lsass.ordinary_evidence(ev), "why": "a program opened LSASS with the right to read it, and nothing recorded about it stands out. Windows, security and monitoring software do so all day"},
+     "ordinary": lambda ev: lsass.ordinary_evidence(ev), "why": "a program opened LSASS with the right to read it, and it is one of the programs of Windows or Defender that do so all day, in its own folder and signed by Microsoft"},
     # --- v2.9: privilege escalation in Active Directory (findings only, afa/privesc.py) ---
     {"id": "T1098.007", "name": "Account Manipulation: Additional Local or Domain Groups",
      "tactics": ["Persistence", "Privilege Escalation"],

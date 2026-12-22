@@ -136,7 +136,14 @@ class TestTwins:
         ("C:\\Users\\it\\AppData\\Local\\Chat\\chat.exe", signed("C:\\Users\\it\\AppData\\Local\\Chat\\chat.exe", microsoft=False, signer="O=Example Chat"), "", "lead"),
         # whoever it is, when the part of Windows that writes dumps is at work in it
         ("C:\\Windows\\System32\\Taskmgr.exe", signed("C:\\Windows\\System32\\Taskmgr.exe"), "C:\\Windows\\System32\\dbgcore.dll+1", "finding"),
-        ("C:\\Windows\\System32\\svchost.exe", signed("C:\\Windows\\System32\\svchost.exe"), "UNKNOWN(00000195)", "lead")])
+        ("C:\\Windows\\System32\\svchost.exe", signed("C:\\Windows\\System32\\svchost.exe"), "UNKNOWN(00000195)", "lead"),
+        # updaters, agents and Windows' own crash reporter
+        ("C:\\Program Files (x86)\\Google\\Temp\\GUM1.tmp\\GoogleUpdate.exe", None, "", "lead"), ("C:\\Users\\it\\AppData\\Local\\Google\\Update\\1.3\\GoogleUpdate.exe", None, "", "lead"),
+        ("C:\\Program Files\\Zabbix Agent\\agent.exe", signed("C:\\Program Files\\Zabbix Agent\\agent.exe", "NotSigned", False, ""), "", "lead"),
+        ("C:\\Program Files\\A\\a.exe", signed("C:\\Program Files\\A\\a.exe", "UnknownError", False, ""), "", "lead"),
+        ("C:\\Program Files\\A\\a.exe", signed("C:\\Program Files\\A\\a.exe", "HashMismatch", False, ""), "", "finding"),
+        ("C:\\ProgramData\\u\\u.exe", signed("C:\\ProgramData\\u\\u.exe", "NotSigned", False, ""), "", "finding"),
+        ("C:\\Windows\\System32\\WerFault.exe", signed("C:\\Windows\\System32\\WerFault.exe"), "C:\\Windows\\System32\\dbgcore.dll+1", "lead")])
     def test_who_opened_it(self, path, reader, trace, level):
         e = ev([opened(path, trace=trace)], readers=[reader] if reader else [])
         assert answer(e) == ((UNSEEN, []) if level is None else (READ, [(OPENED, level)]))
@@ -145,13 +152,47 @@ class TestTwins:
         if level is None:
             assert lsass_dump(e)["ordinary"][0]["path"] == path and any(o["id"] == "T1003.001" for o in map_attack(e)["ordinary"])
 
+    def test_a_dump_of_another_program_by_one_that_also_opened_lsass(self):
+        task, edr = "C:\\Windows\\System32\\Taskmgr.exe", "C:\\Program Files\\EDR\\s.exe"
+        chrome = "C:\\Users\\it\\AppData\\Local\\Temp\\chrome.DMP"
+        for rows, disk in (([opened(task, "0x1410"), wrote(chrome, by=task)], [dump(chrome, lsass=False)]), ([opened(task, "0x1410"), wrote(chrome, by=task)], []), ([opened(edr), wrote("C:\\ProgramData\\EDR\\crash.dmp", by=edr)], [])):
+            e = ev(rows, dumps=disk, readers=[signed(task), signed(edr, microsoft=False, signer="O=EDR")])
+            assert answer(e) == (READ, [(OPENED, "lead")]) and "T1003.001" not in techniques(e)
+        # and even a program that is a finding, when the file says whose dump it is
+        assert answer(ev([opened(), wrote(chrome)], dumps=[dump(chrome, lsass=False)]))[0] == READ
+
+    def test_a_crash_of_lsass(self):
+        wer, out = "C:\\Windows\\System32\\WerFault.exe", "C:\\Windows\\System32\\config\\systemprofile\\AppData\\Local\\CrashDumps\\lsass.exe.612.dmp"
+        e = ev([opened(wer, "0x1fffff", trace="C:\\Windows\\System32\\dbgcore.dll+1"), wrote(out, by=wer)], readers=[signed(wer)])
+        assert answer(e)[0] == DUMPED and {level for _, level in answer(e)[1]} == {"lead"} and techniques(e) == []
+
+    def test_a_dump_only_the_journal_shows(self):
+        j = {"journal": {"records": 9, "dumps": [{"ts": "2026-05-02T10:00:05Z", "path": "C:\\Users\\Public\\debug.dmp", "what": "deleted", "source": "USN 9"}]}}
+        r = lsass_dump(ev([opened()], journal=j))
+        assert r["answer"] == READ and any(i["kind"] == NAMED and "debug.dmp" in i["statement"] for i in r["items"]) and "No dump was found" not in r["text"]
+
+    def test_the_first_record_dates_it(self):
+        t = map_attack(ev([opened(ts="2026-05-02T12:00:00Z"), opened(ts="2026-05-01T08:00:00Z")]))["techniques"]
+        assert [x["first_seen"] for x in t if x["id"] == "T1003.001"] == ["2026-05-01T08:00:00Z"]
+
+    def test_a_lead_is_not_shown_as_ordinary(self):
+        path = "C:\\Windows\\System32\\svchost.exe"
+        assert not any(o["id"] == "T1003.001" for o in map_attack(ev([opened(path, trace="UNKNOWN(1)")], readers=[signed(path)]))["ordinary"])
+
+    def test_defenders_own_detection(self):
+        assert answer(ev(events=[{"event_id": 1116, "ts": T, "channel": DEFENDER, "target_info": "Behavior:Win32/LsassDump.A", "detail": "x"}])) == (SIGNS, [(STOPPED, "lead")])
+
+    def test_a_flag_that_does_nothing(self):
+        key = "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\lsass.exe"
+        assert answer(ev(guard={"settings": [{"key": key, "values": {"GlobalFlag": "0", "AuditLevel": "8"}}]})) == (UNSEEN, []) and answer(ev(guard={"settings": [{"key": key, "values": {"GlobalFlag": "512"}}]}))[0] == SIGNS
+
     def test_asking_for_less_than_reading_is_nothing(self):
         assert answer(ev([opened(access="0x1000")])) == (UNSEEN, [])
 
     def test_windows_own_audit(self):
         row = {"event_id": 4656, "ts": T, "channel": "Security", "target_info": "\\Device\\HarddiskVolume3\\Windows\\System32\\lsass.exe", "properties": f"AccessMask=0x1010; Program={EVIL}", "status": "granted", "detail": "x"}
         assert answer(ev(events=[row]))[0] == READ
-        assert answer(ev(events=[{**row, "status": "refused"}]))[0] == UNSEEN and answer(ev(events=[{**row, "target_info": "C:\\Windows\\explorer.exe"}]))[0] == UNSEEN
+        assert answer(ev(events=[{**row, "status": "refused"}])) == (SIGNS, [(STOPPED, "lead")]) and answer(ev(events=[{**row, "target_info": "C:\\Windows\\explorer.exe"}]))[0] == UNSEEN
 
     def test_the_rule_of_another_kind_and_the_usual_reader_it_noted(self):
         svchost = "C:\\Windows\\System32\\svchost.exe"
@@ -173,6 +214,7 @@ class TestWhatWasMissing:
     @pytest.mark.parametrize("change, words", [
         ({"sysmon_present": False}, "Sysmon did not run"), ({}, "recorded no event 10"), ({"audit_policy": [{"guid": KERNEL, "setting": "No Auditing", "value": "0"}]}, "was off at collection"),
         ({"audit_policy": []}, "is not known"), ({"lsass_guard": {}}, "was not collected"), ({"lsass_guard": {"asr_rules": [{"id": RULE, "action": "0"}]}}, "rule against credential theft from LSASS was not on"),
+        ({"audit_policy": [{"guid": KERNEL, "setting": "Failure", "value": "2"}]}, "only refused requests"), ({"events": [{"log": "Security", "event_id": 4663, "state": "denied"}]}, "event 4663 (denied)"),
         ({"events": [{"log": "Security", "event_id": 4656, "complete": False, "complete_since": T, "first_of_combination": 3, "repeats_not_kept": 5}]}, "Not every record was kept")])
     def test_each_gap_is_named(self, change, words):
         e = ev()
@@ -184,6 +226,8 @@ class TestWhatWasMissing:
         e = ev()
         e.file_scan = {}
         assert "No search for dump files was made" in " ".join(lsass_dump(e)["missing"])
+        assert "could not be read" in " ".join(lsass_dump(ev(search={"places_refused": ["C:\\Windows: denied"]}))["missing"]) and "was cleared" in " ".join(lsass_dump(ev(events=[{"event_id": 1102, "channel": "Security", "ts": T}]))["missing"])
+        assert "no event 10 for LSASS" in " ".join(lsass_dump(ev([{**opened(), "target_image": "C:\\a.exe"}]))["missing"])
         assert "no change journal" in " ".join(lsass_dump(ev(journal={}))["missing"])
 
     def test_protection_says_what_was_possible(self):
@@ -246,6 +290,13 @@ class TestAcrossTheTool:
     @pytest.mark.parametrize("q", ["Which security packages are loaded into LSASS?", "Who held a handle to LSASS?", "Which account logged on last?"])
     def test_other_questions_stay_elsewhere(self, q):
         assert "lsass_dump" not in [c.name for c in OfflinePlanner().investigate(q, load_package(f"{CASE}/web-01")[0]).tool_calls]
+
+    def test_the_boot_time_follows_the_clock_too(self):
+        assert corrected_evidence(ev(host_meta={"boot_time": T}), {"measured": True, "applied_seconds": 3600}).host_meta["boot_time"] == "2026-05-02T09:00:00Z"
+
+    def test_afterwards_counts_from_the_dump(self):
+        r = lsass_dump(ev([opened("C:\\Program Files\\S\\s.exe", ts="2026-04-20T10:00:00Z")], dumps=[dump()], readers=[signed("C:\\Program Files\\S\\s.exe", microsoft=False, signer="O=S")]))
+        assert r["when"] == ["2026-05-02T09:59:00Z"] and r["reset"]
 
     def test_the_times_follow_the_clock(self):
         e = corrected_evidence(ev(dumps=[dump()]), {"measured": True, "applied_seconds": 3600})

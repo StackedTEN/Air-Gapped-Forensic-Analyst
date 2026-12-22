@@ -217,8 +217,8 @@ def case_lsass(case: Case) -> dict:
     for name, ev in case.evidence.items():
         r = lsass_dump(ev)
         since = r["when"][0] if r["when"] else ""
-        hosts.append({"host": name, "package": case.packages.get(name, ""), "since": since, **{k: r[k] for k in ("answer", "text", "items", "missing", "protection", "accounts_at_risk", "note")}})
-        names = {a["account"].lower() for a in r["accounts_at_risk"]}
+        hosts.append({"host": name, "package": case.packages.get(name, ""), "since": since, **{k: r[k] for k in ("answer", "text", "items", "missing", "protection", "accounts_at_risk", "reset", "note")}})
+        names = {a["account"].lower(): a["domain"].lower() for a in r["accounts_at_risk"]}
         if not names or not since:
             continue
         for other, oe in case.evidence.items():
@@ -230,7 +230,8 @@ def case_lsass(case: Case) -> dict:
                     continue
                 g = groups.setdefault((bare(str(e.get("user"))).lower(), str(e.get("src_ip") or e.get("src_host") or "")), {
                     "account": bare(str(e.get("user"))), "dumped_on": name, "used_on": other, "package": case.packages.get(other, ""), "from": str(e.get("src_ip") or e.get("src_host") or "the host itself"),
-                    "first": str(e.get("ts") or ""), "count": 0, "evidence": e.get("detail", ""), "source": e.get("source", "")})
+                    "first": str(e.get("ts") or ""), "count": 0, "evidence": e.get("detail", ""), "source": e.get("source", ""),
+                    "same": "the same name and domain" if names[bare(str(e.get("user"))).lower()] and names[bare(str(e.get("user"))).lower()] == str(e.get("target_domain") or "").lower() else "only the name is known to be the same"})
                 g["count"] += 1
                 if timeutil.key(str(e.get("ts") or "")) < timeutil.key(g["first"]):
                     g.update(first=str(e.get("ts") or ""), evidence=e.get("detail", ""), source=e.get("source", ""))

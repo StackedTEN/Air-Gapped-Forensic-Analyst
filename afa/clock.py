@@ -128,6 +128,8 @@ def corrected_evidence(ev, info: dict):
         changes[attr] = rows
     for attr in ("file_scan", "transfer_tools", "live_memory", "process_memory", "journal"):
         changes[attr] = _shift_nested(getattr(ev, attr), n)
+    if (getattr(ev, "host_meta", None) or {}).get("boot_time"):
+        changes["host_meta"] = {**ev.host_meta, "boot_time": shift(ev.host_meta["boot_time"], n)}
     return dataclasses.replace(ev, **changes)
 
 

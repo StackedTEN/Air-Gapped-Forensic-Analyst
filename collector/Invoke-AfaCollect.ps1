@@ -567,7 +567,12 @@ $CollectCore = {
     switch ($key) {
       { @('host', 'endpoint', 'url') -contains $_ } { return (Get-HostOnly $v) }
       'port' { if ($v -match '^\d{1,5}$') { return $v }; return '' }
-      'user' { if ($v -match '^[A-Za-z0-9._+\-]{1,64}(?:[@\\][A-Za-z0-9.\-]{1,100})?$') { return $v }; return '' }
+      'user' {
+        # an account name, and nothing that has the look of a key or token used in its place
+        if ($v -cmatch '^[A-Z0-9]{16,}$' -or $v -match '^[0-9a-f]{16,}$' -or
+            ($v -notmatch '[@\\]' -and $v.Length -ge 12 -and $v -cmatch '[a-z]' -and $v -cmatch '[A-Z]' -and $v -match '\d')) { return '' }
+        if ($v -match '^[A-Za-z0-9._+\-]{1,64}(?:[@\\][A-Za-z0-9._\-]{1,100})?$') { return $v }; return ''
+      }
       'remote' {   # the remote another one wraps: its name, or the type of one written out in place
         if ($v -match '^([A-Za-z0-9_][A-Za-z0-9_ .+\-]{0,60}):') { return "$($Matches[1]):" }
         if ($v -match '^:([a-z0-9]{1,30})\b') { return ":$($Matches[1])" }
@@ -575,6 +580,12 @@ $CollectCore = {
       }
       default { if ($v -match '^[A-Za-z0-9._\-]{1,40}$') { return $v }; return '' }
     }
+  }
+  function Get-SafeName([string]$v) {
+    # a site's or remote's own name, typed by a person: a plain name, or user@host as WinSCP writes it
+    $v = "$v".Trim()
+    if ($v -match '^[A-Za-z0-9_][A-Za-z0-9_ .+()/\-]{0,80}$' -or $v -match '^[A-Za-z0-9._\-]{1,64}@[A-Za-z0-9.\-]{1,100}$') { return $v }
+    return '(a name that was not kept)'
   }
   function ConvertFrom-RcloneConfig([string[]]$lines) {
     if (@($lines | Where-Object { $_ -match '^\s*RCLONE_ENCRYPT_V\d' -or $_ -match 'Encrypted rclone configuration' }).Count) {
@@ -584,7 +595,7 @@ $CollectCore = {
     foreach ($l in $lines) {
       if ($l -match '^\s*[;#]') { continue }
       if ($l -match '^\s*\[(.+)\]\s*$') {
-        $cur = [ordered]@{ name = $Matches[1]; settings = [ordered]@{}; secrets_present = (New-Object System.Collections.ArrayList) }
+        $cur = [ordered]@{ name = (Get-SafeName $Matches[1]); settings = [ordered]@{}; secrets_present = (New-Object System.Collections.ArrayList) }
         [void]$list.Add($cur); continue
       }
       if ($null -ne $cur -and $l -match '^\s*([A-Za-z0-9_\-]+)\s*=\s*(.*)$') {
@@ -597,6 +608,8 @@ $CollectCore = {
         }
       }
     }
+    # a WebDAV share can use its token as the account name: never kept for that type
+    foreach ($r in $list) { if ("$($r.settings['type'])" -eq 'webdav' -and $r.settings['user']) { $r.settings.Remove('user'); [void]$r.secrets_present.Add('another setting') } }
     return @{ encrypted = $false; remotes = @($list) }
   }
   function ConvertFrom-WinScpIni([string[]]$lines) {
@@ -605,7 +618,7 @@ $CollectCore = {
       if ($l -match '^\s*\[(.+)\]\s*$') {
         $cur = $null
         if ($Matches[1] -match '^Sessions\\(.+)$') {
-          $cur = [ordered]@{ name = [uri]::UnescapeDataString($Matches[1]); settings = [ordered]@{}; secrets_present = (New-Object System.Collections.ArrayList) }
+          $cur = [ordered]@{ name = (Get-SafeName ([uri]::UnescapeDataString($Matches[1]))); settings = [ordered]@{}; secrets_present = (New-Object System.Collections.ArrayList) }
           [void]$list.Add($cur)
         }
         continue
@@ -1931,7 +1944,7 @@ $CollectCore = {
     if (-not (Test-Path -LiteralPath $key)) { continue }
     $found = New-Object System.Collections.ArrayList
     foreach ($sk in @(Get-ChildItem -LiteralPath $key -ErrorAction SilentlyContinue)) {
-      $one = [ordered]@{ name = [uri]::UnescapeDataString($sk.PSChildName); settings = [ordered]@{}; secrets_present = (New-Object System.Collections.ArrayList) }
+      $one = [ordered]@{ name = (Get-SafeName ([uri]::UnescapeDataString($sk.PSChildName))); settings = [ordered]@{}; secrets_present = (New-Object System.Collections.ArrayList) }
       foreach ($vn in $sk.GetValueNames()) { Add-WinScpSetting $one $vn "$($sk.GetValue($vn))" }
       [void]$found.Add($one)
     }

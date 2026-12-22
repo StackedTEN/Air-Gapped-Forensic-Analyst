@@ -461,6 +461,7 @@ Check 'v2.9 rclone settings: where it was pointed, never a secret' {
     '[w]', 'type = webdav', 'url = https://h.example.test/share/SECRET6#SECRET7', 'bearer_token = SECRET8',
     '[f]', 'type = ftp', 'host = user:SECRET9@ftp.example.test', 'user = ops:SECRET10',
     '[c]', 'type = crypt', 'remote = :sftp,host=h,user=u,pass=SECRET11:bucket', 'key_pem = -----BEGIN', 'SECRET12miieabcd==', 'SECRET13x = y',
+    '[a:SECRET17@h]', 'type = ftp', '[nc]', 'type = webdav', 'user = tok', '[k]', 'type = s3', 'user = AKIASECRET1EXAMPLE7',
     '[c2]', 'type = crypt', 'remote = mega:SECRET14/dir', '[u]', 'type = webdav', 'url = https://user:SECRET15/b@h.example.test', '[v]', 'url = https://user:a@SECRET16@h.example.test')
   $j = ConvertTo-Json @($c.remotes) -Depth 6
   $by = @{}; foreach ($r in $c.remotes) { $by[$r.name] = $r }
@@ -469,8 +470,15 @@ Check 'v2.9 rclone settings: where it was pointed, never a secret' {
     ($by.s3.settings.endpoint -eq 's3.example.test') -and ($by.s3.secrets_present.Count -eq 2) -and ($by.w.settings.url -eq 'h.example.test') -and
     ($by.f.settings.host -eq 'ftp.example.test') -and ($by.f.settings.user -eq '') -and ($by.c.settings.remote -eq ':sftp') -and ($by.c2.settings.remote -eq 'mega:') -and
     ($by.c.secrets_present -contains 'another setting') -and ($by.u.settings.url -eq '') -and ($by.v.settings.url -eq 'h.example.test') -and
+    (-not $by.nc.settings.Contains('user')) -and ($by.k.settings.user -eq '') -and
     $e.encrypted -and (@($e.remotes).Count -eq 0)
   if ($ok) { $true } else { $j }
+}
+
+Check 'v2.9 names and accounts: plain ones kept, key-like ones dropped' {
+  ((Get-SafeName 'backup site') -eq 'backup site') -and ((Get-SafeName 'ops@203.0.113.9') -eq 'ops@203.0.113.9') -and ((Get-SafeName 'ops:pw@h') -like '(a name*') -and
+  ((Get-SafeSetting 'user' 'CORP\svc_backup') -eq 'CORP\svc_backup') -and ((Get-SafeSetting 'user' 'someone@example.test') -eq 'someone@example.test') -and
+  ((Get-SafeSetting 'user' 'drop01') -eq 'drop01') -and ((Get-SafeSetting 'user' 'Xy7TokenSecret9Q') -eq '') -and ((Get-SafeSetting 'user' 'AKIAIOSFODNN7EXAMPLE') -eq '')
 }
 
 Check 'v2.9 WinSCP settings and logs carry no secret' {

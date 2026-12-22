@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 
 from . import coverage as _cov
-from .execution import PROVES, execution_evidence
+from .execution import PROVES, _place, execution_evidence
 from .findings import bare, commands, file_name, program
 
 # files: exact names (the collector's $ToolNames is the same list); starts: versioned names;
@@ -40,6 +40,8 @@ TOOLS: list[dict] = [
     {"id": "psexec", "name": "PsExec", "use": "runs commands on other hosts",
      "files": ["psexec.exe", "psexec64.exe", "psexesvc.exe"], "starts": [], "product": r"psexec", "command": ""},
 ]
+# a file still named after its product was not renamed (unrar.exe, 7z2408-x64.exe, rclonebrowser.exe)
+_OWN_WORDS = ("adfind", "scanner", "rclone", "mega", "winscp", "7z", "rar", "anydesk", "psexec")
 DUAL_USE = "These tools have ordinary uses. Being here, or having run, is a fact about the host and not a verdict."
 
 
@@ -55,7 +57,7 @@ def _renamed(ev) -> dict[str, tuple[dict, str]]:
 
     def look(path: str, original: str, where: str) -> None:
         # an installer or uninstaller carries its product's name and is not the tool itself
-        if not path or tool_of(path) or not original or re.search(r"\\(?:unins|setup)[^\\]*$", path.lower()):
+        if not path or tool_of(path) or not original or any(w in file_name(path) for w in _OWN_WORDS) or re.search(r"\\(?:unins|setup)[^\\]*$", path.lower()):
             return
         t = tool_of(original) or next((t for t in TOOLS if re.search(t["product"], original.strip().lower())), None)
         if t:
@@ -134,8 +136,12 @@ def attacker_toolkit(ev, tool: str | None = None) -> dict:
         t = t or shape
         name = file_name(prog) or "?"
         # attach to the one entry with that file name; otherwise it stands by itself
-        same = [e for e in found.values() if e["id"] == t["id"] and e["file"].lower() == name]
-        e = same[0] if len(same) == 1 else entry(t, "", name)
+        # (the same file, when the command gives a path; the only one of that name, when it does not)
+        rest = _place(prog)[1]
+        same = [e for e in found.values() if e["id"] == t["id"] and e["file"].lower() == name
+                and (not rest or not e["path"] or _place(e["path"])[1] == rest)]
+        same = [e for e in same if e["path"]] or same
+        e = same[0] if len(same) == 1 else entry(t, prog if rest else "", name)
         e["ran"] = e["ran"] or c["how"] in ("was run", "was running at collection")
         e["commands"].append(c["cite"])
         if shape and "its command line has the form of" not in " ".join(e["notes"]):

@@ -38,8 +38,8 @@ def _z(ts: str) -> str:
 def _window(a: dict) -> dict:
     """The busiest unbroken run of writing, from the per-minute counts; the whole span without them."""
     first, last = a.get("first_modified", ""), a.get("last_modified", "")
-    bins = sorted(((timeutil.parse(_z(m.get("minute", ""))), int(m.get("count") or 0)) for m in a.get("minutes") or []
-                   if timeutil.parse(_z(m.get("minute", "")))), key=lambda x: x[0])
+    bins = sorted(((timeutil.parse(_z(m.get("minute") or "")), int(m.get("count") or 0)) for m in a.get("minutes") or []
+                   if timeutil.parse(_z(m.get("minute") or ""))), key=lambda x: x[0])
     if not bins:
         return {"start": first, "end": last, "files": a.get("count", 0), "outside": 0}
     runs, cur = [], [bins[0]]
@@ -68,6 +68,8 @@ def encryption_activity(ev) -> dict:
         if int(a.get("count") or 0) < MASS_FILES or int(a.get("folders") or 0) < MASS_FOLDERS:
             continue
         w = _window(a)
+        if w["files"] < MASS_FILES:
+            continue                            # a few files a night for months is a backup, not an encryptor
         notes = []
         for n in repeated:                      # first written inside the window, or shortly after it
             into = timeutil.seconds_between(n.get("first_created"), w["start"])

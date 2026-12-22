@@ -15,7 +15,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from . import execution, sources
+from . import execution, journal, sources
 from .loader import Evidence
 from .normalize import (normalize_browser, normalize_events, normalize_mft,
                         normalize_prefetch, normalize_shimcache, normalize_sysmon,
@@ -173,6 +173,14 @@ def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]
         sources.annotate(ev.events, ev.raw_logs, ev.host)
         # v2.9: Amcache, SRUM and Shimcache, parsed from the hash-checked copies
         execution.load_raw(root, manifest, ev)
+        # v2.14: the change journal, with its paths put together from the drive's folder names
+        try:
+            ev.journal = journal.from_package(root, manifest, ev.host)
+            if ev.journal.get("file"):
+                ev.parsed_files["change journal"] = {"file": ev.journal["file"], "parsed": ev.journal["parsed"], "error": "" if ev.journal["parsed"] else "it holds no valid record"}
+        except Exception as exc:  # noqa: BLE001 - one damaged file never stops the rest of a package
+            ev.journal = {"file": "journal.json", "sha256": "", "host": ev.host, "read": [], "unread": [], "journal": {}, "mft": {}, "own": True,
+                          "error": f"could not be read: {type(exc).__name__}"}
         return ev, manifest
     finally:
         if tmp:

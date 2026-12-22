@@ -250,7 +250,12 @@ to survive another examiner checking it. These are invariants, each with a test:
 
 ### File system journals (`afa/journal.py`, `afa journal`)
 
-- AFA reads a Velociraptor collection the operator ran. It never runs, bundles or downloads Velociraptor. Results are known by their columns.
+- **AFA's own collector reads the journal** (`Read-DriveJournal`), with four read-only volume queries: 0x900F4, 0x900BB, 0x900B3 and, for file record times, 0x90068. A test lists every control code
+  that is sent. Never add one that writes, creates or deletes a journal. The records are saved as Windows gives them and decoded only in `afa/journal.py` (`from_package`), and only when the custody list covers them.
+- A path is the one the folder had **at that record's number** (`_Paths`): a folder moved out of `Users\Public` must not take its history along. An unknown folder is shown as `(folder not known)`, never guessed.
+- A drive whose journal is off, refused, cut at the cap or not reached is said in `journal.json`, in the source state and in the answer.
+- `$FILE_NAME` times from the live listing (`times_from: live`) are never counted as timestomping: the listing covers a few folders. The record is used only when the volume serial, the sequence number and the name all match.
+- A Velociraptor collection is an optional extra: it replaces the package's journal only when it covers the same drives and has folders. AFA reads a collection the operator ran. It never runs, bundles or downloads Velociraptor. Results are known by their columns.
 - Rows are added up as they stream past; a journal has hundreds of thousands. Lists are capped at `KEEP` and what is over is counted and said.
 - Created, renamed and deleted programs are **facts** and map to no technique: installers do the same all day. Renames feed `ransom.py`, whose
   rules do not change; only the window's source does, and its wording says which one it was.
@@ -387,7 +392,7 @@ afa/livemem.py    the live memory tier read back: mapped files, unexplained code
 afa/procmem.py    what reading process memory showed: replaced programs, changed code, hidden programs; two finding rules
 afa/lsa.py        the packages Windows is told to load into LSASS, and who signed them
 afa/memory.py     an existing Volatility 3 run (malfind, ldrmodules, netscan), read offline
-afa/journal.py    a Velociraptor collection's $UsnJrnl and $MFT: renames, deletions, reach; raw $J too
+afa/journal.py    the change journal our collector saved (or a Velociraptor collection's, with $MFT): renames, deletions, paths, reach
 afa/vpn.py        VPN logs of five vendors: sessions, inside addresses, rejected logins, the 4624s behind them; leads
 afa/esxi.py       ESXi host logs: logins, commands (secrets left out), servers stopped; one finding rule, leads
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have, as leads
@@ -426,7 +431,7 @@ tests/validate_live_package.py the analyzer's check of a package from a real liv
 A **collection package** = normalized artifact JSON files (`events.json`, `registry.json`,
 `processes.json`, `network.json`, `users.json`, `services.json`, `drivers.json` (collector 2.10+), `programs.json`, plus
 `prefetch/shimcache/filesystem/browser/wmi/tasks.json`, a `sysmon.json` when the host ran Sysmon
-(collector 2.4+), and a `coverage.json`, and with collector 2.9+ `file_scan.json`, `transfer_tools.json` and a `raw/`
+(collector 2.4+), and a `coverage.json`, and with collector 2.9+ `file_scan.json`, `transfer_tools.json`, with 2.14+ `journal.json`, and a `raw/`
 folder of copied files, and a `live_memory.json` and `process_memory.json` when those were asked for) plus a
 `manifest.json` carrying chain-of-custody (case id, operator, host, collector version, time),
 the host's measured `clock` offset (collector 2.2+), the host's domain membership and the
@@ -449,7 +454,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
 multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `stack` · `gui --packages`. The
-evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. A Velociraptor collection: `journal`. VPN logs: `vpn`. ESXi host logs: `esxi`.
+evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. The change journal (the package's own, or a Velociraptor collection): `journal`. VPN logs: `vpn`. ESXi host logs: `esxi`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
 run `--mode offline` (default) or `--mode local`, and refuse cloud. `gui` binds `127.0.0.1:8420` by default.
@@ -481,7 +486,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1261 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1288 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

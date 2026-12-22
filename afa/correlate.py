@@ -288,11 +288,12 @@ def load_case(spec, verify: bool = True, journals: list[dict] | None = None) -> 
             continue
         ev, manifest = load_package(p, verify=verify)
         clock = clock_info(manifest)
-        from .journal import merge, names_host
+        from .journal import attach, merge, names_host
         for j in journals or []:            # on the host's own clock, so it is corrected with everything else
             if not j["error"] and not j.get("beside") and names_host(j, ev.host):
-                if not ev.journal:
-                    ev.journal, j["beside"] = dict(j), ev.host
+                if not ev.journal or ev.journal.get("own"):
+                    if attach(ev, {**j, "unread": list(j["unread"])}):
+                        j["beside"] = ev.host
                 elif merge(ev.journal, j):
                     j["beside"] = ev.host
         hosts.append(_host_model(p, corrected_evidence(ev, clock), manifest, custody, clock))

@@ -71,7 +71,7 @@ Check 'targets: each one event ID, newest-first cap, 4624 and 4672 filtered at t
   ($EventTargets | Where-Object { $_.Id -eq 4624 }).Filter -like "*TargetUserSid']!='S-1-5-18'*" -and
   @($EventTargets | Where-Object { $_.Log -like '*RDPClient*' }).Count -eq 5 -and
   @($EventTargets | Where-Object { $_.Id -in 4698, 4699 -and $_.Log -eq 'Security' }).Count -eq 2 -and
-  $CollectorVersion -eq '2.13.0'
+  $CollectorVersion -eq '2.14.0'
 }
 
 Check 'v2.8 targets: DC authentication, directory, shares, Defender, inbound RDP, classic PowerShell' {
@@ -501,7 +501,108 @@ Check 'v2.9 WinSCP settings and logs carry no secret' {
 # must be recorded as denied and never read another way.
 $elevated = $false
 try { $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator) } catch { }
+# v2.14: the change journal through a stand-in for the volume queries
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Reflection; using System.Runtime.InteropServices; using System.Text;
+public static class FakeVolume {
+  public static byte[] Journal = new byte[0]; public static long First = 0; public static List<byte[]> Files = new List<byte[]>(); public static int Off = 0, Overtake = 0, Batch = 4096; public static List<string> Asked = new List<string>();
+  [DllImport("kernel32.dll", EntryPoint = "SetLastError", SetLastError = true)] static extern void Native(uint e);
+  static bool Fail(int code) { MethodInfo m = typeof(Marshal).GetMethod("SetLastPInvokeError"); if (m != null) m.Invoke(null, new object[] { code }); else Native((uint)code); return false; }
+  public static byte[] Record(ulong file, ulong parent, long usn, uint reason, uint attributes, string name) {
+    byte[] t = Encoding.Unicode.GetBytes(name); int n = (60 + t.Length + 7) & ~7; byte[] b = new byte[n];
+    BitConverter.GetBytes(n).CopyTo(b, 0); b[4] = 2; BitConverter.GetBytes(file).CopyTo(b, 8); BitConverter.GetBytes(parent).CopyTo(b, 16); BitConverter.GetBytes(usn).CopyTo(b, 24);
+    BitConverter.GetBytes(new DateTime(2026, 5, 2, 10, 0, 0, DateTimeKind.Utc).ToFileTimeUtc() + usn).CopyTo(b, 32); BitConverter.GetBytes(reason).CopyTo(b, 40); BitConverter.GetBytes(attributes).CopyTo(b, 52);
+    BitConverter.GetBytes((ushort)t.Length).CopyTo(b, 56); b[58] = 60; t.CopyTo(b, 60); return b;
+  }
+  // records one after another, never across a page
+  public static void Fill(int count) {
+    List<byte> all = new List<byte>();
+    for (int i = 0; i < count; i++) {
+      string name = "file" + i + ".docx"; int n = Record(1, 1, 0, 0, 0, name).Length;
+      if (all.Count % 4096 + n > 4096) while (all.Count % 4096 != 0) all.Add(0);
+      all.AddRange(Record((ulong)(1000 + i), 0x0001000000000028, all.Count, 0x100, 0x20, name));
+    }
+    Journal = all.ToArray();
+  }
+  public static bool DeviceIoControl(object volume, uint control, byte[] input, uint inLength, byte[] output, uint outLength, ref uint got, IntPtr overlapped) {
+    Asked.Add("0x" + control.ToString("x8")); got = 0;
+    if (Off != 0) return Fail(Off);
+    if (control == 0x000900F4) {
+      BitConverter.GetBytes((ulong)77).CopyTo(output, 0); BitConverter.GetBytes(First).CopyTo(output, 8); BitConverter.GetBytes((long)Journal.Length).CopyTo(output, 16); BitConverter.GetBytes(33554432L).CopyTo(output, 40); got = 56; return true;
+    }
+    if (control == 0x000900BB) {
+      if (Overtake > 0) { First = Overtake; Overtake = 0; }
+      long at = BitConverter.ToInt64(input, 0);
+      if (BitConverter.ToUInt64(input, 32) != 77 || BitConverter.ToUInt32(input, 8) != 0xFFFFFFFF) return Fail(87);
+      if (at < First) return Fail(1181);
+      int o = 8;
+      while (at < Journal.Length && o < Batch) { int n = BitConverter.ToInt32(Journal, (int)at); if (n == 0) { at = (at / 4096 + 1) * 4096; continue; } Array.Copy(Journal, at, output, o, n); o += n; at += n; }
+      BitConverter.GetBytes(at).CopyTo(output, 0); got = (uint)o; return true;
+    }
+    if (control == 0x000900B3) {
+      int i = (int)BitConverter.ToInt64(input, 0); if (i >= Files.Count) return Fail(38);
+      int o = 8; for (int k = 0; k < 3 && i < Files.Count; k++, i++) { Files[i].CopyTo(output, o); o += Files[i].Length; }
+      BitConverter.GetBytes((long)i).CopyTo(output, 0); got = (uint)o; return true;
+    }
+    return Fail(1);
+  }
+}
+'@
+function Get-Journal([int64]$cap = 1GB, [double]$limit = 1e9) {
+  $to = New-Object System.IO.MemoryStream; $r = Read-ChangeJournal ([FakeVolume]) $null $to $cap ([System.Diagnostics.Stopwatch]::StartNew()) $limit
+  $r.data = $to.ToArray(); return $r
+}
+[FakeVolume]::Fill(500)
+Check 'v2.14 the whole journal is read, batch after batch, as Windows gives it' {
+  $r = Get-Journal; $n = 0; $at = 0; while ($at -lt $r.data.Length) { $n++; $at += [BitConverter]::ToInt32($r.data, $at) }
+  if ($n -eq 500 -and $r.complete -and $r.start -eq 0 -and $r.reached -eq $r.next -and $r.bytes -eq $r.data.Length -and $r.id -eq '000000000000004d') { $true } else { "$n records, $($r.complete), $($r.reached) of $($r.next)" }
+}
+Check 'v2.14 over the cap, the newest records from a page border' {
+  $r = Get-Journal 10000
+  if ($r.start % 4096 -eq 0 -and $r.start -gt 0 -and $r.next - $r.start -le 10000 -and [BitConverter]::ToInt64($r.data, 24) -eq $r.start -and $r.reached -eq $r.next) { $true } else { "start $($r.start) of $($r.next)" }
+}
+Check 'v2.14 records overwritten during the read are said, and the rest is read' {
+  [FakeVolume]::Overtake = 8192; $r = Get-Journal; [FakeVolume]::First = 0
+  if ($r.overtaken -and $r.start -eq 8192 -and $r.complete -and [BitConverter]::ToInt64($r.data, 24) -eq 8192) { $true } else { "$($r.overtaken) $($r.start) $($r.code)" }
+}
+Check 'v2.14 a drive without a journal, and a budget that runs out' {
+  [FakeVolume]::Off = 1179; $r = Get-Journal; [FakeVolume]::Off = 0; $s = Get-Journal 1GB -1
+  $r.code -eq 1179 -and -not $r.complete -and -not $s.complete -and $s.bytes -eq 0
+}
+Check 'v2.14 folders are kept and files are only counted' {
+  for ($i = 0; $i -lt 10; $i++) { [FakeVolume]::Files.Add([FakeVolume]::Record([uint64](40 + $i), 5, 0, 0, $(if ($i % 2) { 0x20 } else { 0x10 }), "n$i")) }
+  $to = New-Object System.IO.MemoryStream; $r = Read-FolderNames ([FakeVolume]) $null $to ([System.Diagnostics.Stopwatch]::StartNew()) 1e9
+  if ($r.folders -eq 5 -and $r.files -eq 5 -and $r.complete -and $to.Length -eq 5 * 64) { $true } else { "$($r.folders) $($r.files) $($to.Length)" }
+}
+Check 'v2.14 only reading queries are sent to the volume' {
+  $text = "$($body.Extent.Text)"; $sent = @([regex]::Matches($text, '\[uint32\](0x0009[0-9A-Fa-f]{4})') | ForEach-Object { $_.Groups[1].Value.ToUpper() } | Sort-Object -Unique) -join ','
+  if ($sent -eq '0X00090068,0X00090073,0X000900B3,0X000900BB,0X000900F4') { $true } else { $sent }
+}
+Check 'v2.14 the second set of times from a file record' {
+  $b = New-Object byte[] 1024; ([byte[]](0x46, 0x49, 0x4C, 0x45)).CopyTo($b, 0); $b[0x14] = 0x38
+  $t = { param($s) [BitConverter]::GetBytes([DateTime]::Parse($s).ToFileTimeUtc()) }
+  $b[0x38] = 0x10; $b[0x3C] = 0x60; $b[0x4C] = 0x18; (& $t '2026-05-02T10:00:03.1234567Z').CopyTo($b, 0x38 + 0x18 + 16)
+  $o = 0x98; foreach ($name in 2, 1) { $b[$o] = 0x30; $b[$o + 4] = 0x70; $b[$o + 20] = 0x18; (& $t "2026-05-0${name}T10:00:00.7654321Z").CopyTo($b, $o + 0x18 + 8); (& $t '2026-05-02T10:00:02Z').CopyTo($b, $o + 0x18 + 16); $b[$o + 0x18 + 65] = $name; $b[$o + 0x18 + 64] = 5; [System.Text.Encoding]::Unicode.GetBytes('a.exe').CopyTo($b, $o + 0x18 + 66); $o += 0x70 }
+  ([byte[]](0xFF, 0xFF, 0xFF, 0xFF)).CopyTo($b, $o)
+  $r = ConvertFrom-FileRecord $b 0 1024 'A.EXE'
+  if ((ConvertFrom-FileRecord $b 0 1024 'other.exe').created) { return 'another name was taken for this one' }
+  if ($r.created -eq '2026-05-01T10:00:00.7654321Z' -and $r.changed -eq '2026-05-02T10:00:03.1234567Z' -and $null -eq (ConvertFrom-FileRecord (New-Object byte[] 1024) 0 1024 'a.exe')) { $true } else { "$($r.created) $($r.changed)" }
+}
+
 if ($elevated) {
+  Check 'v2.14 a rename on the real system drive is in its journal, with its folder' {
+    $dir = Join-Path $env:SystemDrive ('\afa-t-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); New-Item -ItemType Directory -Path $dir | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $dir 'before.docx'), 'x'); [System.IO.File]::Move((Join-Path $dir 'before.docx'), (Join-Path $dir 'after.docx.k7'))
+    $r = Read-DriveJournal $env:SystemDrive $dir 64MB ([System.Diagnostics.Stopwatch]::StartNew()) 120000
+    $ok = $r.state -in 'read', 'partial' -and $r.folders_complete -and $r.folders -gt 1000
+    if ($ok) {
+      $text = [System.Text.Encoding]::Unicode; $seen = $text.GetString([System.IO.File]::ReadAllBytes((Join-Path $dir $r.file))); $names = $text.GetString([System.IO.File]::ReadAllBytes((Join-Path $dir $r.folders_file)))
+      $ok = $seen.Contains('before.docx') -and $seen.Contains('after.docx.k7') -and $names.Contains((Split-Path -Leaf $dir))
+    }
+    Remove-Item -LiteralPath $dir -Recurse -Force
+    Write-Host "   journal: $($r.state), $($r.detail); $($r.files_seen) files seen"
+    if ($ok) { $true } else { "$($r.state) / $($r.detail)" }
+  }
   Check 'v2.9 a locked file is copied from the volume, byte for byte' {
     $dir = Join-Path $env:SystemDrive ('\afa-t-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $dir | Out-Null

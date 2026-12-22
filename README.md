@@ -49,7 +49,7 @@ read-only live triage   ->   normalized artifacts +     ->   tools · ATT&CK · 
 fleet via WinRM              chain-of-custody
 ```
 
-`collector/Invoke-AfaCollect.ps1` runs on a live Windows host (from USB, PsExec, or WinRM) and gathers the high-value triage artifacts in minutes: processes with command lines, network connections joined to owning processes, autoruns/services/scheduled-tasks, local users and admins, USB history, security/system/PowerShell events over a time window, **WMI event-subscription persistence, prefetch execution evidence, a file-system timeline of user-writable locations, and browser downloads** — and, when the host runs Sysmon, that channel too (image loads, thread injection, process tampering, per-process DNS and network). Since v2.9 it also copies `Amcache.hve` and `SRUDB.dat` whole, takes the Shimcache value, and scans the fixed drives by file name, size and time for archives, attacker tools and encryption marks, for at most `-FileScanSeconds` per host (default 120; 0 turns it off). Since v2.10 it lists drivers. Since v2.11, and only with `-LiveMemorySeconds`, it asks Windows what each running process has mapped (see [Memory](#memory-the-live-tier-and-a-volatility-run-you-already-have)). It is **read-only toward the evidence** (it never changes a log, registry value or file the investigation relies on) and **never images the disk**: this is the KAPE-targets / Velociraptor model that actually scales. It writes a **collection package**: normalized artifact files, the **raw `.evtx` of every event log it read** (v2.8, see [Evidence that holds up](#evidence-that-holds-up-every-finding-traces-to-its-record)), and a `manifest.json` carrying chain-of-custody (case id, operator, host, collector version and its own SHA-256, the settings it ran with, time) and a SHA-256 for every file. For a fleet, `-ComputerName host1,host2` fans the same collection out over WinRM, up to `-ThrottleLimit` hosts at once (default 16); `-Credential` opens the sessions as an IR account.
+`collector/Invoke-AfaCollect.ps1` runs on a live Windows host (from USB, PsExec, or WinRM) and gathers the high-value triage artifacts in minutes: processes with command lines, network connections joined to owning processes, autoruns/services/scheduled-tasks, local users and admins, USB history, security/system/PowerShell events over a time window, **WMI event-subscription persistence, prefetch execution evidence, a file-system timeline of user-writable locations, and browser downloads** — and, when the host runs Sysmon, that channel too (image loads, thread injection, process tampering, per-process DNS and network). Since v2.9 it also copies `Amcache.hve` and `SRUDB.dat` whole, takes the Shimcache value, and scans the fixed drives by file name, size and time for archives, attacker tools and encryption marks, for at most `-FileScanSeconds` per host (default 120; 0 turns it off). Since v2.10 it lists drivers. Since v2.14 it reads each NTFS drive's change journal, the newest 128 MB, for at most `-JournalSeconds` per host (default 120; 0 turns it off). Since v2.11, and only with `-LiveMemorySeconds`, it asks Windows what each running process has mapped (see [Memory](#memory-the-live-tier-and-a-volatility-run-you-already-have)). It is **read-only toward the evidence** (it never changes a log, registry value or file the investigation relies on) and **never images the disk**: this is the KAPE-targets / Velociraptor model that actually scales. It writes a **collection package**: normalized artifact files, the **raw `.evtx` of every event log it read** (v2.8, see [Evidence that holds up](#evidence-that-holds-up-every-finding-traces-to-its-record)), and a `manifest.json` carrying chain-of-custody (case id, operator, host, collector version and its own SHA-256, the settings it ran with, time) and a SHA-256 for every file. For a fleet, `-ComputerName host1,host2` fans the same collection out over WinRM, up to `-ThrottleLimit` hosts at once (default 16); `-Credential` opens the sessions as an IR account.
 
 ```powershell
 # one host, fast triage profile
@@ -335,14 +335,20 @@ It reads `malfind`, `ldrmodules` and `netscan`, hashes every file, and cites the
 
 ### The change journal: when files were renamed and deleted
 
-File times can be set by anyone. NTFS keeps its own record of every create, rename and delete, with a time Windows writes itself. Collect it with [Velociraptor](https://docs.velociraptor.app/)'s offline collector (`Windows.Forensics.Usn`, `Windows.NTFS.MFT`) and give AFA the collection:
+File times can be set by anyone. NTFS keeps its own record of every create, rename and delete, with a time Windows writes itself. Since v2.14 the collector reads that journal on every run, through Windows' own read-only queries, and saves the records with the names of the drive's folders. The package needs nothing else:
+
+```bash
+python -m afa.cli journal --package <package>
+```
+
+If you already have a [Velociraptor](https://docs.velociraptor.app/) collection (`Windows.Forensics.Usn`, `Windows.NTFS.MFT`), AFA reads it beside a package too. Nothing depends on it:
 
 ```bash
 python -m afa.cli journal --package examples/sample-case/db-02 --velociraptor examples/sample-velociraptor/Collection-DB-02.zip
 python -m afa.cli case    --packages examples/sample-case --velociraptor examples/sample-velociraptor      # each goes to the host it names
 ```
 
-The encryption window then comes from the renames themselves. Deleted, renamed and new programs in places users can write are listed as facts, each with its row and journal number. The journal is short, so every answer says how far back it reaches. A collection from another host is refused. AFA does not run or ship Velociraptor. The [field guide](docs/field-guides/v2.12.md) says how to collect it and what it proves.
+The encryption window then comes from the renames themselves. Deleted, renamed and new programs in places users can write are listed as facts, each with its row and journal number. The journal is short, so every answer says how far back it reaches. A collection from another host is refused. AFA does not run or ship Velociraptor. The [field guide](docs/field-guides/v2.14.md) says what the journal proves and how to check it by hand.
 
 ### VPN logs: who was behind the inside address
 
@@ -506,6 +512,11 @@ On the way to v3.0, beyond Windows:
 
 - **VPN logs.** Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. The address a VPN gave out is joined to the Windows logons from it, within the session's time (`afa vpn`, `case --vpn`, `case_vpn`, the console and the campaign report).
 - **ESXi host logs.** Logins, typed commands, servers stopped and snapshots removed, from auth.log, shell.log, hostd.log and vobd.log or a support bundle (`afa esxi`, `case --esxi`, `case_esxi`, the console and the campaign report).
+
+Shipped in v2.14, the change journal in our own collector:
+
+- **Creates, renames and deletes without another tool.** The collector reads the journal itself, and the analyzer puts every path together, also for folders that were renamed or are gone. The rules of v2.12 date the encryption window from it. On a real Windows Server it read 310,000 records.
+- **The second set of times for listed program files**, from their own `$MFT` record, shown and never counted alone.
 
 Shipped in v2.13, reading process memory:
 

@@ -57,7 +57,7 @@ def validate(pkg: Path, args) -> None:
           "" if custody["ok"] else str([f["name"] for f in custody["files"] if not f["ok"]]))
     ev, manifest = load_package(pkg)
 
-    check("collector version is 2.13.x", str(manifest.get("collector_version", "")).startswith("2.13."),
+    check("collector version is 2.14.x", str(manifest.get("collector_version", "")).startswith("2.14."),
           manifest.get("collector_version", ""))
     # v2.8: the method is recorded (the collector's own hash and the settings it ran with)
     check("manifest records the collector's SHA-256 and its settings",
@@ -110,7 +110,7 @@ def validate(pkg: Path, args) -> None:
               f"{r.get('method') or ''} {r.get('detail') or ''}"[:400])
     names = {r.get("source") for r in states}
     want = {"processes", "network connections", "services", "drivers", "scheduled tasks", "prefetch", "file listing",
-            "event log", "file scan", "transfer tool settings", "amcache", "srum", "shimcache", "WMI subscriptions", "local users", "run keys"}
+            "event log", "file scan", "transfer tool settings", "amcache", "srum", "shimcache", "WMI subscriptions", "local users", "run keys", "LSA packages", "change journal", "file record times"}
     check("every source records its state", want <= names, str(sorted(want - names)))
     check("the manifest carries the same source states", (manifest.get("sources") or []) == states)
     # a clean host has to read as one. Only the runner's own agent stands out here: its task and its program in Temp.
@@ -156,6 +156,31 @@ def validate(pkg: Path, args) -> None:
                   bool(mine) and mine[0]["threads"] >= 1 and mine[0]["level"] == "lead", str(mine)[:600])
     else:
         check("the live memory tier did not run unasked", live.get("state") == "skipped" and not ev.live_memory and "live_memory.json" not in listed)
+    # v2.14: the change journal, read by the collector itself
+    import time
+    from afa.journal import UNKNOWN, file_journal
+    from afa.tools import detect_timestomping
+    began = time.monotonic()
+    load_package(pkg)
+    j = file_journal(ev)
+    print(f"   journal ({time.monotonic() - began:.1f} s to load the package): {j['note']}")
+    print(f"   {j.get('totals')}; not listed whole: {ev.journal.get('journal', {}).get('not_listed')}; extensions: {[(a['extension'], a['how'], a['count'], a['folders']) for a in j['appended']][:8]}")
+    check("the change journal of the system drive was read", j["present"] and any(d["drive"] == "C:" and d["records"] > 1000 for d in j["drives"]), str(j["drives"]))
+    if not args.expect_sysmon:
+        check("a renamed and a deleted program are there with their folder", any(r["path"].endswith("\\Public\\afa-journal-check\\before.exe") and r["new_path"].endswith("\\after.exe") for r in j["renames"])
+              and any(r["path"].endswith("\\Public\\afa-journal-check\\gone.exe") for r in j["deletions"]), str((j["renames"][-3:], j["deletions"][-3:]))[:900])
+    unknown = sum(UNKNOWN in r["path"] for k in ("deletions", "renames", "creations") for r in j[k])
+    check("nearly every listed path is whole", unknown <= 0.05 * max(1, j["count"]), f"{unknown} of {j['count']}")
+    from afa.ransom import encryption_activity
+    # the first job runs the collector's own unit tests before this, and one of them imitates an encryption (.xyz1)
+    burst = encryption_activity(ev)["findings"]
+    check("no encryption is seen but the one the unit tests imitate", all(".xyz1" in i["statement"] for i in burst), str(burst)[:600])
+    if not args.expect_sysmon:
+        check("the imitated encryption is found and dated from the journal", any("The change journal records" in i["statement"] for i in burst), str(burst)[:600])
+    timed, stomp = [f for f in ev.filesystem if f.get("fn_created")], detect_timestomping(ev)
+    print(f"   record times: {len(timed)} of {len(ev.filesystem)} listed files; counted {[i['provenance'][:300] for i in stomp['items']]}; ordinary {len(stomp['ordinary'])}")
+    check("the second set of times was read for program files", len(timed) > 2)
+    check("no file of a clean host counts as timestomped", not stomp["items"], str(stomp["items"])[:900])
     # v2.13: reading process memory, off unless asked for
     tier = next((r for r in states if r.get("source") == "process memory"), {})
     if args.expect_changed_memory:

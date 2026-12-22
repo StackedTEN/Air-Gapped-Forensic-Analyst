@@ -560,7 +560,7 @@ def normalize_mft(path: str | Path) -> list[dict]:
         if "path" in r and ("created" in r or "modified" in r):  # native
             row = {k: r.get(k, "") for k in
                    ("path", "name", "created", "modified", "mft_modified", "size", "is_directory",
-                    "fn_created", "fn_modified", "fn_record_change")}
+                    "fn_created", "fn_modified", "fn_record_change", "times_from")}
             row["size"] = _to_int(row.get("size"), 0)
             row["is_directory"] = bool(row.get("is_directory"))
             # native rows may carry `deleted` directly or `in_use` (deleted = not in_use)

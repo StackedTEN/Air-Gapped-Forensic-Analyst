@@ -58,6 +58,8 @@ The owner decided this on 2026-12-22: telling whether injection happened needs t
 
 ### v2.14 The change journal and `$MFT` in our own collector
 
+Built on 2026-12-22. The `$MFT` records of deleted files are not read (see `decisions.md`).
+
 The owner decided on 2026-12-22 that AFA must not rely on Velociraptor. The collector reads the change journal itself through Windows' documented, read-only volume queries (`FSCTL_QUERY_USN_JOURNAL`, `FSCTL_READ_USN_JOURNAL`) and the `$MFT` records it needs, with the time budget, caps and stated reach the file scan has. The rows feed the rules of v2.12 unchanged. AFA's reader for a Velociraptor collection stays, as an optional extra source that nothing depends on. Volatility output is treated the same way.
 
 ### v2.15 Was LSASS dumped, and what a reboot would erase

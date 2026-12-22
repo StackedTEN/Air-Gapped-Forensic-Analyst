@@ -673,7 +673,7 @@ def write_package(host: str, files: dict, dirname: str) -> None:
                           "path": {"Amcache.hve": "C:\\Windows\\appcompat\\Programs\\Amcache.hve",
                                    "SRUDB.dat": "C:\\Windows\\System32\\sru\\SRUDB.dat"}.get(name, "HKLM\\...\\AppCompatCache")})
     manifest = {
-        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.13.0", "live_memory_sha256": "", "process_memory_sha256": "",
+        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.14.0", "live_memory_sha256": "", "process_memory_sha256": "",
         "profile": "quick",
         "host": {"computer": host, "os": os_cap, "os_version": "10.0.20348",
                  "boot_time": at(host, "2026-05-01T22:00:00Z"), "current_user": "OPS\\ir-collector",

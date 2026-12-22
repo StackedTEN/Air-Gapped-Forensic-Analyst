@@ -25,6 +25,7 @@ on:
       - "afa/execution.py"
       - "afa/livemem.py"
       - "afa/procmem.py"
+      - "afa/journal.py"
       - "afa/tools.py"
       - "afa/rootcause.py"
       - "tests/live_memory_functions.ps1"
@@ -95,6 +96,10 @@ jobs:
           # settings file whose password must never reach the package
           $rc = New-Item -ItemType Directory -Force -Path "$env:APPDATA\rclone"
           Set-Content -Path "$rc\rclone.conf" -Encoding ascii -Value "[store]`ntype = sftp`nhost = 203.0.113.9`nuser = ci`npass = MUST-NOT-LEAVE-THE-HOST"
+          # a program that is renamed and one that is deleted, for the change journal (both are text files)
+          $jr = New-Item -ItemType Directory -Force -Path "$env:PUBLIC\afa-journal-check"
+          Set-Content -Path "$jr\before.exe", "$jr\gone.exe" -Value 'not a program'
+          Rename-Item -Path "$jr\before.exe" -NewName 'after.exe'; Remove-Item -Path "$jr\gone.exe"
           # a couple of ordinary process launches so 4688 has rows
           cmd.exe /c whoami | Out-Null
           Start-Sleep -Seconds 3

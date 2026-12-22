@@ -389,7 +389,7 @@ $CollectCore = {
     try {
       $same = Copy-FromVolume $src $dst
       $r.state = 'read'; $r.method = 'volume read'
-      $r.detail = 'the file was locked by Windows, so its clusters were read from the volume while it was in use'
+      $r.detail = 'the file was locked by another process, so its clusters were read from the volume while it was in use'
       if (-not $same) { $r.detail += '; its clusters moved during the read, so parts of the copy may be inconsistent' }
     } catch {
       $why = Get-FailureState $_
@@ -1286,9 +1286,12 @@ $CollectCore = {
     }
   }
   foreach ($d in @("$env:PUBLIC", "$env:WINDIR\Temp", "$env:LOCALAPPDATA\Temp")) {
-    if (Test-Path $d) {
-      Get-ChildItem -Path $d -Filter *.exe -Recurse -ErrorAction SilentlyContinue -Force |
+    if (-not (Test-Path $d)) { Add-Source 'executables in temp folders' $d 'absent' }
+    else {
+      $listed = 0
+      Get-ChildItem -Path $d -Filter *.exe -Recurse -ErrorAction SilentlyContinue -ErrorVariable srcErr -Force |
         Select-Object -First 50 | ForEach-Object {
+          $listed++
           if (-not $seen.ContainsKey($_.FullName)) {
             $seen[$_.FullName] = $true
             $sha1 = ''
@@ -1297,6 +1300,8 @@ $CollectCore = {
               first_run=$_.CreationTimeUtc.ToString('o') })
           }
         }
+      Add-ListSource 'executables in temp folders' $d $listed $srcErr $(if ($listed -ge 50) { 'only the first 50 were listed' } else { '' })
+      if ($listed -ge 50) { $sources[$sources.Count - 1].state = 'partial' }
     }
   }
 
@@ -1333,7 +1338,10 @@ $CollectCore = {
   })
   if ($cs -and [int]$cs.DomainRole -ge 4) { Add-Source 'local users' 'Get-LocalUser' 'absent' 0 'a domain controller has no local accounts' }
   else { Add-ListSource 'local users' 'Get-LocalUser' $users.Count $srcErr }
-  $admins = @((Get-LocalGroupMember -Group 'Administrators' -ErrorAction SilentlyContinue).Name)
+  # by its well-known SID: the group's name is localized
+  $admins = @((Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue -ErrorVariable srcErr).Name)
+  if ($cs -and [int]$cs.DomainRole -ge 4) { Add-Source 'local administrators' 'Administrators' 'absent' 0 'a domain controller has no local groups of its own' }
+  else { Add-ListSource 'local administrators' 'Administrators' @($admins | Where-Object { $_ }).Count $srcErr }
   foreach ($u in $users) { if ($admins -contains "$env:COMPUTERNAME\$($u.name)") { $u.groups = 'Administrators' } }
 
   # --- deeper forensic sources (read-only live triage) ---------------------
@@ -1379,7 +1387,7 @@ $CollectCore = {
   $pfNote = "EnablePrefetcher=$(if ($null -eq $pfSetting) { 'not set' } else { $pfSetting }); SysMain service $(if ($sysMain.Count) { "$($sysMain[0].state) ($($sysMain[0].start))" } else { 'not installed' })"
   if (Test-Path $pfDir) {
     Get-ChildItem -Path $pfDir -Filter *.pf -ErrorAction SilentlyContinue -ErrorVariable srcErr |
-      Select-Object -First 512 | ForEach-Object {
+      Select-Object -First 2048 | ForEach-Object {
         [void]$prefetch.Add([ordered]@{
           name = ($_.BaseName -split '-')[0]; path = ''; run_count = ''
           last_run = $_.LastWriteTimeUtc.ToString('o'); first_run = $_.CreationTimeUtc.ToString('o')
@@ -1391,7 +1399,13 @@ $CollectCore = {
     $left = if ($prefetch.Count) { '; the files listed are older than the setting' } else { '' }
     Add-Source 'prefetch' $pfDir 'off' $prefetch.Count "Windows is not writing program prefetch files ($pfNote)$left"
   } elseif (-not (Test-Path $pfDir) -and -not $srcErr.Count) { Add-Source 'prefetch' $pfDir 'absent' 0 $pfNote }
-  else { Add-ListSource 'prefetch' $pfDir $prefetch.Count $srcErr $pfNote }
+  else {
+    Add-ListSource 'prefetch' $pfDir $prefetch.Count $srcErr $pfNote
+    if ($prefetch.Count -ge 2048) {
+      $sources[$sources.Count - 1].state = 'partial'
+      $sources[$sources.Count - 1].detail = "only the first 2048 files were listed. $($sources[$sources.Count - 1].detail)".Trim()
+    }
+  }
 
   # File-system timeline of user-writable locations — a pragmatic $MFT subset that
   # pins dropper first-write times. Full $MFT parsing (MFTECmd) is an offline ingest path.
@@ -1422,13 +1436,16 @@ $CollectCore = {
   # an offline ingest path (e.g. BrowsingHistoryView CSV -> `--browser`).
   $browser = New-Object System.Collections.ArrayList
   $dlDir = "$env:USERPROFILE\Downloads"
-  if (Test-Path $dlDir) {
-    Get-ChildItem -Path $dlDir -File -ErrorAction SilentlyContinue |
+  if (-not (Test-Path $dlDir)) { Add-Source 'browser downloads' $dlDir 'absent' }
+  else {
+    Get-ChildItem -Path $dlDir -File -ErrorAction SilentlyContinue -ErrorVariable srcErr |
       Select-Object -First 200 | ForEach-Object {
         [void]$browser.Add([ordered]@{
           type = 'download'; url = ''; title = $_.Name
           timestamp = $_.CreationTimeUtc.ToString('o'); target_path = $_.FullName; browser = '(downloads folder)' })
       }
+    Add-ListSource 'browser downloads' $dlDir $browser.Count $srcErr $(if ($browser.Count -ge 200) { 'only the first 200 files were listed' } else { "the collecting account's folder only" })
+    if ($browser.Count -ge 200) { $sources[$sources.Count - 1].state = 'partial' }
   }
 
   # Shimcache: the AppCompatCache registry value, taken whole. Windows writes it at shutdown,
@@ -1580,6 +1597,13 @@ $CollectCore = {
     if ($c.state -ne 'absent') { [void]$rawFiles.Add($entry) }
   }
 
+  $dnsRows = @()
+  if ($CollectionProfile -eq 'full') {
+    $dnsRows = @(Get-DnsClientCache -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
+      [ordered]@{ entry = "$($_.Entry)"; data = "$($_.Data)"; type = "$($_.Type)" } })
+    Add-ListSource 'DNS cache' 'Get-DnsClientCache' $dnsRows.Count $srcErr
+  }
+
   # each event log as one source: read, partial, absent, denied ...
   foreach ($g in @($eventCoverage | Group-Object { $_.log })) {
     $st = @($g.Group | ForEach-Object { "$($_.state)" } | Select-Object -Unique)
@@ -1596,8 +1620,7 @@ $CollectCore = {
 
   $extra = @{ channel_counts = $channelCounts }
   if ($CollectionProfile -eq 'full') {
-    $extra.dns = @(Get-DnsClientCache -ErrorAction SilentlyContinue |
-      Select-Object Entry, Data, @{n='type';e={$_.Type}})
+    $extra.dns = $dnsRows
   }
 
   [ordered]@{
@@ -1811,6 +1834,7 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
     'tasks.json'     = $result.tasks
     'sysmon.json'    = $result.sysmon
   }
+  if ($result.extra.dns) { $files['dns.json'] = $result.extra.dns }   # full profile only
   # write UTF-8 WITHOUT a BOM (PS 5.1 `Out-File -Encoding utf8` adds one, which
   # breaks strict JSON parsers); the analyzer also reads utf-8-sig as a backstop.
   # -InputObject @(...) always writes a JSON array: piping an empty list into

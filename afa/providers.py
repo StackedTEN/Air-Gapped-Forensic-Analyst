@@ -62,6 +62,8 @@ class OfflinePlanner:
         if ip and ("evidence" in ql or "indicator" in ql or "connect" in ql or "ip" in ql or "c2" in ql):
             return [("find_indicator", {"value": ip.group(0)})]
         fm = FILE_RE.search(q)
+        if fm and re.search(r"\b(?:ran|run|execute|executed)\b", ql):
+            return [("execution_evidence", {"program": fm.group(0)}), ("find_indicator", {"value": fm.group(0)})]
         if fm and ("evidence" in ql or "indicator" in ql or "file" in ql or "ran" in ql):
             return [("find_indicator", {"value": fm.group(0)})]
 
@@ -75,8 +77,11 @@ class OfflinePlanner:
         if any(w in ql for w in ("srum", "bytes sent", "bytes per program", "traffic per program", "how much data",
                                  "sent by each program", "network usage")):
             return [("srum_usage", {"program": prog} if prog else {})]
-        if "amcache" in ql and "shimcache" not in ql and ev.amcache:
-            return [("amcache_entries", {"contains": prog} if prog else {})]
+        if "amcache" in ql and "shimcache" not in ql:
+            # always the Amcache tool, so a refused or missing hive is said; an ingested
+            # Shimcache/Amcache export (--shimcache) is shown beside it
+            return [("amcache_entries", {"contains": prog} if prog else {})] + (
+                [("shimcache_entries", {})] if ev.shimcache and not ev.amcache else [])
         if any(w in ql for w in ("did it run", "did they run", "proof of execution", "execution evidence",
                                  "evidence of execution", "present or run", "was executed", "actually run")) or (
                 prog and re.search(r"\b(?:did|was|has)\b.*\b(?:run|ran|execute|executed)\b", ql)):
@@ -277,7 +282,8 @@ class OfflinePlanner:
                 parts.append(f"Timeline ({r['count']} events): {lines}.")
             elif c.name == "find_indicator":
                 parts.append(f"Indicator '{r['indicator']}': {r['registry_hits']} registry hit(s), "
-                             f"{r['event_hits']} event hit(s).")
+                             f"{r['event_hits']} event hit(s)"
+                             + (f", {r['other_hits']} more in {', '.join(r['other_artifacts'])}." if r.get("other_hits") else "."))
             elif c.name == "query_registry":
                 parts.append(f"Registry '{r['pattern']}': {r['count']} match(es).")
             elif c.name == "map_attack":
@@ -598,7 +604,8 @@ def _say_ps_engine(r: dict) -> str:
     return ("No PowerShell engine starts recorded" +
             ("" if r["state"] == "read" else " (the Windows PowerShell log " + {
                 "absent": "is not on this host", "denied": "was refused to the collector", "locked": "was locked",
-                "failed": "could not be read"}.get(r["state"], "was not collected") + ")") + ".")
+                "failed": "could not be read",
+                "partial": "was read only in part"}.get(r["state"], "was not collected") + ")") + ".")
 
 
 def size_text(n) -> str:
@@ -623,7 +630,7 @@ def _say_amcache(r: dict) -> str:
                      + (f", SHA-1 {i['sha1']}" if i["sha1"] else "")
                      + (", unsigned driver" if i["signed"] == "no" else "") + ")")
     return (f"Amcache lists {r['count']} program(s) and driver(s) on this host: " + "; ".join(lines)
-            + f". What it proves: {r['proves']}.")
+            + f". What it proves: {r['proves']}." + (f" {r['note']}" if r["note"] else ""))
 
 
 def _say_srum(r: dict) -> str:
@@ -649,7 +656,7 @@ def _say_execution(r: dict) -> str:
     out = []
     for i in r["items"][:6]:
         ev = "; ".join(f"{e['source']} {e['ts'] or 'no time'} ({e['proves'].split(':')[0]})" for e in i["evidence"][:4])
-        out.append(f"{i['program']}: {i['statement']} [{ev}]")
+        out.append(f"{i['path'] or i['program']}: {i['statement']} [{ev}]")
     head = (f"Execution evidence: {r['ran_count']} program(s) ran and {r['present_only_count']} are only shown "
             "to be present. " if r["count"] else "No collected source names that program. ")
     tail = " ".join(["Limits: " + " ".join(r["blind_spots"])] if r["blind_spots"] else [])

@@ -92,8 +92,23 @@ _STATE_TEXT = {
 
 
 def source_rows(ev) -> list[dict]:
-    """Every source the collector recorded a state for: source, location, state, count, detail."""
-    return [dict(r) for r in ((getattr(ev, "coverage", None) or {}).get("sources") or []) if isinstance(r, dict)]
+    """Every source the collector recorded a state for: source, location, state, count, detail.
+
+    The state is written on the host. When the copy then failed on its way back, or arrived
+    and could not be parsed, the source was not read after all, and its row says so here."""
+    rows = [dict(r) for r in ((getattr(ev, "coverage", None) or {}).get("sources") or []) if isinstance(r, dict)]
+    lost = {str(f.get("path", "")).lower(): str(f["error"]) for f in getattr(ev, "raw_files", None) or []
+            if f.get("error") and f.get("path")}
+    for r in rows:
+        if r.get("state") != "read":
+            continue
+        parsed = (getattr(ev, "parsed_files", None) or {}).get(str(r.get("source"))) or {}
+        why = lost.get(str(r.get("location", "")).lower())
+        if why:
+            r.update(state="failed", count=0, detail=f"read on the host, but the copy did not arrive: {why}")
+        elif parsed and not parsed.get("parsed"):
+            r.update(state="failed", detail=f"collected, but it could not be parsed: {parsed.get('error', '')}")
+    return rows
 
 
 def source_state(ev, source: str) -> str:

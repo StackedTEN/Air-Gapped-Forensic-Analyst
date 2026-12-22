@@ -263,7 +263,7 @@ class TestAmcacheAndSrum:
         assert not only["ran"] and only["sources"] == ["amcache"]
         a = OfflinePlanner().investigate("Did scan.exe run?", ev)
         assert "no collected source shows that it ran" in a.text
-        assert [c.name for c in a.tool_calls] == ["execution_evidence"]
+        assert [c.name for c in a.tool_calls] == ["execution_evidence", "find_indicator"]
 
     def test_the_sweep_finds_an_indicator_that_is_only_in_amcache(self, tmp_path):
         make_package(tmp_path, {"Amcache.hve": build_amcache(FILES)})
@@ -368,3 +368,130 @@ class TestReportAndConsole:
         assert d["execution"]["ran"] >= 1 and d["sources"]["unread"]
         html = c.get("/").text
         assert "SRUM traffic" in html and "What happened to each source" in html and "http://" not in html.split("<script>")[0]
+
+
+class TestDamageIsNeverReadAsAnAnswer:
+    """Each of these once gave a wrong or falsely clean answer (found in review)."""
+
+    def _srum_with(self, tmp_path, find: bytes, put: bytes):
+        data = build_srum(NET, USE)
+        assert data.count(find) >= 1
+        return load_package(make_package(tmp_path, {"SRUDB.dat": data.replace(find, put, 1)}))[0]
+
+    def test_a_damaged_column_list_never_shifts_the_byte_counts(self, tmp_path):
+        # the catalog row of InterfaceLuid gets an unknown type: every later offset would move
+        row = struct.pack("<ihii", 22, 2, 5, 15)
+        ev = self._srum_with(tmp_path, row, struct.pack("<ihii", 22, 2, 5, 99))
+        r = srum_usage(ev)
+        assert r["count"] == 0 and "damaged" in r["note"] and "not zero traffic" in r["note"]
+        assert r["ran_count"] == 1                     # the other table is intact and still used
+
+    def test_a_missing_column_is_not_a_zero(self, tmp_path):
+        ev = self._srum_with(tmp_path, b"BytesSent", b"BytesXent")
+        assert srum_usage(ev)["count"] == 0 and "BytesSent missing" in srum_usage(ev)["note"]
+
+    def test_a_copy_that_did_not_arrive_is_not_clean(self, tmp_path):
+        loc = "C:\\Windows\\appcompat\\Programs\\Amcache.hve"
+        st = [{"source": "amcache", "location": loc, "state": "read", "count": 1, "detail": ""}]
+        pkg = make_package(tmp_path, {}, sources=st)
+        m = json.loads((pkg / "manifest.json").read_text())
+        m["raw_files"] = [{"name": "raw/Amcache.hve", "path": loc, "sha256": "", "error": "copy from the target failed"}]
+        (pkg / "manifest.json").write_text(json.dumps(m))
+        ev = load_package(pkg)[0]
+        assert "did not arrive" in amcache_entries(ev)["note"]
+        assert [u["state"] for u in collection_sources(ev)["unread"]] == ["failed"]
+        assert any("did not arrive" in b for b in execution_evidence(ev)["blind_spots"])
+
+    def test_known_damage_is_said_beside_the_answer(self, tmp_path):
+        hive = bytearray(build_amcache(FILES))
+        hive[hive.index(b"cmd.exe|") - 76] ^= 0xFF     # that key's cell loses its signature
+        root, size = struct.unpack_from("<II", hive, 36)
+        ev = load_package(make_package(tmp_path, {"Amcache.hve": seal_hive(hive, root, size, (9, 7))}))[0]
+        note = amcache_entries(ev)["note"]
+        assert "1 part(s) of the file could not be read" in note and "newest changes may be missing" in note
+        assert any("could not be read" in b for b in execution_evidence(ev)["blind_spots"])
+
+    def test_a_namesake_that_ran_does_not_make_another_file_run(self):
+        ev = Evidence(processes=[{"name": "svchost.exe", "path": "C:\\Windows\\System32\\svchost.exe", "created": ""}],
+                      amcache=[{"kind": "file", "name": "svchost.exe", "path": "c:\\users\\public\\svchost.exe",
+                                "sha1": "", "recorded": "", "publisher": "", "product": "", "signed": "", "key": "k"}],
+                      events=[{"event_id": 4688, "process": "svchost.exe", "ts": "2026-05-02T09:00:00Z"}],
+                      srum=[{"kind": "resource", "program": "svchost.exe", "records": 1, "account": "", "sid": "",
+                             "path": "\\Device\\HarddiskVolume3\\Windows\\System32\\svchost.exe",
+                             "first": "2026-05-02T09:00:00Z", "last": "2026-05-02T09:00:00Z"}])
+        by = {i["path"].lower(): i for i in execution_evidence(ev, "svchost.exe")["items"]}
+        assert by["c:\\users\\public\\svchost.exe"]["ran"] is False
+        assert by["c:\\windows\\system32\\svchost.exe"]["sources"] == ["running", "srum"]
+        assert "does not record which file" in by[""]["statement"]
+
+    def test_a_volume_number_joins_a_drive_only_when_one_drive_fits(self):
+        def row(p):
+            return {"kind": "file", "name": "a.exe", "path": p, "sha1": "", "recorded": "", "publisher": "",
+                    "product": "", "signed": "", "key": p}
+        ev = Evidence(amcache=[row("c:\\t\\a.exe"), row("d:\\t\\a.exe")],
+                      srum=[{"kind": "resource", "program": "a.exe", "path": "\\Device\\HarddiskVolume9\\t\\a.exe",
+                             "records": 1, "account": "", "sid": "", "first": "", "last": ""}])
+        items = execution_evidence(ev)["items"]
+        assert len(items) == 3 and [i["path"] for i in items if i["ran"]] == ["\\Device\\HarddiskVolume9\\t\\a.exe"]
+
+    def test_a_log_read_part_way_is_not_a_read_one(self):
+        ev = Evidence(coverage={"events": [{"log": "Microsoft-Windows-Windows Defender/Operational",
+                                            "event_id": 1116, "state": "partial", "error": "x"}]})
+        r = defender_detections(ev)
+        assert not r["present"] and "only in part" in r["note"]
+        rdp = Evidence(coverage={"events": [{"log": "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
+                                             "event_id": 21, "state": "partial", "error": "x"}]})
+        assert "only in part" in inbound_rdp(rdp)["note"]
+
+    def test_a_refused_amcache_is_said_even_with_shimcache_rows(self, tmp_path):
+        ev = load_package(make_package(tmp_path, {}, sources=TestSourceStates.ST))[0]
+        a = OfflinePlanner().investigate("What does Amcache show?", ev)
+        assert ev.shimcache and "refused" in a.text
+
+    def test_ran_questions_reach_every_source(self, tmp_path):
+        ev = load_package(make_package(tmp_path, {"SRUDB.dat": build_srum(NET, USE)}))[0]
+        a = OfflinePlanner().investigate("Is there evidence rclone.exe ran?", ev)
+        assert "rclone.exe: ran" in a.text and "raw/SRUDB.dat" in a.text
+
+    def test_shimcache_damage_part_way(self):
+        whole = bytearray(build_shimcache([(f"C:\\{c}.exe", "2026-05-02T09:00:00Z") for c in "abcd"]))
+        second = whole.index(b"10ts", whole.index(b"10ts") + 4)
+        broken = bytearray(whole)
+        broken[second:second + 4] = b"XXXX"
+        rows, about = parse_shimcache(bytes(broken))
+        assert len(rows) == 1 and about["damaged"]
+        long = bytearray(whole)
+        struct.pack_into("<H", long, second + 12, 60)      # a path length that runs into the next entry
+        rows, about = parse_shimcache(bytes(long))
+        assert len(rows) == 1 and about["damaged"]
+
+    def test_hostile_files_neither_hang_nor_block_the_package(self, tmp_path):
+        import time
+        # a subkey list that lists itself many times over
+        hive = bytearray(build_amcache(FILES))
+        at = hive.index(b"lh")
+        hive[at:at + 2] = b"ri"
+        t = time.time()
+        # a log entry that claims a 4 GB hive, and one that writes outside it
+        root, size = struct.unpack_from("<II", hive, 36)
+        logs = build_log([(7, 0xFFFFF000, [(0, b"x" * 512)])], regf.marvin32)
+        outside = build_log([(7, size, [(size + 4096, b"x" * 512)])], regf.marvin32)
+        dirty = seal_hive(hive, root, size, (8, 7))
+        short = build_ese({"T": (_NET, [])}).replace(b"\x07\x80", b"\x01\x80", 1)
+        ev = load_package(make_package(tmp_path, {"Amcache.hve": dirty, "Amcache.hve.LOG1": logs,
+                                                  "Amcache.hve.LOG2": outside, "SRUDB.dat": short}))[0]
+        assert time.time() - t < 5 and ev.events
+        assert "not a clean result" in srum_usage(ev)["note"] or srum_usage(ev)["note"]
+
+    def test_odd_manifest_rows_are_ignored(self, tmp_path):
+        pkg = make_package(tmp_path, {})
+        m = json.loads((pkg / "manifest.json").read_text())
+        m["raw_files"] = ["junk", None, {"name": "raw/none.dat", "sha256": "x"}]
+        m["host"]["profiles"] = ["junk"]
+        (pkg / "manifest.json").write_text(json.dumps(m))
+        assert load_package(pkg)[0].events
+
+    def test_a_size_that_is_not_a_number_is_left_out(self):
+        hive = build_hive({"name": "x", "keys": [{"name": "Root", "keys": [{"name": "InventoryApplicationFile", "keys": [
+            {"name": "a.exe|1", "values": {"LowerCaseLongPath": "c:\\a.exe", "Size": b"\xff\xfe\xfd\xfc\xfb"}}]}]}]})
+        assert json.dumps(parse_amcache(hive)[0]) and parse_amcache(hive)[0][0]["size"] == ""

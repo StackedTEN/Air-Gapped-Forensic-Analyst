@@ -23,6 +23,8 @@ _NONE = 0xFFFFFFFF
 _BASE = 4096                       # hive bins start after the base block
 _MARVIN_SEED = bytes.fromhex("C5554E7A884DEF82")
 _BIG_DATA = 16344                  # a value larger than this is stored in segments
+_MAX_HIVE = 512 * 1024 * 1024      # no log entry may grow a hive past this
+_MAX_SUBKEYS = 1_000_000           # per key
 
 
 class HiveError(ValueError):
@@ -120,6 +122,8 @@ class Hive:
         while seq in by_seq:
             e = by_seq[seq]
             need = _BASE + e["bins_size"]
+            if need > _MAX_HIVE or any(off + len(chunk) > e["bins_size"] for off, chunk in e["writes"]):
+                break                              # the entry does not fit the hive it describes
             if len(buf) < need:
                 buf.extend(b"\0" * (need - len(buf)))
             for off, chunk in e["writes"]:
@@ -171,7 +175,11 @@ class Key:
         raw = c[76:76 + n]
         self.name = raw.decode("latin-1") if flags & 0x20 else raw.decode("utf-16-le", "replace")
 
-    def _offsets(self, offset: int, depth: int = 0) -> list[int]:
+    def _offsets(self, offset: int, depth: int = 0, seen: set[int] | None = None) -> list[int]:
+        seen = set() if seen is None else seen
+        if offset in seen:
+            raise HiveError("a subkey list is used twice")
+        seen.add(offset)
         c = self.hive._cell(offset)
         sig, n = c[:2], struct.unpack_from("<H", c, 2)[0]
         if sig in (b"lf", b"lh"):
@@ -181,7 +189,9 @@ class Key:
         if sig == b"ri" and depth < 2:
             out: list[int] = []
             for i in range(min(n, (len(c) - 4) // 4)):
-                out += self._offsets(struct.unpack_from("<I", c, 4 + 4 * i)[0], depth + 1)
+                out += self._offsets(struct.unpack_from("<I", c, 4 + 4 * i)[0], depth + 1, seen)
+                if len(out) > _MAX_SUBKEYS:
+                    raise HiveError("too many subkeys")
             return out
         raise HiveError("not a subkey list")
 
@@ -212,7 +222,7 @@ class Key:
         except HiveError:
             self.hive.skipped += 1
             return out
-        for i in range(min(self._n_val, len(lst) // 4)):
+        for i in range(min(self._n_val, len(lst) // 4, 4096)):
             try:
                 name, val = self._value(struct.unpack_from("<I", lst, 4 * i)[0])
                 out[name] = val
@@ -235,6 +245,8 @@ class Key:
             data = self.hive._cell(data_off)
             if size > _BIG_DATA and data[:2] == b"db":
                 count, seg_list = struct.unpack_from("<HI", data, 2)
+                if count > size // _BIG_DATA + 1:
+                    raise HiveError("a segmented value is damaged")
                 segs = self.hive._cell(seg_list)
                 data = b"".join(self.hive._cell(struct.unpack_from("<I", segs, 4 * i)[0])[:_BIG_DATA]
                                 for i in range(count))

@@ -83,6 +83,9 @@ def parse_amcache(data: bytes, logs: list[bytes] | None = None) -> tuple[list[di
         row.update({k: v for k, v in more.items() if v not in (None, b"")})
         rows.append(row)
 
+    def n(v):                                     # a size is a number or it is not stated
+        return v if isinstance(v, int) else (int(v) if isinstance(v, str) and v.isdigit() else "")
+
     def s(v) -> str:
         return v if isinstance(v, str) else ("" if v is None or isinstance(v, (bytes, list)) else str(v))
 
@@ -93,7 +96,7 @@ def parse_amcache(data: bytes, logs: list[bytes] | None = None) -> tuple[list[di
                 path = s(v.get("LowerCaseLongPath")) or s(v.get("Name"))
                 if path:
                     add("file", path, f"Root\\InventoryApplicationFile\\{k.name}", k.last_write,
-                        sha1=_sha1(v.get("FileId")), size=v.get("Size", ""), publisher=s(v.get("Publisher")),
+                        sha1=_sha1(v.get("FileId")), size=n(v.get("Size")), publisher=s(v.get("Publisher")),
                         product=s(v.get("ProductName")), version=s(v.get("Version")),
                         link_date=_date(s(v.get("LinkDate"))))
         elif top.name == "InventoryDriverBinary":
@@ -101,7 +104,7 @@ def parse_amcache(data: bytes, logs: list[bytes] | None = None) -> tuple[list[di
                 v = k.values()
                 signed = {"1": "yes", "0": "no"}.get(s(v.get("DriverSigned")), "")
                 add("driver", k.name.replace("/", "\\"), f"Root\\InventoryDriverBinary\\{k.name}", k.last_write,
-                    sha1=_sha1(v.get("DriverId")), size=v.get("ImageSize", ""),
+                    sha1=_sha1(v.get("DriverId")), size=n(v.get("ImageSize")),
                     publisher=s(v.get("DriverCompany")), product=s(v.get("Product")),
                     version=s(v.get("DriverVersion")), signed=signed, service=s(v.get("Service")))
         elif top.name == "File":                                # Windows 8.1, Server 2012 and 2012 R2
@@ -111,10 +114,11 @@ def parse_amcache(data: bytes, logs: list[bytes] | None = None) -> tuple[list[di
                     path = s(v.get("15"))
                     if path:
                         add("file", path, f"Root\\File\\{vol.name}\\{k.name}", k.last_write,
-                            sha1=_sha1(v.get("101")), size=v.get("6", ""), publisher=s(v.get("1")),
+                            sha1=_sha1(v.get("101")), size=n(v.get("6")), publisher=s(v.get("1")),
                             product=s(v.get("0")), version=s(v.get("5")))
     rows.sort(key=lambda r: r["recorded"], reverse=True)
     return rows, {"hive": hive.log_state, "damaged_cells": hive.skipped,
+                  "newest_missing": hive.dirty and not hive.applied,
                   "files": sum(r["kind"] == "file" for r in rows),
                   "drivers": sum(r["kind"] == "driver" for r in rows)}
 
@@ -141,21 +145,22 @@ def parse_shimcache(data: bytes) -> tuple[list[dict], dict]:
         if end > len(data):
             damaged = True
             break
-        path = data[body:body + plen].decode("utf-16-le", "replace")
         at = body + plen
-        try:
-            if old:                       # package name, then insert flags and shim flags
-                at += 2 + struct.unpack_from("<H", data, at)[0] + 8
-            mod = filetime(struct.unpack_from("<Q", data, at)[0])
-        except struct.error:
+        if old and at + 2 <= end:         # package name, then insert flags and shim flags
+            at += 2 + struct.unpack_from("<H", data, at)[0] + 8
+        if at + 8 > end:                  # the path and its date must fit inside their own entry
             damaged = True
             break
+        path = data[body:body + plen].decode("utf-16-le", "replace")
+        mod = filetime(struct.unpack_from("<Q", data, at)[0])
         if path:
             packaged = "\t" in path       # a store app is listed by its package fields, not a path
             rows.append({"position": len(rows) + 1, "name": path.split("\t")[-1] if packaged else _base(path),
                          "path": path.replace("\t", " ").strip(), "last_modified": mod,
                          "executed": None, "sha1": ""})
         pos = end
+    if data[pos:].strip(b"\0"):            # something other than padding follows: entries were lost
+        damaged = True
     return rows, {"format": "Windows 8.1 / Server 2012 R2" if old else "Windows 10 / Server 2016 or later",
                   "damaged": damaged}
 
@@ -206,8 +211,28 @@ def parse_srum(path: str | Path, names: dict[str, str] | None = None) -> tuple[l
             sid = ids.get(r.get("UserId"), "")
             return name, prog, sid, _account(sid, names)
 
+        errors: dict[str, str] = {}
+
+        def table(which: str, guid: str, cols: set[str], need: set[str]):
+            """The rows of one table, or none and the reason when its layout is not certain."""
+            t = db.tables.get(guid)
+            if t is None:
+                return
+            missing = need - {name for name, _typ in t.columns.values()}
+            if missing:
+                errors[which] = f"column(s) {', '.join(sorted(missing))} missing from its description"
+                return
+            try:
+                t.layout()
+            except EseError as exc:
+                errors[which] = str(exc)
+                return
+            yield from db.rows(guid, cols)
+
+        base = {"TimeStamp", "AppId", "UserId"}
         net: dict[tuple, dict] = {}
-        for r in db.rows(SRUM_NETWORK, {"TimeStamp", "AppId", "UserId", "BytesSent", "BytesRecvd"}):
+        for r in table("network", SRUM_NETWORK, base | {"BytesSent", "BytesRecvd"},
+                       base | {"BytesSent", "BytesRecvd"}):
             ts = ole_time(r.get("TimeStamp"))
             if not ts:
                 continue
@@ -221,9 +246,9 @@ def parse_srum(path: str | Path, names: dict[str, str] | None = None) -> tuple[l
             row["bytes_received"] += r.get("BytesRecvd") or 0
 
         use: dict[tuple, dict] = {}
-        cols = {"TimeStamp", "AppId", "UserId", "ForegroundBytesRead", "ForegroundBytesWritten",
-                "BackgroundBytesRead", "BackgroundBytesWritten"}
-        for r in db.rows(SRUM_RESOURCE, cols):
+        cols = base | {"ForegroundBytesRead", "ForegroundBytesWritten",
+                       "BackgroundBytesRead", "BackgroundBytesWritten"}
+        for r in table("resource", SRUM_RESOURCE, cols, base):
             ts = ole_time(r.get("TimeStamp"))
             if not ts:
                 continue
@@ -242,6 +267,7 @@ def parse_srum(path: str | Path, names: dict[str, str] | None = None) -> tuple[l
         used = [t for r in use.values() for t in (r["first"], r["last"])]
         about = {
             "database_state": db.state, "damaged_pages": db.problems,
+            "catalog_damaged": bool(db.catalog_problems), "table_errors": errors,
             "network_table": SRUM_NETWORK in db.tables, "resource_table": SRUM_RESOURCE in db.tables,
             "network_from": min(times, default=""), "network_to": max(times, default=""),
             "resource_from": min(used, default=""), "resource_to": max(used, default=""),
@@ -257,15 +283,16 @@ def parse_srum(path: str | Path, names: dict[str, str] | None = None) -> tuple[l
 def load_raw(root: Path, manifest: dict, ev) -> None:
     """Parse the copied files of a verified package into the evidence. Only a copy the custody
     list covers is read. A file that cannot be parsed is reported, never dropped in silence."""
-    listed = {f.get("name") for f in manifest.get("files", []) or []}
+    listed = {f.get("name") for f in manifest.get("files", []) or [] if isinstance(f, dict)}
     good = {}
-    for r in manifest.get("raw_files", []) or []:
+    ev.raw_files = [dict(r) for r in manifest.get("raw_files", []) or [] if isinstance(r, dict)]
+    for r in ev.raw_files:
         name = str(r.get("name", ""))
         if r.get("sha256") and not r.get("error") and name in listed and (root / name).is_file():
             good[name] = r
-    ev.raw_files = [dict(r) for r in manifest.get("raw_files", []) or []]
     names = {str(p.get("sid", "")): _base(str(p.get("path", "")))
-             for p in (manifest.get("host", {}) or {}).get("profiles", []) or [] if p.get("sid")}
+             for p in (manifest.get("host", {}) or {}).get("profiles", []) or []
+             if isinstance(p, dict) and p.get("sid")}
     about: dict[str, dict] = {}
 
     def run(key: str, file: str, fn) -> list[dict]:
@@ -273,7 +300,7 @@ def load_raw(root: Path, manifest: dict, ev) -> None:
             return []
         try:
             rows, info = fn(root / file)
-        except (HiveError, EseError, ValueError, struct.error, IndexError, OSError) as exc:
+        except Exception as exc:  # noqa: BLE001 - one damaged file never stops the rest of a package
             about[key] = {"file": file, "parsed": False, "error": f"{type(exc).__name__}: {exc}"}
             return []
         about[key] = {"file": file, "parsed": True, "sha256": good[file].get("sha256", ""),
@@ -307,6 +334,26 @@ def source_note(ev, key: str, label: str) -> str:
     return _cov.source_note(ev, key, label)
 
 
+def file_notes(ev, key: str, label: str) -> list[str]:
+    """What is known to be missing from a file that was parsed: said beside any answer from it."""
+    about = (ev.parsed_files or {}).get(key) or {}
+    if not about.get("parsed"):
+        return []
+    out = []
+    lost = about.get("damaged_cells") or about.get("damaged_pages") or 0
+    if lost:
+        out.append(f"{label}: {lost} part(s) of the file could not be read, so entries may be missing.")
+    if about.get("damaged"):
+        out.append(f"{label}: the value is damaged part way, so entries may be missing.")
+    if about.get("newest_missing"):
+        out.append(f"{label}: {about.get('hive')}.")
+    if about.get("database_state") not in (None, "clean shutdown"):
+        out.append(f"{label}: the database was in use ({about['database_state']}), so the newest records may be missing.")
+    if "moved" in str(about.get("note") or ""):
+        out.append(f"{label}: {about['note']}.")
+    return out
+
+
 def _match(text: str, *values) -> bool:
     t = (text or "").lower()
     return not t or any(t in str(v or "").lower() for v in values)
@@ -323,7 +370,8 @@ def amcache_entries(ev, contains: str | None = None) -> dict:
             "unsigned_drivers": unsigned, "state": _cov.source_state(ev, "amcache"), "about": about,
             "hash_note": ("Amcache's SHA-1 covers only the first 30 MiB of a file, so it differs from the "
                           "file's real SHA-1 above that size"),
-            "note": source_note(ev, "amcache", "Amcache") if not ev.amcache else ""}
+            "note": " ".join(n for n in [source_note(ev, "amcache", "Amcache") if not ev.amcache else "",
+                                         *file_notes(ev, "amcache", "Amcache")] if n)}
 
 
 def large_file(row: dict) -> bool:
@@ -366,15 +414,21 @@ def srum_usage(ev, program: str | None = None, start: str | None = None, end: st
     if not about.get("parsed"):
         notes.append(source_note(ev, "srum", "SRUM"))
     else:
-        if not about.get("network_table"):
+        bad = about.get("table_errors") or {}
+        if "network" in bad:
+            notes.append(f"SRUM's network table is damaged ({bad['network']}): no byte count was taken from it. "
+                         "That is not zero traffic.")
+        elif not about.get("network_table") and about.get("catalog_damaged"):
+            notes.append("SRUM's list of tables is damaged and names no network table, so whether this host "
+                         "recorded bytes per program is not known. That is not zero traffic.")
+        elif not about.get("network_table"):
             notes.append("SRUM on this host keeps no network table, so bytes per program were never "
                          "recorded here. That is not zero traffic.")
         elif not about.get("network_from"):
             notes.append("SRUM's network table exists on this host and holds no rows.")
-        if about.get("database_state") != "clean shutdown":
-            notes.append(f"The database was in use ({about.get('database_state')}): the newest records may be missing.")
-        if about.get("damaged_pages"):
-            notes.append(f"{about['damaged_pages']} page(s) could not be read and were left out.")
+        if "resource" in bad:
+            notes.append(f"SRUM's resource table is damaged ({bad['resource']}) and was not used.")
+        notes += file_notes(ev, "srum", "SRUM")
     return {"count": len(items), "items": items, "ran": ran, "ran_count": len(ran),
             "state": _cov.source_state(ev, "srum"),
             "covers": covers,
@@ -382,29 +436,50 @@ def srum_usage(ev, program: str | None = None, start: str | None = None, end: st
             "limits": SRUM_LIMITS, "about": about, "note": " ".join(n for n in notes if n)}
 
 
+_DEVICE = re.compile(r"^\\device\\harddiskvolume\d+(?=\\)", re.I)
+
+
+def _place(path: str) -> tuple[str, str]:
+    """(volume, rest) of a path in lower case: 'c:' and the path below it, 'device' for a path
+    that names its volume by number, or two empty strings when it is only a file name."""
+    p = (path or "").strip().strip('"').lower().replace("/", "\\")
+    p = re.sub(r"^\\(?:\?\?|\\\?)\\", "", p)
+    m = _DEVICE.match(p)
+    if m:
+        return "device", p[m.end():]
+    if re.match(r"^[a-z]:\\", p):
+        return p[:2], p[2:]
+    return "", ""
+
+
 def execution_evidence(ev, program: str | None = None) -> dict:
     """Which programs ran and which were only present, from every source on the host, with what each source proves and which sources could not answer (Prefetch off, a file denied or locked)."""
-    found: dict[str, dict] = {}
+    # One entry per file path. Two files with one name are two programs: a copy of svchost.exe
+    # in a user folder did not run because the real one did. A source that records only the
+    # name (4688 here, Prefetch, some SRUM rows) gets its own entry that says so.
+    found: dict[tuple, dict] = {}
 
     def add(name: str, path: str, source: str, ts: str, detail: str) -> None:
         if not name or not _match(program, name, path):
             return
-        g = found.setdefault(name.lower(), {"program": name, "paths": [], "evidence": []})
-        if path and path.lower() not in [p.lower() for p in g["paths"]]:
-            g["paths"].append(path)
+        vol, rest = _place(path)
+        key = (vol, rest) if rest else ("name", name.lower())
+        g = found.setdefault(key, {"program": name, "path": path if rest else "", "evidence": []})
         g["evidence"].append({"source": source, "ts": ts, "proves": PROVES[source], "detail": detail})
 
     for r in ev.prefetch:
         add(r.get("name", ""), r.get("path", ""), "prefetch", r.get("last_run") or r.get("first_run") or "",
             r.get("prefetch_file", "") or f"run count {r.get('run_count') or 'unknown'}")
+    measured = set()
     for r in ev.srum:
         if r["kind"] == "resource":
+            measured.add(r["path"])
             add(r["program"], r["path"], "srum", r["first"],
                 f"{r['records']} record(s) {r['first']} to {r['last']}, account {r['account'] or 'unknown'}")
-        elif r["bytes_sent"] or r["bytes_received"]:
-            key = r["program"].lower()
-            if not any(e["source"] == "srum" for e in found.get(key, {}).get("evidence", [])):
-                add(r["program"], r["path"], "srum", r["ts"], f"network use recorded, account {r['account'] or 'unknown'}")
+    for r in ev.srum:
+        if r["kind"] == "network" and r["path"] not in measured and (r["bytes_sent"] or r["bytes_received"]):
+            measured.add(r["path"])
+            add(r["program"], r["path"], "srum", r["ts"], f"network use recorded, account {r['account'] or 'unknown'}")
     for e in ev.events:
         if e.get("event_id") == 4688 and e.get("process"):
             add(e["process"], "", "event 4688", e.get("ts", ""),
@@ -421,20 +496,39 @@ def execution_evidence(ev, program: str | None = None) -> dict:
         add(r.get("name", ""), r.get("path", ""), "shimcache", r.get("last_modified", ""),
             f"position {r.get('position', '')}, file last modified {r.get('last_modified') or 'unknown'}")
 
+    # SRUM names a volume by number. It is the same file as a drive-letter path only when
+    # exactly one drive holds that path in this evidence; otherwise it stays its own entry.
+    drives: dict[str, list[tuple]] = {}
+    for vol, rest in found:
+        if vol not in ("name", "device"):
+            drives.setdefault(rest, []).append((vol, rest))
+    for key in [k for k in found if k[0] == "device"]:
+        same = drives.get(key[1], [])
+        if len(same) == 1:
+            found[same[0]]["evidence"] += found.pop(key)["evidence"]
+
     items = []
-    for g in found.values():
+    for key, g in found.items():
         g["ran"] = any(PROVES[e["source"]].startswith("ran") for e in g["evidence"])
+        g["path_known"] = key[0] != "name"
         g["sources"] = sorted({e["source"] for e in g["evidence"]})
         order = sorted(g["evidence"], key=lambda e: (not PROVES[e["source"]].startswith("ran"), timeutil.key(e["ts"])))
         g["evidence_count"] = len(order)
         g["evidence"] = order[:12]
-        g["statement"] = ("ran" if g["ran"] else "present on the host; no collected source shows that it ran")
+        if not g["ran"]:
+            g["statement"] = "present on the host; no collected source shows that it ran"
+        elif g["path_known"]:
+            g["statement"] = "ran"
+        else:
+            g["statement"] = "a program with this name ran; the source does not record which file"
         items.append(g)
-    items.sort(key=lambda g: (not g["ran"], g["program"].lower()))
+    items.sort(key=lambda g: (not g["ran"], not g["path_known"], g["program"].lower(), g["path"].lower()))
     blind = [n for n in (_cov.source_note(ev, "prefetch", "Prefetch") if not ev.prefetch else "",
                          source_note(ev, "srum", "SRUM") if not ev.srum else "",
                          source_note(ev, "amcache", "Amcache") if not ev.amcache else "",
                          source_note(ev, "shimcache", "Shimcache") if not ev.shimcache else "") if n]
+    for k, label in (("srum", "SRUM"), ("amcache", "Amcache"), ("shimcache", "Shimcache")):
+        blind += file_notes(ev, k, label)
     ran = [g for g in items if g["ran"]]
     return {"count": len(items), "ran_count": len(ran), "present_only_count": len(items) - len(ran),
             "items": items, "blind_spots": blind, "proves": PROVES}

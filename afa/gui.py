@@ -93,7 +93,7 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
             "amcache": ev.amcache[:GUI_ROWS],
             "srum": srum["items"],
             "execution": [{"program": g["program"], "statement": g["statement"], "sources": ", ".join(g["sources"]),
-                           "first": g["evidence"][0]["ts"], "path": g["paths"][0] if g["paths"] else ""}
+                           "first": g["evidence"][0]["ts"], "path": g["path"]}
                           for g in ran["items"]][:GUI_ROWS],
             "sysmon_findings": sysmon_findings(ev)["items"],
         },

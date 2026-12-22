@@ -125,10 +125,17 @@ class Table:
         self.columns: dict[int, tuple[str, int]] = {}      # id -> (name, type)
 
     def layout(self) -> list[tuple[int, str, int, int]]:
-        """(id, name, type, offset) of every fixed-size column, in storage order."""
+        """(id, name, type, offset) of every fixed-size column, in storage order. Each column's
+        place depends on every one before it, so a missing or unknown column makes the whole
+        table unreadable rather than shifting the numbers of the ones after it."""
         out, off = [], 4
-        for cid in sorted(i for i in self.columns if i <= 127):
+        ids = sorted(i for i in self.columns if i <= 127)
+        if ids != list(range(1, len(ids) + 1)):
+            raise EseError(f"table {self.name}: its column list is damaged")
+        for cid in ids:
             name, typ = self.columns[cid]
+            if typ not in _FIXED:
+                raise EseError(f"table {self.name}: column {name} has an unknown type {typ}")
             out.append((cid, name, typ, off))
             off += _FIXED[typ][0]
         return out
@@ -150,6 +157,7 @@ class Database:
             self.pages = self.f.tell() // self.page_size - 2
             self.problems = 0
             self.tables = self._catalog()
+            self.catalog_problems = self.problems     # a table may be missing from a damaged list
         except Exception:
             self.f.close()
             raise
@@ -177,10 +185,13 @@ class Database:
         mask = 0x7FFF if self.large else 0x1FFF
         if base + 4 * count > self.page_size:
             raise EseError(f"page {number} is damaged")
-        tags = []
+        tags, total = [], 0
         for i in range(count):
             size, off = struct.unpack_from("<HH", p, self.page_size - 4 * (i + 1))
             start = base + (off & mask)
+            total += size & mask
+            if total > self.page_size:              # values never overlap on an intact page
+                raise EseError(f"page {number} is damaged")
             val = p[start:start + (size & mask)]
             if self.large:
                 tf = val[1] >> 5 if len(val) > 1 else 0
@@ -244,7 +255,7 @@ class Database:
                 for name, typ in _CATALOG_FIXED:
                     size, fmt = _FIXED[typ]
                     if off + size > len(rec):
-                        break
+                        raise IndexError("short catalog record")
                     row[name] = struct.unpack_from(fmt, rec, off)[0]
                     off += size
                 last_var = rec[1]
@@ -262,7 +273,7 @@ class Database:
             elif row.get("Type") == 2:
                 cols.append((row["ObjidTable"], row["Id"], row["ColtypOrPgnoFDP"], name))
         for tid, cid, typ, name in cols:
-            if tid in by_id and (cid > 127 or typ in _FIXED):
+            if tid in by_id:
                 by_id[tid].columns[cid] = (name, typ)
         return {t.name: t for t in by_id.values()}
 

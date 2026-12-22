@@ -132,8 +132,13 @@ def find_indicator(ev: Evidence, value: str) -> dict:
     v = value.lower()
     reg_hits = [r for r in ev.registry if v in " ".join(str(x) for x in r.values()).lower()]
     evt_hits = [x for x in ev.events if v in " ".join(str(x) for x in x.values()).lower()]
+    from .case_tools import ARTIFACTS, _file_of   # one list of what "every artifact" means
+    others = [{"artifact": _file_of(art, ev), **r} for art in ARTIFACTS if art not in ("events", "registry")
+              for r in getattr(ev, art, None) or []
+              if isinstance(r, dict) and v in " ".join(str(x) for x in r.values()).lower()]
     return {"indicator": value, "registry_hits": len(reg_hits), "event_hits": len(evt_hits),
-            "registry": reg_hits, "events": evt_hits}
+            "other_hits": len(others), "registry": reg_hits, "events": evt_hits, "others": others[:200],
+            "other_artifacts": sorted({o["artifact"] for o in others})}
 
 
 # detect_antiforensics is defined below (Detection Depth section) — it keeps the
@@ -1282,13 +1287,14 @@ def _channel_state(ev: Evidence, channel: str, ids: tuple = ()) -> str:
         return "absent"
     # collector 2.9+ says why a log could not be read; a refused log is never a read one
     states = {str(r.get("state") or "") for r in rows}
-    for s in ("denied", "locked", "failed"):
+    for s in ("denied", "locked", "failed", "partial"):
         if s in states:
             return s
     return "read"
 
 
-_UNREAD = {"denied": "was refused to the collector", "locked": "was locked", "failed": "could not be read"}
+_UNREAD = {"denied": "was refused to the collector", "locked": "was locked", "failed": "could not be read",
+           "partial": "was read only in part"}
 
 
 def _unread_note(state: str, what: str) -> str:
@@ -1367,7 +1373,7 @@ def inbound_rdp(ev: Evidence) -> dict:
                       "detail": e.get("detail", ""), "ref": _ref(e)})
     items.sort(key=lambda i: timeutil.key(i["ts"]))
     state = "read" if items else max((_channel_state(ev, RCM_LOG), _channel_state(ev, LSM_LOG)),
-                                      key=("unknown", "absent", "read", "failed", "locked", "denied").index)
+                                      key=("unknown", "absent", "read", "partial", "failed", "locked", "denied").index)
     note = "" if items else _unread_note(state, "a Terminal Services log") or (
         "no inbound Remote Desktop session recorded in the window" if state == "read"
         else "the Terminal Services logs were not collected (collector before 2.8, or your own exports)")

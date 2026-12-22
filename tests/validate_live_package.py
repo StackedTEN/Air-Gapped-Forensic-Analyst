@@ -184,6 +184,7 @@ def validate(pkg: Path, args) -> None:
         check("a patched function is named with where it goes", any("timeGetTime" in i["statement"] and "winmm.dll" in i["statement"].lower() and "now jump to" in i["statement"] for i in own))
         check("nothing else on this clean host is a finding", not [i for i in r["items"] if i["level"] == "finding" and i["pid"] != mine])
         check("beside the test program, this clean host has at most two leads", len([i for i in r["items"] if i["pid"] != mine]) <= 2, str([i["statement"] for i in r["items"] if i["pid"] != mine])[:900])
+        check("no file on this clean host looks like another than the one on disk", not [i for i in r["items"] if i["kind"] == "another program than the file on disk"])
         check("nothing else on this clean host has a long stretch of changed code", not [i for i in r["items"] if i["pid"] != mine and "bytes in one place" in i["statement"]])
     else:
         check("process memory was not read unasked", tier.get("state") == "skipped" and not ev.process_memory and "process_memory.json" not in listed)

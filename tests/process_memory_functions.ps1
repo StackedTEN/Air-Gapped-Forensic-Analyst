@@ -274,6 +274,10 @@ Check 'a .NET file with another build stamp is another file' { $x = Row 35; if (
 Check 'a program whose file has no name' { if ((Row 36).main.state -eq 'a file with no name' -and -not (Row 36).complete) { $true } else { Show (Row 36) } }
 Check 'every region is looked at, the largest first' { $x = Row 37; if ($x.regions_total -eq 211 -and $x.regions_looked_at -eq 211 -and @($x.regions | Where-Object { $_.starts_like -eq 'program file' }).Count -eq 1 -and $x.regions.Count -le 21) { $true } else { "$($x.regions_total) $($x.regions_looked_at)" } }
 Check 'what the live tier was refused stays named here' { $out.processes_listed -eq 9 -and @($out.not_read | Where-Object { $_.pid -eq 5 -and $_.state -eq 'denied' }).Count -eq 1 }
+Check 'a process that ends during the read, or a refused read, has closed nothing' {
+  [FakeMemory]::RefuseReads = $true; $s = Read-ProcessMemoryTier $api @{ processes = @($live.processes | Where-Object { $_.pid -eq 32 }) } 600 $map 'C:\x'; [FakeMemory]::RefuseReads = $false
+  if (-not @($s.processes)[0].changed.Count -and -not @($s.processes)[0].complete) { $true } else { Show $s }
+}
 Check 'a relocation table made to stall is given up on' {
   $bad = [byte[]]$lib.Clone(); [BitConverter]::GetBytes([uint32]0x7FFFFFF0).CopyTo($bad, 0x98 + 112 + 44); Save-File 'lib.dll' $bad
   $s = Read-ProcessMemoryTier $api @{ processes = @($live.processes | Where-Object { $_.pid -eq 32 }) } 600 $map 'C:\x'; Save-File 'lib.dll' $lib

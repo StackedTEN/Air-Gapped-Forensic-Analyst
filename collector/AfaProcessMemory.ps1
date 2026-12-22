@@ -31,7 +31,7 @@ $StartsPerProcess = 1000
 $SignedAtMost = 60        # files with a long change whose signature is checked
 $PagesPerFile = 4096      # changed pages of one loaded file that are compared
 $DetailPages = 64         # changed pages of one loaded file that are described byte by byte
-$RunGap = 16              # changed bytes closer together than this are one change
+$RunGap = 8               # changed bytes closer together than this are one change
 $Near = 512               # bytes from a thread's start in which changed ones are counted
 
 # The program file layout in the first bytes of a file or of memory, or $null when it is not one.
@@ -323,6 +323,9 @@ function Read-ThreadStart($c, [int]$tid, [int64]$start, [bool]$wide) {
 # Reading a guard page of another process would use up its guard, so such pages are left alone.
 function Test-Readable([int]$protect) { return ($protect -band 0xFE) -ne 0 -and -not ($protect -band 0x100) }
 
+# Has the process closed this page to reading? A page that is gone, or a read that was refused, is not that.
+function Test-Closed($c, [int64]$address) { $own = Get-AddressOwner $c $address; return $own.type -ne 'free' -and -not (Test-Readable $own.m.protect) }
+
 # Which header fields differ, in words
 function Compare-Header($disk, [byte[]]$mem) {
   $m = Read-PeLayout $mem $mem.Length
@@ -362,7 +365,7 @@ function Compare-LoadedFile($c, $image, $f, [bool]$main) {
       if ($dotnet -and -not @($what | Where-Object { $_ -notin 'entry point', 'other bytes' }).Count) { $r.header = 'rewritten for .NET' }
       else { $r.header = 'differs'; $r.header_differs = $what; $odd = $true }
     }
-  } else { $r.header = 'not read'; $r.complete = $false; $r.unreadable++; $odd = $true }
+  } else { $r.header = 'not read'; $r.complete = $false; if (Test-Closed $c $image.base) { $r.unreadable++; $odd = $true } }
   if (@($r.header_differs | Where-Object { $_ -in 'size in memory', 'processor type', 'number of sections', 'sections', 'not a program file header any more' }).Count) {
     # laid out another way: comparing its code byte by byte would only say so again
     $r.note = 'laid out as another program, so its code was not compared'
@@ -411,7 +414,7 @@ function Compare-LoadedFile($c, $image, $f, [bool]$main) {
       foreach ($rva in @($pages | Sort-Object)) {
         if ($r.pages_compared -ge $PagesPerFile -or $c.clock.ElapsedMilliseconds -gt $c.limitMs) { $r.complete = $false; $r.note = 'not all of its changed pages were compared'; break }
         $mem = Read-Memory $c ($image.base + $rva) $PageSize
-        if ($null -eq $mem) { $r.complete = $false; $r.unreadable++; continue }
+        if ($null -eq $mem) { $r.complete = $false; if (Test-Closed $c ($image.base + $rva)) { $r.unreadable++; $odd = $true }; continue }
         $want = Get-ExpectedPage $f $fs $rva $image.base $mem
         if ($null -eq $want) { $r.complete = $false; $r.note = 'a kind of relocation this does not know'; continue }
         $r.pages_compared++; $c.stats.pages_compared++
@@ -453,7 +456,7 @@ function Compare-LoadedFile($c, $image, $f, [bool]$main) {
           $to = [int64]0; $x = $_
           foreach ($back in 0, 1, 2) {                                      # the change may leave a jump's first bytes as they were
             $h = Read-Memory $c ($image.base + $x.rva - $back) 24
-            if ($null -ne $h) { $to = [int64](Get-JumpTarget $c $h 0 ($image.base + $x.rva - $back) $c.wide) }
+            if ($null -ne $h) { $to = [int64](Get-JumpTarget $c $h 0 ($image.base + $x.rva - $back) $(if ($dotnet) { $c.wide } else { $pe.wide })) }
             if ($to -gt 0) { break }
           }
           $t = $(if ($to -gt 0) { Get-AddressOwner $c $to } else { $null })

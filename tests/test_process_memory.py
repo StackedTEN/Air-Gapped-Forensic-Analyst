@@ -110,6 +110,11 @@ class TestFindings:
         ev = host(proc(changed=[changed(runs=[run(length=1500)], threads=[INSIDE])]))
         assert shown(ev) == [(CODE, "finding", "T1055")] and [x["id"] for x in map_attack(ev)["techniques"]] == ["T1055"]
 
+    def test_a_touched_header_byte_does_not_hide_it_and_another_file_is_not_it(self):
+        f = changed(runs=[run(length=1500)], threads=[INSIDE], header="differs", header_differs=["other bytes"])
+        assert (CODE, "finding", "T1055") in shown(host(proc(changed=[f])))
+        assert not map_attack(host(proc(changed=[{**f, "header_differs": ["build stamp"]}])))["techniques"]
+
     def test_the_time_it_was_seen_never_dates_the_activity(self):
         ev = host(proc(changed=[changed(runs=[run(length=1500)], threads=[INSIDE])]))
         assert map_attack(ev)["techniques"][0]["first_seen"] == "" and "seen at " + AT in process_memory(ev)["items"][0]["evidence"][0]
@@ -229,6 +234,12 @@ class TestWhatItCannotSay:
         ev.process_memory.update(damage)
         assert process_memory(ev)["present"] and isinstance(map_attack(ev)["techniques"], list) and isinstance(rows_of("process_memory", ev), list)
 
+    def test_loaded_files_with_no_name_and_nothing_compared(self):
+        r = process_memory(host(proc(files_unnamed=1)))
+        assert "can give no name for" in r["items"][0]["statement"] and "matched its files" not in r["quiet"]
+        r = process_memory(host(proc(files_compared=0, error="it broke")))
+        assert "matched its files" not in r["quiet"] and "The read broke off in plain.exe (10): it broke" in r["note"]
+
     def test_a_damaged_row_takes_the_quiet_sentence_away(self):
         r = process_memory(host(proc(changed=["x"])))
         assert not r["quiet"] and "1 damaged row(s)" in r["note"]
@@ -266,9 +277,13 @@ class TestAcrossTheTool:
 
     @pytest.mark.parametrize("question, tool", [
         ("Were files overwritten or encrypted?", "encryption_activity"), ("Was the event log overwritten?", "detect_antiforensics"),
-        ("Were any functions hooked?", "process_memory"), ("Is the code in memory replaced?", "process_memory"), ("Is any process hollowed?", "process_memory")])
+        ("Were any functions hooked?", "process_memory"), ("Does the loaded code match the file on disk?", "process_memory"), ("Are any APIs hooked?", "process_memory"), ("Is the code in memory replaced?", "process_memory"), ("Is any process hollowed?", "process_memory")])
     def test_only_questions_about_code_go_here(self, question, tool):
         assert tool in [c.name for c in OfflinePlanner().investigate(question, load_package(f"{CASE}/dc-01")[0]).tool_calls]
+
+    @pytest.mark.parametrize("question", ["Was the source code overwritten?", "Was the web server module patched last month?"])
+    def test_other_code_is_another_question(self, question):
+        assert "process_memory" not in [c.name for c in OfflinePlanner().investigate(question, load_package(f"{CASE}/web-01")[0]).tool_calls]
 
     def test_a_run_that_was_refused_and_the_lsa_packages_are_in_the_report(self):
         ev = Evidence(host_name="H", registry=[lsa("sso", microsoft=False)], coverage={"sources": [{"source": "process memory", "state": "denied", "detail": "blocked"}]})
@@ -292,7 +307,7 @@ class TestLsaPackages:
 
     @pytest.mark.parametrize("row, words", [
         (lsa("filter", "Notification Packages", signature="NotSigned", microsoft=False, signer=""), "a password filter, which sees every new password, whose signature is NotSigned"),
-        (lsa("sso", microsoft=False, signer="O=Contoso"), "signed by O=Contoso, not Microsoft"),
+        (lsa("sso", microsoft=False, signer="O=Contoso"), "signed by O=Contoso, not as part of Windows"),
         (lsa("gone", path="", signature="", signer=""), "whose file was not found"),
         (lsa("evil", path="C:\\Users\\Public\\evil.dll"), "from outside the Windows folder"),
     ])

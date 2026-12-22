@@ -1634,9 +1634,9 @@ $CollectCore = {
           $name = "$one".Trim().Trim('"')
           if (-not $name) { continue }
           # as LSASS does: a name without an extension means the .dll
-          $file = $(if ($name -match '^[A-Za-z]:\\') { $name } else { Join-Path $env:WINDIR "System32\$name" })
-          if (-not [System.IO.Path]::GetExtension($name)) { $file += '.dll' }
-          if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { $file = '' }
+          $file = $(if ($name -match '^[A-Za-z]:\\') { $name } else { "$env:WINDIR\System32\$name" })
+          if ($name -notmatch '\.[^.\\]*$') { $file += '.dll' }
+          if (-not (Test-Path -LiteralPath $file -PathType Leaf -ErrorAction SilentlyContinue)) { $file = '' }
           $sig = $null
           if ($file) { try { $sig = Get-AuthenticodeSignature -LiteralPath $file -ErrorAction Stop } catch { } }
           $subject = $(if ($sig -and $sig.SignerCertificate) { "$($sig.SignerCertificate.Subject)" } else { '' })

@@ -3,7 +3,7 @@
 The collector (2.13+) reads the lists in the registry and who signed each file. LSASS itself is
 not read. A package can also be added while Windows runs, without a registry entry; that does not
 show here. Single sign-on, smart card and password policy products add packages of their own, so
-one that is not Microsoft's is a lead and maps to no technique.
+one that is not signed as part of Windows is a lead and maps to no technique.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ NOT_READ = "The packages LSASS loads were not collected on this host (collector 
 
 
 def lsa_packages(ev) -> dict:
-    """The security packages, authentication packages and password filters Windows is told to load into LSASS, with who signed each file; one that Microsoft did not sign is a lead."""
+    """The security packages, authentication packages and password filters Windows is told to load into LSASS, with who signed each file; one that is not signed as part of Windows is a lead."""
     rows = [r for r in ev.registry if r.get("category") == "lsa"]
     setting = next((str(r.get("value_data") or "") for r in ev.registry if r.get("category") == "lsa_setting"), None)
     state = coverage.source_state(ev, "LSA packages")
@@ -33,7 +33,7 @@ def lsa_packages(ev) -> dict:
         if ours:
             continue
         what = {"Notification Packages": "a password filter, which sees every new password"}.get(str(r.get("value_name")), "a package that sees logons")
-        problem = "whose file was not found" if not path else f"whose signature is {status or 'not known'}" if status != "Valid" else "from outside the Windows folder" if r.get("microsoft") is True else f"signed by {signer or 'a signer with no name'}, not Microsoft"
+        problem = "whose file was not found" if not path else f"whose signature is {status or 'not known'}" if status != "Valid" else "from outside the Windows folder" if r.get("microsoft") is True else f"signed by {signer or 'a signer with no name'}, not as part of Windows"
         items.append(item("package loaded into LSASS", "", "lead", "", f"Windows is told to load {r.get('value_data')} into LSASS as {what}, {problem}.",
                           [f"{ev.host} registry.json: {r.get('hive')}\\{r.get('key')} {r.get('value_name')} names {r.get('value_data')}" + (f"; file {path}, signature {status or 'not known'}, signer {signer or 'none'}" if path else "")],
                           "Single sign-on, smart card and password policy products do this. A name left behind by a product that was removed has no file.",

@@ -46,12 +46,13 @@ _MEMORY = ("live memory", "memory analysis", "memory tier", "memory resident", "
            "handle to lsass", "handles to lsass", "loaded modules", "mapped file")
 # questions that only reading process memory answers: was code put there or changed
 _CHANGED = ("process memory", "hollow", "code changed", "changed code", "code was changed", "changed in memory", "patched in memory", "replaced in memory", "module stomp",
-            "inline hook", "api hook", "hooked function")
+            "inline hook", "api hook", "hooked function", "apis hooked", "reflective dll", "reflectively")
 
 
 def _asks_changed(ql: str) -> bool:
-    return any(w in ql for w in _CHANGED) or bool(re.search(r"\b(?:in memory|code|modules?|functions?)\b[^.?]{0,60}\b(?:overwritten|hooked|replaced|patched)\b|"
-                                                            r"\b(?:overwritten|hooked|replaced|patched)\b[^.?]{0,60}\b(?:in memory|code|modules?|functions?)\b", ql))
+    return any(w in ql for w in _CHANGED) or bool(re.search(r"\bfunctions?\b[^.?]{0,60}\b(?:hooked|patched)\b|\b(?:hooked|patched)\b[^.?]{0,60}\bfunctions?\b", ql)) or bool(
+        re.search(r"\bmemory\b|\bloaded\b|\bin (?:a|any|which|the) process", ql) and re.search(r"\b(?:code|modules?|dlls?|librar\w+)\b", ql)
+        and re.search(r"\b(?:overwritten|replaced|patched|changed|modified|differs?|match(?:es)?)\b", ql))
 
 
 _LSA = ("security package", "authentication package", "notification package", "password filter", "lsa package", "loaded into lsass", "load into lsass", "runasppl", "lsa protection")

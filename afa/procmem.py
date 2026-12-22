@@ -39,7 +39,7 @@ WATCH = {"amsiscanbuffer": "the antimalware scan of scripts", "amsiscanstring": 
 LIMITS = [
     "It is one moment. Code that had ended or cleaned up after itself is not in it.",
     "LSASS was not read, so nothing is said about code inside it.",
-    "Windows says which pages of code a process no longer shares with the file, and those are compared. A page it still shares is compared only where a program or library starts, so other content mapped under a file's name can be missed.",
+    "Windows says which pages of code a process no longer shares with the file, and those are compared. A page it still shares is compared only where a program starts, and once for each library at each address, so other content mapped under a file's name can be missed.",
     "Only code is compared. Changed data, such as a table of function addresses, does not show.",
     "Memory that was not executable at that moment, as code that hides while it sleeps, was not read unless it belongs to a program file.",
     "The comparison trusts the file on disk. If that was replaced too, compare its hash and signature.",
@@ -153,8 +153,10 @@ def process_memory(ev) -> dict:
                 data.setdefault(path.lower(), []).append((p, f))
             if not _num(f.get("pages_changed")):
                 continue
+            # the same file still, whatever else was touched in its header
+            same_file = f.get("header") == "same" or f.get("header") == "differs" and set(map(str, _vals(f.get("header_differs")))) <= {"other bytes", "first mark erased", "entry point"}
             inside = [t for t in _rows(f.get("threads")) if _num(t.get("changed")) >= LONG]
-            if inside and f.get("windows_own") is True and _in_windows(path) and f.get("header") == "same" and not f.get("main"):
+            if inside and f.get("windows_own") is True and _in_windows(path) and same_file and not f.get("main"):
                 add(CODE, p, "finding", f"{who(p)} has code of Windows' own {file_name(path)} replaced in memory right where {len(inside)} of its threads start.",
                     [line(p, f"thread {t.get('tid')} starts at {t.get('start')} in {path}, and {t.get('changed')} of the {t.get('of')} bytes from there differ from the file") for t in inside[:10]] + [run_line(p, f, r) for r in runs[:3]],
                     technique="T1055", threads=len(inside), path=path)
@@ -185,7 +187,8 @@ def process_memory(ev) -> dict:
         path = str(f.get("path"))
         add(CODE, p, "lead", f"In {some([g[0] for g in group])}, {max(_num(g[1].get('longest')) for g in group):,} bytes in one place of {path} differ from the file on disk"
             + ("; a thread starts there" if inside else "") + f" ({_num(f.get('pages_changed'))} page(s) of code changed).", [run_line(g[0], g[1], r) for g in group[:5] for r in _rows(g[1].get("runs"))[:4]],
-            "Packed and protected programs unpack themselves over their own code." if f.get("main") or not _in_windows(path) else "A security product or a hot patch can replace code, though rarely this much of it.",
+            "Packed and protected programs unpack themselves over their own code." if f.get("main") or not _in_windows(path) else "A security product or a hot patch can replace code, though rarely this much of it."
+            + (" The file's signature was not checked." if inside and f.get("windows_own") is None else ""),
             ["whether the same file looks the same in memory on another host", "the file's signature", dump], threads=sum(len(g[2]) for g in group), path=path)
     runtime = []
     for (_, names), group in short.items():
@@ -221,6 +224,11 @@ def process_memory(ev) -> dict:
         add(DATA, p, "lead", f"In {some([g[0] for g in group])}, a part of {path} that is not code in the file can be run in memory.",
             [line(g[0], f"{path}: section {d.get('section')}, {_mb(d.get('size'))}") for g in group[:5] for d in _rows(g[1].get("runnable_data"))[:4]],
             "Packed and protected programs do this to themselves.", ["whether the program is packed", dump], path=path)
+    nameless = [p for p in procs if _num(p.get("files_unnamed"))]
+    if nameless:
+        add(OTHER, nameless[0], "lead", f"{some(nameless)} {'has' if len(nameless) == 1 else 'have'} loaded program files that Windows can give no name for, so they were not compared.",
+            [line(p, f"{_num(p.get('files_unnamed'))} loaded file(s) with no name") for p in nameless[:SHOWN]], "A file that was deleted or replaced while it was loaded can lose its name.",
+            ["what was deleted on this host at that time", dump])
     for group in shut.values():
         p, f = group[0]
         path = str(f.get("path"))
@@ -248,6 +256,9 @@ def process_memory(ev) -> dict:
             note.append(f"{len(rows)} {words}: {some(rows, 15)}. Nothing is said about them.")
     if part:
         note.append(f"{len(part)} process(es) were read only in part: {some(part, 10)}.")
+    errors = [p for p in procs if p.get("error")]
+    if errors:
+        note.append(f"The read broke off in {some(errors, 10)}: {errors[0].get('error')}.")
     if unseen:
         note.append(f"{unseen} region(s) of executable memory could not be read or were not reached.")
     if missing:
@@ -261,7 +272,7 @@ def process_memory(ev) -> dict:
     if bad:
         note.append(f"{bad} damaged row(s) in process_memory.json were not judged.")
     kinds, quiet = {i["kind"] for i in items}, []
-    if procs and not bad and not kinds & {CODE, OTHER, OWN, SHUT}:
+    if any(_num(p.get("files_compared")) for p in procs) and not bad and not kinds & {CODE, OTHER, OWN, SHUT}:
         quiet.append(f"In what was read of {len(procs)} process(es), the code that was compared matched its files on disk" + (", apart from the changes named above." if hooks or runtime else "."))
     if procs and not bad and not kinds & {HIDDEN, START}:
         quiet.append("No executable memory outside a program file that was looked at started like a program" + (f"; {unseen} region(s) were not looked at." if unseen else "."))

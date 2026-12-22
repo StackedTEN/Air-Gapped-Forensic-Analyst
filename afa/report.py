@@ -72,6 +72,48 @@ def render_attack_terminal(attack_map: dict) -> None:
     c.print()
 
 
+def render_sources_section(ev: Evidence) -> str:
+    """The report's last section: how the evidence was collected and where every cited
+    record sits, so another examiner can reproduce each finding (v2.8)."""
+    m = ev.method or {}
+    if not m and not ev.raw_logs:
+        return ""
+    esc = html.escape
+    p = m.get("parameters") or {}
+    stage = m.get("raw_logs_staging") or {}
+    settings = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in (
+        ("days", p.get("days")), ("max events", p.get("max_events")), ("raw logs", p.get("raw_logs")),
+        ("throttle limit", p.get("throttle_limit")), ("hash all", p.get("hash_all"))) if v not in (None, ""))
+    method_rows = [
+        ("Collector", f"Invoke-AfaCollect.ps1 {m.get('collector_version') or '?'}"
+                      + (f" · SHA-256 {m['collector_sha256']}" if m.get("collector_sha256") else "")),
+        ("Case / operator", f"{m.get('case_id') or '?'} · {m.get('operator') or '?'}"),
+        ("Collected", f"{m.get('collection_method') or '?'} from {m.get('workstation') or '?'} as "
+                      f"{m.get('account') or '?'}, {m.get('started_at') or '?'} to {m.get('finished_at') or '?'}"),
+        ("Settings", f"profile {m.get('profile') or '?'}" + (f", {settings}" if settings else "")),
+        ("Raw event logs", stage.get("note") or ("exported" if ev.raw_logs else
+                                                  "not in this package (collector before 2.8, or -NoRawLogs)")),
+    ]
+    if stage.get("mode") == "remote-temp":
+        method_rows.append(("Target staging folder",
+                            f"{stage.get('target_path') or '?'} · removed after the copy: "
+                            f"{'yes' if stage.get('removed') else 'NO, still on the target'}"))
+    meth = "".join(f'<div class="tc"><span class="tn">{esc(k)}</span><span class="tr">{esc(str(v))}</span></div>'
+                   for k, v in method_rows)
+    raws = "".join(
+        f'<div class="tc"><span class="tn">{esc(r.get("name") or r.get("channel", ""))}</span>'
+        f'<span class="ta">{esc(r.get("channel", ""))}</span>'
+        f'<span class="tr">{esc(r.get("error") or ("SHA-256 " + str(r.get("sha256", "")) + (" · matches the hash taken on the target" if r.get("match") else "")))}</span></div>'
+        for r in ev.raw_logs)
+    how = ("Each finding cites its record as <code>file #record</code>. To see one again, from the "
+           "package folder: <code>Get-WinEvent -Path '.\\evtx\\Security.evtx' -FilterXPath "
+           "'*[System[EventRecordID=N]]'</code>. Without a raw log, the record number names the row "
+           "in the host's live log until that log wraps past it.")
+    return ('<section class="attack-wrap"><div class="attack-head"><h2>Evidence sources and method</h2>'
+            '<span class="attack-meta">what was collected, how, and where every cited record sits</span></div>'
+            f'<div class="prov">{meth}{raws}</div><p class="sub">{how}</p></section>')
+
+
 def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = None,
                 brief_text: str | None = None, recon: dict | None = None) -> str:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -178,6 +220,8 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
             'built-in auditing cannot record, each traceable to a Sysmon event</span></div>'
             f'<div class="prov">{body}</div></section>'
         )
+
+    sources_html = render_sources_section(ev)
 
     egress_badge = (
         '<span class="badge warn">egress used</span>' if egress
@@ -291,6 +335,7 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
   {matrix_html}
   {sysmon_html}
   {''.join(blocks)}
+  {sources_html}
   <footer>generated {now} &nbsp;·&nbsp; air-gapped-forensic-analyst</footer>
 </div></body></html>"""
 

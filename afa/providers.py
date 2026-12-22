@@ -67,6 +67,33 @@ class OfflinePlanner:
 
         if any(w in ql for w in ("mitre", "att&ck", "technique", "ttp", "tactic", "kill chain")):
             return [("map_attack", {})]
+        # v2.8: where a finding came from ("record 51213", "EventRecordID 51213", "#51213")
+        rm = re.search(r"(?:eventrecordid|record(?:\s+(?:id|number))?)\s*#?\s*(\d+)|#(\d{2,})", ql)
+        if rm and any(w in ql for w in ("record", "source", "where", "came from", "reproduce", "original", "#")):
+            return [("event_source", {"record_id": int(rm.group(1) or rm.group(2))})]
+        if any(w in ql for w in ("kerberoast", "kerberos", "service ticket", "tgt", "4768", "4769", "4771",
+                                 "4776", "ntlm validation", "pre auth", "preauth", "rc4", "password spray",
+                                 "domain controller auth")):
+            return [("dc_authentication", {})]
+        if any(w in ql for w in ("dcsync", "dc sync", "replication right", "4662", "5136", "group policy",
+                                 "gpo", "directory change", "ad object", "active directory change")):
+            return [("directory_changes", {})]
+        if any(w in ql for w in ("domain admins", "privileged group", "group membership", "added to group",
+                                 "admin group", "4728", "4756", "4738", "4724", "password reset")):
+            return [("group_changes", {})]
+        if any(w in ql for w in ("antivirus", "av detect", "defender detect", "detected by defender",
+                                 "quarantin", "threat name", "1116", "1117", "real time protection",
+                                 "exclusion")):
+            return [("defender_detections", {})]
+        if any(w in ql for w in ("inbound rdp", "rdp into", "remote desktop into", "rdp session",
+                                 "rdp logon", "1149", "remote desktop session", "terminal services")):
+            return [("inbound_rdp", {})]
+        if any(w in ql for w in ("file share", "network share", "share access", "5140", "5145",
+                                 "files accessed", "files touched", "smb share")):
+            return [("share_access", {})]
+        if any(w in ql for w in ("powershell engine", "engine start", "hostapplication", "host application",
+                                 "windows powershell log", "event 400")):
+            return [("powershell_engine", {})]
         # Sysmon-only questions (these go to sysmon.json; the tool reports present=False
         # and a quiet result on a host that did not run Sysmon, which _compose states plainly)
         if any(w in ql for w in ("inject", "injection", "remote thread", "createremotethread",
@@ -431,7 +458,137 @@ class OfflinePlanner:
                 else:
                     by = ", ".join(f"{k}:{v}" for k, v in r["by_event_id"].items())
                     parts.append(f"Sysmon: deployed; {r['total']} event(s) collected (by ID: {by}).")
+            elif c.name in _V28_COMPOSE:
+                parts.append(_V28_COMPOSE[c.name](r))
         return " ".join(parts) if parts else "No tools produced a result."
+
+
+# --------------------------------------------------------------------------
+# v2.8 tools: one plain sentence or two per tool, every item with its record
+# --------------------------------------------------------------------------
+def _cite(i: dict) -> str:
+    return f" [{i['ref']}]" if i.get("ref") else ""
+
+
+def _say_event_source(r: dict) -> str:
+    if not r.get("count"):
+        return r.get("note", "No collected event carries that record number.") + "."
+    lines = []
+    for i in r["items"]:
+        sha = f", SHA-256 {i['source_sha256']}" if i.get("source_sha256") else ""
+        lines.append(f"{i['channel']} record {i['record_id']} (event {i['event_id']} at {i['ts']}: "
+                     f"{i['detail']}) is {i['source']}{sha}. To see it again: {i['reproduce']}")
+    return "Source: " + "; ".join(lines) + (f" Note: {r['note']}." if r.get("note") else "")
+
+
+def _say_defender(r: dict) -> str:
+    out = []
+    if r["count"]:
+        out.append(f"Microsoft Defender: {r['count']} detection event(s): " + "; ".join(
+            f"{i['threat'] or 'an unnamed threat'} in {i['path'] or '?'} at {i['ts']}"
+            + (f", action {i['action']}" if i.get("action") else "") + _cite(i) for i in r["items"][:8]) + ".")
+    if r["protection_off"]:
+        first = r["protection_off"][0]
+        out.append(f"Real-time protection was turned off {len(r['protection_off'])} time(s), first at "
+                   f"{first['ts']}{_cite(first)}.")
+    if r["exclusions"]:
+        out.append("Exclusions added: " + "; ".join(
+            f"{x['setting']} at {x['ts']}{_cite(x)}" for x in r["exclusions"][:8]) + ".")
+    if not out:
+        out.append("Microsoft Defender: no detections, protection changes or exclusions recorded."
+                   if r["state"] == "read" else f"Microsoft Defender: {r['note']}.")
+    return " ".join(out)
+
+
+def _say_inbound_rdp(r: dict) -> str:
+    if not r["count"]:
+        return f"Inbound Remote Desktop: {r['note']}."
+    return (f"Inbound Remote Desktop: {r['count']} event(s) from {', '.join(r['sources']) or 'unrecorded sources'}"
+            f" as {', '.join(r['accounts']) or 'unrecorded accounts'}: " + "; ".join(
+                f"{i['kind']} {i['account']} from {i['from'] or '?'} at {i['ts']}{_cite(i)}"
+                for i in r["items"][:10]) + ".")
+
+
+def _say_groups(r: dict) -> str:
+    out = []
+    if r["privileged_adds"]:
+        out.append("Privileged group adds: " + "; ".join(
+            f"{a['member']} added to {a['group']} ({a['basis']}) by {a['by'] or '?'} at {a['ts']}{_cite(a)}"
+            for a in r["privileged_adds"][:8]) + ".")
+    other = [a for a in r["group_adds"] if not a["privileged"]]
+    if other:
+        out.append(f"{len(other)} other group add(s): " + "; ".join(
+            f"{a['member']} to {a['group']} at {a['ts']}{_cite(a)}" for a in other[:6]) + ".")
+    if r["password_resets"]:
+        out.append("Password resets by another account: " + "; ".join(
+            f"{p['account']} by {p['by'] or '?'} at {p['ts']}{_cite(p)}" for p in r["password_resets"][:6]) + ".")
+    if r["account_changes"]:
+        out.append(f"{len(r['account_changes'])} account change(s): " + "; ".join(
+            f"{c['account']} ({c['changed'] or 'no attribute recorded'}) at {c['ts']}{_cite(c)}"
+            for c in r["account_changes"][:6]) + ".")
+    return " ".join(out) or "No group adds, account changes or password resets recorded."
+
+
+def _say_dc_auth(r: dict) -> str:
+    if not r["count"]:
+        return f"Domain authentication: {r['note']}."
+    out = [f"Domain authentication: {r['count']} event(s) across {len(r['accounts'])} account(s)."]
+    if r["rc4_service_tickets"]:
+        out.append(f"{len(r['rc4_service_tickets'])} RC4-encrypted service ticket(s): " + "; ".join(
+            f"{x['account']} for {x['service']} from {x['from'] or '?'} at {x['ts']}{_cite(x)}"
+            for x in r["rc4_service_tickets"][:8]) + ".")
+    if r["failures"]:
+        out.append(f"{len(r['failures'])} failure(s): " + "; ".join(
+            f"{f['account']}: {f['meaning']} ({f['status']}) from {f['from'] or '?'} at {f['ts']}{_cite(f)}"
+            for f in r["failures"][:8]) + ".")
+    return " ".join(out)
+
+
+def _say_directory(r: dict) -> str:
+    if not r["count"]:
+        return f"Active Directory: {r['note']}."
+    out = []
+    if r["replication_requests"]:
+        out.append("Directory replication rights requested: " + "; ".join(
+            f"{a['account']} asked for {', '.join(a['replication_rights'])} at {a['ts']}{_cite(a)}"
+            for a in r["replication_requests"][:8]) + ".")
+    if r["gpo_changes"]:
+        out.append("Group Policy objects changed: " + "; ".join(
+            f"{m['object']} ({m['change']}) by {m['by'] or '?'} at {m['ts']}{_cite(m)}"
+            for m in r["gpo_changes"][:6]) + ".")
+    rest = len(r["object_access"]) - len(r["replication_requests"]) + len(r["modifications"]) - len(r["gpo_changes"])
+    if rest > 0:
+        out.append(f"{rest} other directory access or change event(s).")
+    return " ".join(out)
+
+
+def _say_shares(r: dict) -> str:
+    if not r["count"]:
+        return f"Share access: {r['note']}."
+    return "Share access: " + "; ".join(
+        f"{i['account']} from {i['from'] or '?'} on {i['share']}: {i['total']} access(es)"
+        + (f", {i['file_count']} distinct file(s)" if i["file_count"] else "")
+        + (f" ({i['counted_past_cap']} counted past the cap)" if i["counted_past_cap"] else "")
+        + (f" [{i['refs'][0]}]" if i["refs"] else "") for i in r["items"][:8]) + "."
+
+
+def _say_ps_engine(r: dict) -> str:
+    if r["notable"]:
+        return "PowerShell engine starts with hidden or encoded launches: " + "; ".join(
+            f"{i['command'][:160]} at {i['ts']}"
+            + (f" (flags: {', '.join(i['flags'])})" if i["flags"] else "")
+            + (f" decoded: {i['decoded'][:120]}" if i["decoded"] else "") + _cite(i)
+            for i in r["notable"][:6]) + "."
+    if r["count"]:
+        return f"PowerShell engine starts: {r['count']}, none hidden or encoded."
+    return ("No PowerShell engine starts recorded" +
+            ("" if r["state"] == "read" else " (the Windows PowerShell log was not collected)") + ".")
+
+
+_V28_COMPOSE = {"event_source": _say_event_source, "defender_detections": _say_defender,
+                "inbound_rdp": _say_inbound_rdp, "group_changes": _say_groups,
+                "dc_authentication": _say_dc_auth, "directory_changes": _say_directory,
+                "share_access": _say_shares, "powershell_engine": _say_ps_engine}
 
 
 # --------------------------------------------------------------------------
@@ -510,6 +667,13 @@ class CaseOfflinePlanner:
     def _plan(self, q: str, case) -> list[tuple[str, dict]]:
         ql = q.lower()
         host = self._host(q, case)
+        # v2.8: where a finding came from ("record 48217 on DB-02", "#48217")
+        rm = re.search(r"(?:eventrecordid|record(?:\s+(?:id|number))?)\s*#?\s*(\d+)|#(\d{2,})", ql)
+        if rm:
+            args = {"record_id": int(rm.group(1) or rm.group(2))}
+            if host:
+                args["host"] = host
+            return [("case_event_source", args)]
         ind = self._indicator(q, case)
         lateral = _has(ql, _LATERAL)
 
@@ -676,6 +840,16 @@ class CaseOfflinePlanner:
                                 (f" {r['host']} is the case entry host." if r.get("is_entry") else ""))
                              + f" ATT&CK phases seen: {phases or 'none'}."
                              + (f" IOCs: {iocs}." if iocs else ""))
+            elif c.name == "case_event_source":
+                if not r["count"]:
+                    parts.append(r["note"] + ".")
+                else:
+                    parts.append("Source: " + "; ".join(
+                        f"{i['host']} {i['channel']} record {i['record_id']} (event {i['event_id']} at "
+                        f"{i['ts']}: {i['detail']}) is {i['source']}"
+                        + (f", SHA-256 {i['source_sha256']}" if i["source_sha256"] else "")
+                        + f", in package {i['package']}. To see it again: {i['reproduce']}"
+                        for i in r["items"]) + (f" Note: {r['note']}." if r["note"] else ""))
             elif c.name == "case_sysmon":
                 have, without = r["hosts_with_sysmon"], r["hosts_without_sysmon"]
                 where = (f"Sysmon ran on {', '.join(have)}" if have else "No host in this case ran Sysmon")

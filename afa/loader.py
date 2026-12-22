@@ -36,6 +36,11 @@ class Evidence:
     host_meta: dict = field(default_factory=dict)
     source: str = ""
     host_name: str = ""
+    # v2.8: each event log exported whole (channel, file in the package, hashes), and how
+    # the package was made (collector + its hash, settings, raw-log staging) — the method
+    # a report has to document so another examiner can reproduce it
+    raw_logs: list[dict] = field(default_factory=list)
+    method: dict = field(default_factory=dict)
 
     @property
     def host(self) -> str:
@@ -72,7 +77,7 @@ def load_evidence(
                                 normalize_prefetch, normalize_registry,
                                 normalize_shimcache, normalize_sysmon, normalize_wmi)
         src = " + ".join(str(p) for p in exports if p)
-        return Evidence(
+        ev = Evidence(
             events=normalize_events(events_path) if events_path else [],
             registry=normalize_registry(registry_path) if registry_path else [],
             prefetch=normalize_prefetch(prefetch_path) if prefetch_path else [],
@@ -83,6 +88,11 @@ def load_evidence(
             sysmon=normalize_sysmon(sysmon_path) if sysmon_path else [],
             source=src,
         )
+        # an export that carried record numbers (EvtxECmd, Hayabusa, Get-WinEvent) still
+        # points each row at its record in the host's own log
+        from .sources import annotate
+        annotate(ev.events, [], "")
+        return ev
 
     d = Path(directory) if directory else DEFAULT_DIR
     registry = json.loads((d / "registry.json").read_text(encoding="utf-8-sig"))

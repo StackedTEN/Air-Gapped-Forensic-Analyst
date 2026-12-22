@@ -54,7 +54,39 @@ EVENT_KEYS = ("ts", "event_id", "channel", "computer", "user",
               #   rpc_locality       4698: RpcCallClientLocality (0 = remote RPC)
               #   account_hash       RDP client 1029: Base64(SHA256(user name typed))
               "target_domain", "auth_package", "logon_process", "logon_id", "subject_logon_id",
-              "task_name", "client_process_id", "rpc_locality", "account_hash")
+              "task_name", "client_process_id", "rpc_locality", "account_hash",
+              # v2.8: where the row came from, and the fields of the new event types. All "".
+              #   record_id        EventRecordID: the row's own number in its log. With the
+              #                    raw .evtx export it points at the exact original record
+              #   provider         the provider that wrote the event
+              #   status           4768/4769/4771/4776 result code (0x0 = success); Defender
+              #                    1117 action taken
+              #   encryption_type  4768/4769 TicketEncryptionType (0x17 = RC4, 0x12 = AES256)
+              #   properties       the rest that matters, as "Name=value; ...": 4662's access
+              #                    GUIDs, 5136's attribute change, 4738's changed attributes,
+              #                    a group's SID (4728/4732/4756), Defender's severity and values
+              #   target_file      5145: the file touched under the share
+              "record_id", "provider", "status", "encryption_type", "properties", "target_file")
+
+
+_LOG_CLEAR_CHANNEL = {1102: "security", 104: "system"}
+
+
+def is_log_clear(e: dict) -> bool:
+    """A cleared event log: the Security log's 1102 or the System log's 104. The RDP
+    client log writes its own, unrelated 1102 (a multi-transport connection), so the
+    channel decides; a row with no channel (an older export) is read as before."""
+    eid = e.get("event_id")
+    if eid not in _LOG_CLEAR_CHANNEL:
+        return False
+    ch = str(e.get("channel") or "").strip().lower()
+    return ch in ("", _LOG_CLEAR_CHANNEL[eid])
+
+
+def record_id(v) -> int | str:
+    """An EventRecordID as an int, or "" when there is none."""
+    s = str(v if v is not None else "").strip()
+    return int(s) if s.isdigit() else ""
 
 
 # --------------------------------------------------------------------------
@@ -165,7 +197,10 @@ def _norm_winevent(obj: dict) -> dict:
     if src_ip in ("::1", "127.0.0.1"):
         src_ip = ""
     src_host = _clean(_from_message(msg, "Workstation Name"))
-    extra = {k: "" for k in EVENT_KEYS[13:]}   # every v2.2/v2.3 field, defaulting to ""
+    extra = {k: "" for k in EVENT_KEYS[13:]}   # every v2.2+ field, defaulting to ""
+    # v2.8: the record's own number in its log, so a finding points at its exact row
+    extra["record_id"] = record_id(obj.get("RecordId", obj.get("record_id", "")))
+    extra["provider"] = str(obj.get("ProviderName") or obj.get("provider") or "")
 
     # RDP client log (the SOURCE side of Remote Desktop) — same IDs as other logs,
     # so disambiguate by channel before anything else.
@@ -290,6 +325,14 @@ _CSV_ALIASES = {
     "client_process_id": ("client_process_id", "clientprocessid"),
     "rpc_locality": ("rpc_locality", "rpccallclientlocality"),
     "account_hash": ("account_hash",),
+    # v2.8: EvtxECmd writes RecordNumber, Hayabusa RecordID, Get-WinEvent RecordId
+    "record_id": ("record_id", "recordid", "recordnumber", "record number", "eventrecordid",
+                  "event record id"),
+    "provider": ("provider", "providername"),
+    "status": ("status", "resultcode", "failurecode"),
+    "encryption_type": ("encryption_type", "ticketencryptiontype"),
+    "properties": ("properties",),
+    "target_file": ("target_file", "relativetargetname"),
 }
 
 
@@ -301,6 +344,7 @@ def _norm_csv_row(row: dict) -> dict:
         out[key] = val
     out["ts"] = parse_ts(out["ts"])
     out["event_id"] = int(out["event_id"]) if str(out["event_id"]).isdigit() else 0
+    out["record_id"] = record_id(out["record_id"])
     if out["event_id"] == 4648 and out["src_ip"] and not out["net_address"]:
         # a 4648's IpAddress column is its 'Network Address', not a logon source
         out["net_address"], out["src_ip"] = out["src_ip"], ""
@@ -387,7 +431,9 @@ def normalize_events(path: str | Path) -> list[dict]:
     out = []
     for o in objs:
         if "event_id" in o and "ts" in o:
-            out.append({k: o.get(k, "") for k in EVENT_KEYS})
+            row = {k: o.get(k, "") for k in EVENT_KEYS}
+            row["record_id"] = record_id(row["record_id"])
+            out.append(row)
         else:
             out.append(_norm_winevent(o))
     return out

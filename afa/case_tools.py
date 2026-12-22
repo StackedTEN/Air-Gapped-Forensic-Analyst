@@ -450,6 +450,33 @@ def case_host_findings(case: Case, host: str) -> dict:
             "iocs": recon["iocs"], "gaps": recon["gaps"]}
 
 
+def case_event_source(case: Case, record_id: int, host: str = "", channel: str = "") -> dict:
+    """Where one collected event came from, on one host or across the case: its record in the original log, the raw .evtx it sits in (with its SHA-256) and the command that shows it again."""
+    from .sources import locate
+    if host:
+        h = case.resolve_host(host)
+        if not h:
+            return {"error": f"unknown host: {host}", "hosts": sorted(case.evidence)}
+        hosts = [h]
+    else:
+        hosts = sorted(case.evidence)
+    items = []
+    for h in hosts:
+        for e in locate(case.evidence[h].events, record_id, channel):
+            items.append({"host": h, "package": case.packages.get(h, ""), "record_id": e.get("record_id"),
+                          "channel": e.get("channel", ""), "event_id": e.get("event_id"),
+                          "ts": e.get("ts", ""), "ts_host": e.get("ts_host", ""), "detail": e.get("detail", ""),
+                          "source": e.get("source", ""), "source_file": e.get("source_file", ""),
+                          "source_sha256": e.get("source_sha256", ""), "reproduce": e.get("reproduce", "")})
+    note = ""
+    if not items:
+        note = (f"no collected event carries record number {record_id}"
+                + (f" on {hosts[0]}" if host else " on any host in the case"))
+    elif len(items) > 1:
+        note = "record numbers are unique within one log on one host, not across logs or hosts"
+    return {"count": len(items), "items": items, "note": note}
+
+
 # --------------------------------------------------------------------------
 # registry: name -> (callable, spec), for the planner, the model and dispatch
 # --------------------------------------------------------------------------
@@ -479,8 +506,13 @@ _CASE_REGISTRY = {
         "intel_path": {"type": "string", "description": "optional intel list file to merge in"}}),
     "case_host_findings": (case_host_findings, {
         "host": {"type": "string", "description": "a host name in the case"}}),
+    "case_event_source": (case_event_source, {
+        "record_id": {"type": "integer", "description": "the event's record number (EventRecordID)"},
+        "host": {"type": "string", "description": "the host it is on (optional)"},
+        "channel": {"type": "string", "description": "the log it is in, e.g. Security (optional)"}}),
 }
-_CASE_REQUIRED = {"case_find_indicator": ["value"], "case_host_findings": ["host"]}
+_CASE_REQUIRED = {"case_find_indicator": ["value"], "case_host_findings": ["host"],
+                  "case_event_source": ["record_id"]}
 
 CASE_SYSTEM = (
     "You are a digital-forensics analyst working an incident that spans several Windows "

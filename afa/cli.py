@@ -108,7 +108,7 @@ _VELO = typer.Option(None, "--velociraptor", help="with --package: a Velocirapto
 _VELOS = typer.Option(None, "--velociraptor", help="a Velociraptor collection, or a folder of them; each goes beside the host it names")
 _VPN = typer.Option(None, "--vpn", help="VPN logs of the case: a file (repeatable) or a folder. Cisco ASA, FortiGate, GlobalProtect, SonicWall, NetScaler")
 _VPN_ZONE = typer.Option("", "--vpn-zone", help="the zone of VPN lines that give none, e.g. -06:00 or America/Chicago")
-_VPN_YEAR = typer.Option(None, "--vpn-year", help="the year of VPN lines that give none")
+_VPN_YEAR = typer.Option(None, "--vpn-year", help="the year of VPN lines that give none: the year of each file's first line")
 _VOL = typer.Option(None, "--vol", help="with --package: Volatility 3 JSON output to read beside it, a file (repeatable) or a folder")
 _MODE = typer.Option("offline", help="offline | local | cloud")
 _MODEL = typer.Option(None, help="model name (local/cloud)")
@@ -212,6 +212,9 @@ _CASE_MODE = typer.Option("offline", help="offline | local (cross-host questions
 def _vpn_logs(paths, zone: str = "", year: int | None = None) -> dict | None:
     """VPN logs given beside a case (None when none were)."""
     if not paths:
+        if zone or year:
+            typer.secho("\n  --vpn-zone and --vpn-year go with --vpn\n", fg=typer.colors.RED)
+            raise typer.Exit(1)
         return None
     from .vpn import load
     try:
@@ -481,7 +484,7 @@ def vpn(logs: list[Path] = typer.Argument(..., help="VPN log files or folders"),
         if user and user.lower() not in (s["user"].lower(), s["public_ip"].lower()):
             continue
         typer.echo(f"  {s['start'] or s['stated'] + ' (as written)'}  {s['vendor']:<13} {s['user']}  from {s['public_ip'] or '?'}"
-                   f"  inside address {s['assigned_ip'] or 'not in the log'}  until {s['end'] or 'not in the log'}  [{s['sources'][0]}]")
+                   f"  inside address {s['assigned_ip'] or 'not in the log'}  until {s['end'] or (s['end_stated'] + ' (as written)' if s['ended'] else 'not in the log')}{'  (' + s['note'] + ')' if s['note'] else ''}  [{s['sources'][0]}]")
     for f in v["failed"][:20]:
         typer.echo(f"  rejected: {f['public_ip'] or 'address not recorded'}  {f['count']} time(s), {f['user_count']} user(s), {f['first'] or '?'} to {f['last'] or '?'}  [{f['sources'][0]}]")
     for n in v["notes"]:

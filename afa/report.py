@@ -544,7 +544,10 @@ def _vpn_html(v: dict | None) -> str:
     esc = html.escape
     rows = "".join(f'<li>{"<b>May be how it began.</b> " if r["why"] else ""}{esc(sentence(r))}. {esc("; ".join(r["why"]))}'
                    + "".join(f'<span class="cprov">the same outside address also logged in as {esc(o["user"])} at {esc(o["start"])} [{esc(o["source"])}]</span>' for o in r.get("others", [])[:5])
-                   + f'<span class="cprov">{esc(r["evidence"])}</span></li>' for r in v["items"][:60])
+                   + (f'<span class="cprov">that address had {r["rejected"]} rejected login(s) in the log</span>' if r.get("rejected") else "")
+                   + f'<span class="cprov">{esc(r["evidence"])}</span></li>' for r in v["items"][:max(60, len(v["starts"]))])
+    if (more := v["count"] - max(60, len(v["starts"]))) > 0:
+        rows += f"<li>{more} more joined logon(s) are not listed. None of them fits the start of the intrusion.</li>"
     failed = "".join(f'<li>{esc(f["public_ip"] or "address not recorded")}: {f["count"]} rejected login(s) for {f["user_count"]} user(s) '
                      f'<span class="cprov">{esc(f["sources"][0])}</span></li>' for f in v["failed"][:10])
     files = "".join(f'<li>{esc(f["name"])}: {f["used"]:,} of {f["lines"]:,} lines used <span class="cprov">SHA-256 {esc(f["sha256"])}</span></li>' for f in v["files"])

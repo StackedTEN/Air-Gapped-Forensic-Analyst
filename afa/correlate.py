@@ -975,9 +975,12 @@ def render_case_terminal(campaign: dict) -> str:
             lines.append(f"  * may be how it began: {sentence(r)}")
             lines += [f"       · {w}" for w in r["why"]]
             lines += [f"       · the same outside address also logged in as {o['user']} at {o['start']} [{o['source']}]" for o in r["others"][:5]]
-            if r["failed_before"]:
-                lines.append(f"       · that address had {r['failed_before']} rejected login(s) in the log")
-        lines += [f"  - {sentence(r)}" for r in v["items"] if not r["why"]][:15]
+            if r["rejected"]:
+                lines.append(f"       · that address had {r['rejected']} rejected login(s) in the log")
+        rest = [r for r in v["items"] if not r["why"]]
+        lines += [f"  - {sentence(r)}" for r in rest[:15]]
+        if len(rest) > 15:
+            lines.append(f"  ... and {len(rest) - 15} more joined logon(s)")
         if not v["items"]:
             lines.append("  No Windows logon in this case came from an address while a VPN session in these logs held it.")
         lines += [f"  ! {n}" for n in v["notes"] + v["limits"]]

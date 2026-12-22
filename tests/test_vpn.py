@@ -113,7 +113,7 @@ class TestTimesAreNeverGuessed:
     def test_the_operators_zone_and_year_are_used_and_named(self, tmp_path):
         v = read(tmp_path, [f"May 02 2026 08:40:00: %ASA-6-{self.OLD}", f"May  2 08:41:00 fw %ASA-6-{self.OLD.replace('jdoe', 'other')}"], zone="-05:00", year=2026)
         assert [s["start"] for s in v["sessions"]] == ["2026-05-02T13:40:00Z", "2026-05-02T13:41:00Z"]
-        assert any("the zone -05:00 and the year 2026 is the operator's statement" in n for n in v["notes"])
+        assert any("the zone -05:00 and the year 2026 of each file's first line is the operator's statement" in n for n in v["notes"])
 
     def test_a_zone_in_the_line_wins(self, tmp_path):
         assert read(tmp_path, [asa("2026-05-02T08:40:00.123456+02:00", self.OLD)], zone="-05:00")["sessions"][0]["start"] == "2026-05-02T06:40:00Z"
@@ -137,8 +137,8 @@ class TestTheJoin:
 
     def test_a_logon_from_the_address_while_the_session_held_it(self, tmp_path):
         r = self.joined(tmp_path, logon("2026-05-02T09:00:00Z"), logon("2026-05-02T09:30:00Z"))
-        assert len(r) == 1 and r[0]["logons"] == 2 and r[0]["same_account"] and not r[0]["edge"] and r[0]["public_ip"] == OUT
-        assert "the same account logged on to H 2 time(s), first at 2026-05-02T09:00:00Z" in sentence(r[0])
+        assert len(r) == 1 and r[0]["logons"] == 2 and r[0]["same_name"] and not r[0]["outside"] and r[0]["public_ip"] == OUT
+        assert "an account of the same name (jdoe) logged on to H 2 time(s), first at 2026-05-02T09:00:00Z" in sentence(r[0])
 
     @pytest.mark.parametrize("event", [
         logon("2026-05-02T08:00:00Z"), logon("2026-05-02T12:30:00Z"), logon("2026-05-02T09:00:00Z", ip="192.0.2.20"), logon("2026-05-02T09:00:00Z", eid=4625),
@@ -153,7 +153,7 @@ class TestTheJoin:
         lines = asa_session(end="") + asa_session(start="2026-05-02T10:00:00Z", user="mia", ip="198.51.100.90")
         r = self.joined(tmp_path, logon("2026-05-02T11:00:00Z", user="mia"), lines=lines)
         assert [x["user"] for x in r] == ["mia"]
-        assert self.joined(tmp_path, logon("2026-05-02T09:00:00Z"), lines=lines)[0]["end_known"].startswith("the address went to")
+        assert self.joined(tmp_path, logon("2026-05-02T09:00:00Z"), lines=lines)[0]["end_known"] == "the address then went to another login"
 
     def test_a_session_without_an_end_is_followed_for_a_day_and_says_so(self, tmp_path):
         r = self.joined(tmp_path, logon("2026-05-03T08:00:00Z"), lines=asa_session(end=""))
@@ -165,7 +165,7 @@ class TestTheJoin:
 
 
 class TestTheStart:
-    CAMPAIGN = {"entry_host": "H", "entry_ts": "2026-05-02T09:30:00Z", "pivot_chain": [{"kind": "pivot", "account": "svc_backup"}]}
+    CAMPAIGN = {"entry_host": "H", "entry_ts": "2026-05-02T09:30:00Z", "pivot_chain": [{"kind": "pivot", "account": "svc_backup", "ts": "2026-05-02T09:40:00Z"}]}
 
     def test_only_a_logon_that_fits_the_intrusion_may_be_its_start(self, tmp_path):
         v = read(tmp_path, asa_session() + asa_session(start="2026-05-02T07:00:00Z", user="svc_scan", inside="192.0.2.202"))
@@ -196,7 +196,8 @@ class TestAcrossTheTool:
     def test_the_case_its_report_its_answers_and_the_console(self, case):
         c = open_case(CASE, vpn=load(case))
         v = c.campaign["vpn"]
-        assert v["starts"] and v["starts"][0]["failed_before"] == 1 and "svc_backup" in v["starts"][0]["why"][0]
+        assert v["starts"] and v["starts"][0]["rejected"] == 1 and "svc_backup" in v["starts"][0]["why"][0]
+        assert "WEB-01 had this address when it was collected, so the logon may have come from there" in v["starts"][0]["note"]
         a = CaseOfflinePlanner().investigate("Did they come in through the VPN?", c)
         assert [x.name for x in a.tool_calls] == ["case_vpn"] and "This may be how the intrusion began" in a.text and "Rejected VPN logins" in a.text
         page = render_case_html(c.campaign)
@@ -225,8 +226,160 @@ class TestAcrossTheTool:
         assert load(tmp_path / "b.gz")["files"][0]["error"]
 
     @pytest.mark.parametrize("line", ["%ASA-6-722051: " + "Group User IP " * 4000, "subtype=vpn " + "a=" * 30000, "id=firewall sn=1 m=1080 usr=a " + "a=\"" * 20000,
+                                      "SSLVPN LOGIN 1 0 : Context" + " " * 30000, "SSLVPN LOGIN 1 0 : " + "x Nat_ip " * 7000, "%ASA-6-113005: reason = a" + " " * 30000,
+                                      "%ASA-6-113005: " + "user = user IP = " * 3500, "%ASA-6-113019: Group " + "User " * 12000, "%ASA-6-751025: Local:" + "1" * 60000,
+                                      "Duration: 1d " * 5000 + "%ASA-6-113019: Group = a, Username = b, IP = 192.0.2.1, " + "Duration: " * 4000, "x " * 30000 + "1-PPE-0 SSLVPN LOGIN 1 0 : ",
                                       ",GLOBALPROTECT," * 4000, "SSLVPN LOGIN 1 0 : " + "Context " * 8000, "May 2 " * 10000 + "%ASA-6-113039: x"])
     def test_no_line_can_stall_it(self, tmp_path, line):
         start = time.perf_counter()
         read(tmp_path, [line] * 5)
         assert time.perf_counter() - start < 2
+
+
+class TestWhatTheReviewFound:
+    """Each of these once gave a wrong attribution, a silent loss or a crash."""
+
+    def logout(self, ts, duration, user="jdoe", ip=OUT):
+        return asa(ts, f"113019: Group = G, Username = {user}, IP = {ip}, Session disconnected. Session Type: SSL, Duration: {duration}, Bytes xmt: 1, Bytes rcv: 2, Reason: User Requested", 4)
+
+    def held(self, tmp_path, lines, *events, **kw):
+        return join(read(tmp_path, lines, **kw), [("H", "p", list(events))])
+
+    @pytest.mark.parametrize("stamp, utc", [("2026-05-02T08:00:00Z:", "08"), ("2026-05-02T08:00:00+02:00:", "06"), ("2026-05-02T08:00:00.123-0500:", "13"), ("May 02 2026 08:00:00 UTC:", "08"),
+                                            ("May 02 2026 08:00:00:", "14"), ("Oct 30 2024 16:04:15 FWVPN01 :", "22")])
+    def test_a_zone_before_a_colon_is_the_devices_own(self, tmp_path, stamp, utc):
+        v = read(tmp_path, [f"<166>{stamp} %ASA-6-113039: Group <G> User <jdoe> IP <{OUT}> AnyConnect parent session started."], zone="-06:00")
+        assert v["sessions"][0]["start"][11:13] == utc
+
+    def test_two_devices_of_one_user_keep_their_own_ends(self, tmp_path):
+        two = asa_session("2026-05-02T08:00:00Z", "", inside="192.0.2.5") + asa_session("2026-05-02T09:00:00Z", "", inside="192.0.2.6")
+        v = read(tmp_path, two + [self.logout("2026-05-02T10:00:00Z", "2h:00m:00s"), self.logout("2026-05-02T18:00:00Z", "9h:00m:00s")])
+        assert [(s["assigned_ip"], s["end"][11:13]) for s in v["sessions"]] == [("192.0.2.5", "10"), ("192.0.2.6", "18")]
+        unsure = self.held(tmp_path, two + [asa("2026-05-02T10:00:00Z", f"716002: Group <GP_ALL> User <jdoe> IP <{OUT}> WebVPN session terminated: User requested.")], logon("2026-05-02T11:00:00Z", ip="192.0.2.6"))
+        assert "one of this user's open sessions ended at 2026-05-02T10:00:00Z and the log does not say which" in sentence(unsure[0])
+
+    def test_a_lost_logout_does_not_swallow_the_next_login(self, tmp_path):
+        r = self.held(tmp_path, asa_session("2026-05-02T08:00:00Z", "") + asa_session("2026-05-06T08:00:00Z", ""), logon("2026-05-06T09:00:00Z"), logon("2026-05-04T09:00:00Z"))
+        assert [x["vpn_login"] for x in r] == ["2026-05-06T08:00:00Z"]
+
+    def test_an_address_given_out_again_weeks_later_does_not_stretch_the_first_session(self, tmp_path):
+        assert not self.held(tmp_path, asa_session("2026-05-01T08:00:00Z", "", user="bob") + asa_session("2026-05-20T08:00:00Z", "", user="eve"), logon("2026-05-15T08:00:00Z"))
+
+    def test_a_logon_after_the_intrusion_is_never_its_start(self, tmp_path):
+        v = read(tmp_path, asa_session("2026-05-20T08:40:00Z", "2026-05-20T12:00:00Z"))
+        r = relate(v, TestTheStart.CAMPAIGN, join(v, [("OTHER", "p", [logon("2026-05-20T09:00:00Z", user="svc_backup")])]))
+        assert r["count"] == 1 and not r["starts"]
+
+    def test_each_logon_goes_to_one_session(self, tmp_path):
+        lines = asa_session("2026-05-02T08:00:00Z", "2026-05-02T10:00:00Z", user="bob") + asa_session("2026-05-02T10:01:00Z", "", user="eve")
+        r = self.held(tmp_path, lines, logon("2026-05-02T09:00:00Z", user="x"), logon("2026-05-02T10:03:00Z", user="x"), logon("2026-05-02T10:00:20Z", user="x"))
+        assert [(x["user"], x["logons"], x["outside"]) for x in r] == [("bob", 2, 1), ("eve", 1, 0)] and "1 of them within five minutes outside" in sentence(r[0])
+
+    def test_the_start_is_shown_first_however_many_others_there_are(self, tmp_path):
+        v = read(tmp_path, [x for i in range(90) for x in asa_session("2026-05-02T05:00:00Z", "", user=f"u{i}", inside=f"192.0.2.{i + 1}")] + asa_session())
+        joined = join(v, [("H", "p", [logon("2026-05-02T05:10:00Z", user=f"u{i}", ip=f"192.0.2.{i + 1}", eid=4624) for i in range(90)])]) + join(v, [("H", "p", [logon("2026-05-02T09:29:00Z")])])
+        c = open_case(CASE).campaign
+        for x in joined[:90]:
+            x["host"] = "ELSEWHERE"
+        c["vpn"] = relate(v, TestTheStart.CAMPAIGN, joined)
+        assert len(c["vpn"]["starts"]) == 1 and c["vpn"]["items"][0]["user"] == "jdoe"
+        page = render_case_html(c)
+        assert "May be how it began." in page and "31 more joined logon(s) are not listed" in page
+
+    def test_the_same_tunnel_number_on_two_firewalls_is_two_sessions(self, tmp_path):
+        up = forti("tunnel-up", tunnelip=IN, user="bob", tunnelid="77")
+        down = forti("tunnel-down", when="eventtime=1777712400000000000", tunnelip="192.0.2.9", user="eve", tunnelid="77")
+        for other in (down.replace("FG1", "FG2"), down):
+            assert not read(tmp_path, [up, other])["sessions"][0]["ended"]
+
+    def test_globalprotect_reads_named_events_only(self, tmp_path):
+        at = "2026-05-02T10:00:0%s-00:00"
+        v = read(tmp_path, [gp("gateway-connected", high="2026-05-02T08:00:00+00:00"), gp("gateway-hip-check", status="failure", high="2026-05-02T09:00:00+00:00"),
+                            gp("gateway-logout", high=(at % 0).replace("-00:00", "+00:00")), gp("gateway-config-release", high=(at % 1).replace("-00:00", "+00:00")), gp("gateway-tunnel-latency", high="2026-05-02T10:00:02+00:00")])
+        assert [(s["start"][11:16], s["end"][11:16]) for s in v["sessions"]] == [("08:00", "10:00")] and not v["failed"] and not any("no login in the log" in n for n in v["notes"])
+
+    def test_a_bad_line_or_file_costs_only_itself(self, tmp_path):
+        v = read(tmp_path, [asa("2026-05-02T08:00:00+99:99", TestTimesAreNeverGuessed.OLD)] + asa_session())
+        assert any(s["assigned_ip"] == IN for s in v["sessions"]) and any("no time that can be read" in n for n in v["notes"])
+        packed = bytearray(gzip.compress("\n".join(asa_session() * 50).encode()))
+        for i in range(20, len(packed), 7):
+            packed[i] ^= 0x5A
+            (tmp_path / "bad.log.gz").write_bytes(packed)
+            load(tmp_path / "bad.log.gz")
+
+    def test_a_user_name_cannot_set_the_address(self, tmp_path):
+        v = read(tmp_path, [asa("2026-05-02T08:00:00Z", f"113015: AAA user authentication Rejected : reason = Invalid password : local database : user = x: user IP = 192.0.2.99: user IP = {OUT}"),
+                            forti("ssl-login-fail", user='a" remip="192.0.2.98'), asa("2026-05-02T08:00:00Z", f"716039: Group <G> User <x> IP <192.0.2.97> IP <{OUT}> Authentication: rejected")])
+        assert {f["public_ip"] for f in v["failed"]} <= {OUT, ""}
+
+    def test_what_has_no_other_half_is_said(self, tmp_path):
+        v = read(tmp_path, [self.logout("2026-05-02T12:00:00Z", "1d 0h:20m:00s"), asa("2026-05-02T13:00:00Z", f"716002: Group <G> User <mia> IP <{OUT}> WebVPN session terminated: User requested.")])
+        assert v["sessions"][0]["start"] == "2026-05-01T11:40:00Z" and "its login is not in the log" in v["sessions"][0]["note"]
+        assert any("1 logout(s) have no login" in n for n in v["notes"]) and any("run from 2026-05-02T12:00:00Z to 2026-05-02T13:00:00Z" in n for n in v["notes"])
+        down = forti("tunnel-down", when="eventtime=1777723200000000000", tunnelip=IN, duration="12000")
+        assert "the start is the logout less its duration" in sentence(self.held(tmp_path, [down], logon("2026-05-02T09:00:00Z"))[0])
+        (tmp_path / "empty").mkdir()
+        assert "no VPN log was read" in load(tmp_path / "empty")["notes"][0]
+
+    def test_an_undated_end_is_shown_as_written(self, tmp_path):
+        p = tmp_path / "v.log"
+        p.write_text(asa_session(end="")[1] + "\n" + self.logout("X", "3h:20m:00s").replace("X", "May  2 12:00:00") + "\n")
+        out = CliRunner().invoke(app, ["vpn", str(p)]).output
+        assert "until 05-02 12:00:00 (as written)" in out
+
+    def test_ikev1_ikev2_and_ipsec_dialup(self, tmp_path):
+        v = read(tmp_path, [f"<134>May 02 2026 08:00:00 UTC: %ASA-6-713228: Group = g, Username = ann, IP = {OUT}, Assigned private IP address 192.0.2.31 to remote user",
+                            f"<167>May 02 2026 08:01:00 UTC: %ASA-7-751025: Local:203.0.113.1:4500 Remote:{OUT}:56494 Username:ben Group:G IPv4 Address=192.0.2.32 IPv6 address=invalid-addr-2-0.0.0.0 assigned to session",
+                            forti("tunnel-up", user="N/A", xauthuser="cal", assignip="192.0.2.33")])
+        assert {(s["user"], s["assigned_ip"], s["public_ip"]) for s in v["sessions"]} == {("ann", "192.0.2.31", OUT), ("ben", "192.0.2.32", OUT), ("cal", "192.0.2.33", OUT)}
+
+    def test_an_unknown_outside_address_borrows_no_rejections(self, tmp_path):
+        v = read(tmp_path, asa_session() + [forti("ssl-login-fail", remip="")])
+        for s in v["sessions"]:
+            s["public_ip"] = ""
+        assert relate(v, TestTheStart.CAMPAIGN, join(v, [("H", "p", [logon("2026-05-02T09:00:00Z")])]))["starts"][0]["rejected"] == 0
+
+    @pytest.mark.parametrize("first, second, month, note", [("05/06/2026", "05/20/2026", "05", ""), ("05/06/2026", "20/06/2026", "06", "day first"), ("05/06/2026", "05/07/2026", "05", "read month first"),
+                                                            ("2026/06/05", "2026/06/20", "06", "")])
+    def test_netscaler_dates_follow_what_the_file_shows(self, tmp_path, first, second, month, note):
+        v = read(tmp_path, [netscaler("LOGIN", when=f"{first}:08:40:00 GMT"), netscaler("LOGIN", session=21, when=f"{second}:08:40:00 GMT")])
+        assert v["sessions"][0]["start"][5:7] == month and (any(note in n for n in v["notes"]) if note else not any("first" in n and "dates" in n for n in v["notes"]))
+
+    @pytest.mark.parametrize("turned", [False, True])
+    def test_new_years_eve(self, tmp_path, turned):
+        lines = [f"Dec 31 08:00:00 fw %ASA-6-722051: Group <G> User <jdoe> IP <{OUT}> IPv4 Address <{IN}> IPv6 address <::> assigned to session", self.logout("Y", "24h:00m:00s").replace("Y", "Jan  1 08:00:00")]
+        v = read(tmp_path, lines[::-1] if turned else lines, zone="UTC", year=2027 if turned else 2026)
+        assert [(s["start"], s["end"]) for s in v["sessions"]] == [("2026-12-31T08:00:00Z", "2027-01-01T08:00:00Z")]
+
+    def test_an_export_with_the_newest_line_first(self, tmp_path):
+        lines = asa_session("2026-05-02T08:00:00Z", "2026-05-02T10:00:02Z")[1:] + asa_session("2026-05-02T10:00:00Z", "")[1:]
+        assert [(s["start"][11:], s["ended"]) for s in read(tmp_path, lines[::-1])["sessions"]] == [("08:00:02Z", True), ("10:00:02Z", False)]
+
+    def test_the_same_log_twice_counts_once(self, tmp_path):
+        for d in ("a", "b"):
+            (tmp_path / "logs" / d).mkdir(parents=True)
+            (tmp_path / "logs" / d / "vpn.log").write_text("\n".join(asa_session()) + "\n")
+        (tmp_path / "logs" / "b" / "vpn.log.1").write_text(asa("2026-05-01T08:00:00Z", TestTimesAreNeverGuessed.OLD))
+        v = load(tmp_path / "logs")
+        assert len(v["sessions"]) == 2 and any("b/vpn.log is the same file as a/vpn.log" in n for n in v["notes"]) and v["sessions"][0]["sources"][0] == "b/vpn.log.1 line 1"
+
+    @pytest.mark.parametrize("q, vpn", [("Which remote access tools ran, such as AnyDesk?", False), ("Was RDP remote access used between hosts?", False), ("is there persistence through fortinet client service?", False),
+                                        ("Who logged in through GlobalProtect?", True), ("Show the VPN sessions", True)])
+    def test_only_a_vpn_question_goes_to_the_vpn_log(self, q, vpn):
+        assert ("case_vpn" in [t.name for t in CaseOfflinePlanner().investigate(q, open_case(CASE)).tool_calls]) == vpn
+
+    def test_options_without_a_log_are_refused(self):
+        assert CliRunner().invoke(app, ["case", "--packages", CASE, "--vpn-zone", "UTC"]).exit_code == 1
+
+    def test_a_large_case_is_quick(self, tmp_path):
+        v = {"sessions": [{"user": f"u{i}", "vendor": "v", "public_ip": OUT, "assigned_ip": f"192.0.2.{i % 250}", "start": z, "held_from": z, "end": "", "ended": False, "unsure": "", "note": "", "machine": "",
+                           "sources": [f"l{i}"]} for i in range(20000) for z in [f"2026-05-{i % 28 + 1:02d}T{i % 24:02d}:{i % 60:02d}:00Z"]]}
+        start = time.perf_counter()
+        assert join(v, [("H", "p", [logon(f"2026-05-{i % 28 + 1:02d}T09:00:00Z", ip=f"192.0.2.{i % 250}") for i in range(20000)])])
+        assert time.perf_counter() - start < 5
+
+    def test_a_user_name_is_only_text_in_the_report(self, tmp_path):
+        c = open_case(CASE).campaign
+        v = read(tmp_path, asa_session(user="<script>alert(1)</script>"))
+        c["vpn"] = relate(v, TestTheStart.CAMPAIGN, join(v, [("H", "p", [logon("2026-05-02T09:00:00Z", user="<img src=x>")])]))
+        assert c["vpn"]["count"] == 1 and "<script>alert" not in render_case_html(c) and "<img src=x" not in render_case_html(c)

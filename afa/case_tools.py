@@ -27,7 +27,7 @@ from .rootcause import build_reconstruction, phase_when
 # the artifact lists on Evidence that an indicator search covers
 ARTIFACTS = ("events", "processes", "network", "registry", "services", "drivers", "programs",
              "prefetch", "shimcache", "filesystem", "browser", "wmi", "users",
-             "sysmon", "tasks", "amcache", "srum", "file_scan", "transfer_tools", "live_memory", "process_memory", "journal")
+             "sysmon", "tasks", "amcache", "srum", "file_scan", "transfer_tools", "volatile", "live_memory", "process_memory", "journal")
 
 # per artifact: where its timestamp lives, and the fields worth quoting in an answer
 _WHEN = {"events": ("ts",), "processes": ("created",), "programs": ("first_run",),
@@ -54,6 +54,7 @@ _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "srum": ("kind", "path", "account", "bytes_sent"),
          "file_scan": ("path", "name", "size", "sha256", "sample"),
          "transfer_tools": ("tool", "kind", "path", "remotes"),
+         "volatile": ("what", "path", "local", "ip", "mac", "client", "user"),
          "live_memory": ("path", "mapped_in"),
          "process_memory": ("path", "what", "jumps_to_file", "sha256"),
          "journal": ("path", "new_path", "what"),
@@ -188,7 +189,7 @@ def _memory_tier(case: Case, read) -> dict:
     items = [{"host": h, "package": case.packages.get(h, ""), **i,
               "also_on": sorted(same.get((i["kind"], i["path"].lower()), set()) - {h})}
              for h, r in results.items() for i in r["items"]]
-    items.sort(key=lambda i: (i["level"] != "finding", not i["threads"], len(i["also_on"])))      # stable: each host's own order holds
+    items.sort(key=lambda i: (i["level"] != "finding", not i.get("threads"), len(i["also_on"])))      # stable: each host's own order holds
     return {"count": len(items), "items": items, "read_on": sorted(h for h, r in results.items() if r["present"]),
             "engines": [{"host": h, **e} for h, r in results.items() for e in r["engines"]],
             "not_read_on": sorted(h for h, r in results.items() if not r["present"]),
@@ -200,6 +201,12 @@ def case_live_memory(case: Case) -> dict:
     """What the live memory tier found on every host: code outside any program file, unusual mapped files and handles to LSASS, and where the same program looks the same."""
     from .livemem import live_memory
     return _memory_tier(case, live_memory)
+
+
+def case_volatile(case: Case) -> dict:
+    """What a reboot would erase, on every host: hidden processes, drivers that stand out, programs running without their file, and where the same shows on several hosts."""
+    from .volatile import volatile_state
+    return _memory_tier(case, volatile_state)
 
 
 def case_process_memory(case: Case) -> dict:
@@ -282,6 +289,12 @@ def rows_of(art: str, ev) -> list[dict]:
         f = file_journal(ev)
         return [{**r, "what": w} for w, k in (("deleted", "deletions"), ("renamed", "renames"), ("created", "creations"), ("$MFT", "mft_rows")) for r in f[k]] + [
             {**s, "what": "renamed"} for a in f["appended"] for s in a["samples"]]
+    if art == "volatile":
+        from .volatile import volatile_state
+        v = volatile_state(ev)
+        rows = ev.volatile.get("drivers") if isinstance(ev.volatile, dict) else []
+        return [{**r, "what": w} for w, k in (("UDP endpoint", v["udp"]), ("address on the local network", v["neighbors"]), ("file-share session", v["smb_sessions"]), ("file opened over the network", v["smb_open_files"]),
+                                              ("logon session", v["logon_sessions"]), ("loaded driver", rows if isinstance(rows, list) else [])) for r in k if isinstance(r, dict)] + [{"what": "named pipe", "path": p} for p in v["pipes"]]
     if art == "live_memory":
         live = ev.live_memory or {}
         names = {p.get("pid"): p.get("name") for p in live.get("processes") or []}
@@ -658,6 +671,7 @@ _CASE_REGISTRY = {
     "case_live_memory": (case_live_memory, {}),
     "case_process_memory": (case_process_memory, {}),
     "case_lsass": (case_lsass, {}),
+    "case_volatile": (case_volatile, {}),
     "case_vpn": (case_vpn, {}),
     "case_esxi": (case_esxi, {}),
     "case_linux": (case_linux, {}),

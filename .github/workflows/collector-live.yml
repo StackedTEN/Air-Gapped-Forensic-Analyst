@@ -27,6 +27,7 @@ on:
       - "afa/procmem.py"
       - "afa/lsa.py"
       - "afa/lsass.py"
+      - "afa/volatile.py"
       - "tests/lab/own_dump.py"
       - "afa/journal.py"
       - "afa/tools.py"

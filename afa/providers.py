@@ -100,6 +100,8 @@ class OfflinePlanner:
             return [("lsa_packages", {})]
         if _asks_dumped(ql):
             return [("lsass_dump", {})]
+        if _VOLATILE.search(ql):
+            return [("volatile_state", {})]
         if _asks_changed(ql) and (ev.process_memory or not ev.sysmon):
             return [("process_memory", {})] + ([("process_injection", {})] if "hollow" in ql and ev.sysmon else [])
         given = ([("memory_analysis", {})] if ev.memory.get("files") else []) + ([("live_memory", {})] if ev.live_memory else []) + ([("process_memory", {})] if ev.process_memory and "live" not in ql else [])
@@ -798,6 +800,11 @@ _DUMP_Q = re.compile(r"\blsass\b.{0,60}\b(?:dump\w*|read|opened|stolen|protected
                      r"|\b(?:dump\w*|stole|steal\w*)\b.{0,30}\b(?:credentials?|passwords?)\b|\baccounts?\b.{0,30}\bat risk\b|\bpasswords?\b.{0,30}\breset\b")
 
 
+# what a reboot erases: hidden processes, loaded drivers, programs without a file, open pipes and sessions
+_VOLATILE = re.compile(r"\bhidden (?:process|thread|driver)|\brootkits?\b|\bloaded drivers?\b|\bdrivers? (?:is|are|was|were) loaded\b|\breboot\b.{0,40}\b(?:erase|lose|lost|gone|destroy)|\b(?:erase|lose|lost|gone)\b.{0,40}\breboot|\bvolatile\b"
+                       r"|\brunning\b.{0,40}\b(?:without|no longer has|deleted)\b.{0,20}\b(?:file|disk)|\bnamed pipes?\b.{0,20}\bopen|\bopen (?:named )?pipes?\b|\budp (?:ports?|endpoints?)\b|\b(?:arp|neighbou?rs?) (?:table|cache|list)\b|\bopen (?:shared )?files? on (?:the|a|this) shares?")
+
+
 def _asks_dumped(ql: str) -> bool:
     return bool(_DUMP_Q.search(ql)) and "handle" not in ql and "access" not in ql
 
@@ -811,6 +818,15 @@ def _say_lsass(r: dict) -> str:
     if r["accounts_at_risk"]:
         out.append(f"Accounts whose credentials LSASS may have held then, " + ("to reset" if r["reset"] else "to check, and to reset if the program that opened LSASS does not belong here") + f" ({len(r['accounts_at_risk'])}): " + "; ".join(f"{a['account']} ({', '.join(a['how'])})" for a in r["accounts_at_risk"][:20]) + ".")
     return " ".join(out + [r["note"]] + (["How LSASS was protected: " + " ".join(r["protection"])] if r["protection"] else []) + ["What this cannot show: " + " ".join(r["limits"])])
+
+
+def _say_volatile(r: dict) -> str:
+    said = _say_live_memory(r)
+    if not r["present"]:
+        return said
+    facts = [f"{len(r[k])} {w}" for k, w in (("udp", "UDP endpoints"), ("neighbors", "addresses on the local network"), ("pipes", "named pipes"), ("smb_sessions", "file-share sessions"), ("smb_open_files", "files opened over the network"), ("logon_sessions", "logon sessions")) if r[k]]
+    who = sorted({f"{s.get('user')} from {s.get('client')}" for s in r["smb_sessions"]})
+    return said + (f" Also recorded: {', '.join(facts)}, and {r['drivers_loaded']} loaded drivers." if facts else "") + (f" File-share sessions: {'; '.join(who[:10])}." if who else "")
 
 
 def _say_lsa(r: dict) -> str:
@@ -903,7 +919,7 @@ _V28_COMPOSE = {"event_source": _say_event_source, "defender_detections": _say_d
                 "privilege_escalation": _say_privesc, "attacker_toolkit": _say_toolkit,
                 "staging_exfiltration": _say_exfil, "encryption_activity": _say_encryption,
                 "execution_evidence": _say_execution, "memory_analysis": _say_memory, "live_memory": _say_live_memory, "process_memory": _say_live_memory,
-                "lsa_packages": _say_lsa, "lsass_dump": _say_lsass, "file_journal": _say_journal, "collection_sources": _say_sources}
+                "lsa_packages": _say_lsa, "lsass_dump": _say_lsass, "volatile_state": _say_volatile, "file_journal": _say_journal, "collection_sources": _say_sources}
 
 
 # --------------------------------------------------------------------------
@@ -1016,6 +1032,8 @@ class CaseOfflinePlanner:
             return [("case_linux", {})]
         if _asks_dumped(ql):
             return [("case_lsass", {})]
+        if _VOLATILE.search(ql):
+            return [("case_volatile", {})]
         if _asks_changed(ql) and any(e.process_memory for e in case.evidence.values()):
             return [("case_process_memory", {})]
         if _has(ql, _MEMORY):
@@ -1161,10 +1179,10 @@ class CaseOfflinePlanner:
                 if len(r["used_later"]) > 15:
                     parts.append(f"Not shown here: {len(r['used_later']) - 15} more later use(s).")
                 parts += [r["note"]] if r["note"] else []
-            elif c.name in ("case_live_memory", "case_process_memory"):
+            elif c.name in ("case_live_memory", "case_process_memory", "case_volatile"):
                 if r["read_on"]:
-                    from . import livemem, procmem
-                    LIMITS = (livemem if c.name == "case_live_memory" else procmem).LIMITS
+                    from . import livemem, procmem, volatile
+                    LIMITS = {"case_live_memory": livemem, "case_process_memory": procmem, "case_volatile": volatile}[c.name].LIMITS
                     parts.append(_say_live_memory({"present": True, "items": r["items"], "engines": r["engines"], "quiet": "", "note": " ".join(r["notes"]), "limits": LIMITS}))
                 else:
                     parts += r["notes"]

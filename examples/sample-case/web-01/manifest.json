@@ -130,6 +130,33 @@
       "detail": ""
     },
     {
+      "source": "process lists compared",
+      "location": "the system, WMI, and every number asked for",
+      "state": "read",
+      "count": 5,
+      "denied_items": 0,
+      "method": "",
+      "detail": ""
+    },
+    {
+      "source": "loaded drivers",
+      "location": "EnumDeviceDrivers",
+      "state": "read",
+      "count": 3,
+      "denied_items": 0,
+      "method": "",
+      "detail": ""
+    },
+    {
+      "source": "named pipes",
+      "location": "\\\\.\\pipe\\",
+      "state": "read",
+      "count": 3,
+      "denied_items": 0,
+      "method": "",
+      "detail": ""
+    },
+    {
       "source": "live memory",
       "location": "running processes",
       "state": "partial",
@@ -226,7 +253,7 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "B7B2DFCD6195B93EBCFC71D92A88336004D850C17157892A5CAF0B07B2ABEC1C",
+      "sha256": "122DD399AB119F877EF028DEBE2180AA5FA922373AB4CFE3FCFB22979A028F6E",
       "count": 1
     },
     {
@@ -247,6 +274,11 @@
     {
       "name": "process_memory.json",
       "sha256": "ACACEBB501C23BB1601CD021F646D6FDDF2EF2BE778CFFA5D59C195B13DECF9E",
+      "count": 1
+    },
+    {
+      "name": "volatile.json",
+      "sha256": "0ABDDBD0F38E3FDF67F746DA769BB2428078FD4C62E529B6DA2F47C317626BE8",
       "count": 1
     },
     {

@@ -677,7 +677,13 @@ const RENDER={
       ${(k.connections||[]).length?`<h3 class="sec">Connections to outside addresses</h3><table><thead><tr><th>Created</th><th>Process</th><th>Remote</th><th>State</th><th>Source</th></tr></thead><tbody>${k.connections.map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.process)} (${esc(c.pid)})</td><td>${esc(c.remote)}</td><td>${esc(c.state)}</td><td>${esc(c.source)}</td></tr>`).join("")}</tbody></table>`:""}
       ${(k.files||[]).map(f=>`<div class="fp">${esc(f.name)} SHA-256 ${esc(f.sha256)} ${esc(f.error)}</div>`).join("")}${lim(k.limits)}`
       :`<div class="dnone">\u2014 No Volatility output was given (afa gui --package &lt;package&gt; --vol &lt;files&gt;).</div>`;
-    const d=CASE.lsass||{};
+    const d=CASE.lsass||{}, w=m.volatile||{};
+    const list=(t,rs,cols)=>(rs||[]).length?`<h3 class="sec">${t} (${rs.length})</h3><table><thead><tr>${cols.map(c=>`<th>${c[1]}</th>`).join("")}</tr></thead><tbody>${rs.slice(0,300).map(r=>`<tr>${cols.map(c=>`<td>${esc(r[c[0]])}</td>`).join("")}</tr>`).join("")}</tbody></table>${rs.length>300?`<p class="subnote">The first 300 are shown.</p>`:""}`:"";
+    const gone=w.present?`<div class="callout"><span class="lab">How it was read</span><p>${esc(w.note)} ${esc(w.quiet)}</p></div>${rows(w.items)}
+      ${list("File-share sessions",w.smb_sessions,[["client","From"],["user","Account"],["opens","Open files"],["seconds","Seconds"]])}${list("Files opened over the network",w.smb_open_files,[["client","From"],["user","Account"],["path","Path"]])}
+      ${list("Logon sessions",w.logon_sessions,[["user","Account"],["logon_type","Type"],["created","Started"],["auth_package","Package"]])}${list("UDP endpoints",w.udp,[["local","Local"],["process","Process"],["pid","Number"]])}
+      ${list("Addresses on the local network",w.neighbors,[["ip","Address"],["mac","Hardware address"],["state","State"]])}${list("Named pipes",(w.pipes||[]).map(p=>({p})),[["p","Name"]])}${lim(w.limits)}`
+      :`<div class="dnone">\u2014 ${esc(w.note||"")}</div>`;
     const dump=`<div class="callout"><span class="lab">${esc(d.answer||"")}</span><p>${esc(d.text||"")}</p></div>${rows(d.items)}
       ${(d.accounts_at_risk||[]).length?`<h3 class="sec">Accounts whose credentials LSASS may have held then: ${d.reset?"reset them":"check them, and reset them if the program that opened LSASS does not belong here"}</h3><table><thead><tr><th>Account</th><th>How it was there</th><th>Record</th></tr></thead><tbody>${d.accounts_at_risk.map(a=>`<tr><td>${esc(a.account)}</td><td>${esc(a.how.join(", "))}</td><td>${esc(a.evidence)}</td></tr>`).join("")}</tbody></table>`:""}
       ${(d.ordinary||[]).length?`<h3 class="sec">Opened LSASS as part of their job, not counted</h3><table><thead><tr><th>Program</th><th>Times</th><th>Why</th></tr></thead><tbody>${d.ordinary.map(o=>`<tr><td>${esc(o.path)}</td><td>${esc(o.count)}</td><td>${esc(o.why)}</td></tr>`).join("")}</tbody></table>`:""}
@@ -685,6 +691,7 @@ const RENDER={
       <p class="subnote" style="margin-top:14px">${esc(d.note||"")}</p>${(d.protection||[]).length?`<p class="subnote">How LSASS was protected, which says what was possible: ${esc(d.protection.join(" "))}</p>`:""}${lim(d.limits)}`;
     return `<p class="vhead">Memory \u2014 findings and leads; executable memory alone is never a finding</p>
       <h2 class="sec">Was LSASS dumped?</h2>${dump}
+      <h2 class="sec">What a reboot erases</h2>${gone}
       <h2 class="sec">At collection, from Windows itself</h2>${live}<h2 class="sec">Code in process memory, compared with the files on disk</h2>${code}<h2 class="sec">What Windows is told to load into LSASS</h2>${lsa}<h2 class="sec">In a memory image, from Volatility 3</h2>${image}`; },
   execution(){
     const x=CASE.execution||{}, rows=CASE.artifacts.execution||[];

@@ -158,6 +158,7 @@ def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]
             tasks=_load_json(root, "tasks.json"),
             collection_warnings=list(manifest.get("warnings", []) or []),
             file_scan=_load_obj(root, "file_scan.json"),
+            volatile=_load_obj(root, "volatile.json"),
             live_memory=_load_obj(root, "live_memory.json"),
             process_memory=_load_obj(root, "process_memory.json"),
             transfer_tools=_load_json(root, "transfer_tools.json"),

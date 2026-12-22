@@ -35,7 +35,7 @@ Work top to bottom. Each release is one or more pull requests, and each merged p
 2. Hard limits of this release (v2.13 changes the first one, on the owner's decision of 2026-12-22). The collector enumerates and never reads LSASS memory, never dumps a process, never injects and never loads a driver. It never tries to evade or disable an EDR; if one blocks a query, that is recorded and the collection moves on.
 3. JIT runtimes create private executable memory in normal use. Findings account for that and are labeled as leads unless independent evidence supports them.
 4. Ingest the JSON output of an existing Volatility 3 run (malfind, ldrmodules, netscan) as an optional offline source, hashed into custody.
-5. Full RAM acquisition is not built under this plan. It stays an explicit opt-in that waits for the owner's decision.
+5. Full RAM acquisition was left out of this release. The owner decided it on 2026-12-22: see v2.17.
 
 ### v2.12 File system journals
 
@@ -88,9 +88,52 @@ The owner requires both (2026-12-22): the product must find injected code, hidde
 
 **Done means** what section 3 says, and: harmless twins for each rule (an administrator's Task Manager dump of another process, an antivirus reading LSASS, a crash dump of an ordinary program), a clean Windows runner where no answer says dumped, and a dump of one of our own harmless test programs that is found and named as not LSASS. LSASS is never dumped, on any machine, to test this: its case uses a file made up by the test writer, with an LSASS module list and no memory.
 
-### v2.16 Hunting without a model
+### v2.16 A sweep that picks its own hosts
 
-The owner added this on 2026-12-22. Built after v2.15 and before the rest of v3.0.
+The owner decided on 2026-12-22: a sweep must work out by itself which hosts to check. Today `afa sweep` only searches the packages the operator chose to collect. Built after v2.15 and before v2.17.
+
+The sweep runs in rounds inside a scope the operator sets once. Each round it checks hosts for the case's indicators, collects the hosts that hit and the hosts the evidence names, analyzes them, and starts the next round with what they show. It stops when a round adds no host.
+
+1. **Targets from the evidence (`afa targets`).** Every machine that a case's records name and that has no package becomes a target: the source of a logon (4624, 4625) or of share access (5140, 5145), the target of explicit credentials (4648), a Remote Desktop destination (the RDP client log), a server that an account on the attack path asked a ticket for (4769), and an address in an admin-port session (`network.json`, Sysmon 3). Logons from machines outside the case are no longer dropped: they become targets, never pivots. Each target carries the record that names it. Targets are read in a fixed order, never a score: machines reached from a compromised host after its compromise or by an account the attack path reused, then machines that reached a compromised host, then the rest. An address becomes a host name only where a record says so; otherwise it stays an address. The list is written as `targets.txt` (one host per line, as `-ComputerName (Get-Content targets.txt)` takes it) and as `targets.json` with each reason.
+2. **Indicators to check (`afa targets`, same run).** The seed that `afa sweep` already uses, plus analyst intel, written as `indicators.txt`. Hunting leads join only when the operator adds them.
+3. **A light, read-only check of each host (`-Sweep` in the collector).** Over WinRM, the collector looks for the indicators in what it already reads: running processes and the hashes of their files, services, scheduled tasks, Run keys, open connections and the DNS cache, the events that can name an address, account or file (4624, 4688, 7045, Sysmon 1, 3 and 22), and the exact paths the indicators name. It keeps only the matching rows, sealed and hashed like a package, within a time budget per host (`-SweepSeconds`). Each host ends as **hit**, **clean in what was read** (with what that was), or **not reached** with the reason: no WinRM, refused, timed out. A sweep result is never a full collection and never a verdict on a host.
+4. **The scope.** Set once: `-Domain` for every computer account in the domain, read from Active Directory over LDAP with .NET's own directory classes (read only, nothing installed), or `-Scope` with OUs, subnets or a host list, and `-Exclude`. No host outside the scope is ever contacted. With `-ThrottleLimit` up to 256 hosts at once, a domain sweep has a bounded time, which the run states.
+5. **The loop (`collector/Invoke-AfaSweep.ps1`).** On the operator's workstation, each round: sweep the scope (or only the targets, with `-TargetsOnly`), fully collect every host that hit or that the evidence names, with the collection switches the operator chose, verify, run `afa case` and `afa targets`, and continue with the new targets and indicators. It stops when a round adds no host, or at `-MaxRounds` or `-MaxHosts`. Each round's host list, with the reason for each host, is written before the round starts, so the run explains itself. It runs on its own inside the scope; `-ConfirmEachRound` stops after each list and waits for one command. `afa sweep` stays as it is and runs as the last step of every round. Its answer names the hosts that only the light check covered and those not reached.
+6. **The analyzer still never touches the network.** It runs offline on the workstation beside the collector. Where the analysis computer is air-gapped, `targets.txt` and `indicators.txt` carry only names and indicators across, and the field guide says how.
+7. **Network records that name hosts.** Windows DHCP server audit logs (which host held an address, and when) and Windows DNS server logs (which client asked for a domain), read from collected DHCP and DNS servers where they were kept, each against Microsoft's documented format. They turn an address into a host name for its time, and they name the clients that asked for a C2 domain without touching those clients. Their targets go into the same list with their records.
+8. **Hosts it cannot reach.** PowerShell remoting is on by default on Windows Server, not on Windows 10 or 11. A host without WinRM is never read as clean: it is listed by name with the reason. The field guide says what reaches it instead (the customer's EDR, with the indicators exported in v3.1) and how a customer turns WinRM on for an incident and off after it.
+
+**Done means** what section 3 says, and: starting from `examples/sample-case`'s web-01 alone, the first round names db-02 from web-01's own records and the second names dc-01 from db-02's; against a stand-in for WinRM, a sweep of six hosts finds the planted indicator on two, marks one not reached with its reason and never calls it clean; no host outside the scope is contacted (a test lists every connection attempted); the loop stops when a round adds no host and at `-MaxHosts`; and on the Windows runner, a sweep of the runner itself over WinRM finds a harmless planted indicator and stays quiet without it.
+
+### v2.17 Capturing memory
+
+The owner decided this on 2026-12-22: AFA can capture memory in two ways, both off unless the operator asks, for one named host at a time. AFA writes no driver of its own.
+
+**A. Windows' own live kernel dump.** No driver and no crash.
+
+1. Use the documented ways first. Microsoft's Task Manager has made these dumps since Windows 11 build 22621.1992, and Lenovo documents Windows Server 2025, there also with `Get-StorageDiagnosticInfo -IncludeLiveDump`. Find out on real Windows which versions support which way, and say so per version. Where none works, the state is "not available on this Windows", never a failure passed over. If an undocumented call is used, the output says that it is one.
+2. Kernel memory only by default. Task Manager also offers the memory of running programs. That is a second switch, because it can hold passwords.
+3. Windows needs free memory to hold the copy, and a dump can be incomplete when there is too little. Check first, ask Windows to stop under pressure where that can be asked, and record whether the dump is complete.
+
+**B. A capture tool the operator supplies**, such as WinPmem. AFA never bundles or downloads one.
+
+1. The operator gives the file, its expected SHA-256 and its command line. AFA checks the hash and the signature, runs exactly that, and records file, hash, signer, command line, start, end and exit code.
+2. This is the one exception to the rule that AFA loads no driver: the tool loads its own. AFA records which drivers were loaded before and after, and says so when one stays behind.
+3. If Windows or a security product blocks the tool or its driver, that is recorded and never worked around. AFA never turns on test signing and never turns off a protection.
+4. The field guide says what is known about the tool. For WinPmem, today: versions 4.1 and below have a published flaw that lets an administrator crash the machine (CVE-2024-10972), and its newest driver is only test signed. Check this again when building.
+
+**Both.**
+
+1. **Where it is written.** The operator names the place. A drive of the examined host is refused unless the operator accepts, by a switch of its own, that writing there can overwrite deleted evidence. A network share or an external drive is recommended. Check the space first: a full image is about as large as the memory.
+2. **Custody.** Hash the image when it is written, record it in the manifest and the evidence register by path, size and hash, and never put it inside the package.
+3. **It is marked as sensitive.** A full image, or a dump with the memory of programs, holds passwords, LSASS's included. AFA extracts none.
+4. **Order.** Memory is captured before anything else is collected, and the package says so.
+5. **What it is good for today is said plainly**: AFA captures the image, and another tool such as Volatility reads it. AFA's own image reader is not decided yet.
+6. **Tests.** Way A runs for real on the Windows runner. The dump stays there, is never uploaded and is deleted. Way B is tested with a harmless stand-in program, never with a downloaded driver. The first real run of way B is the owner's, in the lab.
+
+### v2.18 Hunting without a model
+
+The owner added this on 2026-12-22. Built after v2.17 and before the rest of v3.0. It needs the wide collections that the v2.16 sweep makes.
 
 PEAK, the threat hunting framework from Splunk's SURGe team, has a hunt type in which algorithms find the leads: [model-assisted threat hunting](https://www.splunk.com/en_us/blog/security/peak-framework-math-model-assisted-threat-hunting.html) (M-ATH). Its methods are of four kinds: classification, clustering, time series and anomaly detection. AFA builds the three that need no training, as fixed rules over the case's own records. Classification is not built: it learns from labeled examples, and no finding here rests on a model. Nothing is trained, downloaded or carried from one case to the next, and the same packages always give the same answer.
 

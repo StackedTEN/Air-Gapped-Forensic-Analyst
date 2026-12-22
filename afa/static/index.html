@@ -214,7 +214,7 @@
     padding:1px 6px;border-radius:5px;background:var(--low-bg);color:var(--low-fg)}
   .htag.entry,.htag.foothold{background:var(--hi-bg);color:var(--hi-fg)}
   .htag.reached,.htag.compromised{background:var(--med-bg);color:var(--med-fg)}
-  .htag.clean{background:var(--ok-bg);color:var(--ok-fg)}
+  .htag.no{background:var(--ink2);color:var(--muted)}
   nav button.back-btn{border:1px solid var(--line);color:var(--text)}
   .card.graph{padding:8px;margin-bottom:6px}
   svg.cgraph{width:100%;height:auto;display:block}
@@ -395,7 +395,7 @@ function hostTag(h){
   if(h.host===CAMP.entry_host&&h.compromised) return "entry";
   if((CAMP.pivot_chain||[]).some(s=>s.kind==="pivot"&&s.to===h.host)) return "reached";
   if((CAMP.other_footholds||[]).includes(h.host)) return "foothold";
-  return h.compromised?"compromised":"clean";
+  return h.compromised?"compromised":"no finding";
 }
 function renderCampaignMeta(){
   const c=CAMP, ok=c.custody.every(x=>x.ok)&&!c.rejected.length;

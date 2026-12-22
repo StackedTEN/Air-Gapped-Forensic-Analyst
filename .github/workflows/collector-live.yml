@@ -120,6 +120,7 @@ jobs:
           $changed = Start-Process -FilePath (Get-Command python).Source -ArgumentList 'tests\lab\changed_memory.py' -PassThru -NoNewWindow
           "$($changed.Id)" | Set-Content -Path changed-memory-pid.txt -Encoding ascii
           Start-Sleep -Seconds 3
+          if ($py.HasExited -or $changed.HasExited) { Write-Error 'a check program ended before the collection'; exit 1 }
           powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 `
             -ComputerName localhost -Operator CI -CaseId CI-LIVE-WINRM -Days 1 -ThrottleLimit 2 -OutputPath .\out-winrm -LiveMemorySeconds 180 -ProcessMemorySeconds 600
           Stop-Process -Id $py.Id, $changed.Id -Force -ErrorAction SilentlyContinue

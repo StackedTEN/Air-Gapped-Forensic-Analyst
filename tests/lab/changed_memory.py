@@ -5,7 +5,7 @@ in the three ways the reader looks for, and never touches another process:
      starts like a program file
   2. it puts a five-byte jump at the start of one function of a library it loaded, back to
      another function of the same library (what a security product's hook looks like)
-  3. it overwrites 1,500 bytes of code in another library it loaded, and starts a thread there
+  3. it overwrites 600 bytes of code in another library it loaded, and starts a thread there
      that only sleeps
 
 The two libraries (winmm.dll and version.dll) are changed in this process only: Windows gives a
@@ -30,11 +30,14 @@ k.CreateThread.argtypes = [P, S, P, P, D, P]
 k.GetProcAddress.restype = P
 k.GetProcAddress.argtypes = [P, ctypes.c_char_p]
 k.LoadLibraryW.restype = P
+k.DisableThreadLibraryCalls.argtypes = [P]
 k.LoadLibraryW.argtypes = [ctypes.c_wchar_p]
 
 
 def address(library: str, name: str) -> int:
-    return k.GetProcAddress(k.LoadLibraryW(library), name.encode())
+    module = k.LoadLibraryW(library)
+    k.DisableThreadLibraryCalls(module)          # or each new thread would run the library's own start, part of it overwritten
+    return k.GetProcAddress(module, name.encode())
 
 
 def write_own(at: int, data: bytes) -> None:
@@ -54,7 +57,7 @@ write_own(hooked, b"\xe9" + struct.pack("<i", other - hooked - 5))
 
 start = address("version.dll", "GetFileVersionInfoSizeW")
 sleep = address("kernel32.dll", "Sleep")
-write_own(start, b"\x48\xb8" + struct.pack("<Q", sleep) + b"\xff\xe0" + b"\xcc" * 1488)      # mov rax, Sleep; jmp rax
+write_own(start, b"\x48\xb8" + struct.pack("<Q", sleep) + b"\xff\xe0" + b"\xcc" * 588)      # mov rax, Sleep; jmp rax
 thread = k.CreateThread(None, 0, start, 600_000, 0, None)
 print("memory changed" if thread else f"CreateThread failed: {ctypes.get_last_error()}", flush=True)
 time.sleep(600)

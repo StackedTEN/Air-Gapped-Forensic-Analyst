@@ -1,8 +1,9 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.11.0",
+  "collector_version": "2.13.0",
   "live_memory_sha256": "",
+  "process_memory_sha256": "",
   "profile": "quick",
   "host": {
     "computer": "WEB-01",
@@ -145,6 +146,15 @@
       "denied_items": 0,
       "method": "",
       "detail": "48210 open handles on the host"
+    },
+    {
+      "source": "process memory",
+      "location": "running processes",
+      "state": "read",
+      "count": 3,
+      "denied_items": 0,
+      "method": "",
+      "detail": "process memory was READ, never changed: 3 processes, 2.3 MiB in 402 reads, 11.2 s; LSASS was not read"
     }
   ],
   "raw_logs_staging": {
@@ -216,7 +226,7 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "C5290B4758E63872D840FCCC9527501356134D0331ECF4C3783078F799C0EE65",
+      "sha256": "737A10C0EF22A942959D75DB43AD04EA58EBE0C2BA30ECB85EDA05202D851D1B",
       "count": 1
     },
     {
@@ -232,6 +242,11 @@
     {
       "name": "live_memory.json",
       "sha256": "FC1853DE0719EACE91589FF8A3DA53F3A10C74D0FFFDBCB90C5889F879DB8FE0",
+      "count": 1
+    },
+    {
+      "name": "process_memory.json",
+      "sha256": "13BA850EA30F164D1ADB09C44FFC4D1009568A97574C0BDD93FB2D0EB2564C68",
       "count": 1
     },
     {

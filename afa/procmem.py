@@ -24,6 +24,7 @@ from .livemem import _damaged, _engine, _in_windows, _low, _mb, _num, _rows, _va
 
 LONG = 256          # bytes in one change; a hook or a hot patch is a jump, far shorter. A judgment.
 SHOWN = 20
+RUNTIMES = {"clr.dll", "coreclr.dll", "mscorwks.dll"}     # .NET rewrites a few of its own functions in every process that uses it
 OWN, CODE, OTHER, HIDDEN, START, DATA = ("own program replaced in memory", "changed program code", "another program than the file on disk",
                                          "program in memory no file explains", "code that finds its own way", "data that can be run")
 # functions that report to Windows' own watchers; changing their first bytes silences the report
@@ -53,7 +54,7 @@ def _sure(name: str) -> str:
 def process_memory(ev) -> dict:
     """What reading process memory showed: programs replaced in memory, code that no longer matches its file on disk, and what unexplained executable memory starts like, as findings and leads."""
     m = getattr(ev, "process_memory", None) or {}
-    base = {"count": 0, "items": [], "engines": [], "patches": [], "starts": [], "not_read": [], "present": False, "quiet": "", "limits": LIMITS,
+    base = {"count": 0, "items": [], "engines": [], "patches": [], "runtime": [], "starts": [], "not_read": [], "present": False, "quiet": "", "limits": LIMITS,
             "read_at": "", "processes_read": 0, "processes_listed": 0}
     if not m:
         state = coverage.source_state(ev, "process memory")
@@ -158,15 +159,21 @@ def process_memory(ev) -> dict:
             + ("; a thread starts in them" if inside else "") + ".", [run_line(g[0], g[1], r) for g in group[:5] for r in _rows(g[1].get("runs"))[:4]],
             "Packed and protected programs unpack themselves over their own code." if f.get("main") or not _in_windows(path) else "A security product or a hot patch can replace code, though rarely this much of it.",
             ["whether the same file looks the same in memory on another host", "the file's signature", dump], threads=sum(len(g[2]) for g in group), path=path)
+    runtime = []
     for (_, names), group in short.items():
         p, f = group[0]
         path = str(f.get("path"))
+        same = {(_num(g[1].get("changes")), _num(g[1].get("longest"))) for g in group}
+        if file_name(path) in RUNTIMES and _engine(path) and len(group) > 1 and len(same) == 1:
+            runtime.append({"file": path, "places": _num(f.get("changes")), "processes": len(group)})      # the same in each of them
+            continue
         quieted = sorted({WATCH[n.lower()] for n in names if n.lower() in WATCH})
         named = [n for n in names if n and not n.startswith("0x")]
         into = sorted({str(r.get("jumps_to_file")) for _, f in group for r in _rows(f.get("runs")) if r.get("jumps_to_file")})
         add(CODE, p, "lead", f"In {some([g[0] for g in group])}, {_num(f.get('changes'))} place(s) in {path} were changed in memory"
             + (f": {', '.join(named[:8])}{' and more' if len(named) > 8 else ''}" if named else "") + (f". They now jump to {', '.join(into[:3])}" if into else "")
             + (f". That can silence {' and '.join(quieted)}" if quieted else "") + ".", [run_line(g[0], g[1], r) for g in group[:5] for r in _rows(g[1].get("runs"))[:6]][:SHOWN],
+            ".NET rewrites a few of its own functions as it starts. In only one process there is nothing to compare that with." if file_name(path) in RUNTIMES else
             "Security products and compatibility fixes change functions this way.", ["which product on this host does this", "whether other hosts with that product show the same change"],
             threads=0, path=path)
         items[-1]["silences"] = quieted
@@ -203,15 +210,17 @@ def process_memory(ev) -> dict:
     if hooks:
         note.append("Patched the way security products do it, and not counted: " + "; ".join(
             f"{', '.join(h['functions'][:4]) or 'code'} in {file_name(h['file'])} jumps to {h['into']} in {h['processes']} process(es)" for h in hooks[:6]) + ".")
+    if runtime:
+        note.append("Changed by .NET itself, the same way in every process listed here, and not counted: " + "; ".join(f"{x['places']} place(s) in {file_name(x['file'])} in {x['processes']} processes" for x in runtime) + ".")
     bad = _damaged(m)
     if bad:
         note.append(f"{bad} damaged row(s) in process_memory.json were not judged.")
     kinds, quiet = {i["kind"] for i in items}, []
     if procs and not kinds & {CODE, OTHER, OWN}:
-        quiet.append(f"In what was read of {len(procs)} process(es), every loaded program file that was compared matched its file on disk" + (", apart from the patches named above." if hooks else "."))
+        quiet.append(f"In what was read of {len(procs)} process(es), every loaded program file that was compared matched its file on disk" + (", apart from the changes named above." if hooks or runtime else "."))
     if procs and not kinds & {HIDDEN, START}:
         quiet.append("No executable memory outside a program file started like a program.")
-    return {**base, "present": True, "count": len(items), "items": items, "patches": hooks, "starts": starts, "not_read": refused, "read_at": at,
+    return {**base, "present": True, "count": len(items), "items": items, "patches": hooks, "runtime": runtime, "starts": starts, "not_read": refused, "read_at": at,
             "processes_read": _num(m.get("processes_read")), "processes_listed": _num(m.get("processes_listed")), "quiet": " ".join(quiet), "note": " ".join(note)}
 
 

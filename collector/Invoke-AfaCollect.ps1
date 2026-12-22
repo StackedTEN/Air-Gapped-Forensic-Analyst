@@ -1619,6 +1619,32 @@ $CollectCore = {
     Add-Source 'run keys' $rk 'read' ($registry.Count - $before)
   }
 
+  # what Windows is told to load into LSASS (v2.13), and who signed each file. The lists are in the
+  # registry; LSASS itself is not asked and not read.
+  foreach ($at in @('SYSTEM\CurrentControlSet\Control\Lsa', @('Security Packages', 'Authentication Packages', 'Notification Packages')),
+                  @('SYSTEM\CurrentControlSet\Control\Lsa\OSConfig', @('Security Packages')),
+                  @('SYSTEM\CurrentControlSet\Control\SecurityProviders', @('SecurityProviders'))) {
+    $before = $registry.Count
+    try {
+      $props = Get-ItemProperty -LiteralPath "HKLM:\$($at[0])" -ErrorAction Stop
+      foreach ($value in $at[1]) {
+        foreach ($one in @($props.$value | ForEach-Object { "$_" -split ',' })) {
+          $name = "$one".Trim().Trim('"')
+          if (-not $name) { continue }
+          $file = $(if ($name -match '^[A-Za-z]:\\') { $name } else { Join-Path $env:WINDIR "System32\$name" })
+          if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { $file = $(if (Test-Path -LiteralPath "$file.dll" -PathType Leaf) { "$file.dll" } else { '' }) }
+          $sig = $null
+          if ($file) { try { $sig = Get-AuthenticodeSignature -LiteralPath $file -ErrorAction Stop } catch { } }
+          $subject = $(if ($sig -and $sig.SignerCertificate) { "$($sig.SignerCertificate.Subject)" } else { '' })
+          [void]$registry.Add([ordered]@{ hive = 'HKLM'; key = $at[0]; value_name = $value; value_data = $name; last_write = ''; category = 'lsa'; path = $file
+                                          signature = $(if ($sig) { "$($sig.Status)" } else { '' }); signer = $subject; microsoft = [bool]($subject -match '(^|, )O=Microsoft Corporation(,|$)') })
+        }
+      }
+      if ($at[0] -like '*\Lsa') { [void]$registry.Add([ordered]@{ hive = 'HKLM'; key = $at[0]; value_name = 'RunAsPPL'; value_data = "$($props.RunAsPPL)"; last_write = ''; category = 'lsa_setting' }) }
+      Add-Source 'LSA packages' "HKLM:\$($at[0])" 'read' ($registry.Count - $before)
+    } catch { Add-Source 'LSA packages' "HKLM:\$($at[0])" (Get-FailureState $_) 0 "$($_.Exception.Message)" }
+  }
+
   # services as registry-style rows (ImagePath + start type)
   $services = @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
     [void]$registry.Add([ordered]@{

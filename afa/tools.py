@@ -19,7 +19,7 @@ from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import execution, exfil, journal, livemem, memory, privesc, procmem, ransom, sysmon, timeutil, toolkit
+from . import execution, exfil, journal, livemem, lsa, memory, privesc, procmem, ransom, sysmon, timeutil, toolkit
 from .findings import LONG_SCRIPT
 from .loader import Evidence
 from .normalize import is_log_clear
@@ -1945,6 +1945,7 @@ _REGISTRY = {
     "memory_analysis": (memory.memory_analysis, {}),
     "live_memory": (livemem.live_memory, {}),
     "process_memory": (procmem.process_memory, {}),
+    "lsa_packages": (lsa.lsa_packages, {}),
     "file_journal": (journal.file_journal, {}),
 }
 

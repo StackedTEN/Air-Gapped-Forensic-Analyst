@@ -7,10 +7,21 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from afa.case_tools import case_find_indicator, case_process_memory
+from afa.clock import corrected_evidence
+from afa.correlate import open_case
+from afa.gui import create_app
 from afa.loader import Evidence
-from afa.procmem import process_memory
+from afa.lsa import lsa_packages
+from afa.package import load_package
+from afa.procmem import CODE, DATA, HIDDEN, OTHER, OWN, START, process_memory
+from afa.providers import CaseOfflinePlanner, OfflinePlanner
+from afa.report import render_html
 from afa.tools import map_attack
+
+CASE = "examples/sample-case"
 
 PWSH = shutil.which("pwsh") or shutil.which("powershell")
 SCRIPT = Path("collector/AfaProcessMemory.ps1").read_text(encoding="utf-8")
@@ -44,3 +55,193 @@ class TestTheCollector:
         assert [(i["pid"], i["technique"]) for i in items if i["level"] == "finding"] == [(13, "T1055.012")]
         assert [t["id"] for t in map_attack(ev)["techniques"]] == ["T1055.012"]
         assert not [i for i in items if i["pid"] in (10, 16)]
+
+
+AT = "2026-05-02T10:00:00Z"
+W = "C:\\Windows\\System32\\"
+
+
+def run(rva=0x1100, length=5, function="NtOpenProcess", into=""):
+    return {"rva": hex(rva), "address": hex(0x7FF900000000 + rva), "length": length, "bytes": length, "function": function,
+            "jumps_to": "0x7ff800001000" if into else "", "jumps_to_file": into}
+
+
+def changed(path=W + "ntdll.dll", runs=(), threads=(), **kw):
+    return {"path": path, "base": "0x7ff900000000", "main": False, "header": "same", "header_differs": [], "pages_changed": len(runs), "pages_compared": len(runs),
+            "longest": max([r["length"] for r in runs] or [0]), "changes": len(runs), "runs": list(runs), "threads": list(threads), "runnable_data": [], "complete": True, "note": "", **kw}
+
+
+def proc(pid=10, name="plain.exe", path="C:\\Tools\\plain.exe", **kw):
+    return {"pid": pid, "name": name, "path": path, "created": "2026-05-02T09:00:00Z", "complete": True, "regions": [], "thread_starts": [], "changed": [], "files_loaded": 9,
+            "files_compared": 9, "reads_refused": 0, "threads_unread": 0, "main": {"state": "its own file", "address": "0x400000", "holds": path, "starts_like": ""}, **kw}
+
+
+def host(*procs, live=None, **kw):
+    return Evidence(host_name="H", live_memory=live or {}, process_memory={
+        "read_at": AT, "processes_listed": len(procs), "processes_read": len(procs), "processes": list(procs), "not_read": [], "files_not_compared": [],
+        "totals": {"reads": 40, "bytes_read": 200000}, **kw})
+
+
+def shown(ev):
+    return [(i["kind"], i["level"], i["technique"]) for i in process_memory(ev)["items"]]
+
+
+INSIDE = {"tid": 7, "start": "0x7ff900001110", "change": "0x1100", "length": 1500}
+
+
+class TestFindings:
+    def test_another_program_in_the_place_of_its_own(self):
+        ev = host(proc(main={"state": "not a program file", "address": "0x400000", "holds": "private memory", "starts_like": "program file"},
+                       regions=[{"base": "0x400000", "size": 4096, "starts_like": "program file", "protect": "execute/read/write", "sha256": "a" * 64, "read": 4096}]))
+        assert shown(ev) == [(OWN, "finding", "T1055.012")]                 # and the same memory is not told twice
+        t = map_attack(ev)["techniques"]
+        assert [x["id"] for x in t] == ["T1055.012"] and "process_memory.json" in t[0]["evidence"][0]
+
+    def test_replaced_windows_code_with_a_thread_in_it(self):
+        ev = host(proc(changed=[changed(runs=[run(length=1500)], threads=[INSIDE])]))
+        assert shown(ev) == [(CODE, "finding", "T1055")] and [x["id"] for x in map_attack(ev)["techniques"]] == ["T1055"]
+
+    @pytest.mark.parametrize("f", [
+        changed(runs=[run(length=1500)]),                                                                     # no thread starts there
+        changed(path="C:\\Program Files\\Game\\game.dll", runs=[run(length=1500)], threads=[INSIDE]),          # a protector unpacks itself
+        changed(path="C:\\Windows\\Temp\\x.dll", runs=[run(length=1500)], threads=[INSIDE]),
+        changed(runs=[run(length=1500)], threads=[INSIDE], main=True),
+        changed(runs=[run(length=12)], threads=[{**INSIDE, "length": 12}]),                                   # a hook on a function where a thread starts
+    ])
+    def test_anything_less_is_a_lead(self, f):
+        ev = host(proc(changed=[f]))
+        assert shown(ev) == [(CODE, "lead", "")] and not map_attack(ev)["techniques"]
+        assert all(i["needs"] and i["caveat"] for i in process_memory(ev)["items"])
+
+    def test_a_program_cleared_from_its_place_is_a_lead(self):
+        assert shown(host(proc(main={"state": "not a program file", "address": "0x400000", "holds": "private memory", "starts_like": "other"}))) == [(OWN, "lead", "")]
+        assert shown(host(proc(main={"state": "another file", "address": "0x400000", "holds": "C:\\Tools\\old.exe"}))) == [(OWN, "lead", "")]
+
+
+class TestPatches:
+    def test_a_security_products_hooks_are_listed_and_not_counted(self):
+        shield = "C:\\Program Files\\Shield\\hook.dll"
+        ev = host(*[proc(pid=i, changed=[changed(runs=[run(into=shield), run(0x1200, function="NtWriteVirtualMemory", into=shield)])]) for i in range(10, 50)])
+        r = process_memory(ev)
+        assert not r["items"] and r["patches"][0]["processes"] == 40 and r["patches"][0]["functions"] == ["NtOpenProcess", "NtWriteVirtualMemory"]
+        assert "Patched the way security products do it" in r["note"] and "apart from the changes named above" in r["quiet"]
+
+    @pytest.mark.parametrize("into", ["C:\\Users\\Public\\hook.dll", "private memory", ""])
+    def test_a_patch_to_anywhere_else_is_one_lead_for_all_processes(self, into):
+        r = process_memory(host(*[proc(pid=i, changed=[changed(runs=[run(into=into)])]) for i in range(10, 30)]))
+        assert r["count"] == 1 and "and 15 more" in r["items"][0]["statement"] and "NtOpenProcess" in r["items"][0]["statement"]
+
+    def test_a_silenced_watcher_is_said_and_comes_first(self):
+        r = process_memory(host(proc(changed=[changed(runs=[run()]), changed(path=W + "amsi.dll", runs=[run(length=6, function="AmsiScanBuffer")])])))
+        assert "can silence the antimalware scan of scripts" in r["items"][0]["statement"] and r["items"][0]["level"] == "lead" and len(r["items"]) == 2
+
+    def test_changes_that_were_not_all_described_are_never_called_patches(self):
+        f = changed(runs=[run(into="C:\\Program Files\\Shield\\hook.dll")])
+        assert shown(host(proc(changed=[{**f, "changes": 400}]))) == [(CODE, "lead", "")]
+
+
+class TestDotNet:
+    CLR = "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\clr.dll"
+
+    def test_what_the_runtime_does_to_itself_everywhere_is_not_counted(self):
+        f = changed(path=self.CLR, runs=[run(0x18E4E3, 63, ""), run(0x190838, 1, "")])
+        r = process_memory(host(proc(changed=[f]), proc(pid=11, changed=[f])))
+        assert not r["items"] and r["runtime"][0]["processes"] == 2 and "Changed by .NET itself" in r["note"]
+        # one process that differs from the rest stands out, and so does a lone one
+        r = process_memory(host(proc(changed=[f]), proc(pid=11, changed=[f]), proc(pid=12, changed=[changed(path=self.CLR, runs=[*f["runs"], run(0x5000, 6, "")])])))
+        assert [i["pid"] for i in r["items"]] == [12] and process_memory(host(proc(changed=[f])))["count"] == 1
+        # the name alone excuses nothing
+        assert process_memory(host(*[proc(pid=i, changed=[{**f, "path": "C:\\Users\\Public\\clr.dll"}]) for i in (1, 2)]))["count"] == 1
+
+
+class TestLeads:
+    def test_a_program_in_memory_no_file_explains(self):
+        region = {"base": "0x500000", "size": 65536, "protect": "execute/read", "starts_like": "program file, first mark erased", "sha256": "b" * 64, "read": 65536}
+        thread = {"tid": 3, "start": "0x500010", "state": "read", "looks": "code", "reads_process_block": True}
+        r = process_memory(host(proc(regions=[region], thread_starts=[thread])))
+        assert [(i["kind"], i["level"]) for i in r["items"]] == [(HIDDEN, "lead"), (START, "lead")]
+        assert "first mark erased; 1 thread(s) start in it" in r["items"][0]["statement"] and "b" * 64 in r["items"][0]["evidence"][0]
+        clr = {"modules": [{"path": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\clr.dll", "pids": [10]}]}
+        assert ".NET" in process_memory(host(proc(regions=[region]), live=clr))["items"][0]["caveat"]
+        assert not process_memory(host(proc(regions=[{**region, "starts_like": "other"}])))["items"]
+
+    def test_a_stub_that_jumps_into_a_file_is_only_described(self):
+        t = {"tid": 3, "start": "0x500010", "state": "read", "looks": "a jump", "jumps_to": "0x7ff1", "jumps_to_file": "C:\\Python\\libffi-8.dll", "reads_process_block": False}
+        r = process_memory(host(proc(thread_starts=[t])))
+        assert not r["items"] and "jump to C:\\Python\\libffi-8.dll" in r["starts"][0]["looks"]
+
+    def test_another_file_than_the_one_on_disk_and_data_that_runs(self):
+        r = process_memory(host(proc(changed=[changed(header="differs", header_differs=["build stamp"])]), proc(pid=11, changed=[changed(path="C:\\Tools\\p.exe", runnable_data=[{"section": "UPX0", "size": 9000}])])))
+        assert [(i["kind"], i["level"]) for i in r["items"]] == [(OTHER, "lead"), (DATA, "lead")]
+
+
+class TestWhatItCannotSay:
+    def test_a_host_that_was_not_asked_is_never_clean(self):
+        r = process_memory(Evidence(host_name="H"))
+        assert not r["present"] and "not a clean result" in r["note"] and not r["quiet"]
+        ev = Evidence(host_name="H", coverage={"sources": [{"source": "process memory", "state": "denied", "detail": "blocked by the antivirus"}]})
+        assert "did not happen (denied: blocked by the antivirus)" in process_memory(ev)["note"]
+
+    def test_a_quiet_host_says_what_was_read_and_what_was_not(self):
+        ev = host(proc(), proc(pid=11, reads_refused=3), not_read=[{"pid": 5, "name": "shield.exe", "state": "denied"}, {"pid": 6, "name": "late.exe", "state": "time"}],
+                  files_not_compared=[{"path": "\\\\srv\\x.dll", "why": "not on a local drive"}])
+        r = process_memory(ev)
+        assert not r["items"] and "every loaded program file that was compared matched" in r["quiet"]
+        for words in ("1 refused: shield.exe (5)", "1 not reached in the time given: late.exe (6)", "1 process(es) were read only in part", "not on a local drive", "LSASS was not read"):
+            assert words in r["note"]
+
+    @pytest.mark.parametrize("damage", [{"processes": [proc(changed=["x"], regions=7, thread_starts=None, main="?"), "y"]}, {"processes": {"pid": 1}}, {"totals": []}, {"not_read": "x"},
+                                        {"files_not_compared": 7}, {"processes": [proc(changed=[{"runs": 3, "pages_changed": "x", "threads": "y"}])]}])
+    def test_a_damaged_file_never_stops_the_analysis(self, damage):
+        ev = host(proc())
+        ev.process_memory.update(damage)
+        assert process_memory(ev)["present"] and isinstance(map_attack(ev)["techniques"], list)
+
+
+class TestAcrossTheTool:
+    def test_question_case_sweep_report_and_console(self):
+        ev, _ = load_package(f"{CASE}/web-01")
+        a = OfflinePlanner().investigate("Was code changed in memory?", ev)
+        assert [c.name for c in a.tool_calls] == ["process_memory"] and "AmsiScanBuffer" in a.text and "What this cannot show" in a.text
+        page = render_html([a], ev)
+        assert "Code in process memory, compared with the files on disk" in page and "compared with the files on disk" not in render_html([a], load_package(f"{CASE}/dc-01")[0])
+        case = open_case(CASE)
+        r = case_process_memory(case)
+        assert r["read_on"] == ["WEB-01"] and r["not_read_on"] == ["DB-02", "DC-01"] and all(i["package"] for i in r["items"])
+        q = CaseOfflinePlanner().investigate("Which hosts have code that was changed in memory?", case)
+        assert [c.name for c in q.tool_calls] == ["case_process_memory"] and "DC-01: Process memory was not read" in q.text
+        assert any(h["artifact"] == "process_memory.json" for h in case_find_indicator(case, "amsi.dll")["items"])
+        m = TestClient(create_app({"packages": CASE})).get("/api/host/WEB-01").json()["memory"]
+        assert m["code"]["present"] and m["code"]["starts"] and not m["lsa"]["present"]
+
+    def test_the_host_clock_is_corrected(self):
+        ev = corrected_evidence(host(proc()), {"measured": True, "applied_seconds": 3600})
+        assert ev.process_memory["read_at"] == "2026-05-02T09:00:00Z"
+
+
+def lsa(name, list_="Security Packages", path=None, signature="Valid", microsoft=True, signer="O=Microsoft Corporation"):
+    return {"hive": "HKLM", "key": "SYSTEM\\CurrentControlSet\\Control\\Lsa", "value_name": list_, "value_data": name, "last_write": "", "category": "lsa",
+            "path": W + name + ".dll" if path is None else path, "signature": signature, "signer": signer, "microsoft": microsoft}
+
+
+class TestLsaPackages:
+    def test_windows_own_packages_are_quiet(self):
+        r = lsa_packages(Evidence(host_name="H", registry=[lsa("msv1_0"), lsa("scecli", "Notification Packages"), {"category": "lsa_setting", "value_name": "RunAsPPL", "value_data": "1"}]))
+        assert r["present"] and not r["items"] and "All 2 packages are Windows' own" in r["quiet"] and "protected process (RunAsPPL = 1)" in r["note"]
+
+    @pytest.mark.parametrize("row, words", [
+        (lsa("filter", "Notification Packages", signature="NotSigned", microsoft=False, signer=""), "a password filter, which sees every new password, whose signature is NotSigned"),
+        (lsa("sso", microsoft=False, signer="O=Contoso"), "signed by O=Contoso, not Microsoft"),
+        (lsa("gone", path="", signature="", signer=""), "whose file was not found"),
+        (lsa("evil", path="C:\\Users\\Public\\evil.dll"), "from outside the Windows folder"),
+    ])
+    def test_any_other_is_a_lead_and_maps_to_nothing(self, row, words):
+        ev = Evidence(host_name="H", registry=[lsa("msv1_0"), row])
+        r = lsa_packages(ev)
+        assert r["count"] == 1 and r["items"][0]["level"] == "lead" and words in r["items"][0]["statement"] and not r["quiet"] and not map_attack(ev)["techniques"]
+
+    def test_not_collected_is_not_clean(self):
+        r = lsa_packages(Evidence(host_name="H"))
+        assert not r["present"] and "nothing is said about them" in r["note"]
+        a = OfflinePlanner().investigate("Which password filters are loaded into LSASS?", Evidence(host_name="H"))
+        assert [c.name for c in a.tool_calls] == ["lsa_packages"]

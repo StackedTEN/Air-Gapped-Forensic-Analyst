@@ -12,7 +12,7 @@
 #   - It only reads. PROCESS_VM_READ (0x10) and PROCESS_QUERY_INFORMATION (0x400) are the only
 #     rights asked for. No call to write, allocate, protect, suspend, start a thread, duplicate a
 #     handle, dump a process or load a driver is defined here.
-#   - LSASS is never opened for reading. Nor is any process the live memory tier did not read.
+#   - LSASS is never opened for reading, nor LsaIso, which holds the same secrets apart. Nor is any process the live memory tier did not read.
 #   - No memory content is kept: only addresses, sizes, hashes and the names of the checks.
 #   - A refusal is recorded and never worked around.
 #
@@ -123,7 +123,9 @@ function Read-RelocationIndex($f, $fs) {
 }
 
 # What a page of a loaded file should hold: the file's bytes, moved to where it was loaded.
-function Get-ExpectedPage($f, $fs, [int64]$rva, [int64]$base) {
+# $mem is what is there: an address too large for its place (a 32-bit .NET file in a 64-bit
+# process) is not judged.
+function Get-ExpectedPage($f, $fs, [int64]$rva, [int64]$base, [byte[]]$mem) {
   $w = Read-DiskRange $f $fs ($rva - 8) ($PageSize + 16)                    # eight more on each side: an address can cross pages
   $delta = $base - $f.pe.base
   if ($delta -ne 0) {
@@ -136,6 +138,7 @@ function Get-ExpectedPage($f, $fs, [int64]$rva, [int64]$base) {
           $at = [int]($page + ($e -band 0xFFF) - $rva + 8)
           if ($at -lt 0) { continue }
           if ($type -eq 10) { [BitConverter]::GetBytes([int64]([BitConverter]::ToInt64($w, $at) + $delta)).CopyTo($w, $at) }
+          elseif ($type -eq 3 -and $base + $f.pe.size -gt 4294967295) { for ($j = 0; $j -lt 4; $j++) { $o = $at - 8 + $j; if ($o -ge 0 -and $o -lt $PageSize) { $w[$at + $j] = $mem[$o] } } }
           elseif ($type -eq 3) { [Array]::Copy([BitConverter]::GetBytes([int64]([int64][BitConverter]::ToUInt32($w, $at) + $delta)), 0, $w, $at, 4) }
           else { return $null }                                             # a kind this does not know
         }
@@ -364,7 +367,7 @@ function Compare-LoadedFile($c, $image, $f, [bool]$main) {
         if ($r.pages_compared -ge $PagesPerFile -or $c.clock.ElapsedMilliseconds -gt $c.limitMs) { $r.complete = $false; break }
         $mem = Read-Memory $c ($image.base + $rva) $PageSize
         if ($null -eq $mem) { $r.complete = $false; continue }
-        $want = Get-ExpectedPage $f $fs $rva $image.base
+        $want = Get-ExpectedPage $f $fs $rva $image.base $mem
         if ($null -eq $want) { $r.complete = $false; $r.note = 'a kind of relocation this does not know'; continue }
         $r.pages_compared++; $c.stats.pages_compared++
         # the import table is filled in when the file is loaded
@@ -484,6 +487,7 @@ function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$l
     if ($h -eq [IntPtr]::Zero) { $f = Get-QueryFailure $code; & $skip $f.state $f.detail; continue }
     try { $now = Get-ImagePath $api $h } finally { [void]$api::CloseHandle($h) }
     if ($now -ieq $lsassPath -or $now -like '*\System32\lsass.exe' -or ("$($k.name)" -ieq 'lsass.exe' -and -not $now)) { & $skip 'skipped' 'LSASS: its memory is never read'; continue }
+    if ("$($k.name)" -ieq 'lsaiso.exe' -or $now -like '*\lsaiso.exe') { & $skip 'skipped' 'LsaIso holds credentials for LSASS: its memory is never read'; continue }
     if ($now -ine $path) { & $skip 'gone' 'the process number belongs to another program now'; continue }
     $h = $api::OpenProcess([uint32]0x410, $false, $id); $code = $marshal::GetLastWin32Error()
     if ($h -eq [IntPtr]::Zero) { $f = Get-QueryFailure $code; & $skip $f.state $f.detail; continue }

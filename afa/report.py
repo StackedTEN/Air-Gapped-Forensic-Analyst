@@ -79,9 +79,11 @@ def render_memory_section(ev: Evidence) -> str:
     """What was in memory: the live tier and an existing Volatility run, whichever was given ('' when neither was)."""
     from .livemem import live_memory
     from .memory import memory_analysis
+    from .procmem import process_memory
     esc = html.escape
     parts = []
     for title, given, r in (("At collection, from Windows itself", bool(ev.live_memory), live_memory(ev)),
+                            ("Code in process memory, compared with the files on disk", bool(ev.process_memory), process_memory(ev)),
                             ("In the memory image, from Volatility 3", bool((ev.memory or {}).get("files")), memory_analysis(ev))):
         if not given:
             continue
@@ -140,11 +142,12 @@ def render_sources_section(ev: Evidence) -> str:
     stage = m.get("raw_logs_staging") or {}
     settings = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in (
         ("days", p.get("days")), ("max events", p.get("max_events")), ("raw logs", p.get("raw_logs")),
-        ("live memory seconds", p.get("live_memory_seconds")), ("throttle limit", p.get("throttle_limit")), ("hash all", p.get("hash_all"))) if v not in (None, ""))
+        ("live memory seconds", p.get("live_memory_seconds")), ("process memory seconds", p.get("process_memory_seconds")), ("throttle limit", p.get("throttle_limit")), ("hash all", p.get("hash_all"))) if v not in (None, ""))
     method_rows = [
         ("Collector", f"Invoke-AfaCollect.ps1 {m.get('collector_version') or '?'}"
                       + (f" · SHA-256 {m['collector_sha256']}" if m.get("collector_sha256") else "")),
         *([("Live memory script", f"AfaLiveMemory.ps1 · SHA-256 {m['live_memory_sha256']}")] if m.get("live_memory_sha256") else []),
+        *([("Process memory script", f"AfaProcessMemory.ps1, which read process memory and changed nothing · SHA-256 {m['process_memory_sha256']}")] if m.get("process_memory_sha256") else []),
         ("Case / operator", f"{m.get('case_id') or '?'} · {m.get('operator') or '?'}"),
         ("Collected", f"{m.get('collection_method') or '?'} from {m.get('workstation') or '?'} as "
                       f"{m.get('account') or '?'}, {m.get('started_at') or '?'} to {m.get('finished_at') or '?'}"),

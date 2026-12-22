@@ -1,0 +1,161 @@
+{
+  "asked_seconds": 300,
+  "seconds": 11.2,
+  "complete": true,
+  "read_at": "2026-05-02T11:29:55Z",
+  "processes_listed": 3,
+  "processes_read": 3,
+  "not_read": [],
+  "processes": [
+    {
+      "pid": 700,
+      "name": "explorer.exe",
+      "path": "C:\\Windows\\explorer.exe",
+      "created": "2026-05-02T09:00:07Z",
+      "complete": true,
+      "main": {
+        "state": "its own file",
+        "address": "0x7ff6a0000000",
+        "holds": "C:\\Windows\\explorer.exe",
+        "starts_like": ""
+      },
+      "regions_total": 0,
+      "regions_looked_at": 0,
+      "regions": [],
+      "thread_starts": [],
+      "files_loaded": 212,
+      "files_compared": 212,
+      "files_late": 0,
+      "files_in_part": 0,
+      "changed": [],
+      "reads_refused": 0,
+      "threads_unread": 0
+    },
+    {
+      "pid": 2104,
+      "name": "powershell.exe",
+      "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "created": "2026-05-02T10:12:07Z",
+      "complete": true,
+      "main": {
+        "state": "its own file",
+        "address": "0x7ff6a0000000",
+        "holds": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        "starts_like": ""
+      },
+      "regions_total": 2,
+      "regions_looked_at": 2,
+      "regions": [
+        {
+          "base": "0x7ff9a1200000",
+          "size": 393216,
+          "type": "private",
+          "protect": "execute/read",
+          "starts_like": "other",
+          "read": 393216,
+          "sha256": "d999ee3b8afc69bc1b984c667bd728dd3a659f9bcdc781625a379d476650ddca"
+        },
+        {
+          "base": "0x7ff9a1300000",
+          "size": 65536,
+          "type": "private",
+          "protect": "execute/read/write",
+          "starts_like": "other",
+          "read": 65536,
+          "sha256": "85dd2ea1128124286d4845a36c1f228df1409a996fef8450e2cce4c5630d7d18"
+        }
+      ],
+      "thread_starts": [],
+      "files_loaded": 96,
+      "files_compared": 96,
+      "files_late": 0,
+      "files_in_part": 0,
+      "changed": [
+        {
+          "path": "C:\\Windows\\System32\\amsi.dll",
+          "base": "0x7ff99c200000",
+          "main": false,
+          "header": "same",
+          "header_differs": [],
+          "pages_changed": 1,
+          "pages_compared": 1,
+          "bytes_changed": 6,
+          "longest": 6,
+          "changes": 1,
+          "described": 1,
+          "runs": [
+            {
+              "rva": "0x3860",
+              "address": "0x7ff99c203860",
+              "length": 6,
+              "bytes": 6,
+              "function": "AmsiScanBuffer",
+              "jumps_to": "",
+              "jumps_to_file": ""
+            }
+          ],
+          "threads": [],
+          "runnable_data": [],
+          "complete": true,
+          "note": ""
+        }
+      ],
+      "reads_refused": 0,
+      "threads_unread": 0
+    },
+    {
+      "pid": 3320,
+      "name": "svchost.exe",
+      "path": "C:\\Users\\Public\\svchost.exe",
+      "created": "2026-05-02T10:12:37Z",
+      "complete": true,
+      "main": {
+        "state": "its own file",
+        "address": "0x7ff6a0000000",
+        "holds": "C:\\Users\\Public\\svchost.exe",
+        "starts_like": ""
+      },
+      "regions_total": 1,
+      "regions_looked_at": 1,
+      "regions": [
+        {
+          "base": "0x1f0000",
+          "size": 262144,
+          "type": "private",
+          "protect": "execute/read/write",
+          "starts_like": "program file, first mark erased",
+          "read": 262144,
+          "sha256": "72ba6ad65ca9a179f5ad1bbbf75c7c4d8a4212b65aa327d10a3044bf6e2d353b"
+        }
+      ],
+      "thread_starts": [
+        {
+          "tid": 3388,
+          "start": "0x1f0040",
+          "state": "read",
+          "looks": "code",
+          "reads_process_block": true,
+          "jumps_to": "",
+          "jumps_to_file": ""
+        }
+      ],
+      "files_loaded": 41,
+      "files_compared": 41,
+      "files_late": 0,
+      "files_in_part": 0,
+      "changed": [],
+      "reads_refused": 0,
+      "threads_unread": 0
+    }
+  ],
+  "files_not_compared": [],
+  "totals": {
+    "reads": 402,
+    "reads_refused": 0,
+    "bytes_read": 2424832,
+    "code_pages_asked": 18400,
+    "code_pages_compared": 9,
+    "pages_not_resident": 0,
+    "files_on_disk": 236
+  }
+}

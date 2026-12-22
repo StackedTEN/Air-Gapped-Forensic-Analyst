@@ -168,6 +168,7 @@ Add-Mem $p 0x800000 0x1000 $RWX $Private; Add-Mem $p 0x900000 0x1000 ($X -bor 0x
 $p = New-Prog 16 'net.exe' $A; $m = [FakeMemory]::Load($net, $A); $m[0xA8] = 0x77; Add-Image $p 'net.exe' $A $m @(0x0)
 $p = New-Prog 17 'app.exe' $A; $p.Protected = $true
 $p = New-Prog 18 'x\System32\lsass.exe' $A
+$p = New-Prog 21 'LsaIso.exe' $A
 $p = New-Prog 19 'app.exe' $A; $p.Path = "$root\other.exe"
 $p = New-Prog 20 'app.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A)) @() $RWX; Add-Image $p 'missing.dll' $L ([FakeMemory]::Load($lib, $L))
 
@@ -188,7 +189,8 @@ Check 'only the rights to ask and to read' {
 }
 Check 'LSASS is never opened for reading and not one byte of it is read' {
   @([FakeMemory]::Asked | Where-Object { $_ -like 'process 18 *' -and $_ -ne 'process 18 0x1000' }).Count -eq 0 -and @([FakeMemory]::Reads | Where-Object { $_[0] -eq 18 }).Count -eq 0 -and
-  @($out.not_read | Where-Object { $_.pid -eq 18 -and $_.state -eq 'skipped' }).Count -eq 1
+  @($out.not_read | Where-Object { $_.pid -in 18, 21 -and $_.state -eq 'skipped' }).Count -eq 2 -and @([FakeMemory]::Reads | Where-Object { $_[0] -eq 21 }).Count -eq 0 -and
+  @([FakeMemory]::Asked | Where-Object { $_ -like 'process 21 *' -and $_ -ne 'process 21 0x1000' }).Count -eq 0
 }
 Check 'every handle is closed' { [FakeMemory]::Opened -eq [FakeMemory]::Closed }
 Check 'nothing failed on the way' { $f = @($out.not_read | Where-Object { $_.state -eq 'failed' }); if ($f.Count) { Show $f } else { $true } }
@@ -220,6 +222,12 @@ Check 'a .NET header is not a change' { $x = Row 16; if (-not $x.changed.Count) 
 Check 'a refusal and a number given out again are named' { @($out.not_read | Where-Object { $_.pid -eq 17 })[0].state -eq 'denied' -and @($out.not_read | Where-Object { $_.pid -eq 19 })[0].state -eq 'gone' }
 Check 'data that can be run, and a file that could not be compared' {
   $x = Row 20; if ($x.changed[0].runnable_data[0].section -eq '.data' -and @($out.files_not_compared)[0].path -like '*missing.dll' -and @($out.files_not_compared)[0].pids[0] -eq 20) { $true } else { Show $x }
+}
+Check 'an address too large for its place is not judged' {
+  $f = @{ path = 'x'; pe = @{ base = [int64]0x400000; size = [int64]0x6000; sections = @() }; relocs = @{}; reloc_bytes = [BitConverter]::GetBytes([uint16]0x3010) }
+  $f.relocs[[int64]0x1000] = New-Object System.Collections.ArrayList; [void]$f.relocs[[int64]0x1000].Add(@(0, 1)); $there = New-Object byte[] 4096; $there[0x10] = 7; $there[0x13] = 9; $there[0x14] = 5
+  $high = Get-ExpectedPage $f $null 0x1000 0x15000000000 $there; $low = Get-ExpectedPage $f $null 0x1000 0x500000 $there
+  $high[0x10] -eq 7 -and $high[0x13] -eq 9 -and $high[0x14] -eq 0 -and $low[0x12] -eq 0x10
 }
 Check 'few bytes are read, and all of them are counted' {
   $n = [int64]0; foreach ($r in [FakeMemory]::Reads) { $n += $r[2] }

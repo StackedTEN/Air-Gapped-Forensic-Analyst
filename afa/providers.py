@@ -958,6 +958,8 @@ class CaseOfflinePlanner:
             return [("case_host_ranking", {})]
         if re.search(r"\bvpn", ql) or (re.search(r"anyconnect|globalprotect|fortigate|sonicwall|netscaler|netextender", ql) and re.search(r"log(ged|s|in|on)?\b|session|came in|come in|connect", ql)):
             return [("case_vpn", {})]
+        if re.search(r"\besxi?\b|hypervisor|vsphere|virtual machines?\b|\bvms\b", ql):
+            return [("case_esxi", {})]
         if _has(ql, _MEMORY):
             return [("case_live_memory", {})]
         if _has(ql, _CLOCK):
@@ -1087,6 +1089,11 @@ class CaseOfflinePlanner:
                     parts.append("Rejected VPN logins, most first: " + "; ".join(f"{f['public_ip'] or 'address not recorded'}: {f['count']} for {f['user_count']} user(s), "
                                  f"{f['first'] or 'no usable time'} to {f['last'] or 'no usable time'} [{f['sources'][0]}]" for f in r["failed"][:5]) + ".")
                 parts += r["notes"] + r["limits"]
+            elif c.name == "case_esxi":
+                from .esxi import lines as said
+                for h in r["hosts"]:
+                    parts += [x if x.endswith(".") else x + "." for x in said(h)]
+                parts += r["limits"]
             elif c.name == "case_live_memory":
                 if r["read_on"]:
                     from .livemem import LIMITS

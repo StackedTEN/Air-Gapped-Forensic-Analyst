@@ -536,6 +536,21 @@ def _case_graph_svg(campaign: dict) -> str:
     return "".join(parts)
 
 
+def _esxi_html(v: dict | None) -> str:
+    """The case's ESXi hosts ('' when no log was given)."""
+    if not v:
+        return ""
+    from .esxi import lines
+    esc, out = html.escape, ""
+    for h in v["hosts"]:
+        head, *rest = lines(h)
+        acts = "".join(f'<li>{esc(c["ts"])} {esc(c["user"])}: <code>{esc(c["text"])}</code> {esc(c["does"])}<span class="cprov">{esc(c["how"])}, {esc(c["source"])}</span></li>' for c in h["commands"] if c["does"])
+        out += (f'<p><b>{esc(head)}</b></p><ul class="corr">' + "".join(f"<li>{esc(x)}</li>" for x in rest) + "</ul>"
+                + (f'<details><summary>Commands that change or list something</summary><ul class="corr">{acts}</ul></details>' if acts else "")
+                + '<ul class="corr">' + "".join(f'<li>{esc(f["name"])}: {f["used"]:,} of {f["lines"]:,} lines used <span class="cprov">SHA-256 {esc(f["sha256"])}</span></li>' for f in h["files"]) + "</ul>")
+    return f'<h2>ESXi hosts</h2><p class="sub">{esc(" ".join(v["limits"]))}</p>{out}'
+
+
 def _vpn_html(v: dict | None) -> str:
     """The case's VPN section: joined logons, what may be the start, rejected logins ('' when no log was given)."""
     if not v:
@@ -639,7 +654,7 @@ def render_case_html(campaign: dict) -> str:
             + (f'<br>Not everything could be read here: {esc(", ".join(r["unread"]))}' if r["unread"] else "")
             + "</span></div>" for r in ranking["items"])
         rank_html = f'<h2>Which host first</h2><p class="sub">{esc(ranking["note"])}</p>{rows}'
-    vpn_html = _vpn_html(campaign.get("vpn"))
+    vpn_html = _vpn_html(campaign.get("vpn")) + _esxi_html(campaign.get("esxi"))
     clocks_html = (f'<h2>Host clocks</h2><p class="sub">Each host\'s clock offset, measured by the '
                    f'collector against one reference at collection and subtracted from every time that '
                    f'host recorded before hosts are compared. The logons recorded at both ends check '

@@ -27,7 +27,7 @@ import hashlib
 import re
 import tarfile
 import zlib
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from ipaddress import ip_address
 from pathlib import Path
@@ -62,17 +62,19 @@ _ADDRESS = r"([0-9A-Fa-f.:]{2,45}(?:%\w{1,20})?)"
 _FROM = re.compile(rf" from {_ADDRESS}(?: port \d{{1,5}}(?: ssh2)?(?:: \w{{1,20}} SHA256:\S{{1,60}})?)?$")
 
 # A command that may hold a secret is shown as its known words, options, paths and addresses only. Nothing tries to find the secret itself.
-_MAY_HOLD = re.compile(r"(?i)pass|pwd|\bpw\b|secret|token|psk|key|bearer|authori|communit|credential|cookie|licen[sc]e|\bsig=|\bchap\b|domainjoin|<<<|://[^\s/]{0,400}@"
-                       r"|\b(?:7z\w?|rar|zip|unzip|mysql\w{0,20}|psql|openssl|smbclient|snmp|ftp|rclone|mega\w{0,20}|ldap\w{0,20})\b|\b(?:curl|wget)\b.{0,300}\s(?:-\w{0,10}[ubH]|--user)|\baccount\s+(?:add|set)\b")
-_DASH_P = re.compile(r"\s-p(?!\s|$|\d{1,5}(?:\s|$))|\s-p\s+(?!\d{1,5}(?:\s|$)|[/.])")
+_MAY_HOLD = re.compile(r"(?i)pass|pwd|\bpw\b|secret|token|psk|key|bearer|authori|communit|credential|cookie|licen[sc]e|\bsig=|\bchap\b|domainjoin|shadow|ipmitool|\bvicfg-|\s-U\s{0,3}[^\s%]{1,100}%|<<<|://[^\s/]{0,400}@"
+                       r"|\b(?:7z\w?|rar|zip|unzip|mysql\w{0,20}|psql|openssl|smbclient|snmp|ftp|rclone|mega\w{0,20}|ldap\w{0,20})\b|\baccount\s+(?:add|set)\b")
+_DASH_P = re.compile(r"\s-p(?!\s|$|\d{1,5}(?:\s|$))|\s-[pP]\s+(?!\d{1,5}(?:\s|$)|[/.])")
 _ORDINARY_P = re.compile(r"\s{0,3}(?:sudo\s+)?(?:cp|find|ls|tar|ps|mkdir|nc|scp|touch|rsync|install|test|read|chmod|du)\s")
 _KNOWN = set("""esxcli localcli vim-cmd system account add set remove list get permission passwd chpasswd echo printf cat tee sshpass ssh scp sftp ftp curl wget openssl enc smbclient snmp mysql 7z 7za 7zr rar zip unzip rclone
 root sh bash python python3 for do done while if then fi in xargs awk grep sed cp mv rm vi chmod chown nohup setsid exec export network firewall ruleset software vib profile component install update acceptance settings
 advanced kernel encryption hostd vmsvc getallvms true false admin user stdin""".split())
-_TAKES_SECRET = re.compile(r"(?i)--?(?:p|c|u|k|user|h|d|data|header|communities|\w{0,30}(?:pass|pwd|secret|token|psk|key|cred)[\w-]{0,30})$")
+_TAKES_SECRET = re.compile(r"(?i)--?(?:p|c|u|k|w|s|user|h|d|data|header|communities|\w{0,30}(?:pass|pwd|secret|token|psk|key|cred)[\w-]{0,30})$")
 
 
 def _may_hold(command: str) -> bool:
+    if re.search(r"(?i)\b(?:curl|wget)\b", command) and re.search(r"\s(?:-\w{0,10}[ubH]|--user)", command):
+        return True
     return bool(_MAY_HOLD.search(command) or any(_DASH_P.search(part) and not _ORDINARY_P.match(part) for part in re.split(r"[;&|]", command)))
 
 
@@ -136,31 +138,34 @@ def _write(path: str) -> str:
 
 _LOGS = r"/(?:var/(?:run/)?|scratch/)log\b"
 _ACROSS = "(?:across)"                       # marks a pattern that may reach over ; and | . Every other one stays inside one simple command
+_WEAK = ("accepts packages without a trusted signature", "installs a package without checking its signature")     # also how a community driver is installed
 _DOES = [(sign, re.compile(p.replace(_ACROSS, "") if p.startswith(_ACROSS) else p.replace(".{", "[^;&|]{"), re.I), what) for sign, p, what in (
     ("stop", r"\b(?:esxcli|localcli)\b.{0,80}\bvm\s+process\s+kill\b", "stops a virtual machine by its process"),
     ("stop", r"\bvim-cmd\s+vmsvc/power\.(?:off|suspend)\b", "powers a virtual machine off"),
     ("shutdown", r"\bvim-cmd\s+vmsvc/power\.shutdown\b", "asks a virtual machine to shut down"),
     ("stop", r"\b(?:pkill|killall)\b.{0,40}\bvmx", "stops every virtual machine process"),
-    ("stop", _ACROSS + r"\bvmx\b[^;]{0,200}(?:\|\s{0,3}|\bxargs\s[^|;]{0,60})kill\b|(?:^|[;&|]\s{0,3})kill\s[^;&]{0,100}\bvmx\b", "stops virtual machine processes"),
+    ("stop", _ACROSS + r"\bvmx\b[^;]{0,200}(?:\|\s{0,3}|\bxargs\s[^|;]{0,60})kill\b|(?:^|[;&|]\s{0,3})kill\s[^;&]{0,200}\bvmx\b", "stops virtual machine processes"),
     ("destroy", r"\bvmsvc/(?:destroy|unregister)\b|\brm\b.{0,200}/vmfs/volumes/|\bfind\s+/vmfs/volumes.{0,200}\s-(?:delete|exec\s+rm)\b|\bvmkfstools\b.{0,80}\s(?-i:-U|--deletevirtualdisk)\b", "removes a virtual machine or files on a datastore"),
+    ("destroy", _ACROSS + r"\bcd\s+/vmfs/volumes[^|]{0,200}\brm\s", "removes files on a datastore"),
     ("autostart", r"\bautostartmanager/enable_autostart\s+(?:0|false)\b", "stops virtual machines from starting with the host"),
     ("persist", _write(r"(?:/var/spool/cron|/etc/rc\.local)"), "changes what the host runs by itself"),
     ("snapshots", r"\bvim-cmd\s+vmsvc/snapshot\.remove(?:all)?\b", "removes snapshots"),
     ("unsigned", r"\bset\b.{0,100}\bexecInstalledOnly\b.{0,60}(?:\s|=)(?:0|false|off|no)\b|\s(?:-i|--int-value)[=\s]0\b.{0,60}\bexecInstalledOnly\b", "lets programs run that were not installed as a signed package"),
     ("unsigned", r"\badvcfg\b.{0,60}\s(?:-s|--set)\s+0\s+\S{0,40}execInstalledOnly\b", "lets programs run that were not installed as a signed package"),
     ("unsigned", r"\brequire-exec-installed-only[=\s]+(?:false|0|f|no)\b", "lets programs run that were not installed as a signed package"),
-    ("unsigned", r"\bsoftware\s+acceptance\s+set\b.{0,40}\bCommunitySupported\b", "accepts packages without a trusted signature"),
-    ("unsigned", r"\bsoftware\s+(?:vib|profile|component)\s+(?:install|update)\b.{0,300}\s(?-i:--no-sig-check|--force|-f)\b", "installs a package without checking its signature"),
+    ("unsigned", r"\bsoftware\s+acceptance\s+set\b.{0,40}\bCommunitySupported\b", _WEAK[0]),
+    ("unsigned", r"\bsoftware\s+(?:vib|profile|component)\s+(?:install|update)\b.{0,300}\s(?-i:--no-sig-check|--force|-f)\b", _WEAK[1]),
     ("package", r"\bsoftware\s+(?:vib|component)\s+install\b", "installs a package"),
     ("logs", _ACROSS + rf"\bcd\s+{_LOGS}[^|]{{0,200}}\b(?:rm|truncate|shred)\s", "removes logs"),
-    ("logs", rf"\b(?:rm|truncate|shred)\s.{{0,200}}(?:{_LOGS}|\.ash_history)|\bfind\s+{_LOGS}.{{0,200}}\s-(?:delete|exec\s+rm)\b|>\s{{0,3}}{_LOGS}/", "removes logs or the shell's history"),
+    ("logs", rf"\b(?:rm|truncate|shred)\s.{{0,200}}(?:{_LOGS}/?(?:\s|$|[*]|\S{{0,60}}(?:[*]|(?:auth|shell|hostd|vobd|vpxa|syslog|vmkernel|vmkwarning|esxupdate)\b))|\.ash_history)|\bfind\s+{_LOGS}.{{0,200}}\s-(?:delete|exec\s+rm)\b|>\s{{0,3}}{_LOGS}/", "removes logs or the shell's history"),
     ("logs", r"\bunset\s+HISTFILE\b|\bHISTFILE=|\bHISTSIZE=0|/etc/init\.d/(?:vm)?syslogd?\s+stop|\bsyslog\s+config\s+set\b.{0,200}--logdir", "stops commands or logs being kept where they were"),
     ("logging", r"\bsyslog\s+config\s+set\b", "changes where logs are sent"),
     ("firewall", r"\bnetwork\s+firewall\s+(?:unload|set\b.{0,80}(?:enabled|default-action|\s-e|\s-d)[=\s]+(?:false|f|0|true)\b)|\bfirewall\s+ruleset\s+set\b.{0,200}(?:enabled|\s-e\s)", "changes the firewall"),
     ("tunnel", r"\bssh\s.{0,300}(?<=\s)(?-i:-\w{0,6}[RDL])(?:\s|\d)", "opens an SSH tunnel through the host"),
     ("account", r"\bsystem\s+account\s+(?:add|set|remove)\b|\bsystem\s+permission\s+set\b|(?:^|[;&|]\s{0,3})(?:ch)?passwd\b|" + _write(r"\S{0,100}authorized_keys"), "changes an account, a password or a login key"),
     ("ssh", r"\bvim-cmd\s+hostsvc/(?:enable|start)_(?:ssh|esx_shell)\b|\bSSH\s+start\b", "switches remote access on"),
-    ("run", rf"(?:^|[;&|(]\s{{0,3}}|(?<![\w./-])(?:nohup|setsid|sh|bash|python[\d.]{{0,5}}|busybox|exec|do|time|timeout\s+\S{{1,10}})\s{{1,3}}(?:-\w{{1,10}}\s{{1,3}}){{0,3}}){_PLACE}\S", "starts a program from a data folder"),
+    ("run", rf"(?:^|[;&|(]\s{{0,3}}|(?<![\w./-])(?:/(?:usr/)?bin/)?(?:nohup|setsid|sh|bash|python[\d.]{{0,5}}|busybox|exec|do|time|timeout\s+\S{{1,10}})\s{{1,3}}(?:-\w{{1,10}}\s{{1,3}}){{0,3}}){_PLACE}\S", "starts a program from a data folder"),
+    ("run", r"(?:^|[;&|(]\s{0,3}|\b(?:nohup|setsid|exec|do)\s{1,3})(?:/(?:usr/)?bin/)?(?:sh|bash|python[\d.]{0,5})\s{1,3}(?:-\w{1,10}\s{1,3}){0,3}(?![-/])\S{1,200}\.(?:py|sh)\b", "starts a script"),
     ("run", r"\bchmod\s+(?:\S{1,20}\s+){0,3}(?:[ugoa]*\+\w*x\w*|0?(?=[0-7]{0,2}[1357])[0-7]{3})\s+\S", "makes a file runnable"),
     ("fetch", r"\b(?:wget|curl)\b.{0,200}://", "downloads a file"),
     ("look", r"\bvm\s+process\s+list\b|\bvmsvc/getallvms\b|\bstorage\s+filesystem\s+list\b|\bvm-support\b", "lists the virtual machines or the storage"),
@@ -169,9 +174,9 @@ MEANS = {"stop": "virtual machines were stopped", "shutdown": "virtual machines 
          "autostart": "virtual machines were kept from starting with the host", "persist": "what the host runs by itself was changed", "package": "a package was installed", "logging": "where logs are sent was changed", "snapshots": "snapshots were removed", "unsigned": "the check for signed programs was switched off", "logs": "logs were removed or redirected",
          "firewall": "the firewall was changed", "tunnel": "an SSH tunnel was opened", "account": "an account, a password or a login key was changed", "ssh": "remote access was switched on",
          "run": "a program outside ESXi's own was made runnable or started", "fetch": "a file was downloaded"}
-_LOOP = re.compile(r"\bfor\s+\w+\s+in\b|\bwhile\s+read\b|\bxargs\b|\bvmx-?\*|\b(?:pkill|killall)\b|\bsystem\(|\b(?:getallvms|process\s+list)\b.{0,400}(?:\bkill\b|/power\.|/snapshot\.remove)", re.I)
-_CHOSEN = re.compile(r"\bgrep\s(?!\s{0,3}-\w{0,5}v)(?![^|;]{0,60}(?:vmx|world|\bid\b|name|\^\[|\\d))|(?:-w|--world-id)[=\s]{1,3}\d|/(?:power|snapshot)\.\w{1,12}\s+\d", re.I)       # one named machine, not all of them
-_FORCED = re.compile(r"\bprocess\s+kill\b[^;|]{0,80}(?:-t|--type)[=\s]{1,3}(?:force|hard)\b|\bkill\b[^;|]{0,40}\s-(?:9|KILL)\b|\b(?:pkill|killall)\b[^;|]{0,40}\bvmx", re.I)
+_LOOP = re.compile(r"\bfor\s+\w+\s+in\b|\bwhile\s+read\b|\bxargs\b|\bvmx-?\*|\b(?:pkill|killall)\b|\bsystem\(|\bkill\b[^;]{0,60}(?:\$\(|`)[^)`]{0,200}\bvmx\b|\bprocess\s+kill\b[^;]{0,120}(?:\$\(|`)[^)`]{0,200}\bprocess\s+list\b|\b(?:getallvms|process\s+list)\b.{0,400}(?:\bkill\b|/power\.|/snapshot\.remove)", re.I)
+_CHOSEN = re.compile(r"\bgrep\s(?!\s{0,3}-\w{0,5}v)(?![^|;]{0,60}(?:vmx|world|\bid\b|name|\[0-9\]|\[\[:digit|\\d))|(?:-w|--world-id)[=\s]{1,3}\d|/(?:power|snapshot)\.\w{1,12}\s+\d", re.I)       # one named machine, not all of them
+_FORCED = re.compile(r"\bprocess\s+kill\b[^;|]{0,80}(?:-t|--type)[=\s]{1,3}(?:force|hard)\b|\bkill\b[^;|]{0,40}\s-(?:9|KILL)\b|\b(?:pkill|killall)\b[^;|]{0,40}\bvmx|\bkill\s+-(?:9|KILL)\b", re.I)
 _WHICH = re.compile(r"(?:-w|--world-id)[=\s]{1,3}\"?(\d{1,12})|/(?:power|snapshot)\.\w{1,12}\s+(\d{1,12})|on virtual machine (\S{1,40})")
 
 
@@ -308,6 +313,7 @@ def read_host(path, name: str = "") -> dict:
     r = {"host": name or _name_of(paths[0]), "files": [], "reach": {}, "rows": [], "notes": [], "names": []}
     seen, names, undated, unread, known, repeated, long, strange, reach = {}, Counter(), 0, Counter(), set(), 0, 0, Counter(), {}
     lines_of: Counter = Counter()
+    seen_as: dict[str, str] = {}
     try:
         for label, log, digest, f in _files(paths, r["notes"]):
             entry = {"name": _CONTROL.sub(" ", label), "log": log, "sha256": digest, "lines": 0, "used": 0}
@@ -334,6 +340,7 @@ def read_host(path, name: str = "") -> dict:
                     undated += not ts
                     g = m.groupdict()
                     said = next((n for n in (g.get("host"), g.get("relay")) if n and not n.lower().startswith("localhost")), "")
+                    said = seen_as.setdefault(said.lower(), said)
                     names[said] += 1
                     strange[log] += (g.get("proc") or log).lower() not in WRITERS[log]
                     lines_of[log] += 1
@@ -407,6 +414,9 @@ def _by_name(r: dict) -> list[dict]:
     if len(r["names"]) < 2:
         return [r]
     note = f"These logs name {len(r['names'])} hosts in their lines. Each is shown on its own; the file notes are about all of them."
+    short = Counter(n.split(".")[0].lower() for n in r["names"] if not _ip(n))
+    if any(c > 1 for c in short.values()):
+        note += " Some of these names may be one host written in two ways: " + ", ".join(n for n in r["names"] if short[n.split(".")[0].lower()] > 1) + ". Read them together."
     out = []
     for n in [*r["names"], *([""] if "" in reach else [])]:
         rows = [e for e in r["rows"] if e["on"] == n]
@@ -416,7 +426,7 @@ def _by_name(r: dict) -> list[dict]:
 
 def load(paths) -> list[dict]:
     """One entry per ESXi host. A folder that holds logs, or an unpacked support bundle, is one host; a folder of those is one host each. Single log files from one folder are one host."""
-    units, loose = [], {}
+    units, loose, left = [], {}, []
     for p in map(Path, paths if isinstance(paths, (list, tuple)) else [paths]):
         if not p.exists():
             raise FileNotFoundError(f"no such file or folder: {p}")
@@ -430,28 +440,26 @@ def load(paths) -> list[dict]:
             continue
         inside = sorted(p.iterdir())
         folders = [x for x in inside if x.is_dir() or x.is_file() and _BUNDLE.search(x.name)]
-        real = [x for x in folders if x.name.lower() not in _PLAIN_FOLDERS and (x.is_file() or any(_log_of(f.relative_to(x).as_posix()) for f in x.rglob("*")))]
+        real = [x for x in folders if x.name.lower() not in _PLAIN_FOLDERS and (x.is_file() or any(_log_of(f.relative_to(x).as_posix()) or _PACKED.search(f.name) for f in x.rglob("*")))]
         loose_here = [x for x in inside if x.is_file() and _log_of(x.name)]
         if real and loose_here and p.resolve().name.lower() not in _PLAIN_FOLDERS:          # hosts in folders of their own, and files that name none
             units += [*real, loose_here]
+            left += [f"{x.name} in {p.name} {_left_out(x.name)} and was not read." for x in inside if x.is_file() and x not in loose_here and x not in real and _left_out(x.name)]
             continue
         if p.resolve().name.lower() in _PLAIN_FOLDERS - {"logs"} or not folders or any(x.is_file() and _log_of(x.name) or x.is_dir() and x.name.lower() in _PLAIN_FOLDERS for x in inside):
             units.append(p)
         else:
             units += folders
-            left = [x.name for x in inside if x.is_file() and _PACKED.search(x.name) and not _BUNDLE.search(x.name)]
-            if left:
-                units.append((p, left))
+            left += [f"{x.name} in {p.name} {_left_out(x.name)} and was not read." for x in inside if x.is_file() and x not in folders and _left_out(x.name)]
     units = [part for u in units for part in _apart(u)]
     out, taken = [], Counter()
-    skipped = [f"{', '.join(left)} in {p.name} could not be opened here. Unpack it first." for p, left in (u for u in units if isinstance(u, tuple))]
     for u in units:
-        for h in map(assess, _by_name(read_host(*u) if isinstance(u, list) and len(u) == 2 and isinstance(u[1], str) else read_host(u))) if not isinstance(u, tuple) else ():
+        for h in map(assess, _by_name(read_host(*u) if isinstance(u, list) and len(u) == 2 and isinstance(u[1], str) else read_host(u))):
             taken[h["host"]] += 1
             h["host"] += f" ({taken[h['host']]})" if taken[h["host"]] > 1 else ""
             out.append(h)
     if out:
-        out[0]["notes"] += skipped
+        out[0]["notes"] += left
     return out
 
 
@@ -487,10 +495,10 @@ def assess(r: dict) -> dict:
             raw, e["text"] = e["text"], _safe(e["text"])
             commands.append({"ts": e["ts"] or e["stated"], "user": e["user"], "text": e["text"], "does": "; ".join(w for _, w in found), "how": e["how"], "source": e["source"]})
             which = _WHICH.search(raw)
-            acts += [{**e, "sign": s, "vm": next((x for x in which.groups() if x), "") if which else ""} for s, _ in found]
+            acts += [{**e, "sign": s, "weak": w in _WEAK, "vm": next((x for x in which.groups() if x), "") if which else ""} for s, w in found]
         elif e["what"] in ("event", "task"):
             which = _WHICH.search(e["text"])
-            acts.append({**e, "vm": which[3] if which else "", "many": False, "forced": False, "starts": False})
+            acts.append({**e, "weak": True, "vm": which[3] if which else "", "many": False, "forced": False, "starts": False})
     by: dict[str, list] = {}
     for a in acts:
         by.setdefault(a["sign"], []).append(a)
@@ -506,9 +514,10 @@ def assess(r: dict) -> dict:
     # one window of an hour that holds every part
     dated = [(timeutil.parse(a["ts"]).timestamp(), a) for a in acts if a["ts"] and a["sign"] in ("stop", "snapshots", "unsigned", "logs", "run")]
     times, last, anchor, beside = [t for t, _ in dated], 0, None, {}
+    ran = [t for t, a in dated if a["sign"] == "run" and a["what"] == "command"]
     for i, t in enumerate(times):
         j = bisect_right(times, t + NIGHT)
-        if j == last:
+        if j == last or bisect_right(ran, t + NIGHT) == bisect_left(ran, t):
             continue                                                             # nothing that the window before did not hold
         last, part = j, {}
         for _, a in dated[i:j]:
@@ -518,7 +527,7 @@ def assess(r: dict) -> dict:
         if not run or not stops or not many(stops):
             continue
         beside = {"run": run, "stop": stops, "forced": [a for a in stops if a["forced"]], "wiped": typed if typed and many(typed) else [], "unsigned": part.get("unsigned", []), "logs": part.get("logs", [])}
-        if beside["wiped"] or beside["forced"] or beside["unsigned"] or beside["logs"]:
+        if beside["wiped"] or beside["forced"] or beside["logs"] or any(not a["weak"] for a in beside["unsigned"]):
             anchor = next((a for a in stops if a["many"]), stops[0])
             break
     cited: list[dict] = []
@@ -549,7 +558,10 @@ def relate(hosts: list[dict], campaign: dict, vpn: dict | None = None) -> list[d
     """Say where each login came from when a case knows the address: another host of the case, and whether that one was already compromised, or a VPN session.
     A login from a case host is shown beside the attack path and never becomes part of it: the ESXi host has no package and its clock was not measured."""
     from .vpn import _holders, _periods
-    owners = {ip: h for h in campaign.get("hosts") or [] for ip in h.get("ips") or []}
+    owners: dict[str, list] = {}
+    for h in campaign.get("hosts") or []:
+        for ip in h.get("ips") or []:
+            owners.setdefault(ip, []).append(h)
     since = {h["host"]: h.get("attack_start") or "" for h in campaign.get("hosts") or [] if h.get("compromised")}
     for p in campaign.get("pivot_chain") or []:
         if p.get("kind") == "pivot" and p.get("ts"):
@@ -559,8 +571,7 @@ def relate(hosts: list[dict], campaign: dict, vpn: dict | None = None) -> list[d
         for x in r["logins"] + r["rejected"]:
             x["from"] = []
             times = x.pop("times", [])
-            h = owners.get(x["ip"])
-            if h:
+            for h in owners.get(x["ip"], ()):
                 start = since.get(h["host"], "")
                 after = [t for t in times if start and timeutil.key(t) >= timeutil.key(start)]
                 said = h["host"]
@@ -570,6 +581,9 @@ def relate(hosts: list[dict], campaign: dict, vpn: dict | None = None) -> list[d
                              + ("this lies within five minutes of it, so which came first is not established" if close else f"{len(after)} of these {x['count']} came after that, first at {after[0]}"))
                     x["after_compromise"] = 0 if close else len(after)
                 x["from"].append(said)
+            if len(x["from"]) > 1:
+                x["from"].append("these hosts had the same address when they were collected, so it does not decide between them")
+                x["after_compromise"] = 0
             for s in {id(s): s for t in times if x["ip"] in held for s, _, outside in _holders(held[x["ip"]], timeutil.parse(t).timestamp()) if not outside}.values():
                 x["from"].append(f"the VPN session of {s['user']} from {s['public_ip'] or 'an unknown address'} [{s['sources'][0]}]")
     return hosts

@@ -278,7 +278,8 @@ to survive another examiner checking it. These are invariants, each with a test:
 - A typed command can hold text that looks like a log line. A line counts only when its time stands at its start (or behind one relay header) and only from the process that
   writes that log (`WRITERS`). Never search for a time inside a line, and match every message from its start.
 - Stopping servers, removing snapshots, switching SSH on: **leads**. The finding (T1489) needs many virtual machines stopped, a typed start of a program that is not ESXi's, and one
-  more sign (forced stop, snapshots of many removed, unsigned programs allowed, logs removed), all inside one window of an hour. Many is one command for all, or five different machines. T1490 needs a typed removal for many. A graceful shutdown never anchors one.
+  more sign (forced stop, snapshots of many removed, unsigned programs allowed, logs removed), all inside one window of an hour. Many is one command for all, or five different machines. The acceptance level and
+  `--no-sig-check` are not such a sign: community drivers are installed that way. T1490 needs a typed removal for many. A graceful shutdown never anchors one.
 - A pattern in `_DOES` stays inside one simple command (its `.{` cannot cross `;`, `&` or `|`) unless it starts with `_ACROSS`. Reading a setting is not changing it.
 - Two hosts are never read as one: subfolders, name prefixes and the host names in the lines of a syslog server's copy each make a host of their own.
 - `_safe()` shows a command that may hold a secret as its known words, options, paths and addresses only. Do not add patterns that try to find the secret.
@@ -459,7 +460,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1162 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1182 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

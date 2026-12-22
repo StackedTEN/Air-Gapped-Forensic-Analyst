@@ -9,7 +9,7 @@ Newest entry first.
 - **v2.12, file system journals** (pull request 25): AFA reads a Velociraptor collection the operator ran. Renames date the encryption window; deleted, renamed and new programs are facts with their row.
 - **v3.0 item 1, VPN logs** (pull request 26): Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall, joined to Windows logons by the inside address and the session's time.
 - **v3.0 item 2, ESXi host logs** (this pull request): logins, typed commands, servers stopped and snapshots removed, from single logs, folders or support bundles, and which case host the login came from. `examples/sample-esxi` goes with the sample case.
-- **Tests:** 1162 pass on Python 3.13 with PowerShell. The Windows workflow passed for 23, 24 and 25. The VPN and ESXi parts change nothing it covers.
+- **Tests:** 1182 pass on Python 3.13 with PowerShell. The Windows workflow passed for 23, 24 and 25. The VPN and ESXi parts change nothing it covers.
 - Fresh reviewers went over every part, the VPN and ESXi parts more than once. All their points were fixed.
 
 Known limits:

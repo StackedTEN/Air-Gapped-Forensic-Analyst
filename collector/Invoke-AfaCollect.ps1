@@ -53,6 +53,12 @@
   package's raw\ folder, and are not collected with -NoRawLogs. Use this switch only when
   nothing may be written on a remote target.
 
+.PARAMETER FileScanSeconds
+  How long the file scan may take on each host (default 120; 0 turns it off). It walks the
+  fixed drives reading names, sizes and times, to find large archives, the usual attacker
+  tools, copies of ntds.dit, files that gained a second extension and repeated notes. When
+  the time runs out the package says how much was not reached. Raise it on a file server.
+
 .PARAMETER ThrottleLimit
   With -ComputerName: how many hosts are collected at the same time (default 16). Each
   host still gets its own session, its own clock measurement and its own sealed package.
@@ -78,11 +84,19 @@ param(
   [switch]$HashAll,
   [string]$TimeReference,
   [switch]$NoRawLogs,
+  [ValidateRange(0, 86400)] [int]$FileScanSeconds = 120,
   [ValidateRange(1, 256)] [int]$ThrottleLimit = 16,
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
 $CollectorVersion = '2.9.0'
+
+# Tools attackers often bring, by file name. They all have honest uses: finding one is a
+# fact about the host, never a verdict. afa/toolkit.py holds the same list (a test checks).
+$ToolNames = @('adfind.exe', 'advanced_ip_scanner.exe', 'advanced_ip_scanner_console.exe', 'rclone.exe', 'megasync.exe',
+               'megasyncsetup64.exe', 'megasyncsetup32.exe', 'megacmdserver.exe', 'megacmdshell.exe', 'megaclient.exe', 'winscp.exe', 'winscp.com',
+               '7z.exe', '7za.exe', '7zr.exe', '7zg.exe', '7zfm.exe', 'rar.exe', 'winrar.exe', 'anydesk.exe',
+               'psexec.exe', 'psexec64.exe', 'psexesvc.exe')
 
 # What is read from the event logs. Every target is ONE event ID in ONE log, read on its
 # own over the -Days window, newest first, so a flood of one ID (4624 on a domain
@@ -212,7 +226,7 @@ $EventTargets = @(
 # ---- the collection scriptblock; runs locally or on a remote host ----
 $CollectCore = {
   # $ExportRawLogs, not $RawLogs: PowerShell names are case-insensitive, and $rawLogs below is the list
-  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir)
+  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames)
 
   $warnings = New-Object System.Collections.ArrayList
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
@@ -398,6 +412,191 @@ $CollectCore = {
       $r.detail = "locked, and the volume read failed: $("$($_.Exception.GetBaseException().Message)".Trim())"
       if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue }
     }
+    return $r
+  }
+
+  # ---- the file scan (v2.9): names, sizes and times only ----
+  # One pass over the fixed drives within a time budget, breadth first. It keeps what a
+  # ransomware case turns on: large archives, the usual tools by name, copies of ntds.dit,
+  # files whose name gained a second extension (report.docx.xyz) with the minutes they were
+  # last written, and small text files repeated across folders (ransom notes). Contents are
+  # read only to hash a named tool, and for the first characters of a repeated text file
+  # when many files gained the same extension.
+  $AppendedRx = New-Object System.Text.RegularExpressions.Regex('\.(docx?|xlsx?|pptx?|pdf|rtf|csv|jpe?g|png|tiff?|psd|dwg|dxf|pst|ost|msg|eml|mdb|accdb|mdf|ldf|ndf|sql|sqlite|db|bak|vhdx?|vmdk|vbk|vib|qbw|zip|rar|7z|txt)\.(?:.*\.)?([^.\s\\]{2,40})$', 'IgnoreCase')
+  # second extensions ordinary software adds
+  $OrdinarySecond = @{}
+  foreach ($x in @('lnk', 'bak', 'old', 'orig', 'tmp', 'temp', 'part', 'partial', 'crdownload', 'download', 'gz', 'bz2', 'xz', 'zst', 'zip',
+                   '7z', 'rar', 'tar', 'sig', 'asc', 'p7s', 'p7m', 'md5', 'sha1', 'sha256', 'sha512', 'json', 'xml', 'yml', 'yaml', 'config', 'cfg',
+                   'ini', 'log', 'txt', 'md', 'html', 'htm', 'url', 'website', 'map', 'js', 'ts', 'cs', 'py', 'ps1', 'php', 'resx', 'resources',
+                   'template', 'tmpl', 'in', 'dist', 'sample', 'example', 'default', 'j2', 'mui', 'manifest', 'meta', 'metadata', 'lock', 'swp',
+                   'exe', 'dll', 'msi', 'cab', 'cat', 'pdf', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'csv', 'sql', 'docx', 'doc', 'xlsx', 'xls', 'pptx',
+                   'snap', 'snapshot', 'received', 'verified', 'approved', 'expected', 'actual', 'baseline', 'nupkg', 'props', 'targets')) { $OrdinarySecond[$x] = $true }
+
+  function Read-FileScan([string[]]$roots, [int]$seconds, $toolNames, [string[]]$skip) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $tools = @{}; foreach ($t in $toolNames) { $tools["$t".ToLower()] = $true }
+    $skipSet = @{}; foreach ($s in $skip) { if ($s) { $skipSet["$s".TrimEnd('\', '/').ToLower()] = $true } }
+    $ext = @{}; $appended = @{}; $repeat = @{}
+    $archives = New-Object System.Collections.ArrayList; $named = New-Object System.Collections.ArrayList
+    $queue = New-Object 'System.Collections.Generic.Queue[string]'
+    foreach ($r in $roots) { $queue.Enqueue($r) }
+    $files = 0; $dirs = 0; $denied = 0; $failed = 0; $archiveCount = 0; $hashed = 0; $firstError = ''
+    while ($queue.Count -gt 0 -and $sw.Elapsed.TotalSeconds -lt $seconds) {
+      $d = $queue.Dequeue()
+      try { $items = (New-Object System.IO.DirectoryInfo $d).GetFileSystemInfos() }
+      catch {
+        $st = Get-FailureState $_
+        if ($st -eq 'denied') { $denied++ } elseif ($st -ne 'absent') { $failed++ }
+        if (-not $firstError -and $st -ne 'absent') { $firstError = "${d}: $($_.Exception.GetBaseException().Message)" }
+        continue
+      }
+      $dirs++
+      foreach ($f in $items) {
+        $attr = [int]$f.Attributes
+        if ($attr -band 16) {                                   # a folder
+          if (-not ($attr -band 1024) -and -not $skipSet.ContainsKey($f.FullName.ToLower())) { $queue.Enqueue($f.FullName) }
+          continue
+        }
+        $files++
+        $n = $f.Name; $e = $f.Extension.ToLower(); $len = [int64]$f.Length
+        $x = $ext[$e]; if ($null -eq $x) { $ext[$e] = 1 } else { $ext[$e] = $x + 1 }
+        $m = $AppendedRx.Match($n)
+        if ($m.Success -and -not $OrdinarySecond.ContainsKey($m.Groups[2].Value.ToLower())) {
+          $k = $m.Groups[2].Value.ToLower(); $w = $f.LastWriteTimeUtc
+          $a = $appended[$k]
+          if ($null -eq $a) { $a = @{ count = 0; first = $w; last = $w; minutes = @{}; folders = @{}; samples = (New-Object System.Collections.ArrayList); bytes = [int64]0 }; $appended[$k] = $a }
+          $a.count++; $a.bytes += $len
+          if ($w -lt $a.first) { $a.first = $w }; if ($w -gt $a.last) { $a.last = $w }
+          $min = $w.ToString('yyyy-MM-ddTHH:mm'); if ($a.minutes.ContainsKey($min)) { $a.minutes[$min]++ } elseif ($a.minutes.Count -lt 5000) { $a.minutes[$min] = 1 }
+          if ($a.folders.Count -lt 5000) { $a.folders[$d] = $true }
+          if ($a.samples.Count -lt 5) { [void]$a.samples.Add($f.FullName) }
+        }
+        if ($len -gt 0 -and $len -le 65536 -and @('.txt', '.hta', '.html', '.htm', '.rtf', '.url') -contains $e) {
+          $k = "$($n.ToLower())|$len"; $c = $f.CreationTimeUtc
+          $p = $repeat[$k]
+          if ($null -eq $p) { $repeat[$k] = @{ name = $n; size = $len; folders = 1; first = $c; last = $c; sample = $f.FullName } }
+          else { $p.folders++; if ($c -lt $p.first) { $p.first = $c }; if ($c -gt $p.last) { $p.last = $c } }
+        }
+        $ln = $n.ToLower()
+        if ($len -ge 10485760 -and @('.7z', '.zip', '.rar', '.tar', '.gz', '.tgz', '.cab', '.001') -contains $e) {
+          $archiveCount++
+          if ($archives.Count -lt 500) {
+            [void]$archives.Add([ordered]@{ path = $f.FullName; name = $n; size = $len; created = $f.CreationTimeUtc.ToString('o'); modified = $f.LastWriteTimeUtc.ToString('o') })
+          }
+        }
+        if ($named.Count -lt 500 -and ($tools.ContainsKey($ln) -or $ln -eq 'ntds.dit' -or $ln -eq 'rclone.conf' -or $ln -eq 'winscp.ini' -or
+            ($e -eq '.log' -and $ln -like '*rclone*') -or $ln -like 'advanced_ip_scanner*' -or $ln -like 'anydesk*.exe')) {
+          $sha1 = ''; $sha256 = ''
+          # a file kept in the cloud (offline / recall on access) is never opened: that would download it
+          if ($e -eq '.exe' -and $len -le 209715200 -and $hashed -lt 100 -and -not ($attr -band 4460544)) {
+            try { $sha1 = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA1 -ErrorAction Stop).Hash
+                  $sha256 = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256 -ErrorAction Stop).Hash; $hashed++ } catch { }
+          }
+          [void]$named.Add([ordered]@{ path = $f.FullName; name = $n; size = $len; created = $f.CreationTimeUtc.ToString('o')
+                                       modified = $f.LastWriteTimeUtc.ToString('o'); sha1 = $sha1; sha256 = $sha256 })
+        }
+      }
+    }
+    $mass = @($appended.Values | Where-Object { $_.count -ge 20 }).Count -gt 0
+    $notes = @($repeat.Values | Where-Object { $_.folders -ge 5 } | Sort-Object { - $_.folders } | Select-Object -First 200 | ForEach-Object {
+      $text = ''; $sha = ''
+      if ($mass) {
+        try {
+          $sha = (Get-FileHash -LiteralPath $_.sample -Algorithm SHA256 -ErrorAction Stop).Hash
+          $rd = New-Object System.IO.StreamReader($_.sample, $true)
+          try { $buf = New-Object char[] 1500; $got = $rd.Read($buf, 0, 1500); $text = New-Object string($buf, 0, $got) } finally { $rd.Dispose() }
+        } catch { }
+      }
+      [ordered]@{ name = $_.name; size = $_.size; folders = $_.folders; first_created = $_.first.ToString('o'); last_created = $_.last.ToString('o')
+                  sample = $_.sample; sha256 = $sha; text = $text } })
+    $app = @($appended.GetEnumerator() | Where-Object { $_.Value.count -ge 5 } | Sort-Object { - $_.Value.count } | Select-Object -First 50 | ForEach-Object {
+      $v = $_.Value
+      [ordered]@{ extension = $_.Key; count = $v.count; bytes = $v.bytes; folders = $v.folders.Count; first_modified = $v.first.ToString('o')
+                  last_modified = $v.last.ToString('o'); samples = @($v.samples)
+                  minutes = @($v.minutes.GetEnumerator() | Sort-Object Name | ForEach-Object { [ordered]@{ minute = "$($_.Name)Z"; count = $_.Value } }) } })
+    return [ordered]@{
+      complete = ($queue.Count -eq 0); seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1); budget_seconds = $seconds; roots = @($roots); skipped = @($skip)
+      files = $files; folders = $dirs; folders_left = $queue.Count; folders_denied = $denied; folders_failed = $failed; first_error = $firstError
+      archives = $archives; archive_count = $archiveCount; named = $named; appended_extensions = $app; repeated_files = $notes
+      extensions = @($ext.GetEnumerator() | Sort-Object { - $_.Value } | Select-Object -First 200 | ForEach-Object { [ordered]@{ extension = $_.Key; count = $_.Value } })
+    }
+  }
+
+  # ---- transfer tools' own settings (v2.9): where they were pointed, never their secrets ----
+  # Only the settings named here are copied. For anything else (passwords, keys, tokens) the
+  # package says that the setting was present, and its value is never written anywhere.
+  $SafeRemoteKeys = @('type', 'provider', 'region', 'endpoint', 'host', 'port', 'user', 'url', 'remote', 'vendor')
+  function Remove-UrlSecret([string]$v) {
+    $v = [regex]::Replace($v, '(?<=//)[^/@\s]*@', '')          # user:password@ in an address
+    $v = [regex]::Replace($v, '\?.*$', '')                     # a signed query string
+    if ($v.Length -gt 200) { $v = $v.Substring(0, 200) }
+    return $v.Trim()
+  }
+  function ConvertFrom-RcloneConfig([string[]]$lines) {
+    if (@($lines | Where-Object { $_ -match '^\s*RCLONE_ENCRYPT_V\d' -or $_ -match 'Encrypted rclone configuration' }).Count) {
+      return @{ encrypted = $true; remotes = @() }
+    }
+    $list = New-Object System.Collections.ArrayList; $cur = $null
+    foreach ($l in $lines) {
+      if ($l -match '^\s*[;#]') { continue }
+      if ($l -match '^\s*\[(.+)\]\s*$') {
+        $cur = [ordered]@{ name = $Matches[1]; settings = [ordered]@{}; secrets_present = (New-Object System.Collections.ArrayList) }
+        [void]$list.Add($cur); continue
+      }
+      if ($null -ne $cur -and $l -match '^\s*([A-Za-z0-9_\-]+)\s*=\s*(.*)$') {
+        $k = $Matches[1].ToLower(); $v = $Matches[2]
+        if ($SafeRemoteKeys -contains $k) { $cur.settings[$k] = Remove-UrlSecret $v } elseif ($v.Trim()) { [void]$cur.secrets_present.Add($k) }
+      }
+    }
+    return @{ encrypted = $false; remotes = @($list) }
+  }
+  function ConvertFrom-WinScpIni([string[]]$lines) {
+    $list = New-Object System.Collections.ArrayList; $cur = $null
+    foreach ($l in $lines) {
+      if ($l -match '^\s*\[(.+)\]\s*$') {
+        $cur = $null
+        if ($Matches[1] -match '^Sessions\\(.+)$') {
+          $cur = [ordered]@{ name = [uri]::UnescapeDataString($Matches[1]); settings = [ordered]@{}; secrets_present = (New-Object System.Collections.ArrayList) }
+          [void]$list.Add($cur)
+        }
+        continue
+      }
+      if ($null -ne $cur -and $l -match '^\s*([A-Za-z0-9]+)=(.*)$') { Add-WinScpSetting $cur $Matches[1] $Matches[2] }
+    }
+    return @($list)
+  }
+  function Add-WinScpSetting($session, [string]$name, [string]$value) {
+    switch ($name) {
+      'HostName' { $session.settings['host'] = Remove-UrlSecret $value }
+      'UserName' { $session.settings['user'] = Remove-UrlSecret $value }
+      'PortNumber' { $session.settings['port'] = Remove-UrlSecret $value }
+      default { if ($name -match 'password|passphrase|secret' -and $value) { [void]$session.secrets_present.Add($name) } }
+    }
+  }
+  function Read-SharedLines([string]$path, [string]$pattern, [int]$keep) {
+    # matching lines of a log that may still be open, newest kept; the count covers the whole file
+    $q = New-Object 'System.Collections.Generic.Queue[string]'; $n = 0
+    $rx = New-Object System.Text.RegularExpressions.Regex($pattern, 'IgnoreCase')
+    $fs = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+    try {
+      $rd = New-Object System.IO.StreamReader($fs)
+      while ($null -ne ($l = $rd.ReadLine())) {
+        if (-not $rx.IsMatch($l)) { continue }
+        $n++
+        if ($l -match 'password|passwd|session|token|secret|\bkey\b|"user"') { continue }
+        $q.Enqueue((Remove-UrlSecret $l)); if ($q.Count -gt $keep) { [void]$q.Dequeue() }
+      }
+    } finally { $fs.Dispose() }
+    return @{ count = $n; lines = @($q) }
+  }
+  function New-ToolFile([string]$tool, [string]$kind, [string]$path) {
+    $r = [ordered]@{ tool = $tool; kind = $kind; path = $path; size = $null; created = ''; modified = ''; sha256 = ''; encrypted = $false
+                     remotes = @(); lines = @(); line_count = 0; error = '' }
+    try {
+      $i = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+      $r.size = [int64]$i.Length; $r.created = $i.CreationTimeUtc.ToString('o'); $r.modified = $i.LastWriteTimeUtc.ToString('o')
+      if ($i.Length -le 209715200) { $r.sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash }
+    } catch { $r.error = "$($_.Exception.Message)".Trim() }
     return $r
   }
 
@@ -1604,6 +1803,79 @@ $CollectCore = {
     Add-ListSource 'DNS cache' 'Get-DnsClientCache' $dnsRows.Count $srcErr
   }
 
+  # ---- the file scan and the transfer tools' settings (v2.9) ----
+  $fileScan = [ordered]@{}
+  if ($FileScanSeconds -le 0) { Add-Source 'file scan' 'fixed drives' 'skipped' 0 '-FileScanSeconds 0' }
+  else {
+    try {
+      $sysDrive = "$env:SystemDrive\"
+      $drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop | ForEach-Object { "$($_.DeviceID)\" })
+      # data drives first, then the places attackers use on the system drive, then the rest of it
+      $scanRoots = @($drives | Where-Object { $_ -ne $sysDrive }) + @("${sysDrive}Users", "$env:ProgramData", "$env:WINDIR\Temp", "${sysDrive}PerfLogs") + @($sysDrive)
+      $scanRoots = @($scanRoots | Where-Object { Test-Path -LiteralPath $_ })
+      $scanSkip = @("$env:WINDIR", "${sysDrive}Users", "$env:ProgramData", "${sysDrive}PerfLogs", "${sysDrive}System Volume Information") + @($drives | ForEach-Object { "${_}System Volume Information" })
+      $fileScan = Read-FileScan $scanRoots $FileScanSeconds $ToolNames $scanSkip
+      $what = "$($fileScan.files) files in $($fileScan.folders) folders, $($fileScan.seconds) s; the Windows folder is left out except its Temp"
+      if (-not $fileScan.complete) { $what += "; the time budget ran out with at least $($fileScan.folders_left) folder(s) not opened (raise -FileScanSeconds)" }
+      if ($fileScan.folders_denied + $fileScan.folders_failed) { $what += "; $($fileScan.folders_denied) folder(s) refused, $($fileScan.folders_failed) unreadable, first: $($fileScan.first_error)" }
+      $state = if ($fileScan.complete -and -not ($fileScan.folders_denied + $fileScan.folders_failed)) { 'read' } else { 'partial' }
+      Add-Source 'file scan' ($scanRoots -join ', ') $state $fileScan.files $what $fileScan.folders_denied
+    } catch { Add-Source 'file scan' 'fixed drives' (Get-FailureState $_) 0 "$($_.Exception.Message)" }
+  }
+
+  $transferTools = New-Object System.Collections.ArrayList
+  $toolErr = New-Object System.Collections.ArrayList
+  $configs = @{}
+  foreach ($pf in @($host_info.profiles)) {
+    foreach ($c in @('AppData\Roaming\rclone\rclone.conf', '.config\rclone\rclone.conf', '.rclone.conf')) { $configs[(Join-Path "$($pf.path)" $c)] = 'rclone' }
+    $configs[(Join-Path "$($pf.path)" 'AppData\Roaming\WinSCP.ini')] = 'WinSCP'
+  }
+  foreach ($r in @($fileScan.named | Where-Object { $_ })) {
+    if ($r.name -ieq 'rclone.conf') { $configs[$r.path] = 'rclone' }
+    if ($r.name -ieq 'winscp.ini') { $configs[$r.path] = 'WinSCP' }
+    if ($r.name -like '*rclone*.log') {
+      $row = New-ToolFile 'rclone' 'log' $r.path
+      try { $g = Read-SharedLines $r.path 'Transferred:\s+[\d.]' 5; $row.lines = $g.lines; $row.line_count = $g.count } catch { $row.error = "$($_.Exception.Message)".Trim() }
+      [void]$transferTools.Add($row)
+    }
+  }
+  foreach ($path in @($configs.Keys | Sort-Object)) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+    $row = New-ToolFile $configs[$path] 'config' $path
+    try {
+      $lines = [System.IO.File]::ReadAllLines($path)
+      if ($configs[$path] -eq 'rclone') { $g = ConvertFrom-RcloneConfig $lines; $row.encrypted = $g.encrypted; $row.remotes = $g.remotes }
+      else { $row.remotes = @(ConvertFrom-WinScpIni $lines) }
+    } catch { $row.error = "$($_.Exception.Message)".Trim(); [void]$toolErr.Add($_) }
+    [void]$transferTools.Add($row)
+  }
+  # WinSCP keeps an installed copy's sites in the registry of the user, readable while that user's hive is loaded
+  foreach ($hk in @(Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -notlike '*_Classes' })) {
+    $key = "Registry::HKEY_USERS\$($hk.PSChildName)\SOFTWARE\Martin Prikryl\WinSCP 2\Sessions"
+    if (-not (Test-Path -LiteralPath $key)) { continue }
+    $found = New-Object System.Collections.ArrayList
+    foreach ($sk in @(Get-ChildItem -LiteralPath $key -ErrorAction SilentlyContinue)) {
+      $one = [ordered]@{ name = [uri]::UnescapeDataString($sk.PSChildName); settings = [ordered]@{}; secrets_present = (New-Object System.Collections.ArrayList) }
+      foreach ($vn in $sk.GetValueNames()) { Add-WinScpSetting $one $vn "$($sk.GetValue($vn))" }
+      [void]$found.Add($one)
+    }
+    [void]$transferTools.Add([ordered]@{ tool = 'WinSCP'; kind = 'registry'; path = $key.Replace('Registry::', ''); size = $null; created = ''; modified = ''
+                                         sha256 = ''; encrypted = $false; remotes = @($found); lines = @(); line_count = 0; error = '' })
+  }
+  # MEGAsync's log format is not documented by its maker: lines that name an upload are kept as text, nothing is concluded from them
+  foreach ($pf in @($host_info.profiles)) {
+    $mega = Join-Path "$($pf.path)" 'AppData\Local\Mega Limited\MEGAsync'
+    if (-not (Test-Path -LiteralPath $mega)) { continue }
+    foreach ($f in @(Get-ChildItem -LiteralPath $mega -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'megaclient_statecache*.db' -or $_.Extension -eq '.log' } | Select-Object -First 50)) {
+      $row = New-ToolFile 'MEGAsync' $(if ($f.Extension -eq '.log') { 'log' } else { 'state database' }) $f.FullName
+      if ($f.Extension -eq '.log') {
+        try { $g = Read-SharedLines $f.FullName 'Transfer\s\(UPLOAD\)|upload\squeue' 50; $row.lines = $g.lines; $row.line_count = $g.count } catch { $row.error = "$($_.Exception.Message)".Trim() }
+      }
+      [void]$transferTools.Add($row)
+    }
+  }
+  Add-ListSource 'transfer tool settings' 'rclone, WinSCP and MEGAsync folders of each profile' $transferTools.Count $toolErr 'WinSCP registry settings are readable only for users whose hive is loaded'
+
   # each event log as one source: read, partial, absent, denied ...
   foreach ($g in @($eventCoverage | Group-Object { $_.log })) {
     $st = @($g.Group | ForEach-Object { "$($_.state)" } | Select-Object -Unique)
@@ -1630,6 +1902,7 @@ $CollectCore = {
     prefetch = $prefetch; shimcache = $shimcache; filesystem = $filesystem
     browser = $browser; wmi = $wmi; tasks = $tasks; coverage = $coverage
     raw_logs = $rawLogs; raw_stage = $rawStage; raw_files = $rawFiles; app_compat_cache = $appCompat
+    file_scan = $fileScan; transfer_tools = $transferTools
     warnings = $warnings
   }
 }
@@ -1721,7 +1994,7 @@ $CollectorSha256 = ''
 try { if ($PSCommandPath) { $CollectorSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash } } catch { }
 $Parameters = [ordered]@{
   profile = $CollectionProfile; case_id = $CaseId; operator = $Operator; days = $Days; max_events = $MaxEvents
-  hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit
+  file_scan_seconds = $FileScanSeconds; hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit
   time_reference = "$TimeReference"; computer_name = @($ComputerName | Where-Object { $_ })
   credential_user = $(if ($Credential) { $Credential.UserName } else { '' }); output_path = "$OutputPath"
 }
@@ -1833,6 +2106,7 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
     'wmi.json'       = $result.wmi
     'tasks.json'     = $result.tasks
     'sysmon.json'    = $result.sysmon
+    'transfer_tools.json' = $result.transfer_tools
   }
   if ($result.extra.dns) { $files['dns.json'] = $result.extra.dns }   # full profile only
   # write UTF-8 WITHOUT a BOM (PS 5.1 `Out-File -Encoding utf8` adds one, which
@@ -1845,7 +2119,7 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
   foreach ($name in $files.Keys) {
     $path = Join-Path $dir $name
     $rows = @($files[$name] | Where-Object { $null -ne $_ })
-    [System.IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $rows -Depth 6), $utf8)
+    [System.IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $rows -Depth 8), $utf8)
     $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     $entries += [ordered]@{ name=$name; sha256=$hash; count=$rows.Count }
   }
@@ -1853,6 +2127,10 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
   $covPath = Join-Path $dir 'coverage.json'
   [System.IO.File]::WriteAllText($covPath, (ConvertTo-Json -InputObject $result.coverage -Depth 8), $utf8)
   $entries += [ordered]@{ name='coverage.json'; sha256=(Get-FileHash -LiteralPath $covPath -Algorithm SHA256).Hash; count=1 }
+  # the file scan is one object, like coverage
+  $scanPath = Join-Path $dir 'file_scan.json'
+  [System.IO.File]::WriteAllText($scanPath, (ConvertTo-Json -InputObject $result.file_scan -Depth 8), $utf8)
+  $entries += [ordered]@{ name='file_scan.json'; sha256=(Get-FileHash -LiteralPath $scanPath -Algorithm SHA256).Hash; count=1 }
   # every raw .evtx that arrived intact is a custody-checked file like any other
   foreach ($r in @($raw.entries)) {
     if ($r.sha256 -and -not $r.error) { $entries += [ordered]@{ name = $r.name; sha256 = $r.sha256; count = 0; raw = $true } }
@@ -1949,7 +2227,7 @@ if ($ComputerName) {
     Write-Host ("collecting from {0} host(s), up to {1} at a time ..." -f $sessions.Count, $ThrottleLimit)
     $started = (Get-Date).ToUniversalTime().ToString('o')
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
-      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', ''
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames
     Wait-Job -Job $job | Out-Null
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location
@@ -1983,7 +2261,7 @@ if ($ComputerName) {
   }
   $dir = New-PackageDir $env:COMPUTERNAME
   $stage = if ($NoRawLogs) { '' } else { Join-Path $dir 'evtx' }
-  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' })
+  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames
   $raw = Get-LocalRawLogs $res $dir
   Write-Package $res $dir $clock $collection $raw | Out-Null
 }

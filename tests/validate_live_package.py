@@ -110,7 +110,7 @@ def validate(pkg: Path, args) -> None:
               f"{r.get('method') or ''} {r.get('detail') or ''}"[:400])
     names = {r.get("source") for r in states}
     want = {"processes", "network connections", "services", "scheduled tasks", "prefetch", "file listing",
-            "event log", "amcache", "srum", "shimcache", "WMI subscriptions", "local users", "run keys"}
+            "event log", "file scan", "transfer tool settings", "amcache", "srum", "shimcache", "WMI subscriptions", "local users", "run keys"}
     check("every source records its state", want <= names, str(sorted(want - names)))
     check("the manifest carries the same source states", (manifest.get("sources") or []) == states)
     known = {"read", "partial", "off", "absent", "denied", "locked", "failed", "skipped"}
@@ -129,6 +129,16 @@ def validate(pkg: Path, args) -> None:
     have = {r.get("name") for r in good}
     check("Amcache.hve, SRUDB.dat and the shimcache value were collected",
           {"raw/Amcache.hve", "raw/SRUDB.dat", "raw/AppCompatCache.bin"} <= have, str(sorted(have)))
+
+    # v2.9: the file scan walked the real drives inside its budget
+    scan = ev.file_scan
+    print(f"   file scan: {({k: v for k, v in scan.items() if not isinstance(v, list)})}")
+    print(f"   appended: {[(a['extension'], a['count'], a['folders']) for a in scan.get('appended_extensions', [])]}")
+    print(f"   repeated: {[(n['name'], n['folders']) for n in scan.get('repeated_files', [])][:8]}")
+    print(f"   named: {[n['path'] for n in scan.get('named', [])][:20]}; {scan.get('archive_count')} archive(s)")
+    print(f"   transfer tools: {[(t['tool'], t['kind'], t['path']) for t in ev.transfer_tools]}")
+    check("the file scan read real files", scan.get("files", 0) > 1000, f"{scan.get('files')} files")
+    check("the file scan kept to its budget", scan.get("seconds", 1e9) <= scan.get("budget_seconds", 0) + 60)
 
     # v2.9: the analyzer reads the real files (its test fixtures are synthetic, so this is
     # where the readers meet what Windows itself wrote)

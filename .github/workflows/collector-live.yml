@@ -75,6 +75,10 @@ jobs:
           Register-ScheduledTask -TaskName 'AFA-LiveCheck' -Action $action -Trigger $trigger -Force | Out-Null
           # a service -> event 7045/4697 (benign: created stopped, then removed)
           New-Service -Name 'AFALiveCheckSvc' -BinaryPathName 'C:\Windows\System32\cmd.exe /c rem afa' -StartupType Manual | Out-Null
+          # what the file scan and the settings readers look for, with made-up values: an rclone
+          # settings file whose password must never reach the package
+          $rc = New-Item -ItemType Directory -Force -Path "$env:APPDATA\rclone"
+          Set-Content -Path "$rc\rclone.conf" -Encoding ascii -Value "[store]`ntype = sftp`nhost = 203.0.113.9`nuser = ci`npass = MUST-NOT-LEAVE-THE-HOST"
           # a couple of ordinary process launches so 4688 has rows
           cmd.exe /c whoami | Out-Null
           Start-Sleep -Seconds 3
@@ -105,6 +109,16 @@ jobs:
           # Remove-Service is PS7-only; sc.exe delete works on Windows PowerShell 5.1
           sc.exe delete AFALiveCheckSvc 2>$null | Out-Null
           exit 0
+
+      - name: No secret from a settings file is in any package
+        shell: pwsh
+        run: |
+          $hit = Get-ChildItem .\out-local, .\out-winrm -Recurse -File -Filter *.json | Select-String -SimpleMatch 'MUST-NOT-LEAVE-THE-HOST'
+          # the PowerShell log records the command that wrote the file; the settings and the scan must not
+          $bad = @($hit | Where-Object { $_.Filename -ne 'events.json' })
+          if ($bad.Count) { Write-Error "a secret was written to $($bad.Path -join ', ')"; exit 1 }
+          $row = Get-ChildItem .\out-local -Recurse -Filter transfer_tools.json | Select-Object -First 1 | Get-Content -Raw | ConvertFrom-Json
+          if (-not ($row | Where-Object { $_.tool -eq 'rclone' -and $_.remotes[0].secrets_present -contains 'pass' })) { Write-Error 'the rclone settings were not read'; exit 1 }
 
       - name: The analyzer checks the local package
         shell: pwsh

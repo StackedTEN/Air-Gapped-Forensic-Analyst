@@ -22,7 +22,7 @@ from . import timeutil
 from .lateral import ADMIN_PORTS, RDP_CLIENT_LOG, is_local_address, norm_ip, split_endpoint
 
 SHOWN = 8           # records shown per target
-_NAME = re.compile(r"(?=.{1,253}\Z)(?=.*[a-z])[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_](?:[a-z0-9_-]{0,62}))*", re.I)
+_NAME = re.compile(r"(?=.{1,253}\Z)(?=.*[a-z])[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_](?:[a-z0-9_-]{0,62}))*", re.I | re.A)
 REACHED, CAME, NAMED = 1, 2, 3
 WHY = {REACHED: "reached from a compromised host after its compromise, or an account the attack path used was used there",
        CAME: "it reached a compromised host",
@@ -76,22 +76,27 @@ class _Hosts:
     """The hosts that have a package, by every form a record may give."""
 
     def __init__(self, evidence: dict):
-        self.hosts, self.domain, self.cut = {}, {}, set()
+        self.hosts, self.domain, self.cut, self.known = {}, {}, set(), {}
         for h, ev in evidence.items():
-            self.hosts.setdefault(_short(h), h)
+            self.hosts.setdefault(_short(h), []).append(h)
             self.domain[h] = h.lower().split(".", 1)[1] if "." in h else str((ev.host_meta or {}).get("domain") or "").lower()
 
     def match(self, name: str) -> str:
+        if name not in self.known:
+            self.known[name] = self._match(name)
+        return self.known[name]
+
+    def _match(self, name: str) -> str:
         s, far = _short(name), name.lower().split(".", 1)[1] if "." in name else ""
-        h = self.hosts.get(s)
-        if not h:                       # Windows cuts a computer's name to 15 characters in many records
-            fit = [x for x in self.hosts if len(s) > 15 and x == s[:15] or len(s) == 15 and len(x) > 15 and x.startswith(s)]
-            h = self.hosts[fit[0]] if len(fit) == 1 else None
-            if h:
-                self.cut.add((name[:80], h))
-        if h and far and "." in self.domain[h] and far != self.domain[h]:
-            return ""                   # the same short name in another domain is another machine
-        return h or ""
+        found, cut = self.hosts.get(s, []), False
+        if not found:                   # Windows cuts a computer's own name to 15 characters in many records, never a full name
+            fit = [h for x, hs in self.hosts.items() for h in hs if (len(s) > 15 and x == s[:15] and "." not in h) or (len(s) == 15 and not far and len(x) > 15 and x.startswith(s))]
+            found, cut = fit if len(fit) == 1 else [], True
+        # the same short name in another domain is another machine
+        found = [h for h in found if not far or "." not in self.domain[h] or far == self.domain[h]]
+        if found and cut:
+            self.cut.add((name[:80], found[0]))
+        return found[0] if found else ""
 
 
 def _mentions(ev, accounts: set[str]) -> list[dict]:
@@ -103,14 +108,15 @@ def _mentions(ev, accounts: set[str]) -> list[dict]:
     from .findings import cite
     out = []
 
-    def add(to, name, address, e, what, account="", says=False, via="", use=False):
+    def add(to, name, address, e, what, account="", says=False, via="", use=False, acct=False, given=""):
         name, address = _name(name), str(address or "").strip().strip("-")
         if literal := _address(name):            # some records carry an address where a name belongs
             name, address = "", address or literal
         known, raw = _address(address), "" if is_local_address(address) else address
-        if name or known or raw:
+        given = _address(given)
+        if name or known or raw or given:
             out.append({"to": to, "name": name, "address": known, "raw": "" if known else raw, "ts": str(e.get("ts") or ""),
-                        "account": _account_name(str(account or "")), "what": what, "ref": cite(e, ev.host), "says": says, "via": via, "use": use})
+                        "account": _account_name(str(account or "")), "what": what, "ref": cite(e, ev.host), "says": says, "via": via, "use": use, "acct": acct, "given": given})
     for e in ev.events:
         if not isinstance(e, dict):
             continue
@@ -120,14 +126,15 @@ def _mentions(ev, accounts: set[str]) -> list[dict]:
         if eid == 1149 and "remoteconnectionmanager" in channel or eid in (21, 25) and "localsessionmanager" in channel:
             add(False, e.get("src_host"), e.get("src_ip"), e, f"a Remote Desktop session came to {ev.host}", user)
         elif eid == 4776:
-            add(False, e.get("src_host"), e.get("src_ip"), e, f"{ev.host} checked a password for a logon at it", user, use=True)
+            ok = str(e.get("status") or "").lower() in ("0x0", "0", "0x00000000")
+            add(False, e.get("src_host"), e.get("src_ip"), e, f"{ev.host} checked a password for a logon at it" + ("" if ok else ", which was wrong or refused"), user, use=True, acct=ok)
         elif eid in (4624, 4625):
-            add(False, e.get("src_host"), e.get("src_ip"), e, f"a logon to {ev.host} {'failed' if eid == 4625 else 'worked'}", user, True)
+            add(False, e.get("src_host"), e.get("src_ip"), e, f"a logon to {ev.host} {'failed' if eid == 4625 else 'worked'}", user, True, acct=eid == 4624)
         elif eid in (5140, 5145):
             add(False, "", e.get("src_ip"), e, f"it opened a file share on {ev.host}", user)
         elif eid == 4648:
-            # Windows gives the target's address here or the caller's own
-            add(True, e.get("target_host"), e.get("net_address"), e, f"{ev.host} logged on there with other credentials", user, True)
+            # the address can be the target's or the one the caller came from, so it is kept apart
+            add(True, e.get("target_host"), "", e, f"{ev.host} logged on there with other credentials", user, given=e.get("net_address"))
         elif rdp and eid in (1024, 1102):
             add(True, re.sub(r"^([^:]+):[0-9]{1,5}$", r"\1", str(e.get("target_host") or "")), e.get("net_address"), e, f"{ev.host} opened Remote Desktop to it")
         elif eid == 4769 and str(e.get("status") or "0x0").lower() == "0x0":
@@ -135,8 +142,9 @@ def _mentions(ev, accounts: set[str]) -> list[dict]:
             if service.endswith("$") and who in accounts:
                 add(True, service[:-1], "", e, f"{who} asked for a ticket to it (a managed service account's name looks the same)", who, via=_address(e.get("src_ip")) or ("" if e.get("src_ip") else ev.host))
             if who in accounts:
-                add(False, "", e.get("src_ip"), e, f"{who} asked for a ticket from it", who, use=True)
-    for r in (ev.volatile or {}).get("smb_sessions") or [] if isinstance(ev.volatile, dict) else []:
+                add(False, "", e.get("src_ip"), e, f"{who} asked for a ticket from it", who, use=True, acct=True)
+    sessions = ev.volatile.get("smb_sessions") if isinstance(ev.volatile, dict) else None
+    for r in sessions if isinstance(sessions, list) else []:
         if isinstance(r, dict):
             client = str(r.get("client") or "")
             add(False, "" if _address(client) else client, client if _address(client) else "", {"event_id": "volatile.json", "detail": f"file-share session of {r.get('user') or '?'} from {client}, open at collection"}, f"a file-share session from it was open on {ev.host} at collection", r.get("user"))
@@ -146,7 +154,7 @@ def _mentions(ev, accounts: set[str]) -> list[dict]:
         (_, lport), (rip, rport) = split_endpoint(str(n.get("local") or "")), split_endpoint(str(n.get("remote") or ""))
         port = rport if rport in ADMIN_PORTS else lport if lport in ADMIN_PORTS else None
         if port and _address(rip) and str(n.get("state") or "").lower() not in ("listen", "bound"):
-            out.append({"to": port == rport, "name": "", "address": _address(rip), "raw": "", "ts": "", "account": "", "says": False, "via": "", "use": False, "what": f"{ADMIN_PORTS[port][0]} session {'to it' if port == rport else 'from it'}, open at collection",
+            out.append({"to": port == rport, "name": "", "address": _address(rip), "raw": "", "ts": "", "account": "", "says": False, "via": "", "use": False, "acct": False, "given": "", "what": f"{ADMIN_PORTS[port][0]} session {'to it' if port == rport else 'from it'}, open at collection",
                         "ref": f"{ev.host} network.json: {n.get('local', '')} -> {n.get('remote', '')} {n.get('state', '')} ({n.get('process') or '?'}); open at collection, not timestamped"})
     for r in ev.sysmon:
         if isinstance(r, dict) and r.get("event_id") == 3 and re.fullmatch(r"[0-9]{1,5}", str(r.get("dest_port") or "")) and int(r["dest_port"]) in ADMIN_PORTS:
@@ -162,7 +170,7 @@ def find_targets(case) -> dict:
     hosts, addresses, domains = _Hosts(evidence), {}, set()
     for h, ev in evidence.items():
         meta = ev.host_meta or {}
-        for a in list(meta.get("ips") or []):
+        for a in meta.get("ips") if isinstance(meta.get("ips"), list) else []:
             if _address(a):
                 addresses[_address(a)] = h
         domains |= {str(meta.get(k) or "").lower() for k in ("domain", "netbios_domain")} - {""}
@@ -181,6 +189,17 @@ def find_targets(case) -> dict:
                 since[h] = ts
 
     found = [(h, m) for h, ev in evidence.items() for m in _mentions(ev, accounts)]
+    went = {(h, m["address"]) for h, m in found if m["to"] and m["address"]}
+    for h, m in found:
+        given = m["given"]
+        if not given or addresses.get(given) == h:
+            continue
+        if not m["name"] or m["name"].lower() in domains or hosts.match(m["name"]):      # a logon on this host or to a collected one: only the address is new
+            m.update(name="", address=given, to=False, use=True, what=f"the address {h} recorded with a logon with other credentials")
+        elif (h, given) in went:                # this host has a session to that address, so it is the target's
+            m.update(address=given, says=True)
+        else:
+            m["what"] += f" (the record also gives the address {given}, the target's or the one the caller came from)"
     # a name for an address, only where a record gives both
     said: dict = {}
     for h, m in found:
@@ -188,12 +207,17 @@ def find_targets(case) -> dict:
             said.setdefault(m["address"], {}).setdefault(_short(m["name"]), m["name"])
     full: dict = {}
     longer: dict = {}
+    seen_at: dict = {}
     for _, m in found:
         if _valid(m["name"]):
             if "." in m["name"]:
                 full.setdefault(_short(m["name"]), set()).add(m["name"].lower())
             if len(_short(m["name"])) > 15:
                 longer.setdefault(_short(m["name"])[:15], set()).add(_short(m["name"]))
+            seen_at.setdefault(_short(m["name"]), set()).update({m["address"]} - {""})
+    # a bare name of 15 characters may be a longer one that Windows cut, unless something speaks against it
+    cut = {s: next(iter(long)) for s, long in longer.items() if len(long) == 1 and s in seen_at and s not in full and not hosts.match(s)
+           and not (seen_at[s] and seen_at[next(iter(long))] and not seen_at[s] & seen_at[next(iter(long))])}
     targets: dict = {}
     outside: dict = {}
     unusable: dict = {}
@@ -232,14 +256,13 @@ def find_targets(case) -> dict:
                 name = ""
         if name:
             short = _short(name)
-            if len(short) == 15 and len(longer.get(short, ())) == 1:
-                short = next(iter(longer[short]))
+            short = cut.get(short, short) if "." not in name else short
             key = name.lower() if "." in name else next(iter(full[short])) if len(full.get(short, ())) == 1 else short
         else:
             key = address
         start, end = m["via"] and (addresses.get(m["via"]) or m["via"]) or h, h
         after = start in since and (not since[start] or not m["ts"] or (timeutil.seconds_between(m["ts"], since[start]) or 0) >= 0)
-        tier = REACHED if m["to"] and (after or m["account"] and m["account"] in accounts) or m["use"] and m["account"] in accounts else CAME if not m["to"] and not m["use"] and end in since else NAMED
+        tier = REACHED if m["to"] and (after or m["account"] and m["account"] in accounts) or m["acct"] and m["account"] in accounts else CAME if not m["to"] and not m["use"] and end in since else NAMED
         t = targets.setdefault(key, {"target": key if name else address, "is_address": not name, "addresses": set(), "tier": tier, "records": []})
         t["addresses"] |= {address} - {""}
         t["tier"] = min(t["tier"], tier)
@@ -264,6 +287,8 @@ def find_targets(case) -> dict:
             notes.append(f"{h}: {n:,} logon(s) by computer accounts were counted and not kept, so the machines behind them are not known.")
     for name, h in sorted(hosts.cut):
         notes.append(f"{name} was taken as {h}, because Windows cuts a computer's name to 15 characters.")
+    for name, long in sorted(cut.items()):
+        notes.append(f"{name} was taken as {long}, because Windows cuts a computer's name to 15 characters.")
     for r in campaign["rejected"]:
         notes.append(f"The package {r['package']} was not used ({r['reason']}), so its host counts as one without a package.")
     if any(t["is_address"] for t in items):

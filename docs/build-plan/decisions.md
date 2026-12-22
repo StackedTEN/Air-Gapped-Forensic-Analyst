@@ -6,7 +6,7 @@ Newest entry first.
 
 - **Names from logon records are not trusted.** The machine that connects sends them, and the collector signs in with the operator's account wherever the list points. Only valid machine names and addresses are written, and the guide says to read the list first. The scope of v2.16's later parts will be the real fence.
 - **Outside means public, unless a case host is in the same /24.** Some companies use public addresses inside. Outside addresses are shown apart and never written.
-- **4648's network address counts as the target's** unless it is the calling host's own. Windows writes one or the other.
+- **4648's network address is tied to the target only when the host also has a session to it.** Windows writes the target's or the caller's, and the record does not say which.
 - **The first group takes any record without a time**, such as an open connection from a compromised host: it was open at collection, so after the compromise.
 
 ## 2026-12-22: hunting without a model

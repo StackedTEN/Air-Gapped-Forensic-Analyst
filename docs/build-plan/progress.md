@@ -9,7 +9,7 @@ Newest entry first.
 - **v2.18, hunting without a model** (pull request 41): steady connections, large transfers, one account on many hosts, failed logons and one-off commands, as leads. It was started before the plan put v2.16 and v2.17 ahead of it, so it came out of order (`decisions.md`).
 - **v2.16 items 1 and 2, which hosts to collect next** (this pull request): `afa targets` lists every machine the records name that has no package, with the record, and writes the lists for the collector and the sweep.
 - **Fixed on the way:** a name lookup with an outside answer counted as command and control, which every browser does. The Windows runner showed it once its Sysmon logged lookups. The live memory tier called a program that ended while it was read "failed". That failed one check on main after pull request 39.
-- **Tests:** 1709 pass on Python 3.13, with PowerShell. Fresh reviewers went over every part, the hunting twice. Their points were fixed.
+- **Tests:** 1718 pass on Python 3.13, with PowerShell. Fresh reviewers went over every part, the hunting and the targets twice. Their points were fixed.
 
 Known limits:
 

@@ -142,7 +142,7 @@ class TestNamesAndAddresses:
         assert not r["items"] and [(o["address"], o["names"], o["count"]) for o in r["outside"]] == [("198.51.100.7", ["KALI"], 2)]
         assert got(case([ev(4625, src_ip="198.51.100.7")], others=[("H2", ["198.51.100.9"])])) == [("198.51.100.7", NAMED)]        # a company with public addresses inside
 
-    @pytest.mark.parametrize("name", ["$(calc)", "a;b", "-ComputerName", "PC 7", "a\nb", "@{x=1}", "a" * 300, "a..b", "PC-7\u202e", "1234", "0xc6336407", "0xc6.0x33.100.7", "pc.7"])
+    @pytest.mark.parametrize("name", ["$(calc)", "a;b", "-ComputerName", "PC 7", "a\nb", "@{x=1}", "a" * 300, "a..b", "PC-7\u202e", "1234", "0xc6336407", "0xc6.0x33.100.7", "pc.7", "\u017frv-1", "DE\u212a-1"])
     def test_a_made_up_name_never_reaches_the_list(self, name, tmp_path):
         r = find_targets(case([ev(4624, src_host=name), ev(4624, src_host=name, src_ip="10.0.0.7")]))
         assert [t["target"] for t in r["items"]] == ["10.0.0.7"] and r["unusable"][0]["count"] == 2
@@ -193,17 +193,18 @@ class TestWhatTheReviewFound:
 
     def test_a_name_from_a_collected_hosts_address_is_kept(self):
         two = [("H2", ["10.0.0.2"])]
-        for e in (ev(4624, src_host="PC-7", src_ip="10.0.0.2"), ev(4624, src_host="PC-7", src_ip="10.0.0.1"), ev(4648, target_host="PC-7", net_address="10.0.0.2")):
+        for e in (ev(4624, src_host="PC-7", src_ip="10.0.0.2"), ev(4624, src_host="PC-7", src_ip="10.0.0.1")):
             r = find_targets(case([e], others=two))
             assert [(t["target"], t["addresses"]) for t in r["items"]] == [("pc-7", [])]
-        assert "an address of H2" in r["items"][0]["records"][0]["text"]
+        assert "an address of H1" in r["items"][0]["records"][0]["text"]
 
     def test_names_cut_to_fifteen_characters(self):
         long = "finance-server-0012.corp.example"
         r = find_targets(case([ev(4648, target_host=long)], others=[("FINANCE-SERVER-", [])]))
         assert not r["items"] and "was taken as FINANCE-SERVER-" in r["note"]
         assert not find_targets(case([ev(4624, src_host="FINANCE-SERVER-")], others=[(long, [])]))["items"]
-        assert [t["count"] for t in find_targets(case([ev(4624, src_host="FINANCE-SERVER-"), ev(4648, target_host=long)]))["items"]] == [2]
+        r = find_targets(case([ev(4624, src_host="FINANCE-SERVER-"), ev(4648, target_host=long)]))
+        assert [t["count"] for t in r["items"]] == [2] and "finance-server- was taken as finance-server-0012" in r["note"]
 
     def test_the_same_name_in_another_domain_is_another_machine(self):
         assert got(case([ev(4648, target_host="H1.other.example"), ev(4648, target_host="H1.corp.example")])) == [("h1.other.example", NAMED)]
@@ -212,7 +213,7 @@ class TestWhatTheReviewFound:
         e = [ev(1149, channel="Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational", src_ip="10.0.0.7"), ev(4776, src_host="PC-9", user="a")]
         assert dict(got(case(e, bad=True, volatile={"smb_sessions": [{"client": "10.0.0.8", "user": "CORP\\PC-8$"}, None, {"client": "PC-6"}]}))) == {"10.0.0.7": CAME, "pc-9": NAMED, "10.0.0.8": CAME, "pc-6": CAME}
         hop = {"source": "H2", "dest": "H1", "account": "bob", "ts": T, "on_attack_path": True}
-        assert dict(got(case([ev(4769, user="bob", target_info="svc_x", src_ip="10.0.0.9"), ev(4776, src_host="PC-9", user="bob")], path=[hop], others=[("H2", [])]))) == {"10.0.0.9": REACHED, "pc-9": REACHED}
+        assert dict(got(case([ev(4769, user="bob", target_info="svc_x", src_ip="10.0.0.9"), ev(4776, src_host="PC-9", user="bob", status="0x0")], path=[hop], others=[("H2", [])]))) == {"10.0.0.9": REACHED, "pc-9": REACHED}
 
     def test_computer_accounts_that_were_only_counted_are_said(self):
         r = find_targets(case(coverage={"events": [None, {"log": "Security", "event_id": 4624, "computer_accounts_counted": 900}]}))
@@ -228,7 +229,7 @@ class TestWhatTheReviewFound:
         ch = "Microsoft-Windows-TerminalServices-RDPClient/Operational"
         assert {t for t, _ in got(case([ev(1024, channel=ch, target_host="SRV-2:3390"), ev(1024, channel=ch, target_host="10.0.0.9:3390")]))} == {"srv-2", "10.0.0.9"}
 
-    @pytest.mark.parametrize("bad", [{"sysmon": [{"event_id": 3, "dest_port": "\u00b2", "dest_ip": "10.0.0.3"}]}, {"network": [{"local": "10.0.0.1:\u00b2", "remote": "10.0.0.3:\u00b2"}]}, {"volatile": {"smb_sessions": 5 and [5]}}])
+    @pytest.mark.parametrize("bad", [{"sysmon": [{"event_id": 3, "dest_port": "\u00b2", "dest_ip": "10.0.0.3"}]}, {"network": [{"local": "10.0.0.1:\u00b2", "remote": "10.0.0.3:\u00b2"}]}, {"volatile": {"smb_sessions": 5}}, {"volatile": {"smb_sessions": [5]}}])
     def test_more_damage(self, bad):
         assert find_targets(case(**bad))["items"] == []
 
@@ -239,3 +240,36 @@ class TestWhatTheReviewFound:
 
     def test_a_mistyped_list_is_an_error(self):
         assert CliRunner().invoke(app, ["targets", "--packages", WEB, "--iocs", "/nope/missing.txt"]).exit_code == 2
+
+    def test_the_address_of_a_4648_is_not_taken_for_the_targets(self):
+        for name in ("localhost", "H1", "H2", ""):
+            r = find_targets(case([ev(4648, target_host=name, net_address="10.0.0.7")], bad=True, others=[("H2", ["10.0.0.2"])]))
+            assert [(t["target"], t["tier"]) for t in r["items"]] == [("10.0.0.7", NAMED)] and "called itself" not in r["items"][0]["records"][0]["text"]
+        r = find_targets(case([ev(4648, target_host="SRV-2", net_address="10.0.0.7"), ev(5140, src_ip="10.0.0.7")]))
+        assert [(t["target"], t["addresses"]) for t in r["items"]] == [("10.0.0.7", ["10.0.0.7"]), ("srv-2", [])] and "also gives the address 10.0.0.7" in r["items"][1]["records"][0]["text"]
+
+    def test_two_names_of_nearly_the_same_length_stay_two(self):
+        a, b = "SRV-PRODUCTION1", "SRV-PRODUCTION10"
+        assert len(got(case([ev(4624, src_host=a, src_ip="10.0.0.21"), ev(4624, src_host=b, src_ip="10.0.0.30")]))) == 2
+        assert got(case([ev(4648, target_host=f"{a}.corp.example")], others=[(b, [])])) == [(f"{a}.corp.example".lower(), NAMED)]
+        assert got(case([ev(4648, target_host=f"{b}.corp.example")], others=[(f"{a}.corp.example", [])])) == [(f"{b}.corp.example".lower(), NAMED)]
+
+    def test_two_collected_hosts_with_one_short_name(self):
+        two = [("srv.a.example", []), ("srv.b.example", [])]
+        assert got(case([ev(4648, target_host=n) for n in ("srv.a.example", "srv.b.example", "SRV")], others=two)) == []
+
+    def test_a_refused_password_is_no_use_of_the_account(self):
+        hop = {"source": "H2", "dest": "H3", "account": "bob", "ts": T, "on_attack_path": True}
+        c = case([ev(4776, src_host="PC-8", user="bob", status="0xc000006a"), ev(4624, src_host="PC-9", user="bob"), ev(4625, src_host="PC-7", user="bob")], path=[hop], others=[("H2", []), ("H3", [])])
+        assert dict(got(c)) == {"pc-9": REACHED, "pc-8": NAMED, "pc-7": NAMED} and "wrong or refused" in str(find_targets(c)["items"])
+
+    def test_a_manifest_with_odd_addresses(self):
+        c = case([ev(4624, src_host="PC-7")])
+        c.evidence["H1"].host_meta["ips"] = 7
+        assert got(c) == [("pc-7", NAMED)]
+
+    def test_many_hosts_are_quick(self):
+        import time
+        c = case([ev(4624, src_host=f"LONG-MACHINE-NAME-{n}") for n in range(20000)], others=[(f"SRV-{n}", []) for n in range(1000)])
+        began = time.monotonic()
+        assert find_targets(c)["count"] == 20000 and time.monotonic() - began < 40

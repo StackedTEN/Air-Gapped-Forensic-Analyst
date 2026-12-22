@@ -804,8 +804,8 @@ _DUMP_Q = re.compile(r"\blsass\b.{0,60}\b(?:dump\w*|read|opened|stolen|protected
 
 # what a reboot erases: hidden processes, loaded drivers, programs without a file, open pipes and sessions
 _MACHINES = r"\b(?:hosts?|machines?|computers?|servers?|systems?)\b"
-_TARGETS = re.compile(rf"{_MACHINES}(?!.{{0,40}}\b(?:attacker|intruder|they|he|she)\b).{{0,40}}\b(?:collect|check|triage|look at|investigate|examine)\b.{{0,20}}\bnext\b|\bnext\b.{{0,20}}{_MACHINES}.{{0,30}}\b(?:collect|check|triage)|"
-                      rf"{_MACHINES}(?!.{{0,40}}\b(?:logs?|events?|sysmon|memory|srum|prefetch|journal|registry)\b).{{0,40}}(?:\bwithout a package|(?:\bnot|\bnever|n't)(?: yet)?(?: been)?(?: yet)? collected|\b(?:have|has) no package|\bneeds? to be collected|\bmissing from (?:the|this) case)|\bcollect(?:ion)? targets?\b|\bwhat (?:should|do) (?:i|we) collect next")
+_TARGETS = re.compile(rf"{_MACHINES}(?!.{{0,40}}\b(?:attacker|intruder|they|he|she)\b).{{0,40}}\b(?:collect(?:ed)?|check(?:ed)?|triaged?|look(?:ed)? at|investigated?|examined?)\b.{{0,20}}\bnext\b|\bnext\b.{{0,20}}{_MACHINES}.{{0,30}}\b(?:collect|check|triage)|"
+                      rf"{_MACHINES}(?!.{{0,40}}\b(?:logs?|events?|sysmon|memory|srum|prefetch|journal|registry)\b).{{0,40}}(?:\bwithout a package|(?:\bnot|\bnever|n't)(?: yet)?(?: been)?(?: yet)? collected|\b(?:have|has) no package|\bneeds? (?:to be collected|collecting)|\bmissing from (?:the|this) case)|\bcollect(?:ion)? targets?\b|\bwhat (?:should|do) (?:i|we) collect next")
 _VOLATILE = re.compile(r"\bhidden (?:process|thread|driver)|\brootkits?\b|\bloaded drivers?\b|\bdrivers? (?:is|are|was|were) loaded\b|\breboot\b.{0,40}\b(?:erase|lose|lost|gone|destroy)|\b(?:erase|lose|lost|gone)\b.{0,40}\breboot|\bvolatile\b"
                        r"|\brunning\b.{0,40}\b(?:without|no longer has|deleted)\b.{0,20}\b(?:file|disk)|\bnamed pipes?\b.{0,20}\bopen|\bopen (?:named )?pipes?\b|\budp (?:ports?|endpoints?)\b|\b(?:arp|neighbou?rs?) (?:table|cache|list)\b|\bopen (?:shared )?files? on (?:the|a|this) shares?")
 

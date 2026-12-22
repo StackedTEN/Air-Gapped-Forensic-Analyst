@@ -8,13 +8,27 @@ two, SQL Server on one, a backup server, a print queue). One thing is planted:
     APP-15   a service, WpnHostSvc, installed on 2026-05-06 and running a program in
              C:\\ProgramData that no other host has. Its process and its System 7045 are there too.
 
-APP-16's scheduled tasks were refused to the collector, so it is left out of that count.
+Four more are planted for hunting without an indicator (afa hunt), each with an everyday twin:
+
+    APP-15   the planted program connects to one address about every five minutes. Twin: an updater
+             on every server connects once an hour.
+    case     the account svc_deploy logs onto six servers within an hour, once. Twin: svc_backup
+             logs onto all of them every night.
+    FILE-12  the inventory program sends 9.1 GiB in one hour. Twin: the backup agent of every server
+             sends a lot every night, FILE-12's the most.
+    WEB-14   one command that no other server ran, from C:\\Users\\Public. Twin: an administrator's
+             one-off ipconfig on BKP-18.
+
+APP-16 has neither Sysmon nor SRUM, which has to show as a gap. APP-16's scheduled tasks were refused to the collector, so it is left out of that count.
 Every name and address is invented (RFC 5737 / RFC 2606). Run: python examples/make_sample_fleet.py
 """
 
 import hashlib
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from synthetic_files import build_srum
 
 OUT = Path(__file__).resolve().parent / "sample-fleet"
 AT = "2026-05-09T14:00:00Z"
@@ -108,20 +122,96 @@ def build(i: int, host: str, ip: str, role: int, user: str, patch: str) -> tuple
     return files, sources
 
 
+def when(day: int, hour: int = 0, minute: int = 0, second: int = 0) -> datetime:
+    return datetime(2026, 5, day, hour, minute, second, tzinfo=timezone.utc)
+
+
+def iso(t: datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def activity(i: int, host: str) -> tuple[list[dict], list[dict], list[dict] | None]:
+    """(events, Sysmon rows, SRUM network rows) of one week: everyday work, and what is planted in it."""
+    events, sysmon, net = [], [], []
+    number = 50000
+
+    def event(t, eid, **kw):
+        nonlocal number
+        number += 7
+        events.append({"ts": iso(t), "event_id": eid, "channel": "Security", "computer": host, "record_id": number, **kw})
+
+    def connect(t, image, ip, port=443):
+        sysmon.append({"ts": iso(t), "event_id": 3, "channel": "sysmon", "computer": host, "image": image, "dest_ip": ip, "dest_port": str(port), "initiated": "true",
+                       "detail": f"Network connection: {image} -> {ip}:{port}"})
+    updater, agent = "C:\\Program Files\\Example Updater\\upd.exe", "C:\\Program Files\\Example Backup\\agent.exe"
+    # everyday commands, the same on every server
+    for d in range(2, 9):
+        for k, c in enumerate(("C:\\Windows\\System32\\svchost.exe -k netsvcs -p", "C:\\Windows\\System32\\defrag.exe -c -h -o", "C:\\Windows\\System32\\usoclient.exe StartScan", f"\"{agent}\" --node {host} --run nightly",
+                               f"\"{updater}\" /check", "C:\\Windows\\System32\\taskhostw.exe", "C:\\Windows\\System32\\wbem\\WmiPrvSE.exe -secured -Embedding", "C:\\Windows\\System32\\conhost.exe 0x4")):
+            for r in range(2):
+                event(when(d, 3 + 2 * k, 10 + i, 5 * r), 4688, process=c.replace('"', "").split(".exe")[0].split("\\")[-1] + ".exe", cmdline=c, detail=f"A new process has been created: {c}")
+    if host == "WEB-14":        # planted
+        event(when(6, 2, 55), 4688, process="cmd.exe", cmdline="cmd.exe /c C:\\Users\\Public\\r.bat", user="CORP\\svc_web", detail="A new process has been created: cmd.exe /c C:\\Users\\Public\\r.bat")
+    if host == "BKP-18":        # its everyday twin
+        event(when(5, 9, 12), 4688, process="ipconfig.exe", cmdline="C:\\Windows\\System32\\ipconfig.exe /flushdns", user="CORP\\adm.south", detail="A new process has been created: ipconfig /flushdns")
+    # accounts over the network
+    for d in range(2, 9):
+        event(when(d, 1, 2 + 3 * i), 4624, user="svc_backup", target_domain="CORP", logon_type="3", src_ip="192.0.2.28", detail="An account was successfully logged on (account: CORP\\svc_backup, type 3, Kerberos) from 192.0.2.28")
+    if host in ("WEB-13", "SQL-17"):
+        event(when(4, 10, i), 4624, user="adm.north", target_domain="CORP", logon_type="10", src_ip="192.0.2.40", detail="An account was successfully logged on (account: CORP\\adm.north, type 10) from 192.0.2.40")
+    if host not in ("DC-11", "BKP-18"):     # planted
+        event(when(6, 3, 5 * i), 4624, user="svc_deploy", target_domain="CORP", logon_type="3", src_ip="192.0.2.25", detail="An account was successfully logged on (account: CORP\\svc_deploy, type 3, NTLM) from 192.0.2.25")
+    if host == "APP-16":
+        return events, [], None
+    for h in range(0, 7 * 24):
+        t = when(2) + timedelta(hours=h)
+        connect(t + timedelta(minutes=17, seconds=(i * 7 + h) % 5), updater, "198.51.100.20")
+        net.append({"ts": iso(t), "app": "\\Device\\HarddiskVolume3\\Windows\\System32\\svchost.exe", "sid": "S-1-5-20", "sent": 160000 + 700 * ((h * 13 + i) % 40), "received": 900000})
+        net.append({"ts": iso(t), "app": "\\Device\\HarddiskVolume3" + updater[2:], "sid": "S-1-5-18", "sent": 9000 + 10 * (h % 7), "received": 40000})
+        if h % 24 == 1:         # the nightly backup, larger on the file server
+            net.append({"ts": iso(t), "app": "\\Device\\HarddiskVolume3" + agent[2:], "sid": "S-1-5-18", "sent": (900 << 20) + (h << 20) + ((6 << 30) if host == "FILE-12" else 0), "received": 2 << 20})
+        if h % 24 == 5:
+            net.append({"ts": iso(t), "app": "\\Device\\HarddiskVolume3\\Program Files\\Example Inventory\\inv.exe", "sid": "S-1-5-18", "sent": (9100 << 20) if host == "FILE-12" and h == 4 * 24 + 5 else (2 << 20) + 4096 * i, "received": 90000})
+    if host == "APP-15":        # planted: every five minutes, give or take
+        t, k = when(6, 2, 42), 0
+        while t < when(7, 2, 42):
+            connect(t, PLANTED, "203.0.113.77")
+            k += 1
+            t += timedelta(seconds=270 + (k * 37) % 61)
+        for h in range(0, 24):
+            net.append({"ts": iso(when(6, 3) + timedelta(hours=h)), "app": "\\Device\\HarddiskVolume3" + PLANTED[2:], "sid": "S-1-5-18", "sent": 52000, "received": 31000})
+    return events, sysmon, net
+
+
 def main():
     for i, (host, ip, role, user, patch) in enumerate(HOSTS):
         pkg = OUT / host.lower()
         pkg.mkdir(parents=True, exist_ok=True)
         files, sources = build(i, host, ip, role, user, patch)
+        more, sysmon, net = activity(i, host)
+        files["events.json"] = sorted(files["events.json"] + more, key=lambda e: e["ts"])
+        if sysmon:
+            files["sysmon.json"] = sysmon
+        srum = build_srum(net, [], state=3) if net is not None else b""
+        sources.append({"source": "srum", "location": "C:\\Windows\\System32\\sru\\SRUDB.dat", "state": "read" if srum else "denied", "count": int(bool(srum)), "denied_items": 0,
+                        "method": "file read" if srum else "", "detail": "" if srum else "Access is denied."})
         files["coverage.json"] = {"window": {"days": 7, "start": "2026-05-02T14:00:00Z", "end": AT}, "max_events": 2000,
-                                  "events": [], "logs": [], "sources": sources}
+                                  "sysmon_present": bool(sysmon), "events": [], "logs": [], "sources": sources}
         entries = []
         for name, data in files.items():
-            (pkg / name).write_bytes(json.dumps(data, indent=1).encode())
+            (pkg / name).write_bytes(json.dumps(data, indent=None if name in ("sysmon.json", "events.json") else 1).encode())
             entries.append({"name": name, "count": len(data) if isinstance(data, list) else 1,
                             "sha256": hashlib.sha256((pkg / name).read_bytes()).hexdigest().upper()})
+        raw = []
+        if srum:
+            (pkg / "raw").mkdir(exist_ok=True)
+            (pkg / "raw" / "SRUDB.dat").write_bytes(srum)
+            sha = hashlib.sha256(srum).hexdigest().upper()
+            entries.append({"name": "raw/SRUDB.dat", "count": 0, "sha256": sha, "raw": True})
+            raw.append({"name": "raw/SRUDB.dat", "sha256": sha, "source_sha256": sha, "size": len(srum), "match": True, "error": "", "exported_at": AT, "note": "synthetic (examples/synthetic_files.py)",
+                        "source": "srum", "method": "file read", "path": "C:\\Windows\\System32\\sru\\SRUDB.dat"})
         manifest = {
-            "case_id": "HUNT-2026-007", "operator": "T.Nelson", "collector_version": "2.10.0", "profile": "quick",
+            "case_id": "HUNT-2026-007", "operator": "T.Nelson", "collector_version": "2.15.0", "profile": "quick",
             "host": {"computer": host, "os": f"Windows Server 2022 {'Datacenter' if role == 5 else 'Standard'}", "os_version": "10.0.20348",
                      "boot_time": "2026-05-01T03:09:00Z", "current_user": "OPS\\ir-collector", "collected_at": AT, "domain": "corp.example",
                      "domain_joined": True, "domain_role": role, "netbios_domain": "CORP", "ips": [ip], "profiles": []},
@@ -130,7 +220,7 @@ def main():
                       "offset_seconds": 0.003, "uncertainty_seconds": 0.012, "time_source": "DC-11.corp.example", "last_sync": ""},
             "collection": {"method": "winrm", "workstation": "OPS-WS-04", "workstation_ips": ["192.0.2.40"], "account": "OPS\\ir-collector",
                            "started_at": AT, "finished_at": AT, "parameters": {"profile": "quick", "days": 7, "max_events": 2000, "raw_logs": False}},
-            "warnings": [], "channel_counts": {}, "raw_logs": [], "raw_files": [], "sources": sources,
+            "warnings": [], "channel_counts": {}, "raw_logs": [], "raw_files": raw, "sources": sources,
             "raw_logs_staging": {"mode": "off", "target_path": "", "removed": None, "note": "synthetic sample (examples/make_sample_fleet.py)"},
             "files": entries}
         (pkg / "manifest.json").write_bytes(json.dumps(manifest, indent=1).encode())

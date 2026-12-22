@@ -248,6 +248,15 @@ to survive another examiner checking it. These are invariants, each with a test:
   can hide an outlier, so add one only for a part that differs on every ordinary machine. An address in a
   command line is never leveled (it once was, as a "version").
 
+### Hunting without a model (`afa/hunting.py`, `afa hunt`)
+
+- Leads only: no technique, no effect on a verdict, the path, the campaign or the host order, and never a seed for the sweep. No model, no training, nothing carried between cases. The same packages give the same answer.
+- Each lead shows `value`, `own` and `peers`. Never a score, a percentage or a probability. "Far" is `FAR` times the median deviation above the median **and** `TIMES_MORE` times the median. Every threshold is a constant with its reason in `decisions.md`.
+- Timing uses only the part of a log that was kept in full (`_whole`): past the cap one record per combination is left, and its rhythm means nothing.
+- Nearly hourly traffic needs a second sign. A steady rhythm with nothing beside it comes last. What happens again on other days comes after what happened once.
+- Peers are hosts of one role, at least `MIN_HOSTS`, by stacking's rules. Everyone left out is named with the reason. The other accounts' numbers are shown and are never a condition: a backup account among them would hide an attacker's.
+- A host without Sysmon's connections and without SRUM's network table is a **gap**. The quiet sentence covers only hosts that had enough records to judge.
+
 ### File system journals (`afa/journal.py`, `afa journal`)
 
 - **AFA's own collector reads the journal** (`Read-DriveJournal`), with four read-only volume queries: 0x900F4, 0x900BB, 0x900B3 and, for file record times, 0x90068. A test lists every control code
@@ -418,7 +427,7 @@ afa/register.py   the evidence register: files the customer sends, hashed into a
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (22 tools) for grounded questions across every host,
+afa/case_tools.py the case-level tool belt (23 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
 afa/livemem.py    the live memory tier read back: mapped files, unexplained code, LSASS handles; leads
@@ -431,6 +440,7 @@ afa/journal.py    the change journal our collector saved (or a Velociraptor coll
 afa/vpn.py        VPN logs of five vendors: sessions, inside addresses, rejected logins, the 4624s behind them; leads
 afa/esxi.py       ESXi host logs: logins, commands (secrets left out), servers stopped; one finding rule, leads
 afa/linux.py      Linux hosts from UAC collections: logins, commands, cron, units, keys, accounts; leads only
+afa/hunting.py    hunting without an indicator: timing, amounts, spread, one-off commands; leads only
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have, as leads
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
 afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
@@ -447,13 +457,13 @@ examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc
                            domain account svc_backup, web-01's clock 1h 00m 07s ahead, dc-01 a busy
                            DC with capped 4624 coverage, one blocked attempt at dc-01; web-01 and db-02
                            ran Sysmon, dc-01 did not), from make_sample_case.py
-examples/sample-fleet/     eight quiet hosts with one planted outlier, for stacking, from make_sample_fleet.py
+examples/sample-fleet/     eight quiet hosts with one planted outlier for stacking, and four plants with their twins for hunting, from make_sample_fleet.py
 examples/sample-velociraptor/  a synthetic Velociraptor collection for the sample case's db-02, from make_sample_journal.py
 examples/sample-esxi/      made-up logs of one ESXi host for the sample case, from make_sample_esxi.py
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -489,7 +499,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 ### CLI commands (`afa/cli.py`)
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
-multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `stack` · `gui --packages`. The
+multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `stack` · `hunt` (one host too) · `gui --packages`. The
 evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. The change journal (the package's own, or a Velociraptor collection): `journal`. VPN logs: `vpn`. ESXi host logs: `esxi`. Linux hosts: `linux`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
@@ -504,6 +514,7 @@ python -m afa.cli case-ask  "Where else does 203.0.113.45 appear?" --packages ex
 python -m afa.cli sweep     --packages examples/sample-case   # fleet sweep, seeded from the analysis's own IOCs
 python -m afa.cli sweep     --packages examples/sample-case --iocs examples/sample-iocs.txt  # + analyst intel
 python -m afa.cli stack     --packages examples/sample-fleet  # what only one or two hosts have
+python -m afa.cli hunt      --packages examples/sample-fleet  # what stands out by timing, amounts or a one-off command
 python -m afa.cli gui       --packages examples/sample-case            # campaign view in the console
 ```
 
@@ -522,7 +533,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1559 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1597 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

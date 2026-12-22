@@ -181,6 +181,16 @@ def validate(pkg: Path, args) -> None:
     print(f"   record times: {len(timed)} of {len(ev.filesystem)} listed files; counted {[i['provenance'][:300] for i in stomp['items']]}; ordinary {len(stomp['ordinary'])}")
     check("the second set of times was read for program files", len(timed) > 2)
     check("no file of a clean host counts as timestomped", not stomp["items"], str(stomp["items"])[:900])
+    # v2.16: hunting without an indicator, one host against its own history
+    from afa.hunting import COMMAND, HOURS, TIMING, hunt_host
+    hunt = hunt_host(ev)
+    print(f"   hunt: {hunt['count']} leads; {hunt['note']} {hunt['quiet']} {[r['text'] for r in hunt['reach']]}")
+    for i in [i for i in hunt["items"] if i["kind"] != COMMAND][:20] + [i for i in hunt["items"] if i["kind"] == COMMAND][:12]:
+        print(f"   {i['kind']}: {i['statement'][:260]}")
+    alone = [n for n, i in enumerate(hunt["items"]) if i["kind"] in (TIMING, HOURS) and not i["signs"]]
+    check("a timing lead with nothing beside it comes last", alone == list(range(len(hunt["items"]) - len(alone), len(hunt["items"]))) or hunt["count"] > len(hunt["items"]))
+    check("steady connections on a clean host belong to Windows or the runner's own agent", all(any(x in i["path"].lower() for x in ("\\windows\\", "runner", "waagent", "windowsazure", "guestagent", "windows defender", "provisioner")) for i in hunt["items"] if i["kind"] == TIMING), str([i["statement"] for i in hunt["items"] if i["kind"] == TIMING])[:900])
+    check("the hunt says that no peers were compared", "No other host was compared" in hunt["note"])
     # v2.15: what a reboot erases, read before anything slow
     from afa.volatile import DRIVER, volatile_state
     v = volatile_state(ev)

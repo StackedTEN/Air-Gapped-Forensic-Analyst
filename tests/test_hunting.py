@@ -1,0 +1,231 @@
+"""v2.16: hunting without an indicator. Each rule, its everyday twin, and what it does not claim."""
+
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from afa.case_tools import case_hunt, gather_case_indicators
+from afa.cli import app
+from afa.correlate import open_case
+from afa.gui import create_app
+from afa.hunting import BYTES, COMMAND, FAILED, HOURS, SPREAD, TIMING, hunt_fleet, hunt_host
+from afa.loader import Evidence
+from afa.package import load_package
+from afa.providers import CaseOfflinePlanner, OfflinePlanner
+from afa.report import render_case_html, render_html
+from afa.tools import map_attack
+
+FLEET, CASE = "examples/sample-fleet", "examples/sample-case"
+T0 = datetime(2026, 5, 2, tzinfo=timezone.utc)
+UPD, EVIL = "C:\\Program Files\\Updater\\upd.exe", "C:\\ProgramData\\x\\x.exe"
+
+
+def iso(seconds):
+    return (T0 + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def net(times, image=UPD, ip="203.0.113.9", **kw):
+    return [{"event_id": 3, "ts": iso(t), "image": image, "dest_ip": ip, "dest_port": "443", "initiated": "true", "detail": "x", **kw} for t in times]
+
+
+def srum(hours, path=UPD):
+    return [{"kind": "network", "ts": iso(3600 * h), "program": path.split("\\")[-1], "path": path, "bytes_sent": b, "bytes_received": 1} for h, b in hours.items()]
+
+
+def failed(times, ip="192.0.2.50", user="a"):
+    return [{"event_id": 4625, "ts": iso(t), "channel": "Security", "computer": "H", "user": user, "src_ip": ip, "detail": "failed"} for t in times]
+
+
+def ran(cmd, t=0):
+    return {"event_id": 4688, "ts": iso(t), "channel": "Security", "computer": "H", "cmdline": cmd, "process": "x.exe", "detail": cmd}
+
+
+def host(name="H", role=3, **kw):
+    return Evidence(host_name=name, host_meta={"domain_role": role}, coverage={"sysmon_present": bool(kw.get("sysmon")), **kw.pop("coverage", {})}, **kw)
+
+
+def kinds(r):
+    assert all(i["level"] == "lead" and not i["technique"] and i["needs"] and i["evidence"] and i["caveat"] for i in r["items"])
+    return [i["kind"] for i in r["items"]]
+
+
+class TestTiming:
+    def test_an_even_beat_is_a_lead_and_an_uneven_one_is_not(self):
+        assert kinds(hunt_host(host(sysmon=net(range(0, 6000, 300))))) == [TIMING]
+        jitter = [300 * n + (n * 37) % 60 for n in range(20)]
+        assert kinds(hunt_host(host(sysmon=net(jitter)))) == [TIMING]
+        people = [0, 20, 400, 410, 2000, 2030, 2100, 5000, 5400, 5410, 7000, 9000, 9010, 12000]
+        assert kinds(hunt_host(host(sysmon=net(people)))) == []
+
+    def test_inside_addresses_few_or_quick_connections_are_nothing(self):
+        assert kinds(hunt_host(host(sysmon=net(range(0, 6000, 300), ip="10.0.0.5")))) == []
+        assert kinds(hunt_host(host(sysmon=net(range(0, 3000, 300))))) == [] and kinds(hunt_host(host(sysmon=net(range(0, 60, 3))))) == []
+        assert kinds(hunt_host(host(sysmon=net(range(0, 6000, 300), initiated="false")))) == []
+
+    def test_one_missing_and_one_double_connection_do_not_hide_it(self):
+        times = [t for t in range(0, 9000, 300) if t != 1500] + [601]
+        assert kinds(hunt_host(host(sysmon=net(sorted(times))))) == [TIMING]
+
+    def test_where_the_log_was_capped_only_the_whole_part_counts(self):
+        # past the cap only the first record of each combination is kept: their rhythm means nothing
+        cov = {"events": [{"log": "Microsoft-Windows-Sysmon/Operational", "event_id": 3, "complete": False, "complete_since": iso(5000), "first_of_combination": 9, "repeats_not_kept": 90}]}
+        r = hunt_host(host(sysmon=net(range(0, 6000, 300)), coverage=cov))
+        assert kinds(r) == [] and "complete only back to" in r["reach"][0]["text"]
+
+    def test_names_asked_for(self):
+        rows = [{"event_id": 22, "ts": iso(t), "image": EVIL, "query_name": "c2.example.net", "detail": "x"} for t in range(0, 6000, 300)]
+        assert kinds(hunt_host(host(sysmon=rows))) == [TIMING] and "c2.example.net" in hunt_host(host(sysmon=rows))["items"][0]["statement"]
+
+    def test_hourly_traffic_needs_a_second_sign(self):
+        every = {h: 5000 for h in range(48)}
+        assert kinds(hunt_host(host(srum=srum(every)))) == []
+        assert kinds(hunt_host(host(srum=srum(every, EVIL)))) == [HOURS]
+        assert kinds(hunt_host(host(srum=srum({**{h: 5000 for h in range(20)}, 47: 1}, EVIL)))) == []        # too few hours to judge
+
+    def test_a_steady_beat_with_nothing_beside_it_comes_last(self):
+        r = hunt_host(host(sysmon=net(range(0, 6000, 300)) + net(range(7, 6000, 300), image=EVIL), srum=srum({**{h: 1000 for h in range(48)}, 9: 9 << 30})))
+        assert kinds(r) == [TIMING, BYTES, TIMING] and r["items"][0]["path"] == EVIL and r["items"][2]["path"] == UPD
+
+
+class TestNumbers:
+    def test_far_above_its_own_hours(self):
+        r = hunt_host(host(srum=srum({**{h: 1 << 20 for h in range(48)}, 30: 5 << 30})))
+        assert kinds(r) == [BYTES] and "5.0 GiB" in r["items"][0]["value"] and "usually 1.0 MiB" in r["items"][0]["own"]
+
+    @pytest.mark.parametrize("hours", [{h: 1 << 20 for h in range(48)}, {**{h: 1000 for h in range(48)}, 5: 20 << 20}, {h: (100 << 20) * (1 + h % 5) for h in range(48)}])
+    def test_ordinary_hours_are_nothing(self, hours):
+        assert kinds(hunt_host(host(srum=srum(hours)))) == []
+
+    def test_a_nightly_job_is_said_to_be_one(self):
+        i = hunt_host(host(srum=srum({**{h: 1000 for h in range(96)}, **{h: 4 << 30 for h in (1, 25, 49, 73)}})))["items"][0]
+        assert "same hour on 3 other day(s)" in i["caveat"]
+
+    def test_failed_logons(self):
+        r = hunt_host(host(events=failed(range(0, 900, 30)) + failed([5, 4000], "192.0.2.51")))
+        assert kinds(r) == [FAILED] and "30 logons from 192.0.2.50" in r["items"][0]["statement"]
+        assert kinds(hunt_host(host(events=failed(range(0, 90000, 3000))))) == []                       # thirty, over a day
+
+    def test_far_more_than_its_peers(self):
+        fleet = {f"S{n}": host(f"S{n}", srum=srum({**{h: 0 for h in range(48)}, 5: (6 << 30) if n == 2 else 3 << 20})) for n in range(6)}
+        r = hunt_fleet(fleet)
+        assert kinds(r) == [BYTES] and r["items"][0]["host"] == "S2" and "far more than its peers" in r["items"][0]["statement"] and "at most 3.0 MiB" in r["items"][0]["peers"]
+
+    def test_too_few_peers_are_not_compared(self):
+        fleet = {f"S{n}": host(f"S{n}", srum=srum({**{h: 0 for h in range(48)}, 5: (6 << 30) if n == 2 else 3 << 20})) for n in range(3)}
+        r = hunt_fleet(fleet)
+        assert kinds(r) == [BYTES] and "far more than its peers" not in r["items"][0]["statement"] and "too few to compare" in r["note"]
+
+
+def logon(user, t, ltype="3"):
+    return {"event_id": 4624, "ts": iso(t), "channel": "Security", "computer": "H", "user": user, "logon_type": ltype, "src_ip": "192.0.2.9", "detail": f"logon {user}"}
+
+
+class TestSpread:
+    def test_one_account_on_many_hosts_within_an_hour(self):
+        fleet = {f"S{n}": host(f"S{n}", events=[logon("svc_x", 86400 + 300 * n), logon("backup", 60 * n), logon("backup", 86400 * 2 + 60 * n), logon("SYSTEM", n), logon("H$", n), logon("slow", 7200 * n)]) for n in range(6)}
+        r = hunt_fleet(fleet)
+        assert kinds(r) == [SPREAD, SPREAD]
+        assert [i["account"] for i in r["items"]] == ["svc_x", "backup"] and "on no other day" in r["items"][0]["caveat"] and "1 other day(s)" in r["items"][1]["caveat"]        # the habit comes second
+
+    def test_a_console_logon_is_not_spread(self):
+        assert kinds(hunt_fleet({f"S{n}": host(f"S{n}", events=[logon("admin", n, "2")]) for n in range(6)})) == []
+
+
+class TestCommands:
+    def test_once_on_one_host_and_the_telling_one_first(self):
+        usual = [ran(f"C:\\Windows\\System32\\a{n % 4}.exe -k", n) for n in range(120)]
+        r = hunt_host(host(events=usual + [ran("C:\\Windows\\System32\\ipconfig.exe /flushdns"), ran("C:\\Users\\Public\\r.exe -a 203.0.113.5")]))
+        assert kinds(r) == [COMMAND, COMMAND] and "r.exe" in r["items"][0]["statement"] and "203.0.113.5" in r["items"][0]["statement"]
+
+    def test_too_few_commands_say_nothing(self):
+        r = hunt_host(host(events=[ran("whoami.exe"), ran("C:\\Users\\Public\\r.exe")]))
+        assert not r["items"] and "too few to say" in r["note"] and not r["quiet"] and "not a clean result" in r["note"]
+
+    def test_across_hosts_by_stackings_rule(self):
+        fleet = {f"S{n}": host(f"S{n}", events=[ran(f"C:\\Program Files\\A\\a.exe --node S{n}"), ran("C:\\Windows\\System32\\b.exe")] + ([ran("C:\\Windows\\System32\\once.exe")] if n == 1 else []) + ([ran("C:\\Temp\\b.exe")] if n == 2 else [])) for n in range(6)}
+        r = hunt_fleet(fleet)
+        assert kinds(r) == [COMMAND, COMMAND] and "runs from <windows>\\system32\\b.exe" in r["items"][0]["statement"] and "1 of 6" in r["items"][1]["peers"]
+
+    def test_a_host_whose_log_was_full_is_left_out_by_name(self):
+        cov = {"events": [{"log": "Security", "event_id": 4688, "complete": False, "complete_since": iso(0), "first_of_combination": 9, "repeats_not_kept": 90}]}
+        fleet = {f"S{n}": host(f"S{n}", events=[ran("a.exe")], coverage=cov if n == 5 else {}) for n in range(6)}
+        r = hunt_fleet(fleet)
+        assert "S5 (the log was too full" in r["note"] and next(g for g in r["groups"])["commands"] == ["S0", "S1", "S2", "S3", "S4"]
+
+
+class TestWhatItCannotSay:
+    def test_a_host_with_neither_source_is_a_gap(self):
+        r = hunt_host(Evidence(host_name="H"))
+        assert not r["items"] and not r["quiet"] and "gap, not a clean result" in r["note"] and "No host recorded enough" in r["note"]
+
+    def test_a_quiet_host_with_enough_records(self):
+        r = hunt_host(host(srum=srum({h: 1000 for h in range(48)})))
+        assert r["quiet"] == "Nothing stood out in what was compared." and "No other host was compared" in r["note"] and "SRUM for 48 hours" in r["reach"][0]["text"]
+
+    def test_a_case_names_who_the_quiet_sentence_covers(self):
+        r = hunt_fleet({"A": host("A", srum=srum({h: 1000 for h in range(48)})), "B": host("B")})
+        assert r["quiet"].endswith("That covers A only.")
+
+    def test_the_same_packages_always_give_the_same_answer(self):
+        ev = open_case(FLEET).evidence
+        assert json.dumps(hunt_fleet(ev)) == json.dumps(hunt_fleet(dict(ev)))
+
+    @pytest.mark.parametrize("damage", [{"sysmon": [{"event_id": 3, "ts": None, "dest_ip": None}]}, {"sysmon": net(range(0, 6000, 300), ts="never")}, {"srum": [{"kind": "network", "ts": "x", "bytes_sent": None}]}, {"events": [{"event_id": 4625, "ts": ""}, {"event_id": 4688, "cmdline": "\"" * 9}]}])
+    def test_damage_stops_nothing(self, damage):
+        assert hunt_host(host(**damage))["present"] and hunt_fleet({"A": host("A", **damage)})["present"]
+
+    def test_a_big_host_is_quick(self):
+        import time
+        ev = host(sysmon=net([n * 7 for n in range(20000)]), events=[ran(f"C:\\a{n}.exe " + "x" * 200, n) for n in range(20000)] + failed([n % 86400 for n in range(20000)]))
+        began = time.monotonic()
+        assert hunt_host(ev)["count"] > 300 and len(hunt_host(ev)["items"]) == 300 and time.monotonic() - began < 30
+
+
+class TestTheSampleFleet:
+    def test_each_plant_before_its_twin(self):
+        r = case_hunt(open_case(FLEET))
+        say = [i["statement"] for i in r["items"]]
+
+        def at(*words):
+            return next(n for n, s in enumerate(say) if all(w in s for w in words))
+        assert at("wpnhost.exe connected") < at("upd.exe connected") == len(say) - 1              # the updater's schedule is last
+        assert at("svc_deploy logged onto 6 hosts") < at("svc_backup logged onto 8 hosts")
+        assert at("inv.exe sent") < at("agent.exe sent") and "far more than its peers" in say[at("inv.exe sent")]
+        assert at("C:\\Users\\Public\\r.bat") < at("ipconfig.exe /flushdns")
+        assert "APP-16: neither Sysmon nor SRUM" in r["note"] and len(say) < 15
+
+    def test_a_single_host_still_gets_its_own_history(self):
+        ev, _ = load_package(f"{FLEET}/app-15")
+        r = hunt_host(ev)
+        assert {TIMING, BYTES, COMMAND} <= set(kinds(r)) and "No other host was compared" in r["note"]
+
+    def test_it_changes_nothing_else(self):
+        case = open_case(FLEET)
+        before = json.dumps(case.campaign, default=str)
+        r = case_hunt(case)
+        assert json.dumps(case.campaign, default=str) == before and r["count"]
+        assert "203.0.113.77" not in json.dumps(gather_case_indicators(case))                        # a lead never seeds the sweep
+        assert not any("hunt" in json.dumps(map_attack(ev)["techniques"]) for ev in case.evidence.values())
+
+    def test_question_command_report_and_console(self):
+        case = open_case(FLEET)
+        q = CaseOfflinePlanner().investigate("Does any program call out at a steady interval?", case)
+        assert [c.name for c in q.tool_calls] == ["case_hunt"] and "wpnhost.exe" in q.text and "What this cannot show" in q.text
+        ev, _ = load_package(f"{FLEET}/app-15")
+        a = OfflinePlanner().investigate("Is anything beaconing on this host?", ev)
+        assert [c.name for c in a.tool_calls] == ["hunt_host"] and "wpnhost.exe" in a.text
+        assert "Hunting without an indicator" in render_html([a], ev) and "Hunting without an indicator" in render_case_html({**case.campaign, "hunt": case_hunt(case)})
+        client = TestClient(create_app({"packages": FLEET}))
+        assert client.get("/api/hunt").json()["count"] == case_hunt(case)["count"] and client.get("/api/host/APP-15").json()["hunt"]["count"]
+
+    def test_the_command_line(self, tmp_path):
+        run = CliRunner().invoke(app, ["hunt", "--packages", FLEET, "--out", str(tmp_path / "h.json"), "--host", "APP-15"])
+        assert run.exit_code == 0 and "wpnhost.exe" in run.output and json.loads((tmp_path / "h.json").read_text())["items"]
+        assert CliRunner().invoke(app, ["hunt", "--package", f"{FLEET}/app-15"]).exit_code == 0 and CliRunner().invoke(app, ["hunt"]).exit_code == 2
+
+    @pytest.mark.parametrize("q", ["Hunt the fleet for these indicators", "What is rare on this fleet?", "Any anomalous process lineage?"])
+    def test_other_questions_stay_elsewhere(self, q):
+        assert "case_hunt" not in [c.name for c in CaseOfflinePlanner().investigate(q, open_case(CASE)).tool_calls]

@@ -5,6 +5,7 @@
   "end": "2026-05-09T14:00:00Z"
  },
  "max_events": 2000,
+ "sysmon_present": true,
  "events": [],
  "logs": [],
  "sources": [
@@ -51,6 +52,15 @@
    "count": 9,
    "denied_items": 0,
    "method": "",
+   "detail": ""
+  },
+  {
+   "source": "srum",
+   "location": "C:\\Windows\\System32\\sru\\SRUDB.dat",
+   "state": "read",
+   "count": 1,
+   "denied_items": 0,
+   "method": "file read",
    "detail": ""
   }
  ]

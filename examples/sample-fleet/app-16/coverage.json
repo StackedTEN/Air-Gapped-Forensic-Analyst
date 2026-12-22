@@ -5,6 +5,7 @@
   "end": "2026-05-09T14:00:00Z"
  },
  "max_events": 2000,
+ "sysmon_present": false,
  "events": [],
  "logs": [],
  "sources": [
@@ -52,6 +53,15 @@
    "denied_items": 0,
    "method": "",
    "detail": ""
+  },
+  {
+   "source": "srum",
+   "location": "C:\\Windows\\System32\\sru\\SRUDB.dat",
+   "state": "denied",
+   "count": 0,
+   "denied_items": 0,
+   "method": "",
+   "detail": "Access is denied."
   }
  ]
 }

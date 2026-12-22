@@ -28,6 +28,7 @@ on:
       - "afa/lsa.py"
       - "afa/lsass.py"
       - "afa/volatile.py"
+      - "afa/hunting.py"
       - "tests/lab/own_dump.py"
       - "afa/journal.py"
       - "afa/tools.py"
@@ -213,7 +214,7 @@ jobs:
           Invoke-WebRequest -Uri 'https://download.sysinternals.com/files/Sysmon.zip' -OutFile Sysmon.zip
           Expand-Archive -Path Sysmon.zip -DestinationPath sysmon -Force
           # capture ProcessCreate broadly (exclude nothing); enough to populate sysmon.json
-          Set-Content -Path sysmon.xml -Encoding ascii -Value '<Sysmon schemaversion="4.81"><EventFiltering><ProcessCreate onmatch="exclude"/><ProcessAccess onmatch="include"><TargetImage condition="image">lsass.exe</TargetImage></ProcessAccess></EventFiltering></Sysmon>'
+          Set-Content -Path sysmon.xml -Encoding ascii -Value '<Sysmon schemaversion="4.81"><EventFiltering><ProcessCreate onmatch="exclude"/><ProcessAccess onmatch="include"><TargetImage condition="image">lsass.exe</TargetImage></ProcessAccess><NetworkConnect onmatch="exclude"/><DnsQuery onmatch="exclude"/></EventFiltering></Sysmon>'
           .\sysmon\Sysmon64.exe -accepteula -i sysmon.xml
           Start-Sleep -Seconds 3
 

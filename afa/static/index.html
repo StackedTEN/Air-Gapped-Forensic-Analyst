@@ -320,7 +320,7 @@ const isExternal = r => { const h=remoteHost(r).trim(); return h && !PRIVATE.tes
 
 let CASE=null, CAMP=null, MODE="host", HOSTVIEW="";
 const NAV_GROUPS=[
-  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware back half"],["memory","Memory"],["journal","File system journal"],["ask","Ask the analyst"]]],
+  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware back half"],["memory","Memory"],["journal","File system journal"],["hunt","Hunt without intel"],["ask","Ask the analyst"]]],
   ["Artifacts",[["processes","Processes"],["network","Network"],["persistence","Persistence"],["events","Events"],
     ["logons","Logons"],["accounts","Accounts"],["programs","Programs"],["execution","Execution evidence"],["prefetch","Prefetch"],["shimcache","Shimcache"],
     ["amcache","Amcache"],["srum","SRUM traffic"],
@@ -329,7 +329,7 @@ const NAV_GROUPS=[
 ];
 const CAMP_NAV=[
   ["Campaign",[["c_overview","Overview"],["c_path","Attack path"],["c_graph","Network graph"],["c_leads","Leads & attempts"],
-    ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_attack","ATT&CK rollup"],
+    ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_hunt","Hunt without intel"],["c_attack","ATT&CK rollup"],
     ["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
@@ -451,6 +451,7 @@ function show(id){
   if(id==="c_timeline") wireHostFilter();
   if(id==="c_graph") wireGraph();
   if(id==="c_rare") wireRare();
+  if(id==="c_hunt") wireHunt();
   const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
   try{ history.replaceState(null,"","#"+addr); }catch(e){}
   window.scrollTo(0,0);
@@ -463,6 +464,21 @@ function wireHostFilter(){
   }));
 }
 
+function huntHtml(s){
+  const item=i=>`<div class="find"><div class="ft"><span class="tag ext">lead</span> ${i.host?`<b>${esc(i.host)}</b> `:""}${esc(i.statement)}</div>
+    ${[["Value",i.value],["This host",i.own],["Its peers",i.peers]].filter(x=>x[1]).map(x=>`<span class="chip">${x[0]}: ${esc(x[1])}</span>`).join("")}
+    ${i.evidence.slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}<div class="fr">${esc(i.caveat)} To settle it: ${esc(i.needs.join("; "))}.</div></div>`;
+  return `<div class="callout"><span class="lab">Read this first</span><p>Leads only: nothing here changes a conclusion. ${s.notes.map(esc).join("<br>")}</p></div>
+    ${s.items.map(item).join("")||`<div class="dnone">\u2014 ${esc(s.quiet||"Nothing could be judged.")}</div>`}
+    <h2 class="sec">What each host could show</h2><ul class="list">${s.reach.map(r=>`<li>${esc(r.text)}</li>`).join("")}</ul>
+    <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
+}
+async function wireHunt(){
+  const box=$("#hunt"); let s=window.__hunt;
+  if(!s){ try{ const a=await fetch("/api/hunt"); if(!a.ok) throw 0; s=window.__hunt=await a.json(); }
+    catch(e){ box.textContent="Could not load the hunt."; return; } }
+  if(box.isConnected) box.innerHTML=huntHtml(s);
+}
 async function wireRare(){
   const box=$("#rare"); let s=window.__stack;
   if(!s){ try{ const a=await fetch("/api/stack"); if(!a.ok) throw 0; s=window.__stack=await a.json(); }
@@ -637,6 +653,7 @@ const RENDER={
   logons(){ return table("Remote logons to this host (4624 type 3/10)",CASE.artifacts.logons,
     [["ts","Time"],["account","Account"],["domain","Domain"],["logon_type","Type"],["auth_package","Auth"],["src_host","From"],["src_ip","Source IP"]],
     r=> r.scope==="local"?`<span class="tag susp">local account (T1078.003)</span>`:(r.scope==="domain"?`<span class="tag ext">domain account (T1078.002)</span>`:"")); },
+  hunt(){ return `<p class="vhead">Hunt without intel \u2014 this host against its own history</p>${CASE.hunt?huntHtml(CASE.hunt):""}`; },
   ransomware(){
     const b=CASE.back_half||{};
     const lim=(l)=>(l||[]).length?`<p class="subnote">What this could not show: ${esc(l.map(x=>x.replace(/\.$/,"")).join("; "))}.</p>`:"";
@@ -797,6 +814,7 @@ const RENDER={
     }).join("");
     return `<p class="vhead">Attack path — walked forward in time from the entry host</p>${rows}`;
   },
+  c_hunt(){ return `<p class="vhead">Hunt without intel \u2014 what stands out by its timing, its numbers or its command</p><div id="hunt">Comparing the hosts\u2026</div>`; },
   c_rare(){ return `<p class="vhead">Rare items \u2014 what only one or two hosts of a kind have</p><div id="rare">Comparing the hosts\u2026</div>`; },
   c_graph(){
     return `<p class="vhead">Network graph — hosts and the indicators that connect them</p>

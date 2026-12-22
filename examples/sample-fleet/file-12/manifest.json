@@ -1,7 +1,7 @@
 {
  "case_id": "HUNT-2026-007",
  "operator": "T.Nelson",
- "collector_version": "2.10.0",
+ "collector_version": "2.15.0",
  "profile": "quick",
  "host": {
   "computer": "FILE-12",
@@ -49,7 +49,21 @@
  "warnings": [],
  "channel_counts": {},
  "raw_logs": [],
- "raw_files": [],
+ "raw_files": [
+  {
+   "name": "raw/SRUDB.dat",
+   "sha256": "2F742AE4A8DC54DD12450CB2492880FAF77E622B57DE0B716DD9678B33084BC5",
+   "source_sha256": "2F742AE4A8DC54DD12450CB2492880FAF77E622B57DE0B716DD9678B33084BC5",
+   "size": 86016,
+   "match": true,
+   "error": "",
+   "exported_at": "2026-05-09T14:00:00Z",
+   "note": "synthetic (examples/synthetic_files.py)",
+   "source": "srum",
+   "method": "file read",
+   "path": "C:\\Windows\\System32\\sru\\SRUDB.dat"
+  }
+ ],
  "sources": [
   {
    "source": "services",
@@ -95,6 +109,15 @@
    "denied_items": 0,
    "method": "",
    "detail": ""
+  },
+  {
+   "source": "srum",
+   "location": "C:\\Windows\\System32\\sru\\SRUDB.dat",
+   "state": "read",
+   "count": 1,
+   "denied_items": 0,
+   "method": "file read",
+   "detail": ""
   }
  ],
  "raw_logs_staging": {
@@ -106,8 +129,8 @@
  "files": [
   {
    "name": "events.json",
-   "count": 0,
-   "sha256": "4F53CDA18C2BAA0C0354BB5F9A3ECBE5ED12AB4D8E11BA873C2F11161202B945"
+   "count": 120,
+   "sha256": "84340BDE8F0D7467382058E11629236ED33C717C9F89AD65BBC5167C938228B9"
   },
   {
    "name": "services.json",
@@ -135,9 +158,20 @@
    "sha256": "C791EBCD50DDB2D024029A3224AD130C579D97CD4C7270299852AAD7BA60AA03"
   },
   {
+   "name": "sysmon.json",
+   "count": 168,
+   "sha256": "4CC799DD8C157A356A92D065D85613D278D5691EFB013F26D4BEA9AD2B31F5E7"
+  },
+  {
    "name": "coverage.json",
    "count": 1,
-   "sha256": "45E5E1A6CC7220604289F56400B72A3BF15D07535DAD3DB7637F8C72CEACF019"
+   "sha256": "CC0F12AA6232C1DB775A76185FA0B6A5D43E3ECBB2929987517364463E4D37B7"
+  },
+  {
+   "name": "raw/SRUDB.dat",
+   "count": 0,
+   "sha256": "2F742AE4A8DC54DD12450CB2492880FAF77E622B57DE0B716DD9678B33084BC5",
+   "raw": true
   }
  ]
 }

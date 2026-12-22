@@ -20,6 +20,7 @@ from pathlib import Path
 from .brief import build_brief, render_brief
 from .execution import amcache_entries, execution_evidence, srum_usage
 from .exfil import staging_exfiltration
+from .hunting import hunt_host
 from .journal import file_journal
 from .livemem import live_memory
 from .lsa import lsa_packages
@@ -113,7 +114,7 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
         "back_half": {"escalation": privilege_escalation(ev), "exfil": staging_exfiltration(ev),
                       "encryption": encryption_activity(ev), "toolkit": attacker_toolkit(ev)},
         "journal": file_journal(ev),
-        "lsass": lsass_dump(ev),
+        "lsass": lsass_dump(ev), "hunt": hunt_host(ev),
         "memory": {"live": live_memory(ev), "code": process_memory(ev), "lsa": lsa_packages(ev), "image": memory_analysis(ev), "volatile": volatile_state(ev)},
         "execution": {"blind_spots": ran["blind_spots"], "total": ran["count"], "ran": ran["ran_count"],
                       "amcache_total": len(ev.amcache), "amcache_note": amcache_entries(ev)["note"],
@@ -174,6 +175,11 @@ def create_app(source: dict | None = None):
         from .case_tools import case_rare_items
         return case_rare_items(_case())
 
+    @lru_cache(maxsize=1)
+    def _hunt_payload():
+        from .case_tools import case_hunt
+        return case_hunt(_case())
+
     @lru_cache(maxsize=64)
     def _host_view(name: str):
         case = _case()
@@ -224,6 +230,11 @@ def create_app(source: dict | None = None):
     def rare():
         _need_case()
         return _stack_payload()
+
+    @app.get("/api/hunt")
+    def hunt():
+        _need_case()
+        return _hunt_payload()
 
     @app.get("/api/host/{name}")
     def host(name: str):

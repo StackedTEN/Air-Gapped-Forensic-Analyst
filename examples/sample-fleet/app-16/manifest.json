@@ -1,7 +1,7 @@
 {
  "case_id": "HUNT-2026-007",
  "operator": "T.Nelson",
- "collector_version": "2.10.0",
+ "collector_version": "2.15.0",
  "profile": "quick",
  "host": {
   "computer": "APP-16",
@@ -95,6 +95,15 @@
    "denied_items": 0,
    "method": "",
    "detail": ""
+  },
+  {
+   "source": "srum",
+   "location": "C:\\Windows\\System32\\sru\\SRUDB.dat",
+   "state": "denied",
+   "count": 0,
+   "denied_items": 0,
+   "method": "",
+   "detail": "Access is denied."
   }
  ],
  "raw_logs_staging": {
@@ -106,8 +115,8 @@
  "files": [
   {
    "name": "events.json",
-   "count": 0,
-   "sha256": "4F53CDA18C2BAA0C0354BB5F9A3ECBE5ED12AB4D8E11BA873C2F11161202B945"
+   "count": 120,
+   "sha256": "FB3F19C02DFFCF331678D6886561F1A96E14F019A0B842BC68B2F8D1ACCC2965"
   },
   {
    "name": "services.json",
@@ -137,7 +146,7 @@
   {
    "name": "coverage.json",
    "count": 1,
-   "sha256": "DE446D26C5C77BA6F67CAF2A0A1345CE9D922D80F8C183805EEEF4A73D0878F0"
+   "sha256": "6556CB84295248F3708678B863288EC0C86C651C3E04CC760C086000F1EE6E6F"
   }
  ]
 }

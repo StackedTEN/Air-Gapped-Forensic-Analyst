@@ -37,6 +37,7 @@ over already-collected evidence, so the air-gap is never touched.
 from __future__ import annotations
 
 import glob as _glob
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -74,6 +75,16 @@ _NON_PIVOT_PREFIXES = ("dwm-", "umfd-")
 # --------------------------------------------------------------------------
 # package resolution
 # --------------------------------------------------------------------------
+def _same_package(folder: Path, zipped: Path) -> bool:
+    """True when the .zip beside a folder carries the very same manifest."""
+    try:
+        with zipfile.ZipFile(zipped) as z:
+            names = [n for n in z.namelist() if n.replace("\\", "/").split("/")[-1] == "manifest.json"]
+            return len(names) == 1 and z.read(names[0]) == (folder / "manifest.json").read_bytes()
+    except (OSError, zipfile.BadZipFile, RuntimeError):
+        return False
+
+
 def resolve_packages(spec) -> list[Path]:
     """Resolve a glob / directory / list into a sorted list of package paths.
 
@@ -99,6 +110,9 @@ def resolve_packages(spec) -> list[Path]:
             return [p]
         kids = []
         for child in sorted(p.iterdir()):
+            # the collector leaves a package as a folder and as a .zip of it: one host, read once
+            if child.suffix.lower() == ".zip" and _same_package(child.with_suffix(""), child):
+                continue
             if child.is_dir() and (child / "manifest.json").exists():
                 kids.append(child)
             elif child.is_file() and child.suffix.lower() == ".zip":
@@ -264,6 +278,9 @@ def load_case(spec, verify: bool = True) -> tuple[list[dict], list[dict]]:
             continue
         if verify and not custody["ok"]:
             bad = [f["name"] for f in custody["files"] if not f["ok"]]
+            twin = p.with_suffix(".zip")
+            if p.is_dir() and twin not in paths and twin.is_file() and _same_package(p, twin):
+                paths.append(twin)      # the folder was changed after collection; its zip may be intact
             rejected.append({"package": str(p),
                              "reason": f"chain-of-custody check failed for: {', '.join(bad)}"})
             continue

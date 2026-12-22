@@ -57,7 +57,7 @@ def validate(pkg: Path, args) -> None:
           "" if custody["ok"] else str([f["name"] for f in custody["files"] if not f["ok"]]))
     ev, manifest = load_package(pkg)
 
-    check("collector version is 2.9.x", str(manifest.get("collector_version", "")).startswith("2.9"),
+    check("collector version is 2.10.x", str(manifest.get("collector_version", "")).startswith("2.10."),
           manifest.get("collector_version", ""))
     # v2.8: the method is recorded (the collector's own hash and the settings it ran with)
     check("manifest records the collector's SHA-256 and its settings",
@@ -109,7 +109,7 @@ def validate(pkg: Path, args) -> None:
         print(f"   source {r.get('source')} [{r.get('location')}]: {r.get('state')} count={r.get('count')} "
               f"{r.get('method') or ''} {r.get('detail') or ''}"[:400])
     names = {r.get("source") for r in states}
-    want = {"processes", "network connections", "services", "scheduled tasks", "prefetch", "file listing",
+    want = {"processes", "network connections", "services", "drivers", "scheduled tasks", "prefetch", "file listing",
             "event log", "file scan", "transfer tool settings", "amcache", "srum", "shimcache", "WMI subscriptions", "local users", "run keys"}
     check("every source records its state", want <= names, str(sorted(want - names)))
     check("the manifest carries the same source states", (manifest.get("sources") or []) == states)
@@ -119,6 +119,16 @@ def validate(pkg: Path, args) -> None:
           not [r for r in states if r.get("state") in ("denied", "failed")],
           "; ".join(f"{r.get('source')} {r.get('location')}: {r.get('detail')}" for r in states
                     if r.get("state") in ("denied", "failed"))[:500])
+    # v2.10: the driver list, and whether real paths level to one form for stacking
+    from afa.stacking import _rows, level, stack
+    rows, _ = _rows("driver", ev)
+    odd = [r[1] for r in rows if not level(r[1]).startswith("<windows>")]
+    check("the drivers were listed and their paths level to the Windows folder", len(rows) > 50 and len(odd) <= len(rows) // 10,
+          f"{len(rows)} drivers; other forms: {odd[:8]}")
+    alone = stack({ev.host: ev})
+    check("one host is never stacked", not alone["stacked"] and not alone["items"])
+    twins = {f"{ev.host}-{i}": ev for i in range(8)}
+    check("eight copies of one real host have nothing rare", stack(twins)["count"] == 0 and stack(twins)["stacked"])
     files = manifest.get("raw_files") or []
     for r in files:
         print(f"   raw file {r.get('name')}: {r.get('size')} bytes, {r.get('method')}, match={r.get('match')} "

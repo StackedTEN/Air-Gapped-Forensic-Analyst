@@ -1,0 +1,92 @@
+[
+ {
+  "pid": 4,
+  "ppid": 4,
+  "name": "System",
+  "path": "",
+  "cmdline": "",
+  "user": "",
+  "created": "2026-05-01T03:10:00Z",
+  "hash": ""
+ },
+ {
+  "pid": 604,
+  "ppid": 4,
+  "name": "svchost.exe",
+  "path": "C:\\Windows\\System32\\svchost.exe",
+  "cmdline": "C:\\Windows\\System32\\svchost.exe",
+  "user": "",
+  "created": "2026-05-01T03:10:00Z",
+  "hash": ""
+ },
+ {
+  "pid": 608,
+  "ppid": 4,
+  "name": "lsass.exe",
+  "path": "C:\\Windows\\System32\\lsass.exe",
+  "cmdline": "C:\\Windows\\System32\\lsass.exe",
+  "user": "",
+  "created": "2026-05-01T03:10:00Z",
+  "hash": ""
+ },
+ {
+  "pid": 612,
+  "ppid": 4,
+  "name": "services.exe",
+  "path": "C:\\Windows\\System32\\services.exe",
+  "cmdline": "C:\\Windows\\System32\\services.exe",
+  "user": "",
+  "created": "2026-05-01T03:10:00Z",
+  "hash": ""
+ },
+ {
+  "pid": 616,
+  "ppid": 4,
+  "name": "spoolsv.exe",
+  "path": "C:\\Windows\\System32\\spoolsv.exe",
+  "cmdline": "C:\\Windows\\System32\\spoolsv.exe",
+  "user": "",
+  "created": "2026-05-01T03:10:00Z",
+  "hash": ""
+ },
+ {
+  "pid": 620,
+  "ppid": 4,
+  "name": "agent.exe",
+  "path": "C:\\Program Files\\Example Backup\\agent.exe",
+  "cmdline": "C:\\Program Files\\Example Backup\\agent.exe",
+  "user": "",
+  "created": "2026-05-01T03:10:00Z",
+  "hash": ""
+ },
+ {
+  "pid": 624,
+  "ppid": 4,
+  "name": "MsMpEng.exe",
+  "path": "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.26030.9-0\\MsMpEng.exe",
+  "cmdline": "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.26030.9-0\\MsMpEng.exe",
+  "user": "",
+  "created": "2026-05-01T03:10:00Z",
+  "hash": ""
+ },
+ {
+  "pid": 628,
+  "ppid": 4,
+  "name": "WmiPrvSE.exe",
+  "path": "C:\\Windows\\System32\\wbem\\WmiPrvSE.exe",
+  "cmdline": "C:\\Windows\\System32\\wbem\\WmiPrvSE.exe",
+  "user": "",
+  "created": "2026-05-01T03:10:00Z",
+  "hash": ""
+ },
+ {
+  "pid": 632,
+  "ppid": 4,
+  "name": "dns.exe",
+  "path": "C:\\Windows\\System32\\dns.exe",
+  "cmdline": "C:\\Windows\\System32\\dns.exe",
+  "user": "",
+  "created": "2026-05-01T03:10:00Z",
+  "hash": ""
+ }
+]

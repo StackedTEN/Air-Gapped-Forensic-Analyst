@@ -1,0 +1,57 @@
+{
+ "window": {
+  "days": 7,
+  "start": "2026-05-02T14:00:00Z",
+  "end": "2026-05-09T14:00:00Z"
+ },
+ "max_events": 2000,
+ "events": [],
+ "logs": [],
+ "sources": [
+  {
+   "source": "services",
+   "location": "Win32_Service",
+   "state": "read",
+   "count": 16,
+   "denied_items": 0,
+   "method": "",
+   "detail": ""
+  },
+  {
+   "source": "drivers",
+   "location": "Win32_SystemDriver",
+   "state": "read",
+   "count": 7,
+   "denied_items": 0,
+   "method": "",
+   "detail": ""
+  },
+  {
+   "source": "scheduled tasks",
+   "location": "Get-ScheduledTask",
+   "state": "read",
+   "count": 4,
+   "denied_items": 0,
+   "method": "",
+   "detail": ""
+  },
+  {
+   "source": "run keys",
+   "location": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+   "state": "read",
+   "count": 2,
+   "denied_items": 0,
+   "method": "",
+   "detail": ""
+  },
+  {
+   "source": "processes",
+   "location": "Win32_Process",
+   "state": "read",
+   "count": 9,
+   "denied_items": 0,
+   "method": "",
+   "detail": ""
+  }
+ ]
+}

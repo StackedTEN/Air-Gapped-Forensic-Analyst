@@ -145,6 +145,7 @@ def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]
             network=_load_json(root, "network.json"),
             users=_load_json(root, "users.json"),
             services=_load_json(root, "services.json"),
+            drivers=_load_json(root, "drivers.json"),
             programs=_load_json(root, "programs.json"),
             prefetch=normalize_prefetch(root / "prefetch.json") if (root / "prefetch.json").exists() else [],
             shimcache=normalize_shimcache(root / "shimcache.json") if (root / "shimcache.json").exists() else [],

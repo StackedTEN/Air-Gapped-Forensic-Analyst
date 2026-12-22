@@ -214,7 +214,7 @@
     padding:1px 6px;border-radius:5px;background:var(--low-bg);color:var(--low-fg)}
   .htag.entry,.htag.foothold{background:var(--hi-bg);color:var(--hi-fg)}
   .htag.reached,.htag.compromised{background:var(--med-bg);color:var(--med-fg)}
-  .htag.clean{background:var(--ok-bg);color:var(--ok-fg)}
+  .htag.no{background:var(--ink2);color:var(--muted)}
   nav button.back-btn{border:1px solid var(--line);color:var(--text)}
   .card.graph{padding:8px;margin-bottom:6px}
   svg.cgraph{width:100%;height:auto;display:block}
@@ -329,7 +329,7 @@ const NAV_GROUPS=[
 ];
 const CAMP_NAV=[
   ["Campaign",[["c_overview","Overview"],["c_path","Attack path"],["c_graph","Network graph"],["c_leads","Leads & attempts"],
-    ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_attack","ATT&CK rollup"],
+    ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_attack","ATT&CK rollup"],
     ["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
@@ -392,14 +392,14 @@ async function openHost(name, view){
   show(view&&RENDER[view]&&!view.startsWith("c_")?view:"overview");
 }
 function hostTag(h){
-  if(h.host===CAMP.entry_host) return "entry";
+  if(h.host===CAMP.entry_host&&h.compromised) return "entry";
   if((CAMP.pivot_chain||[]).some(s=>s.kind==="pivot"&&s.to===h.host)) return "reached";
   if((CAMP.other_footholds||[]).includes(h.host)) return "foothold";
-  return h.compromised?"compromised":"clean";
+  return h.compromised?"compromised":"no finding";
 }
 function renderCampaignMeta(){
   const c=CAMP, ok=c.custody.every(x=>x.ok)&&!c.rejected.length;
-  const rows=[["Case",c.case_id],["Hosts",c.host_count],["Entry",c.entry_host||"—"],["Confidence",c.confidence]];
+  const rows=[["Case",c.case_id],["Hosts",c.host_count],["Entry",(c.hosts.some(h=>h.compromised)&&c.entry_host)||"—"],["Confidence",c.confidence]];
   let html=rows.map(([k,v])=>`<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("");
   html+=`<div class="custody ${ok?"ok":"bad"}">${ok?"✓ every package verified":"✗ "+c.rejected.length+" package(s) rejected"}</div>`;
   if((c.clock||{}).corrected&&c.clock.corrected.length){
@@ -450,6 +450,7 @@ function show(id){
   if(TABLE_VIEWS.includes(id)) wireFilter();
   if(id==="c_timeline") wireHostFilter();
   if(id==="c_graph") wireGraph();
+  if(id==="c_rare") wireRare();
   const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
   try{ history.replaceState(null,"","#"+addr); }catch(e){}
   window.scrollTo(0,0);
@@ -462,6 +463,20 @@ function wireHostFilter(){
   }));
 }
 
+async function wireRare(){
+  const box=$("#rare"); let s=window.__stack;
+  if(!s){ try{ const a=await fetch("/api/stack"); if(!a.ok) throw 0; s=window.__stack=await a.json(); }
+    catch(e){ box.textContent="Could not load the comparison."; return; } }
+  if(!box.isConnected) return;
+  const scope=s.kinds.map(k=>`<span class="chip">${esc(k.kind)}: ${k.distinct} different across ${esc(k.groups.map(g=>`${g.n} of ${g.of} ${g.role==="role not recorded"?"with no recorded role":g.role+(g.of===1?"":"s")}${g.too_small?" (too few)":""}`).join(", "))}</span>`).join("");
+  const item=r=>`<div class="find"><div class="ft"><span class="tag ext">lead</span> ${esc(r.statement)}</div>
+    ${r.evidence.map(e=>`<div class="fp">${esc(e.host)} ${esc(e.file)}: ${esc(e.runs)}</div>`+e.records.map(x=>`<div class="fp">${esc(x)}</div>`).join("")).join("")}
+    <div class="fr">${r.same_file.length?`The same file is also a rare ${esc(r.same_file.join(" and "))} here. `:""}To settle it: ${esc(r.needs.join("; "))}.</div></div>`;
+  box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>${s.notes.map(esc).join("<br>")}</p></div><div>${scope}</div>
+    <h2 class="sec">Rare</h2>${s.items.map(item).join("")||`<div class="dnone">\u2014 ${esc(s.quiet)}</div>`}
+    ${s.apart.length?`<h2 class="sec">Not compared, listed apart</h2><p class="subnote">Only on hosts outside every count. Check them by hand.</p>${s.apart.map(r=>`<div class="find"><div class="ft"><b>${esc(r.kind)} ${esc(r.name)}</b></div><div class="fr">${esc(r.why)}</div><div class="fp">${esc(r.runs)}</div></div>`).join("")}`:""}
+    <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
+}
 // ---- interactive campaign network graph (hosts + indicators, every edge grounded) ----
 const SVGNS="http://www.w3.org/2000/svg";
 const GTYPE_VAR={ipv4:"--ember",ipv6:"--ember",domain:"--teal",url:"--teal",email:"--teal",
@@ -674,7 +689,7 @@ const RENDER={
       const tag=hostTag(h);
       const via=(c.pivot_chain||[]).find(s=>s.kind==="pivot"&&s.to===h.host);
       const how=via?`reached from ${esc(via.from)} at ${esc(via.ts)}${via.method?` by ${esc(via.method)}`:""}`:
-        (h.host===c.entry_host?`entry · attack began ${esc(c.entry_ts)}`:
+        (h.host===c.entry_host&&h.compromised?`entry · attack began ${esc(c.entry_ts)}`:
         (tag==="foothold"?"compromised, but no recorded logon reaches it":
         (h.compromised?"compromised":"no malicious execution found")));
       const clk=h.clock&&h.clock.applied_seconds?`<div class="hc-clock">⏱ ${esc(h.clock_text)}</div>`:"";
@@ -720,6 +735,7 @@ const RENDER={
     }).join("");
     return `<p class="vhead">Attack path — walked forward in time from the entry host</p>${rows}`;
   },
+  c_rare(){ return `<p class="vhead">Rare items \u2014 what only one or two hosts of a kind have</p><div id="rare">Comparing the hosts\u2026</div>`; },
   c_graph(){
     return `<p class="vhead">Network graph — hosts and the indicators that connect them</p>
       <div class="glayout">

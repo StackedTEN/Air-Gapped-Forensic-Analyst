@@ -89,7 +89,7 @@ param(
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
-$CollectorVersion = '2.9.0'
+$CollectorVersion = '2.10.0'
 
 # Tools attackers often bring, by file name. They all have honest uses: finding one is a
 # fact about the host, never a verdict. afa/toolkit.py holds the same list (a test checks).
@@ -1552,6 +1552,13 @@ $CollectCore = {
 
   Add-ListSource 'services' 'Win32_Service' $services.Count $srcErr
 
+  # kernel and file system drivers registered on the host (v2.10), stacked across a fleet
+  $drivers = @(Get-CimInstance Win32_SystemDriver -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
+    [ordered]@{ name=$_.Name; display=$_.DisplayName; path=$_.PathName;
+                start=$_.StartMode; state=$_.State; type=$_.ServiceType }
+  })
+  Add-ListSource 'drivers' 'Win32_SystemDriver' $drivers.Count $srcErr
+
   # program-execution evidence: distinct process images + executables dropped in
   # user-writable directories (the high-value triage subset; full disk = $MFT/Amcache later)
   $programs = New-Object System.Collections.ArrayList
@@ -1987,7 +1994,7 @@ $CollectCore = {
 
   [ordered]@{
     host = $host_info; processes = $processes; network = $network
-    registry = $registry; services = $services; users = $users
+    registry = $registry; services = $services; drivers = $drivers; users = $users
     programs = $programs; events = $events; sysmon = $sysmon; extra = $extra
     prefetch = $prefetch; shimcache = $shimcache; filesystem = $filesystem
     browser = $browser; wmi = $wmi; tasks = $tasks; coverage = $coverage
@@ -2188,6 +2195,7 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
     'network.json'   = $result.network
     'users.json'     = $result.users
     'services.json'  = $result.services
+    'drivers.json'   = $result.drivers
     'programs.json'  = $result.programs
     'prefetch.json'  = $result.prefetch
     'shimcache.json' = $result.shimcache

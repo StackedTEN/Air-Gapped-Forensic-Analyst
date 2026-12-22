@@ -1,0 +1,14 @@
+[
+ {
+  "ts": "2026-05-06T02:41:09Z",
+  "event_id": 7045,
+  "channel": "System",
+  "computer": "APP-15",
+  "record_id": 20417,
+  "user": "LocalSystem",
+  "service_name": "WpnHostSvc",
+  "cmdline": "C:\\ProgramData\\Microsoft\\WpnHost\\wpnhost.exe",
+  "process": "wpnhost.exe",
+  "detail": "A new service was installed: WpnHostSvc (C:\\ProgramData\\Microsoft\\WpnHost\\wpnhost.exe)"
+ }
+]

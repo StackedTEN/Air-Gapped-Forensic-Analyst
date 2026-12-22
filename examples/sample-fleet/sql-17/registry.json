@@ -1,0 +1,18 @@
+[
+ {
+  "hive": "HKLM",
+  "key": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+  "value_name": "SecurityHealth",
+  "value_data": "%windir%\\system32\\SecurityHealthSystray.exe",
+  "last_write": "",
+  "category": "run"
+ },
+ {
+  "hive": "HKCU",
+  "key": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+  "value_name": "OneDrive",
+  "value_data": "\"C:\\Users\\adm.north\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe\" /background",
+  "last_write": "",
+  "category": "run"
+ }
+]

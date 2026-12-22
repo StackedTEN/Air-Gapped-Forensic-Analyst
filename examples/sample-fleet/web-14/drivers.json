@@ -1,0 +1,58 @@
+[
+ {
+  "name": "tcpip",
+  "display": "tcpip",
+  "path": "C:\\Windows\\System32\\drivers\\tcpip.sys",
+  "start": "Boot",
+  "state": "Running",
+  "type": "Kernel Driver"
+ },
+ {
+  "name": "Ntfs",
+  "display": "Ntfs",
+  "path": "\\SystemRoot\\System32\\drivers\\Ntfs.sys",
+  "start": "Boot",
+  "state": "Running",
+  "type": "Kernel Driver"
+ },
+ {
+  "name": "disk",
+  "display": "disk",
+  "path": "C:\\Windows\\System32\\drivers\\disk.sys",
+  "start": "Boot",
+  "state": "Running",
+  "type": "Kernel Driver"
+ },
+ {
+  "name": "WdFilter",
+  "display": "WdFilter",
+  "path": "\\SystemRoot\\system32\\drivers\\wd\\WdFilter.sys",
+  "start": "Boot",
+  "state": "Running",
+  "type": "Kernel Driver"
+ },
+ {
+  "name": "srv2",
+  "display": "srv2",
+  "path": "System32\\drivers\\srv2.sys",
+  "start": "Boot",
+  "state": "Running",
+  "type": "Kernel Driver"
+ },
+ {
+  "name": "vmbus",
+  "display": "vmbus",
+  "path": "\\SystemRoot\\System32\\drivers\\vmbus.sys",
+  "start": "Boot",
+  "state": "Running",
+  "type": "Kernel Driver"
+ },
+ {
+  "name": "HTTP",
+  "display": "HTTP",
+  "path": "system32\\drivers\\HTTP.sys",
+  "start": "Boot",
+  "state": "Running",
+  "type": "Kernel Driver"
+ }
+]

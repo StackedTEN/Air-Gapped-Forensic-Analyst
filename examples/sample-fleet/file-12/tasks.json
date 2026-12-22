@@ -1,0 +1,42 @@
+[
+ {
+  "path": "\\Microsoft\\Windows\\Defrag\\",
+  "name": "ScheduledDefrag",
+  "state": "Ready",
+  "author": "",
+  "date": "",
+  "user": "SYSTEM",
+  "run_level": "Highest",
+  "action": "%windir%\\system32\\defrag.exe -c -h -o"
+ },
+ {
+  "path": "\\Microsoft\\Windows\\UpdateOrchestrator\\",
+  "name": "Schedule Scan",
+  "state": "Ready",
+  "author": "",
+  "date": "",
+  "user": "SYSTEM",
+  "run_level": "Highest",
+  "action": "%systemroot%\\system32\\usoclient.exe StartScan"
+ },
+ {
+  "path": "\\",
+  "name": "User_Feed_Synchronization-S-1-5-21-1004336348-1177238915-682003330-1101",
+  "state": "Ready",
+  "author": "",
+  "date": "",
+  "user": "SYSTEM",
+  "run_level": "Highest",
+  "action": "C:\\Windows\\system32\\msfeedssync.exe sync"
+ },
+ {
+  "path": "\\Example\\",
+  "name": "Inventory",
+  "state": "Ready",
+  "author": "",
+  "date": "",
+  "user": "SYSTEM",
+  "run_level": "Highest",
+  "action": "C:\\Program Files\\Example Inventory\\inv.exe /host FILE-12"
+ }
+]

@@ -155,6 +155,11 @@ def create_app(source: dict | None = None):
         from .case_tools import build_case_graph
         return build_case_graph(_case())
 
+    @lru_cache(maxsize=1)
+    def _stack_payload():
+        from .case_tools import case_rare_items
+        return case_rare_items(_case())
+
     @lru_cache(maxsize=64)
     def _host_view(name: str):
         case = _case()
@@ -200,6 +205,11 @@ def create_app(source: dict | None = None):
     def graph():
         _need_case()
         return _graph_payload()
+
+    @app.get("/api/stack")
+    def rare():
+        _need_case()
+        return _stack_payload()
 
     @app.get("/api/host/{name}")
     def host(name: str):

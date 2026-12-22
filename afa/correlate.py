@@ -253,6 +253,8 @@ def _host_model(path: Path, ev, manifest: dict, custody: dict, clock: dict | Non
         # attacker's activity here began: the root-cause time (download / first
         # malicious execution), not merely the first event of any kind
         "compromised": bool(recon.get("malicious_activity")),
+        # "location": all there is against this host is a connected program in a temporary folder
+        "malicious_basis": recon.get("malicious_basis", ""),
         "attack_start": recon.get("root_cause_ts") or earliest,
         "clock": clock or {"measured": False, "note": "no clock measurement in the manifest"},
         "_events": ev.events,   # kept for timeline + directed-edge reconstruction
@@ -700,6 +702,10 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
                       f"indicators (C2 or file hash), so they are part of one campaign. "
                       f"Likely entry: {entry}, where the earliest malicious activity is.")
         confidence = "medium"
+        if not any(h["malicious_basis"] == "evidence" for h in hosts):
+            root_cause = (f"{n} hosts ({hosts_txt}) share an address or a file hash, but on none of them does anything confirm "
+                          f"malicious activity. A product installed on all of them looks the same. Find out what they share first.")
+            confidence = "low"
     elif shared["account"]:
         accts = ", ".join(s["value"] for s in shared["account"])
         root_cause = (f"No lateral movement and no shared C2 or file hash were found. The hosts "
@@ -714,6 +720,10 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
         confidence = "low"
 
     notes: list[str] = []
+    unsure_hosts = [h["host"] for h in hosts if h["malicious_basis"] == "location"]
+    if unsure_hosts:
+        notes.append(f"On {', '.join(unsure_hosts)} the only sign is a program that ran from a temporary folder and was connected to another "
+                     "machine, as installers and updaters are. It is counted as compromised until someone finds out what it is.")
     if path and not entry_model.get("compromised", False):
         notes.append(f"No malicious execution was found on {entry} itself. It is named as the "
                      f"entry because the earliest pivot came from it. Collect deeper from {entry} "

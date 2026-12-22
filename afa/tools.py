@@ -255,7 +255,8 @@ REMOTE_EXEC_SERVICE_RULES: list[dict] = [
     {"label": "command shell run as a service",
      "image": r"(?:^|[\\\s\"])(?:cmd(?:\.exe)?|%comspec%)\"?\s+(?:/[a-z]\s+)*/[ck]\b"},
     {"label": "PowerShell run as a service",
-     "image": r"\b(?:powershell|pwsh)(?:\.exe)?\b.*(?:\s-(?:e|ec|enc|encodedcommand)\s|-nop\b|"
+     # anchored, so that a long run of the same word is read once and not from every start
+     "image": r"(?s)^(?=.*?\b(?:powershell|pwsh)\b).*?(?:\s-(?:e|ec|enc|encodedcommand)\s|-nop\b|"
               r"-w(?:indowstyle)?\s+hid|\biex\b|downloadstring)"},
     {"label": "binary run from a loopback admin share",
      "image": r"\\\\(?:127\.0\.0\.1|localhost|\.)\\(?:admin|c|ipc)\$\\"},
@@ -598,23 +599,42 @@ def detect_lolbins(ev: Evidence) -> dict:
 
 # --- 3b. Command-line / script-block deobfuscation + intent -----------------
 _B64_RE = re.compile(r"[A-Za-z0-9+/]{24,}={0,2}")
-# PowerShell's switch (any prefix of -EncodedCommand, and -ec) with the blob behind it. `robocopy /e`
-# and a bare "-e" are other programs' switches
-_ENC_FLAG_RE = re.compile(r"(?<![\w-])[-/](?:ec|e(?:n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?)?)?)?)?)?)?)?)\s*[:=]?\s+[\"']?([A-Za-z0-9+/]{4,}={0,2})(?![\w\\.:/-])", re.I)
+# PowerShell's switch (any prefix of -EncodedCommand, and -ec) with the blob or the variable behind it.
+# `robocopy /e` is another program's switch, and what follows -File or -Command belongs to the script
+_ENC_FLAG_RE = re.compile(r"(?<![\w-])[-/](?:ec|e(?:n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?)?)?)?)?)?)?)?)\s*[:=]?\s+"
+                          r"(?:[\"']?([A-Za-z0-9+/]{4,}={0,2})(?![\w\\.:/-])|(%\w+%|\$[\w:{(]))", re.I)
 _PS_RE = re.compile(r"\b(?:powershell|pwsh)\b", re.I)
+_PS_REST_RE = re.compile(r"(?<![\w-])[-/](?:f|fi|fil|file|c|co\w{0,5})\b", re.I)
+_HIDDEN_RE = re.compile(r"(?<![\w-])[-/]w(?:i(?:n(?:d\w{0,8})?)?)?\s{0,5}[:\s]\s{0,5}[\"']?(?:h\w{0,5}|1)\b", re.I)
+
+
+def _own_switches(text: str, process: str = "") -> list[str]:
+    """The part of each PowerShell call in a command that PowerShell reads itself."""
+    starts = [m.end() for m in _PS_RE.finditer(text)][:20]
+    if not starts and (process or "").lower() in ("powershell.exe", "pwsh.exe"):
+        starts = [0]
+    out = []
+    for i, a in enumerate(starts):
+        part = text[a:starts[i + 1] if i + 1 < len(starts) else None]
+        rest = _PS_REST_RE.search(part)
+        out.append(part[:rest.start()] if rest else part)
+    return out
 
 
 def _encoded(text: str, process: str = "") -> bool:
-    """A PowerShell command given in base64."""
-    is_ps = bool(_PS_RE.search(text)) or (process or "").lower() in ("powershell.exe", "pwsh.exe")
-    return is_ps and any(len(m.group(1)) % 4 != 1 for m in _ENC_FLAG_RE.finditer(text))
+    """A PowerShell command given in base64, or taken encoded from a variable."""
+    return any(m.group(2) or len(m.group(1)) % 4 != 1 for part in _own_switches(text, process) for m in _ENC_FLAG_RE.finditer(part))
+
+
+def _hidden(text: str, process: str = "") -> bool:
+    return any(_HIDDEN_RE.search(part) for part in _own_switches(text, process))
 
 
 def _packed(token: str) -> bool:
     """A long blob of mixed characters: base64 of something that is not text. A path, a GUID, a hash
     or a long name lacks one of the three character kinds or is less mixed."""
     return (len(token) >= 40 and re.search(r"[a-z]", token) and re.search(r"[A-Z]", token) and len(re.findall(r"\d", token)) >= 3
-            and _shannon_entropy(token) >= 4.0 and not re.search(r"(?:^|/)[A-Za-z]{4,}(?:/[A-Za-z]{4,}){2,}", token))
+            and _shannon_entropy(token) >= 4.0 and not (len(token) <= 200 and re.search(r"(?:^|/)[A-Za-z]{4,}(?:/[A-Za-z]{4,}){2,}", token)))
 
 # intent -> (compiled patterns, technique ids). Pure data; matched against the
 # raw command AND any base64 we decode out of it.
@@ -622,24 +642,29 @@ INTENT_RULES: list[dict] = [
     {"tag": "download_cradle",
      "patterns": [r"net\.webclient", r"downloadstring", r"downloadfile", r"downloaddata",
                   r"invoke-webrequest", r"\biwr\b", r"\bcurl\b", r"\bwget\b",
+                  r"\b(?:irm|invoke-restmethod)\b[^|;\n]{0,80}https?://",
                   r"start-bitstransfer", r"certutil.*https?://"],
      "techniques": ["T1105"], "label": "remote download cradle"},
     {"tag": "in_memory_exec",
      "patterns": [r"\biex\b", r"invoke-expression", r"\[scriptblock\]::create", r"icm\s+-script"],
      "techniques": ["T1059.001"], "label": "in-memory script execution (IEX)"},
+    {"tag": "script_socket",
+     "patterns": [], "together": [(r"net\.sockets\.tcpclient", r"getstream")],
+     "techniques": ["T1059.001"], "label": "a script that talks over a raw socket"},
     {"tag": "reflective_load",
      # a load from bytes. LoadWithPartialName and LoadFrom name a file and are in countless admin scripts
-     "patterns": [r"\[(?:system\.)?reflection\.assembly\]::load\s*\(", r"\[(?:system\.)?appdomain\]::currentdomain\.load\s*\("],
+     "patterns": [r"\[(?:system\.)?reflection\.assembly\]::load\s*\("],
+     "together": [(r"\[(?:system\.)?appdomain\]::currentdomain", r"\.load\s*\("), (r"definedynamicassembly", r"getdelegateforfunctionpointer")],
      "techniques": ["T1055"], "label": "reflective assembly load"},
     {"tag": "amsi_etw_bypass",
      "patterns": [r"amsiutils", r"amsiinitfailed", r"\[ref\]\.assembly\.gettype",
                   r"etweventwrite", r"amsiscanbuffer"],
      "techniques": ["T1562.001"], "label": "AMSI / ETW bypass"},
     {"tag": "process_injection",
-     # writing into another process, or allocating memory and starting a thread in it. DllImport or
-     # one of the calls on its own is how ordinary scripts reach Windows
-     "patterns": [r"writeprocessmemory", r"createremotethread", r"ntcreatethreadex", r"queueuserapc",
-                  r"(?s)virtualalloc.*createthread|createthread.*virtualalloc"],
+     # writing into another process, or allocating memory and running what is put there. DllImport or
+     # VirtualAlloc on its own is how ordinary scripts reach Windows
+     "patterns": [r"writeprocessmemory", r"createremotethread", r"ntcreatethreadex", r"queueuserapc", r"ntmapviewofsection"],
+     "together": [(r"virtualalloc", r"createthread|getdelegateforfunctionpointer|enum\w{0,20}windows|enumsystemlocales|callwindowproc")],
      "techniques": ["T1055"], "label": "in-memory injection primitives"},
 ]
 
@@ -679,9 +704,11 @@ def _try_b64(blob: str) -> str:
             text = raw.decode(enc)
         except (UnicodeDecodeError, LookupError):
             continue
-        # code is ASCII text. Any long name "decodes" as UTF-16 to a run of rare CJK characters
-        printable = sum(1 for c in text if " " <= c <= "~" or c in "\r\n\t")
-        if text and printable / len(text) >= 0.85:
+        # code is mostly ASCII, whatever language its strings are in. Any long name "decodes" as UTF-16
+        # to a run of rare CJK characters
+        printable = sum(1 for c in text if c.isprintable() or c in "\r\n\t")
+        ascii_ = sum(1 for c in text if " " <= c <= "~" or c in "\r\n\t")
+        if text and printable / len(text) >= 0.85 and ascii_ / len(text) >= 0.6:
             return text.replace("\x00", "")
     return ""
 
@@ -703,6 +730,25 @@ def _decode_command(text: str) -> tuple[str, bool]:
     return ("\n".join(decoded), had_encoding)
 
 
+# "{2}{0}{1}" -f ...; the bounds and the look-behind keep a long run of placeholders linear
+_FORMAT_RE = re.compile(r"(?<!\})((?:\{\d{1,3}\}){2,60})(?=[^'\"]{0,40}['\"]\s{0,5}\)?\s{0,5}-f\b)")
+_REASSEMBLY = [re.compile(p) for p in (
+    r"\[char\]\s{0,5}\(?\s{0,5}(?:0x)?\d(?:.{0,60}?\[char\]\s{0,5}\(?\s{0,5}(?:0x)?\d){2}",              # [char]73+[char]69+[char]88
+    r"\(\s{0,5}(?:(['\"]).{1,4}?\1\s{0,5},\s{0,5}){1,60}(['\"]).{1,4}?\2\s{0,5}\)\s{0,5}-join",               # ('ie','x') -join
+    r"\[char\[\]\]\s{0,5}\(?\s{0,5}\d{1,3}\s{0,5},",                                                    # [char[]](73,69,88)
+    r"\d{1,3}\s{0,5},\s{0,5}\d{1,3}\s{0,5}\)?\s{0,5}\|\s{0,5}(?:%|foreach(?:-object)?)\s{0,5}\{[^}]{0,80}\[char\]",   # 73,69,88|%{[char]$_}
+    r"-split\s{0,5}['\"][^'\"]{0,20}['\"]\s{0,5}\)?\s{0,5}\|\s{0,5}(?:%|foreach(?:-object)?)\s{0,5}\{[^}]{0,80}\[char\]",
+    r"\$(?:env:)?\w{1,40}\[\s{0,5}\d{1,3}(?:\s{0,5},\s{0,5}\d{1,3}){2,40}\s{0,5}\]\s{0,5}-join",             # $env:comspec[4,24,25]-join''
+    r"-join[^;\n]{0,80}\[\s{0,5}-1\s{0,5}\.\.|\[\s{0,5}-1\s{0,5}\.\.[^\]]{0,40}\]\s{0,5}\)?\s{0,5}-join",       # a reversed string
+)]
+
+
+def _intent_matches(rule: dict, text: str) -> bool:
+    """One of the rule's patterns, or both halves of one of its pairs, in any order."""
+    return any(re.search(p, text) for p in rule["patterns"]) or any(
+        re.search(a, text) and re.search(b, text) for a, b in rule.get("together", ()))
+
+
 def analyze_command_intent(ev: Evidence) -> dict:
     """Decode obfuscated commands and classify intent (download/exec/inject/bypass).
 
@@ -722,7 +768,7 @@ def analyze_command_intent(ev: Evidence) -> dict:
         tags: list[str] = []
         techniques: list[str] = []
         for rule in INTENT_RULES:
-            if any(re.search(p, scan) for p in rule["patterns"]):
+            if _intent_matches(rule, scan):
                 tags.append(rule["tag"])
                 for t in rule["techniques"]:
                     if t not in techniques:
@@ -742,14 +788,12 @@ def analyze_command_intent(ev: Evidence) -> dict:
         # text means something else (certutil -urlcache -split is a certutil switch),
         # so the reassembly tell only counts in a PowerShell command or script block.
         is_ps = (rec["process"].lower() in ("powershell.exe", "pwsh.exe")
-                 or rec["event_id"] == 4104 or re.search(r"\b(?:powershell|pwsh)\b", low))
+                 or rec["event_id"] == 4104 or bool(_PS_RE.search(low)))
         # joining a list is everyday code; joining a command's pieces, or numbers turned into letters, is not
-        if is_ps and (len(re.findall(r"\[char\]\s*\(?\s*(?:0x)?\d", low)) >= 3 or re.search(
-                r"\(\s*(?:'[^']{1,4}'\s*,\s*)+'[^']{1,4}'\s*\)\s*-join|-split\s*'[^']*'\s*\|\s*(?:%|foreach\S*)\s*\{[^}]*\[char\]", low)):
+        if is_ps and any(p.search(low) for p in _REASSEMBLY):
             obf_reasons.append("char-array / join-split reassembly")
         # placeholders out of order, as in "{2}{0}{1}" -f 'x','y','z'. In order is ordinary formatting
-        if any([int(n) for n in re.findall(r"\d+", m.group(1))] != sorted(int(n) for n in re.findall(r"\d+", m.group(1)))
-               for m in re.finditer(r"((?:\{\d+\}){2,})[^'\"]{0,40}['\"]\s*\)?\s*-f\b", low)):
+        if any(sorted(n) != n for n in ([int(x) for x in re.findall(r"\d+", m.group(1))] for m in _FORMAT_RE.finditer(low))):
             obf_reasons.append("format-string obfuscation")
         if len(token) >= 200:
             obf_reasons.append("very long single-line base64")
@@ -984,7 +1028,8 @@ def _lolbin_ev(ev: Evidence, *ids: str) -> list[str]:
 
 
 def _intent_ev(ev: Evidence, *ids: str) -> list[str]:
-    return [i["provenance"] for i in analyze_command_intent(ev)["items"]
+    # map_attack reads the commands once and keeps the answer on the evidence while its rules run
+    return [i["provenance"] for i in (ev.__dict__.get("_intent") or analyze_command_intent(ev))["items"]
             if any(t in ids for t in i["techniques"])]
 
 
@@ -1038,24 +1083,56 @@ def _comes_with_windows(w: dict) -> bool:
 
 
 # where installed programs live; a path that leaves it again ("..") does not count
-_PROGRAM_FOLDERS = re.compile(r'^\W*(?:(?:\\\?\?\\)?[a-z]:\\(?:windows|program files(?: \(x86\))?|programdata\\microsoft\\windows defender)\\|(?:\\systemroot|%systemroot%|%windir%|%programfiles(?:\(x86\))?%)\\|system32\\)', re.I)
+_PROGRAM_FOLDERS = re.compile(r'^\W*(?:(?:\\\?\?\\)?[a-z]:\\(?:windows|program files(?: \(x86\))?|progra~[12])\\|(?:\\systemroot|%systemroot%|%windir%|%programfiles(?:\(x86\))?%)\\|system32\\)', re.I)
+_DEFENDER = re.compile(r"[a-z]:\\(?:programdata\\microsoft\\windows defender|program files\\windows defender)\\(?!.*\.\.)", re.I)
+# places where ordinary users can write, also as variables and short names, and other machines' shares.
+# A domain's own logon scripts (NETLOGON, SYSVOL) are the one share every member runs from
+_ODD_PLACE = re.compile(
+    r"\\(?:users|perflogs|temp|tmp|downloads|appdata|\$recycle\.bin)\\|[a-z]:\\users~?\d?\\|\\programdata\\|\\progra~3\\"
+    r"|\\windows\\(?:tasks|debug|tracing|temp)\\|\\spool\\drivers\\color\\|\.\.\\"
+    r"|%(?:temp|tmp|appdata|localappdata|public|programdata|allusersprofile|userprofile)%|\$\{?env:(?:temp|tmp|appdata|localappdata|public|programdata|userprofile)\b"
+    r"|(?<![\w:\\])\\\\(?![?.]\\)(?![^\\\s]{1,255}\\(?:netlogon|sysvol)\\)[\w.$-]{1,255}\\|https?://", re.I)
+_DUMPING = re.compile(r"sekurlsa::|lsadump::|invoke-mimikatz|privilege::debug|comsvcs(?:\.dll)?[\s,\"']{1,5}(?:minidump|#\+?0*24)|minidump\s+\d|procdump\S*\s[^|;]{0,80}lsass", re.I)
+_TAMPER = re.compile(r"(?:set|add)-mppreference\b[^|;\n]{0,200}-(?:disable|exclusion)", re.I)
+# programs that run what they are given: their own place says nothing, their arguments do
+_HOST_PROGRAMS = re.compile(r"(?:^|[\\\s\"'/])(?:cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|msiexec|installutil|regasm|regsvcs|msbuild|forfiles|conhost)(?:\.exe)?(?=[\s\"']|$)|%comspec%", re.I)
+_IN_WINDOWS_ITSELF = re.compile(r'^\W*(?:(?:\\\?\?\\)?[a-z]:\\windows|\\systemroot|%systemroot%|%windir%)\\[^\\"\s]{1,80}(?=[\s"]|$)', re.I)
+
+
+def _odd_place(command: str) -> bool:
+    return bool(_ODD_PLACE.search(_DEFENDER.sub("", command or "")))
 
 
 def _in_program_folder(command: str) -> bool:
-    low = (command or "").lower()
-    return bool(_PROGRAM_FOLDERS.match(low)) and ".." not in low and not any(s in low for s in (*SUSPICIOUS_PATHS, "\\downloads\\", "\\windows\\tasks\\"))
+    return bool(_DEFENDER.search(command or "") or _PROGRAM_FOLDERS.match(command or "")) and not _odd_place(command)
 
 
 def _telling(command: str, process: str = "") -> bool:
-    """A command that shows more than which program ran: encoded, hidden, downloading, or an abused tool."""
+    """A command that shows more than which program ran. Only a command with none of these marks is
+    ordinary: encoded, hidden, downloading, an abused tool, credential dumping, Defender switched off,
+    or anything in a place where users can write or on another machine."""
+    if not command:
+        return False
+    if _alarming(command, process) or _odd_place(command):
+        return True
+    low = command.lower()
+    scan = low + "\n" + _decode_command(command)[0].lower()
+    return any(_intent_matches(r, scan) for r in INTENT_RULES) or any(
+        all(re.search(p, low) for p in r["patterns"]) for r in LOLBIN_RULES)
+
+
+def _alarming(command: str, process: str = "") -> bool:
+    """The part of `_telling` that ordinary administration does not explain: enough to be the first
+    malicious activity on a host."""
     if not command:
         return False
     low = command.lower()
-    if _encoded(command, process) or (re.search(r"[-/]w(?:in\w*)?\s+(?:hidden|1)\b", low) and (_PS_RE.search(low) or process.lower() in ("powershell.exe", "pwsh.exe"))):
+    if _encoded(command, process) or _hidden(command, process) or _DUMPING.search(command) or _TAMPER.search(command) or any(
+            p in low for p in SUSPICIOUS_PATHS):
         return True
     scan = low + "\n" + _decode_command(command)[0].lower()
-    return any(re.search(p, scan) for r in INTENT_RULES for p in r["patterns"]) or any(
-        all(re.search(p, low) for p in r["patterns"]) for r in LOLBIN_RULES)
+    tags = {r["tag"] for r in INTENT_RULES if _intent_matches(r, scan)}
+    return bool(tags & {"amsi_etw_bypass", "process_injection", "script_socket"} or {"download_cradle", "in_memory_exec"} <= tags)
 
 
 def _powershell_ev(ev: Evidence, telling: bool) -> list[str]:
@@ -1072,12 +1149,25 @@ def _odd_place_ev(ev: Evidence, windows_name: bool) -> list[str]:
 
 
 def _service_key_ev(ev: Evidence, telling: bool) -> list[str]:
-    """Registered services whose program sits where users can write. ProgramData alone is not telling:
-    package managers and Defender itself run services from there."""
-    rows = [r for r in ev.registry if r["category"] == "service" and r["value_name"] == "ImagePath"
-            and _is_suspicious_path(r.get("value_data") or "") and not _in_program_folder(r.get("value_data") or "")]
-    return [_r(r) for r in rows if ("\\programdata\\" not in r["value_data"].lower()
-                                    or any(s in r["value_data"].lower() for s in (*SUSPICIOUS_PATHS, "\\downloads\\"))) == telling]
+    """Registered services that run something from a place where users can write. A program in ProgramData
+    is not telling on its own: package managers run services from there. A script host given a file there is."""
+    out = []
+    for row in ev.registry:
+        cmd = row.get("value_data") or ""
+        if row["category"] != "service" or row["value_name"] != "ImagePath" or not (_odd_place(cmd) or _alarming(cmd)):
+            continue
+        own = re.match(r'^\W*[a-z]:\\programdata\\[^"]*?\.(?:exe|sys)\b', cmd, re.I)
+        rest = cmd[own.end():] if own else cmd
+        plain = bool(own) and ".." not in cmd and not _HOST_PROGRAMS.search(rest) and not _odd_place(rest) and not _alarming(cmd)
+        if plain != telling:
+            out.append(_r(row))
+    return out
+
+
+def _is_sysmons_own(ev: Evidence, e: dict, cmd: str) -> bool:
+    """Sysmon installs itself straight into the Windows folder, on a host that has its log."""
+    m = re.match(r'^\W*(?:[a-z]:\\windows|%systemroot%)\\(sysmon(?:64a?)?(?=\.exe)|sysmondrv(?=\.sys))\.\w{3}\W*$', cmd, re.I)
+    return bool(m) and sysmon.present(ev) and (e.get("service_name") or "").lower() == m.group(1).lower()
 
 
 def _service_install_ev(ev: Evidence, telling: bool) -> list[str]:
@@ -1087,8 +1177,10 @@ def _service_install_ev(ev: Evidence, telling: bool) -> list[str]:
         cmd = e.get("cmdline") or ""
         if e["event_id"] not in SERVICE_INSTALL_IDS or _remote_exec_label(e.get("service_name") or "", cmd):
             continue
-        # with no command recorded there is nothing to call ordinary, and nothing to call telling
-        if (bool(cmd) and (not _in_program_folder(cmd) or _telling(cmd))) == telling:
+        # with no command recorded there is nothing to call telling. A program put straight into the
+        # Windows folder is what remote-execution tools do (Impacket, Metasploit)
+        odd = bool(cmd) and (not _in_program_folder(cmd) or _telling(cmd) or bool(_IN_WINDOWS_ITSELF.match(cmd)))
+        if (odd and not _is_sysmons_own(ev, e, cmd)) == telling:
             out.append(_e(e))
     return out
 
@@ -1096,16 +1188,11 @@ def _service_install_ev(ev: Evidence, telling: bool) -> list[str]:
 def _task_ev(ev: Evidence, telling: bool) -> list[str]:
     remote = {(i.get("ts"), i.get("task_name")) for i in scheduled_tasks(ev)["items"] if i.get("remote_created")}
     return [_e(e) for e in ev.events if e["event_id"] == 4698 and bool(
-        (e.get("ts"), e.get("task_name")) in remote or _telling(e.get("cmdline") or "") or _is_suspicious_path(_task_text(e))) == telling]
-
-
-def _task_text(e: dict) -> str:
-    return f"{e.get('cmdline') or ''} {e.get('detail') or ''}"
+        (e.get("ts"), e.get("task_name")) in remote or _telling(f"{e.get('cmdline') or ''} {e.get('detail') or ''}")) == telling]
 
 
 def _rundll32_ev(ev: Evidence, telling: bool) -> list[str]:
-    return [_e(e) for e in ev.events if (e["process"] or "").lower() == "rundll32.exe"
-            and bool(_is_suspicious_path(e.get("cmdline") or "") or _telling(e.get("cmdline") or "")) == telling]
+    return [_e(e) for e in ev.events if (e["process"] or "").lower() == "rundll32.exe" and _telling(e.get("cmdline") or "") == telling]
 
 
 def _wmi_evidence(ev: Evidence, telling: bool = True) -> list[str]:
@@ -1346,6 +1433,14 @@ def map_attack(ev: Evidence) -> dict:
     `ordinary` lists what also fits everyday administration (a service installed from Program Files, a
     PowerShell start with a plain command, a USB stick). It is shown, never counted as a technique.
     """
+    ev.__dict__["_intent"] = analyze_command_intent(ev)
+    try:
+        return _map_attack(ev)
+    finally:
+        ev.__dict__.pop("_intent", None)
+
+
+def _map_attack(ev: Evidence) -> dict:
     backdated = backdated_times(ev)
     techniques = []
     for rule in ATTACK_RULES:

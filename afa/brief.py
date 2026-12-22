@@ -32,11 +32,11 @@ def build_brief(ev: Evidence) -> dict:
     deleted = filesystem_timeline(ev).get("deleted_suspicious", [])
     powershell = sorted(t for t in [e.get("ts") or "" for e in ev.events if e.get("process") == "powershell.exe" and _telling(e.get("cmdline") or "", "powershell.exe")]
                         + [p.get("created") or "" for p in ev.processes if (p.get("name") or "").lower() == "powershell.exe" and _telling(p.get("cmdline") or "", "powershell.exe")])
-    basis = (_malicious_origin(ev, attack) or ("", "", ""))[2]
+    basis = (_malicious_origin(ev) or ("", "", ""))[2]
 
     key_findings: list[str] = []
     if powershell:
-        key_findings.append(f"PowerShell ran a command that was encoded, hidden or downloading, first at {powershell[0] or 'an unrecorded time'}.")
+        key_findings.append(f"PowerShell ran a command that stands out, first at {powershell[0] or 'an unrecorded time'}.")
     if lolbins["count"]:
         key_findings.append(f"Living-off-the-land binary abuse: {', '.join(lolbins['binaries'])} "
                             f"({lolbins['count']} command(s)).")
@@ -76,19 +76,24 @@ def build_brief(ev: Evidence) -> dict:
     tactics = attack["tactics_covered"]
     held = [w for t, w in (("Persistence", "persistence"), ("Command and Control", "traffic that fits command and control"),
                            ("Exfiltration", "data leaving"), ("Impact", "damage")) if t in attack["tactics"]]
-    if not basis and not attack["technique_count"]:
-        severity = "None found"
-        assessment = "Nothing in what was collected points to an intrusion. That is not proof of a clean host: see the gaps."
-    elif basis != "evidence":
+    # what a program in a temporary folder brings along by itself is no sign on its own
+    firm = [t for t in attack["techniques"] if not (basis == "location" and t["id"] in ("T1036.005", "T1071.001"))]
+    odd = any(o["id"] == "T1036.005" for o in attack["ordinary"])
+    known = "" if basis == "evidence" else " No first malicious program was identified, so how it began is open."
+    if not basis and not firm:
+        severity = "Low" if odd else "None found"
+        assessment = ("Nothing in what was collected shows an intrusion. A program did run from a temporary folder: find out what it is." if odd else
+                      "Nothing in what was collected points to an intrusion. That is not proof of a clean host: see the gaps.")
+    elif basis != "evidence" and len(firm) < 3:
         severity = "Moderate"
         assessment = "Some records need a closer look. Nothing collected confirms a compromise."
     elif anti["count"] and tactics >= 5:
         severity = "Critical"
         assessment = (f"An intrusion across {tactics} tactics{', with ' + ', '.join(held) if held else ''} and deliberate "
-                      "anti-forensics. Treat as a confirmed compromise.")
+                      f"anti-forensics. Treat as a confirmed compromise.{known}")
     elif tactics >= 3:
         severity = "High"
-        assessment = f"Malicious activity across {tactics} tactics{', with ' + ', '.join(held) if held else ''}."
+        assessment = f"Malicious activity across {tactics} tactics{', with ' + ', '.join(held) if held else ''}.{known}"
     else:
         severity = "Moderate"
         assessment = "Suspicious activity warranting full investigation."

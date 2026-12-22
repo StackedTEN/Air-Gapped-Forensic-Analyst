@@ -17,7 +17,7 @@ from .loader import Evidence
 from . import coverage as _coverage
 from . import exfil as _exfil
 from .tools import (_is_external, SUSPICIOUS_PATHS, TACTIC_ORDER, _is_suspicious_path,
-                    _remote_host, _telling, account_changes, analyze_command_intent,
+                    _alarming, _remote_host, account_changes, analyze_command_intent,
                     browser_history, corroborated_c2, detect_antiforensics,
                     detect_lolbins, detect_timestomping,
                     filesystem_timeline, list_autoruns, map_attack, shimcache_entries, wmi_persistence)
@@ -80,26 +80,37 @@ def _parent_map(ev: Evidence) -> dict[str, str]:
     return parents
 
 
-def _malicious_origin(ev: Evidence, attack: dict | None = None):
+def _malicious_origin(ev: Evidence):
     """Find the earliest malicious process and its parent (the chain's foothold).
 
     Returns (time, name, basis). `basis` is "location" when all there is against the process is that it
-    ran from a temporary folder, as installers and updaters do every day, and that it had a
-    connection to the outside. Without even that connection it is not an origin at all."""
-    from .sysmon import _SYSTEM_NAMES
+    ran from a temporary folder, as installers and updaters do every day, and that it was connected to
+    another machine. Without even that connection it is not an origin at all."""
+    from .sysmon import _SYSTEM_NAMES, sysmon_findings
     cands = []
-    out = {(c["via"] or "").lower() for c in corroborated_c2(ev)}
-    named = " ".join(e for t in (attack or map_attack(ev))["techniques"] if t["id"] not in ("T1036.005", "T1071.001") for e in t["evidence"]).lower()
+    linked = {(n.get("process") or "").lower() for n in ev.network
+              if (h := _remote_host(n.get("remote", ""))) and not h.startswith(("127.", "0.0.0.0", "::", "[::", "*"))}
+    # what else on the host starts programs: a process named there, by its whole path or file name, is tied to it
+    starts = [e.get("cmdline") or "" for e in ev.events if e.get("event_id") in (7045, 4697, 4698)] + [
+        e.get("detail") or "" for e in ev.events if e.get("event_id") == 4698] + [
+        r.get("value_data") or "" for r in ev.registry if r.get("category") in ("run", "service")] + [w.get("command") or "" for w in ev.wmi] + [
+        str(i.get("provenance") or "") for i in sysmon_findings(ev)["items"]]
+    starts = "\n".join(str(x) for x in starts).lower()
+
+    def tied(name: str, path: str) -> bool:
+        return bool(path and path in starts) or bool(name and re.search(rf"(?<![\w.\-~]){re.escape(name)}(?![\w.\-~])", starts))
     for p in ev.processes:
-        nm, cmd, path = (p.get("name") or "").lower(), (p.get("cmdline") or "").lower(), (p.get("path") or "").lower()
-        if nm == "powershell.exe" and _telling(p.get("cmdline") or "", nm):
+        nm, cmd, path = (p.get("name") or "").lower(), p.get("cmdline") or "", (p.get("path") or "").lower()
+        if nm in ("powershell.exe", "pwsh.exe") and _alarming(cmd, nm):
             cands.append((p.get("created", ""), nm, "evidence"))
         elif any(s in path for s in SUSPICIOUS_PATHS):
-            sure = "\\users\\public\\" in path or nm in _SYSTEM_NAMES or (nm and nm in named)
-            if sure or nm in out:
+            # its own folder is in its command line, so only the arguments are read
+            args = re.sub(re.escape(path), "", cmd, flags=re.I)
+            sure = "\\users\\public\\" in path or nm in _SYSTEM_NAMES or _alarming(args, nm) or tied(nm, path)
+            if sure or nm in linked:
                 cands.append((p.get("created", ""), nm, "evidence" if sure else "location"))
     for e in ev.events:
-        if e.get("event_id") == 4688 and e.get("process") == "powershell.exe" and _telling(e.get("cmdline") or "", "powershell.exe"):
+        if e.get("event_id") == 4688 and e.get("process") == "powershell.exe" and _alarming(e.get("cmdline") or "", "powershell.exe"):
             cands.append((e.get("ts", ""), "powershell.exe", "evidence"))
     cands = [c for c in cands if c[0]] or cands
     if not cands:
@@ -177,7 +188,7 @@ def _initial_access(ev: Evidence, origin=None):
     firstrun = f" First written to disk at {fw}." if fw and fw != ts else ""
     if basis == "location":
         return (f"No root cause is established. The earliest activity that stands out is {name}{when}{via}: it ran from a temporary "
-                f"folder and had a connection to an outside address. Installers and updaters do the same, and nothing else in this "
+                f"folder and was connected to another machine. Installers and updaters do the same, and nothing else in this "
                 f"collection ties it to an attack. Find out what it is first.{firstrun}", "low", when_ts, False)
     return (f"Most likely root cause: {vector}. The earliest malicious activity was "
             f"{name}{when}{via}.{firstrun}", conf, when_ts, parent in LATERAL_PARENTS)
@@ -347,7 +358,7 @@ def _order_chain(by_phase: dict) -> list[dict]:
 
 def build_reconstruction(ev: Evidence) -> dict:
     attack = map_attack(ev)
-    origin = _malicious_origin(ev, attack)
+    origin = _malicious_origin(ev)
     root_cause, rc_conf, rc_ts, rc_lateral = _initial_access(ev, origin)
     iocs = extract_iocs(ev)
     stomped_dt = {timeutil.parse(t) for t in
@@ -372,8 +383,10 @@ def build_reconstruction(ev: Evidence) -> dict:
     summary = {
         "evidence": f"Confirmed compromise of {ev.host}: a {len(chain)}-phase intrusion spanning {n} ATT&CK techniques. {root_cause}",
         "location": f"Possible compromise of {ev.host}, not confirmed. {n} ATT&CK technique(s) have evidence. {root_cause}",
-        "": f"No malicious execution was found on {ev.host}. " + (f"{n} ATT&CK technique(s) have evidence that needs a closer look." if n else
-                                                                   "No ATT&CK technique has evidence in what was collected, which does not prove the host clean."),
+        "": (f"No first malicious program was found on {ev.host}, but {n} ATT&CK technique(s) have evidence and need a closer look: "
+             f"{', '.join(t['id'] for t in attack['techniques'])}." if n else
+             f"No malicious execution was found on {ev.host}, and no ATT&CK technique has evidence in what was collected. That does not prove the host clean."
+             + (" A program that ran from a temporary folder is not explained." if any(o["id"] == "T1036.005" for o in attack["ordinary"]) else "")),
     }[basis]
     return {
         "host": ev.host, "root_cause": root_cause, "root_cause_confidence": rc_conf,
@@ -381,7 +394,7 @@ def build_reconstruction(ev: Evidence) -> dict:
         # and whether any malicious execution was found at all. Cross-host correlation
         # uses both to pick the entry host and to order the attack path in time.
         "root_cause_ts": rc_ts, "malicious_activity": origin is not None,
-        # "evidence", "location" (a program in a temporary folder with an outside connection, nothing more) or ""
+        # "evidence", "location" (a program in a temporary folder, connected to another machine, nothing more) or ""
         "malicious_basis": basis,
         # the first malicious process was started from another machine (PsExec, WinRM,
         # WMI): the host's own evidence says it was reached, not where the attack began

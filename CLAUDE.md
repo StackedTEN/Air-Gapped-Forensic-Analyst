@@ -17,7 +17,11 @@ This is the whole point of the project, not a style preference. The model orches
   never counted: a plain PowerShell start, a service installed from Program Files, a USB stick, Windows' own WMI subscription. A mapped
   technique needs something in the record that says more. `tests/test_calibration.py` holds what a clean Windows Server really recorded,
   with an attacker's twin for each row, and the Windows workflow checks a real clean host. A new rule needs both.
-- A program that only ran from a temporary folder is a `location` basis: possible, never confirmed, and only with an outside connection.
+  Ordinary means that **nothing** in the record stands out (`_telling` in `afa/tools.py`): never add a pattern for "ordinary", only for what
+  stands out. Every row lands in one of the two lists. A command that names a place where users can write, another machine or a hidden,
+  encoded or downloading PowerShell is telling, whatever program starts it. `_alarming` is the smaller part that can name a first malicious program.
+- A program that only ran from a temporary folder is a `location` basis: possible, never confirmed, and only when it was connected to another machine.
+- Patterns here read text an attacker wrote. Bound every repeat, and add the text to the stalling test.
 - When you can't write a deterministic resolver for a question, that's the signal it's an analyst judgment call — surface it as a stated gap (see `rootcause`'s "what's missing" section), do **not** let the model assert it.
 - Stay calibrated, not confident: root cause carries an explicit confidence and an honest list of missing telemetry. Naming an unsupported root cause is the exact failure this project exists to prevent.
 
@@ -410,7 +414,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **612 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **714 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

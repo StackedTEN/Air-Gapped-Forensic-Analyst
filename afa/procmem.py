@@ -1,7 +1,9 @@
 """What reading process memory showed: was code put there, or changed, that no program file explains?
 
 `process_memory.json` (collector 2.13+, only with -ProcessMemorySeconds) holds what each check
-found: addresses, sizes, hashes and names, never the memory itself. LSASS is not in it.
+found: addresses, sizes, hashes and names, never the memory itself. Of LSASS (collector 2.15+)
+only code and the first page of each loaded file were read, never a data page, so this can say
+whether its code was changed and never whether credentials were taken.
 
 A finding (security products, packers and hot patches explain neither):
   T1055.012  the place where Windows says a process's own program file is holds another program,
@@ -30,20 +32,22 @@ LONG = 256          # bytes in one change, or changed within 512 bytes of a thre
 JUMP = 16           # bytes; the longest jump a security product writes over a function's start is 14
 SHOWN = 20
 RUNTIMES = {"clr.dll", "coreclr.dll", "mscorwks.dll"}     # .NET rewrites a few of its own functions in every process that uses it
-OWN, CODE, OTHER, HIDDEN, START, DATA, SHUT = ("own program replaced in memory", "changed program code", "another program than the file on disk",
-                                         "program in memory no file explains", "code that finds its own way", "data that can be run", "loaded file that cannot be read")
+OWN, CODE, OTHER, HIDDEN, START, DATA, SHUT, IN_LSASS = ("own program replaced in memory", "changed program code", "another program than the file on disk",
+                                         "program in memory no file explains", "code that finds its own way", "data that can be run", "loaded file that cannot be read", "code in LSASS that no program file explains")
 # functions that report to Windows' own watchers; changing their first bytes silences the report
 WATCH = {"amsiscanbuffer": "the antimalware scan of scripts", "amsiscanstring": "the antimalware scan of scripts", "amsiopensession": "the antimalware scan of scripts",
          "amsiinitialize": "the antimalware scan of scripts", "etweventwrite": "event tracing", "etweventwritefull": "event tracing", "etweventwriteex": "event tracing",
          "etweventwritetransfer": "event tracing", "nttraceevent": "event tracing", "zwtraceevent": "event tracing"}
 LIMITS = [
     "It is one moment. Code that had ended or cleaned up after itself is not in it.",
-    "LSASS was not read, so nothing is said about code inside it.",
     "Windows says which pages of code a process no longer shares with the file, and those are compared. A page it still shares is compared only where a program starts, and once for each library at each address, so other content mapped under a file's name can be missed.",
     "Only code is compared. Changed data, such as a table of function addresses, does not show.",
     "Memory that was not executable at that moment, as code that hides while it sleeps, was not read unless it belongs to a program file.",
     "The comparison trusts the file on disk. If that was replaced too, compare its hash and signature.",
 ]
+LSASS_READ = ("In LSASS only code and the first page of each loaded file were read, never a data page. Injected code, replaced code and hooks show there. A header or an address that was put into data does not, "
+              "and whether credentials were taken does not: that comes from who opened LSASS.")
+LSASS_NOT_READ = "LSASS was not read, so nothing is said about code inside it."
 NOT_ASKED = ("Process memory was not read on this host (it is off unless the collector is given -ProcessMemorySeconds), "
              "so nothing is said about injected or changed code. That is not a clean result.")
 
@@ -72,7 +76,9 @@ def _bad(m: dict) -> int:
 def process_memory(ev) -> dict:
     """What reading process memory showed: programs replaced in memory, code that no longer matches its file on disk, and what unexplained executable memory starts like, as findings and leads."""
     m = getattr(ev, "process_memory", None) or {}
-    base = {"count": 0, "items": [], "engines": [], "patches": [], "runtime": [], "starts": [], "files_not_compared": [], "not_read": [], "present": False, "quiet": "", "limits": LIMITS,
+    lsass = next((p for p in _rows(m.get("processes")) if p.get("code_only") is True), None)
+    limits = LIMITS[:1] + [LSASS_READ if lsass else LSASS_NOT_READ] + LIMITS[1:]
+    base = {"count": 0, "items": [], "engines": [], "patches": [], "runtime": [], "starts": [], "files_not_compared": [], "not_read": [], "present": False, "quiet": "", "limits": limits, "lsass_read": bool(lsass),
             "read_at": "", "processes_read": 0, "processes_listed": 0}
     if not m:
         state = coverage.source_state(ev, "process memory")
@@ -126,7 +132,16 @@ def process_memory(ev) -> dict:
         elif main.get("state") == "another file":
             add(OWN, p, "lead", f"{who(p)} has {main.get('holds')} where Windows says its own program is.", [line(p, f"at {main.get('address')}: {main.get('holds')}")],
                 "A program that was renamed while it ran, as updaters do, looks the same.", ["whether the file was renamed at that time", dump])
+        elif main.get("state") == "not loaded":
+            add(OWN, p, "lead", f"{who(p)} has no file loaded from the path of its own program.", [line(p, "no loaded file has the name Windows gives for this process")],
+                "A program file that was renamed while it ran looks the same.", ["whether the file was renamed at that time", dump])
         odd_starts = _rows(p.get("thread_starts"))
+        if p.get("code_only") is True and (_num(p.get("regions_total")) or odd_starts):       # the live tier left LSASS alone, so this is said here
+            n = _num(p.get("regions_total"))
+            add(IN_LSASS, p, "lead", f"{who(p)} has {n} region(s) of executable memory that no program file explains" + (f", and {len(odd_starts)} of its threads start outside every program file" if odd_starts else "") + ".",
+                [line(p, f"memory at {r.get('base')}, {_mb(r.get('size'))}, {r.get('type')}, {r.get('protect')}, starts like: {r.get('starts_like') or 'not read'}") for r in regions[:10]]
+                + [line(p, f"thread {t.get('tid')} starts at {t.get('start')}: {t.get('looks') or t.get('state') or 'not read'}") for t in odd_starts[:10]],
+                "LSASS compiles no code of its own. Security products do put small pieces of code into it.", ["which product on this host does this", "a Sysmon 8 or 10 record of a process that opened LSASS", dump], threads=len(odd_starts))
         places = sorted((_num(t.get("start")), n) for n, t in enumerate(odd_starts))
         for r in regions:
             replaced = main.get("state") == "not a program file" and r.get("base") == main.get("address")      # already said above
@@ -235,7 +250,7 @@ def process_memory(ev) -> dict:
         add(SHUT, p, "lead", f"In {some([g[0] for g in group])}, {_num(f.get('unreadable'))} page(s) of {path} that hold its header or code could not be read, because the process has closed them to reading.",
             [line(g[0], f"{path} at {g[1].get('base')}: {_num(g[1].get('unreadable'))} page(s) not readable") for g in group[:SHOWN]],
             "Copy protection does this. So does code that hides while it sleeps.", ["whether the program is known to do this", dump], path=path)
-    order = {OWN: 0, CODE: 1, HIDDEN: 2, START: 3, OTHER: 4, SHUT: 5, DATA: 6}
+    order = {OWN: 0, CODE: 1, IN_LSASS: 1, HIDDEN: 2, START: 3, OTHER: 4, SHUT: 5, DATA: 6}
     items.sort(key=lambda i: (i["level"] != "finding", not i["threads"], not i.get("silences"), order[i["kind"]], _num(i["pid"]), i["statement"]))
 
     hooks = [{"file": str(g[0][1].get("path")), "into": ", ".join(sorted({str(r.get("jumps_to_file")) for r in _rows(g[0][1].get("runs"))})), "processes": len(g),
@@ -246,7 +261,8 @@ def process_memory(ev) -> dict:
     unseen = sum(max(0, _num(p.get("regions_total")) - _num(p.get("regions_looked_at"))) + _num(p.get("regions_unread")) for p in procs)
     missing = sorted(_rows(m.get("files_not_compared")), key=lambda x: (not x.get("main"), not _runs_from_users(x.get("path")), str(x.get("path"))))
     total = m.get("totals") if isinstance(m.get("totals"), dict) else {}
-    note = [f"{_num(m.get('processes_read'))} of {_num(m.get('processes_listed'))} processes were read at {at}: {_mb(total.get('bytes_read'))} in {_num(total.get('reads')):,} reads. LSASS was not read."]
+    note = [f"{_num(m.get('processes_read'))} of {_num(m.get('processes_listed'))} processes were read at {at}: {_mb(total.get('bytes_read'))} in {_num(total.get('reads')):,} reads. " + (
+        f"In LSASS code and file headers were read, never its data: {_num(lsass.get('files_compared'))} of {_num(lsass.get('files_loaded'))} loaded files were compared." if lsass else "LSASS was not read.")]
     if at and items:
         note.append("When any of this was done is not known, only that it was there at that time.")
     for rows, words in (([x for x in refused if x.get("state") == "denied"], "refused"), ([x for x in refused if x.get("state") == "time"], "not reached in the time given"),
@@ -274,6 +290,9 @@ def process_memory(ev) -> dict:
     kinds, quiet = {i["kind"] for i in items}, []
     if any(_num(p.get("files_compared")) for p in procs) and not bad and not kinds & {CODE, OTHER, OWN, SHUT}:
         quiet.append(f"In what was read of {len(procs)} process(es), the code that was compared matched its files on disk" + (", apart from the changes named above." if hooks or runtime else "."))
+    if lsass and not bad and not [i for i in items if i["pid"] == _num(lsass.get("pid"))] and _num(lsass.get("files_compared")) and not lsass.get("error"):
+        quiet.append("In the code of LSASS that was read, nothing was changed, and no executable memory or thread was outside its program files." if lsass.get("complete") is True else
+                     "In the part of LSASS's code that was read, nothing stood out. Not all of it could be read.")
     if procs and not bad and not kinds & {HIDDEN, START}:
         quiet.append("No executable memory outside a program file that was looked at started like a program" + (f"; {unseen} region(s) were not looked at." if unseen else "."))
     return {**base, "present": True, "count": len(items), "items": items, "patches": hooks, "runtime": runtime, "starts": starts, "not_read": left, "files_not_compared": missing, "read_at": at,

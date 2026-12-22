@@ -293,5 +293,46 @@ Check 'a damaged file on disk ends nothing' {
   Save-File 'lib.dll' $bad; $s = Read-ProcessMemoryTier $api @{ processes = @($live.processes[-1]) } 600 $map 'C:\x'; Save-File 'lib.dll' $lib
   if ($s.processes_read -eq 1 -and -not @($s.processes)[0].complete -and -not @($s.processes)[0].changed.Count) { $true } else { Show $s }
 }
+# LSASS: code pages and file headers only, never a data page
+[FakeMemory]::Procs.Clear(); [FakeMemory]::Threads.Clear(); [FakeMemory]::Asked.Clear(); [FakeMemory]::Reads.Clear(); $live.processes = @()
+$lsass = "$root\lsass.exe"; Save-File 'lsass.exe' $app
+$both = [byte[]]$lib.Clone(); [BitConverter]::GetBytes([uint32]3758096416).CopyTo($both, 0x188 + 36); Save-File 'both.dll' $both       # a section that is code and data in one
+$p = New-Prog 700 'lsass.exe' $A; $live.processes = @(); Add-Image $p 'lsass.exe' $A ([FakeMemory]::Load($app, $A)) @(0x1000)
+$m = [FakeMemory]::Load($lib, $L); for ($i = 0; $i -lt 1000; $i++) { $m[0x1E00 + $i] = 0x90 }; Add-Image $p 'lib.dll' $L $m @(0x1000, 0x2000, 0x3000)
+$m = [FakeMemory]::Load($lib, $H); $m[0x1100] = 0xFF; $m[0x1101] = 0x25; [BitConverter]::GetBytes([int](0x3000 - 0x1106)).CopyTo($m, 0x1102); Add-Image $p 'hook.dll' $H $m @(0x1000)      # a jump whose target stands in data
+Add-Image $p 'both.dll' ($H + 0x100000) ([FakeMemory]::Load($both, $H + 0x100000)) @(0x1000, 0x2000)
+Add-Mem $p 0x500000 0x6000 $X $Private $whole; Add-Mem $p 0x800000 0x1000 $RW $Private $stub; Add-Mem $p 0x801000 0x1000 $RWX $Private $stub $null 0x800000; Add-Mem $p 0x900000 0x1000 $R $Private $whole
+$threadsOf[700] = @(1, 2, 3); [FakeMemory]::Threads[1] = $L + 0x1E10; [FakeMemory]::Threads[2] = 0x801100; [FakeMemory]::Threads[3] = $A + 0x1100
+$live.lsass = @{ pid = 700 }; $live.not_read = @(@{ pid = 700; name = 'lsass.exe'; path = $lsass; state = 'skipped'; detail = 'left to the other script' })
+$out = Read-ProcessMemoryTier $api $live 600 $map $lsass
+if ($OutFile) { [System.IO.File]::WriteAllText("$OutFile.3", (ConvertTo-Json -InputObject $out -Depth 8).Replace(($root -replace '\\', '\\'), 'C:\\Windows\\System32')) }
+Check 'LSASS is read, and not one byte of it from a data page' {
+  $bad = @([FakeMemory]::Reads | Where-Object { $r = $_; $g = @([FakeMemory]::Procs[700].Map | Where-Object { $r[1] -ge $_.Base -and $r[1] -lt $_.Base + $_.Size })[0]
+    -not $g -or $r[1] + $r[2] -gt $g.Base + $g.Size -or -not (($g.Protect -band 0xF0) -or ($g.Type -eq $Image -and $r[1] -ge $g.Alloc -and $r[1] + $r[2] -le $g.Alloc + 0x1000)) })
+  if ([FakeMemory]::Reads.Count -gt 5 -and -not $bad.Count) { $true } else { "$($bad.Count) of $([FakeMemory]::Reads.Count): $(Show $out)" }
+}
+Check 'a caller that asks for a data page of LSASS gets nothing, and no read is made' {
+  $c = @{ api = $api; handle = $api::OpenProcess(0x410, $false, 700); info = (New-Object byte[] 48); stats = @{ left_alone = 0; reads = 0; bytes = 0; failed = 0 }; code_only = $true; withheld = 0 }
+  $n = [FakeMemory]::Reads.Count; $got = @((0x800000, 16), (0x900000, 64), (($L + 0x3000), 8), (0x20010, 8), (($L + 0x4000), 0x100), (0x800FF8, 16), (($L + 0x2FF8), 16) | ForEach-Object { , (Read-Memory $c $_[0] $_[1]) } | Where-Object { $null -ne $_ })
+  $none = [FakeMemory]::Reads.Count -eq $n -and $c.withheld -eq 7; $code = Read-Memory $c ($L + 0x1000) 16; [void]$api::CloseHandle($c.handle)
+  if ($none -and -not $got.Count -and $code.Length -eq 16) { $true } else { "$($c.withheld) withheld, $($got.Count) read" }
+}
+Check 'in LSASS replaced code, a program in memory and a thread outside every file are seen' {
+  $x = Row 700; $c = @($x.changed | Where-Object { $_.path -like '*lib.dll' })[0]; $t = @($x.thread_starts)[0]
+  if ($x.code_only -and $x.main.state -eq 'its own file' -and $c.longest -ge 990 -and $c.threads[0].tid -eq 1 -and @($x.thread_starts).Count -eq 1 -and $t.tid -eq 2 -and $t.reads_process_block -and
+      @($x.regions | Where-Object { $_.starts_like -eq 'program file' -and -not $_.sha256 }).Count -eq 1 -and $x.reads_withheld -gt 0) { $true } else { Show $x }
+}
+Check 'a file whose code and data are one section is named, not read' { $c = @((Row 700).changed | Where-Object { $_.path -like '*both.dll' }); if (-not (Row 700).complete -and -not $c.Count -and (Row 700).files_in_part -ge 1) { $true } else { Show (Row 700) } }
+Check 'only the rights to ask and to read, for LSASS as well' {
+  $rights = (@([FakeMemory]::Asked | ForEach-Object { ($_ -split ' ')[0] + ' ' + ($_ -split ' ')[2] } | Sort-Object -Unique) -join ','); if ($rights -eq 'process 0x1000,process 0x410,thread 0x40') { $true } else { $rights }
+}
+Check 'LSASS can be left out, and one with another path always is' {
+  [FakeMemory]::Reads.Clear(); $a = Read-ProcessMemoryTier $api $live 600 $map $lsass $true; $b = Read-ProcessMemoryTier $api $live 600 $map 'C:\Windows\System32\lsass.exe'
+  if (-not [FakeMemory]::Reads.Count -and $a.processes_read -eq 0 -and $b.processes_read -eq 0 -and @($a.not_read)[0].state -eq 'skipped' -and @($b.not_read)[0].state -eq 'skipped') { $true } else { (Show $a) + (Show $b) }
+}
+Check 'a protected LSASS refuses, and that is recorded' {
+  [FakeMemory]::Procs[700].Protected = $true; $s = Read-ProcessMemoryTier $api $live 600 $map $lsass; [FakeMemory]::Procs[700].Protected = $false
+  if ($s.processes_read -eq 0 -and @($s.not_read).Count -eq 1 -and @($s.not_read)[0].state -eq 'denied') { $true } else { Show $s }
+}
 foreach ($f in [System.IO.Directory]::GetFiles($root) + [System.IO.Directory]::GetFiles([System.IO.Path]::GetTempPath(), "$([System.IO.Path]::GetFileName($root))*")) { [System.IO.File]::Delete($f) }; [System.IO.Directory]::Delete($root)
 if ($script:failed) { exit 1 } else { exit 0 }

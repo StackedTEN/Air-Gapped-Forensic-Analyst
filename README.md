@@ -316,13 +316,13 @@ To know whether code was really put into a process or changed there, the memory 
 .\collector\Invoke-AfaCollect.ps1 -ComputerName web-01 -CaseId IR-2026-014 -LiveMemorySeconds 120 -ProcessMemorySeconds 300
 ```
 
-It reads the start of executable memory that no file explains, and compares the code of every loaded program file with the file on disk. It only reads: there is no code to write, inject, suspend, dump or load a driver. **LSASS is never read**, and no memory content is kept, only addresses, sizes, hashes and what each check found. A finding is a process whose own program was replaced in memory, or code of one of Windows' own files replaced right where a thread starts. Security products change Windows' functions too, so short jumps into an installed program are listed and not counted. On a clean Windows Server 2022 test machine it read 118 processes in about 31 seconds (37 MiB), and nothing there stood out. A security product may report it, so tell the customer's SOC first. Keep `collector/AfaProcessMemory.ps1` beside the other two files.
+It reads the start of executable memory that no file explains, and compares the code of every loaded program file with the file on disk. It only reads: there is no code to write, inject, suspend, dump or load a driver. In LSASS it reads only code and the first page of each loaded file, **never the data pages where credentials live**, and `-NoLsassRead` leaves LSASS out. No memory content is kept, only addresses, sizes, hashes and what each check found. A finding is a process whose own program was replaced in memory, or code of one of Windows' own files replaced right where a thread starts. Security products change Windows' functions too, so short jumps into an installed program are listed and not counted. On a clean Windows Server 2022 test machine it read 118 processes in about 31 seconds (37 MiB), and nothing there stood out. A security product may report it, the read of LSASS above all, so tell the customer's SOC first. Keep `collector/AfaProcessMemory.ps1` beside the other two files.
 
 ```bash
 python -m afa.cli ask "Was code changed in memory?" --package examples/sample-case/web-01
 ```
 
-The collector also lists the security packages and password filters Windows is told to load into LSASS, from the registry, with who signed each file.
+The collector also lists the security packages and password filters Windows is told to load into LSASS, from the registry, with who signed each file. When LSASS is read, it also lists the files LSASS really has loaded.
 
 AFA takes no memory image. When you already have one and ran Volatility 3 on it, it reads that output beside the host's package:
 
@@ -533,8 +533,8 @@ Shipped in v2.14, the change journal in our own collector:
 
 Shipped in v2.13, reading process memory:
 
-- **Was code put there, or changed?** With its own switch, the collector compares the code of every loaded program file with the file on disk, and looks at what unexplained executable memory starts like. It only reads, keeps no memory content, and never reads LSASS. The Windows workflow runs it over WinRM beside a harmless program that changes its own memory: that is found, and nothing else on the clean host is.
-- **What is loaded into LSASS.** The security packages and password filters set up in the registry, with who signed each file.
+- **Was code put there, or changed?** With its own switch, the collector compares the code of every loaded program file with the file on disk, and looks at what unexplained executable memory starts like. It only reads and keeps no memory content. In LSASS it reads code and file headers, never data (collector 2.15). The Windows workflow runs it over WinRM beside a harmless program that changes its own memory: that is found, and nothing else on the clean host is.
+- **What is loaded into LSASS.** The security packages and password filters set up in the registry, and with collector 2.15 the files LSASS has loaded, with who signed each file.
 
 Shipped in v2.12, file system journals:
 

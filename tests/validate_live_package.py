@@ -57,7 +57,7 @@ def validate(pkg: Path, args) -> None:
           "" if custody["ok"] else str([f["name"] for f in custody["files"] if not f["ok"]]))
     ev, manifest = load_package(pkg)
 
-    check("collector version is 2.14.x", str(manifest.get("collector_version", "")).startswith("2.14."),
+    check("collector version is 2.15.x", str(manifest.get("collector_version", "")).startswith("2.15."),
           manifest.get("collector_version", ""))
     # v2.8: the method is recorded (the collector's own hash and the settings it ran with)
     check("manifest records the collector's SHA-256 and its settings",
@@ -200,8 +200,19 @@ def validate(pkg: Path, args) -> None:
         from afa.lsa import lsa_packages
         lsa = lsa_packages(ev)
         print(f"   LSA packages: {[(x['name'], x['path'], x['signature'], x['windows']) for x in lsa['packages']]}; {lsa['note']}")
-        check("a clean host loads only Windows' own packages into LSASS", lsa["present"] and not lsa["items"], str(lsa["items"])[:500])
-        check("LSASS was not read", not [p for p in m["processes"] if p["name"].lower() == "lsass.exe"] and "LSASS was not read" in tier.get("detail", ""))
+        check("a clean host loads only Windows' own packages and files into LSASS", lsa["present"] and not lsa["items"], str(lsa["items"])[:900])
+        # LSASS: its code and file headers, or a refusal that is recorded
+        inside = [p for p in m["processes"] if p.get("code_only")]
+        refused = [x for x in m["not_read"] if x["name"].lower() == "lsass.exe"]
+        for p in inside:
+            print(f"   LSASS: {({k: v for k, v in p.items() if not isinstance(v, list)})}; {[(x['path'], x['signature'], x['microsoft']) for x in p['loaded_files']][:200]}")
+            print(f"   LSASS changed: {p['changed']}; regions: {p['regions']}; starts: {p['thread_starts']}")
+        if inside:
+            check("LSASS's code was compared with its files", len(inside) == 1 and inside[0]["files_compared"] > 30 and inside[0]["files_compared"] == inside[0]["files_loaded"] and not inside[0]["error"])
+            check("nothing in the LSASS of a clean host stands out", not [i for i in r["items"] if i["pid"] == inside[0]["pid"]])
+            check("the source row says what was read in LSASS", "in LSASS code and file headers only" in tier.get("detail", ""), tier.get("detail", ""))
+        else:
+            check("LSASS refused, and that is recorded", len(refused) == 1 and refused[0]["state"] == "denied" and "LSASS was not read" in tier.get("detail", ""), str(refused))
         check("the manifest names the script that read", len(str(manifest.get("process_memory_sha256", ""))) == 64)
         own = [i for i in r["items"] if i["pid"] == mine]
         check("replaced code with a thread in it is a finding", any(i["technique"] == "T1055" and "version.dll" in i["statement"] for i in own), str(own)[:900])

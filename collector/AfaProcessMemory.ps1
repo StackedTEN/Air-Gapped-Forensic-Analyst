@@ -12,7 +12,11 @@
 #   - It only reads. PROCESS_VM_READ (0x10) and PROCESS_QUERY_INFORMATION (0x400) are the only
 #     rights asked for. No call to write, allocate, protect, suspend, start a thread, duplicate a
 #     handle, dump a process or load a driver is defined here.
-#   - LSASS is never opened for reading, nor LsaIso, which holds the same secrets apart. Nor is any process the live memory tier did not read.
+#   - In LSASS only code is read: pages that can be executed, and the first page of each loaded file
+#     (its header). Its data pages, where credentials live, are never read. That is a check inside the
+#     one function that reads (Read-Memory, Test-CodePage), so no caller can ask for more. No part of
+#     LSASS's memory is hashed. -NoLsassRead leaves LSASS out altogether.
+#   - LsaIso, which holds the same secrets apart, is never opened for reading. Nor is any other process the live memory tier did not read.
 #   - No memory content is kept: only addresses, sizes, hashes and the names of the checks.
 #   - A refusal is recorded and never worked around.
 #
@@ -22,7 +26,7 @@
 # relocations and its import table are Microsoft's "PE Format" document.
 #
 # $LiveCode is AfaLiveMemory.ps1's text: its functions are used here. $Live is what it returned.
-param([int]$Seconds = 120, $Live = $null, [string]$LiveCode = '')
+param([int]$Seconds = 120, $Live = $null, [string]$LiveCode = '', [bool]$NoLsass = $false)
 
 $PageSize = 4096
 $RegionCap = 1MB          # of one unexplained region, for its hash
@@ -57,7 +61,7 @@ function Read-PeLayout([byte[]]$b, [int]$len) {
     @{ name = ([System.Text.Encoding]::ASCII.GetString($b, $s, 8).Split([char]0)[0] -replace '[^\x20-\x7e]', '?')
        vsize = [int64][BitConverter]::ToUInt32($b, $s + 8); rva = [int64][BitConverter]::ToUInt32($b, $s + 12)
        rawsize = [int64][BitConverter]::ToUInt32($b, $s + 16); raw = [int64][BitConverter]::ToUInt32($b, $s + 20)
-       code = [bool]([BitConverter]::ToUInt32($b, $s + 36) -band 0x20000000) }
+       code = [bool]([BitConverter]::ToUInt32($b, $s + 36) -band 0x20000000); write = [BitConverter]::ToUInt32($b, $s + 36) -ge 2147483648 }
   })
   return @{ marked = ($b[0] -eq 0x4D -and $b[1] -eq 0x5A); machine = $machine; wide = $wide; stamp = [int64][BitConverter]::ToUInt32($b, $pe + 8)
             entry = [int64][BitConverter]::ToUInt32($b, $o + 16); size = [int64][BitConverter]::ToUInt32($b, $o + 56)
@@ -194,6 +198,12 @@ function Get-ExportName($f, $fs, [int64]$rva) {
   return $(if ($rva -eq $f.exports.rvas[$i]) { $name } else { '{0}+0x{1:x}' -f $name, ($rva - $f.exports.rvas[$i]) })
 }
 
+# In LSASS: may these bytes be read? Only code that can run, and the first page of a loaded file.
+function Test-CodePage($m, [int64]$address, [int]$n) {
+  if ($m.protect -band 0xF0) { return $true }
+  return $m.type -eq 0x1000000 -and $m.allocation -gt 0 -and $address -ge $m.allocation -and $address + $n -le $m.allocation + $PageSize
+}
+
 # Every read goes through here: all of them are counted, and no page is touched before Windows has
 # said that it is committed, readable and no guard page (reading one would use up its guard).
 function Read-Memory($c, [int64]$address, [int]$n) {
@@ -203,6 +213,7 @@ function Read-Memory($c, [int64]$address, [int]$n) {
     if ($c.api::VirtualQueryEx($c.handle, [IntPtr]$at, $c.info, [IntPtr]48).ToInt64() -eq 0) { $c.stats.left_alone++; return $null }
     $m = ConvertFrom-MemoryInfo $c.info
     if ($m.state -ne 0x1000 -or -not (Test-Readable $m.protect) -or $m.size -le 0) { $c.stats.left_alone++; return $null }
+    if ($c.code_only -and -not (Test-CodePage $m $address $n)) { $c.withheld++; return $null }
     $at = $m.base + $m.size
   }
   $buf = New-Object byte[] $n; $got = [IntPtr]::Zero
@@ -385,6 +396,7 @@ function Compare-LoadedFile($c, $image, $f, [bool]$main) {
   $pages = New-Object 'System.Collections.Generic.HashSet[long]'
   foreach ($s in $pe.sections) {
     if (-not $s.code) { continue }
+    if ($c.code_only -and $s.write) { $r.complete = $false; $r.note = 'a section that is code and data in one was left alone in LSASS'; continue }
     $from = $image.base + $s.rva; $to = $from + $s.vsize
     foreach ($g in $image.regions) {
       $a = [math]::Max($g.base, $from); $z = [math]::Min($g.base + $g.size, $to)
@@ -403,7 +415,7 @@ function Compare-LoadedFile($c, $image, $f, [bool]$main) {
   # the page where a program starts is compared though it is shared: in every process for its own
   # program, and once for each other file at each address
   $e = $pe.entry - ($pe.entry % $PageSize); $once = "$($image.path)|$($image.base)"
-  if ($pe.entry -and ($main -or -not $c.entrySame.ContainsKey($once)) -and @($pe.sections | Where-Object { $_.code -and $pe.entry -ge $_.rva -and $pe.entry -lt $_.rva + $_.vsize }).Count) { [void]$pages.Add($e) }
+  if ($pe.entry -and ($main -or -not $c.entrySame.ContainsKey($once)) -and @($pe.sections | Where-Object { $_.code -and -not ($c.code_only -and $_.write) -and $pe.entry -ge $_.rva -and $pe.entry -lt $_.rva + $_.vsize }).Count) { [void]$pages.Add($e) }
   if ($pages.Count) {
     $fs = $null
     try {
@@ -533,6 +545,25 @@ function Read-MainImage($c, [string]$path) {
   return $r
 }
 
+# LSASS's own program file, from the names of what is loaded: where Windows says it is stands in
+# a data page, and those are not read there.
+function Find-OwnImage($c, $images, [string]$path) {
+  foreach ($i in $images) { if ($i.path -ieq $path) { $c.main_base = $i.base; return [ordered]@{ state = 'its own file'; address = ('0x{0:x}' -f $i.base); holds = $i.path; starts_like = '' } } }
+  return [ordered]@{ state = 'not loaded'; address = ''; holds = ''; starts_like = '' }
+}
+
+# Who signed each file that LSASS has loaded
+function Get-LoadedSigners($c, $images) {
+  foreach ($path in @($images | ForEach-Object { $_.path } | Where-Object { $_ } | Sort-Object -Unique)) {
+    $r = [ordered]@{ path = $path; signature = ''; signer = ''; microsoft = $false }
+    if ($c.clock.ElapsedMilliseconds -gt $c.limitMs) { $r.signature = 'not reached' }
+    elseif (Test-LocalPath $path) {
+      try { $g = Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop; $r.signature = "$($g.Status)"; $r.microsoft = [bool]$g.IsOSBinary; if ($g.SignerCertificate) { $r.signer = "$($g.SignerCertificate.Subject)" } } catch { $r.signature = 'not read' }
+    } else { $r.signature = 'not read' }
+    $r
+  }
+}
+
 # When a process started, to tell it from another that was given its number later
 function Get-StartTime($api, $handle) {
   $t = [int64]0; $x = [int64]0; $y = [int64]0; $z = [int64]0
@@ -540,7 +571,7 @@ function Get-StartTime($api, $handle) {
   return $null
 }
 
-function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$lsassPath) {
+function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$lsassPath, [bool]$noLsass = $false) {
   $clock = [System.Diagnostics.Stopwatch]::StartNew(); $limitMs = 1000.0 * $seconds
   $stats = @{ reads = 0; failed = 0; left_alone = 0; bytes = [int64]0; pages_asked = 0; pages_compared = 0; paged_out = 0; signatures = 0 }
   $out = [ordered]@{ asked_seconds = $seconds; seconds = 0; complete = $true; read_at = (Get-Date).ToUniversalTime().ToString('o'); processes_listed = 0; processes_read = 0
@@ -550,17 +581,25 @@ function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$l
   $isolated = ($lsassPath -replace '[^\\]+$', '') + 'lsaiso.exe'
   # what the live tier read, the processes it had something to say about first; what it could not read stays unread
   $list = @(@($live.processes) | Where-Object { $_ } | Sort-Object @{ Expression = { @($_.odd_threads).Count -eq 0 } }, @{ Expression = { [int]$_.exec_regions -eq 0 } }, @{ Expression = { [int]$_.pid } })
-  foreach ($x in @($live.not_read | Where-Object { $_ })) { [void]$notRead.Add([ordered]@{ pid = [int]$x.pid; name = "$($x.name)"; path = "$($x.path)"; state = "$($x.state)"; detail = "not read by the live memory tier either: $($x.detail)" }) }
+  # LSASS comes last, with a part of the time kept for it: a security product may end this script over it
+  $lsassPid = [int]$live.lsass.pid
+  $guarded = @($live.not_read | Where-Object { $_ -and $lsassPid -and [int]$_.pid -eq $lsassPid -and "$($_.path)" -ieq $lsassPath } | Select-Object -First 1)
+  $list += @($guarded | ForEach-Object { @{ pid = $lsassPid; name = "$($_.name)"; path = "$($_.path)"; created = ''; odd_threads = @() } })
+  $early = $limitMs * $(if ($guarded.Count) { 0.85 } else { 1 })
+  foreach ($x in @($live.not_read | Where-Object { $_ -and -not ($guarded.Count -and [int]$_.pid -eq $lsassPid) })) { [void]$notRead.Add([ordered]@{ pid = [int]$x.pid; name = "$($x.name)"; path = "$($x.path)"; state = "$($x.state)"; detail = "not read by the live memory tier either: $($x.detail)" }) }
   $out.processes_listed = $list.Count + $notRead.Count
   foreach ($k in $list) {
     $id = [int]$k.pid; $path = "$($k.path)"
     $skip = { param($state, $detail) [void]$notRead.Add([ordered]@{ pid = $id; name = "$($k.name)"; path = $path; state = $state; detail = $detail }) }
-    if ($clock.ElapsedMilliseconds -gt $limitMs) { & $skip 'time' 'the time budget ran out before this process'; continue }
-    # who is this now? A process number is given out again, and LSASS is never opened for reading.
+    $limit = $(if ($guarded.Count -and $id -eq $lsassPid) { $limitMs } else { $early })
+    if ($clock.ElapsedMilliseconds -gt $limit) { & $skip 'time' 'the time budget ran out before this process'; continue }
+    # who is this now? A process number is given out again, and LSASS is read under its own rule or not at all.
     $h = $api::OpenProcess([uint32]0x1000, $false, $id); $code = $marshal::GetLastWin32Error()
     if ($h -eq [IntPtr]::Zero) { $f = Get-QueryFailure $code; & $skip $f.state $f.detail; continue }
     try { $now = Get-ImagePath $api $h } finally { [void]$api::CloseHandle($h) }
-    if ($now -ieq $lsassPath -or $now -like '*\System32\lsass.exe' -or ("$($k.name)" -ieq 'lsass.exe' -and -not $now)) { & $skip 'skipped' 'LSASS: its memory is never read'; continue }
+    $isLsass = $now -ieq $lsassPath -or $now -like '*\System32\lsass.exe' -or ("$($k.name)" -ieq 'lsass.exe' -and -not $now)
+    if ($isLsass -and $noLsass) { & $skip 'skipped' 'LSASS: left out with -NoLsassRead'; continue }
+    if ($isLsass -and $now -ine $lsassPath) { & $skip 'skipped' "it may be LSASS, and it is not known to be this Windows' own: its memory was not read"; continue }
     if ($now -ieq $isolated -or $now -like '*\System32\lsaiso.exe' -or ("$($k.name)" -ieq 'lsaiso.exe' -and -not $now)) { & $skip 'skipped' 'LsaIso holds credentials for LSASS: its memory is never read'; continue }
     $h = $api::OpenProcess([uint32]0x410, $false, $id); $code = $marshal::GetLastWin32Error()
     if ($h -eq [IntPtr]::Zero) { $f = Get-QueryFailure $code; & $skip $f.state $f.detail; continue }
@@ -571,30 +610,35 @@ function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$l
       $dated = $born -and [DateTime]::TryParse("$($k.created)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal', [ref]$was)
       $same = $(if ($dated) { [math]::Abs(($born - $was).TotalSeconds) -le 2 } else { $now -ieq $path })
       if (-not $same -or (Get-ImagePath $api $h) -ine $now) { & $skip 'gone' 'the process ended, and its number belongs to another one now'; continue }
-      $c = @{ api = $api; handle = $h; devices = $devices; clock = $clock; limitMs = $limitMs; stats = $stats; sha = $sha; entrySame = $entrySame; name = (New-Object byte[] 65536); info = (New-Object byte[] 48)
+      $c = @{ api = $api; handle = $h; devices = $devices; clock = $clock; limitMs = $limit; stats = $stats; code_only = [bool]$isLsass; withheld = 0; sha = $sha; entrySame = $entrySame; name = (New-Object byte[] 65536); info = (New-Object byte[] 48)
               starts = $null; threads = @(); threads_unread = 0; incomplete = 0; main_base = [int64]0; wide = $true; regions_unread = 0; starts_unread = 0 }
       try { $c.threads = @(Get-ThreadIds $id) } catch { $c.threads_unread++ }
       $failedBefore = $stats.failed; $headersSeen = @{}
       $changed = New-Object System.Collections.ArrayList; $starts = New-Object System.Collections.ArrayList; $regions = New-Object System.Collections.ArrayList
       $row = [ordered]@{ pid = $id; name = "$($k.name)"; path = $(if ($now) { $now } else { $path }); created = "$($k.created)"; complete = $false; error = ''
                          main = $null; regions_total = 0; regions_looked_at = 0; regions_unread = 0; regions = @(); starts_total = 0; thread_starts = @()
+                         code_only = [bool]$isLsass; reads_withheld = 0; loaded_files = @()
                          files_loaded = 0; files_compared = 0; files_late = 0; files_in_part = 0; files_unnamed = 0; changed = @(); reads_refused = 0; threads_unread = 0 }
       [void]$rows.Add($row)
       $space = Read-AddressSpace $c
-      $row.main = Read-MainImage $c $now
+      $row.main = $(if ($isLsass) { Find-OwnImage $c $space.images $now } else { Read-MainImage $c $now })
       # 1. what the live tier could not explain
-      $odd = @($k.odd_threads | Where-Object { $_ }); $flagged = @{}; foreach ($t in $odd) { $flagged["$($t.region)"] = $true }
+      $odd = @($k.odd_threads | Where-Object { $_ })
+      if ($isLsass) {                                                       # the live tier leaves LSASS's threads alone
+        $odd = @(foreach ($t in @(Get-ThreadStarts $c)) { if ($t.start -le 0) { continue }; $own = Get-AddressOwner $c $t.start; if ($own.type -ne 'image') { @{ tid = $t.tid; start = ('0x{0:x}' -f $t.start); region = $(if ($own.m) { '0x{0:x}' -f $own.m.base } else { '' }) } } })
+      }
+      $flagged = @{}; foreach ($t in $odd) { $flagged["$($t.region)"] = $true }
       $row.regions_total = $space.regions.Count; $row.starts_total = $odd.Count; $row.files_loaded = $space.images.Count
       foreach ($m in @($space.regions | Sort-Object @{ Expression = { -not $flagged.ContainsKey(('0x{0:x}' -f $_.base)) } }, @{ Expression = { $_.size }; Descending = $true })) {
-        if ($row.regions_looked_at -ge $RegionsPerProcess -or $clock.ElapsedMilliseconds -gt $limitMs) { break }
+        if ($row.regions_looked_at -ge $RegionsPerProcess -or $clock.ElapsedMilliseconds -gt $limit) { break }
         $row.regions_looked_at++
-        $g = Read-UnexplainedRegion $c $m $(if ($row.regions_looked_at -le 20) { $RegionCap } else { $PageSize }) $headersSeen
+        $g = Read-UnexplainedRegion $c $m $(if ($row.regions_looked_at -le 20 -and -not $isLsass) { $RegionCap } else { $PageSize }) $headersSeen
         if ($g.starts_like -like 'program file*' -or $regions.Count -lt 20) { [void]$regions.Add($g) }
       }
       foreach ($t in @($odd | Select-Object -First $StartsPerProcess)) { [void]$starts.Add((Read-ThreadStart $c ([int]$t.tid) ([Convert]::ToInt64("$($t.start)", 16)) $c.wide)) }
       # 2. each loaded program file against its file on disk
       foreach ($i in $space.images) {
-        if ($clock.ElapsedMilliseconds -gt $limitMs) { $row.files_late++; continue }
+        if ($clock.ElapsedMilliseconds -gt $limit) { $row.files_late++; continue }
         if (-not $i.path) { $row.files_unnamed++; continue }
         if (-not $files.ContainsKey($i.path)) { $files[$i.path] = Open-DiskFile $i.path }
         $f = $files[$i.path]; $isMain = $i.base -eq $c.main_base
@@ -602,12 +646,13 @@ function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$l
         $x = Compare-LoadedFile $c $i $f $isMain; $row.files_compared++
         if ($x) { [void]$changed.Add($x) }
       }
+      if ($isLsass) { $row.loaded_files = @(Get-LoadedSigners $c $space.images) }
       $row.complete = $space.complete -and -not $row.files_late -and -not $c.incomplete -and -not $row.files_unnamed -and $row.regions_looked_at -eq $row.regions_total -and
                       -not $c.regions_unread -and -not $c.starts_unread -and $starts.Count -eq $odd.Count -and $row.main.state -ne 'not read'
     } catch { if ($row) { $row.error = "$($_.Exception.GetBaseException().Message)" } else { & $skip 'failed' "$($_.Exception.GetBaseException().Message)" } }
     finally {
       if ($row) {                                                          # what was found before a failure is kept
-        $row.regions = @($regions); $row.thread_starts = @($starts); $row.changed = @($changed); $row.files_in_part = $c.incomplete
+        $row.regions = @($regions); $row.thread_starts = @($starts); $row.changed = @($changed); $row.files_in_part = $c.incomplete; $row.reads_withheld = $c.withheld
         $row.regions_unread = $c.regions_unread; $row.reads_refused = $stats.failed - $failedBefore; $row.threads_unread = $c.threads_unread
       }
       [void]$api::CloseHandle($h)
@@ -642,4 +687,4 @@ $readApi = New-NativeApi 'AfaMemoryRead' @(
   @{ d = 'ntdll.dll'; n = 'NtQueryInformationThread'; r = $i; p = @($ptr, $i, $b, $i, $i.MakeByRefType()) },
   @{ d = 'ntdll.dll'; n = 'NtQueryInformationProcess'; r = $i; p = @($ptr, $i, $b, $i, $i.MakeByRefType()) }
 )
-Read-ProcessMemoryTier $readApi $Live $Seconds (Get-DeviceMap (Get-NativeProcessApi)) (Join-Path $env:WINDIR 'System32\lsass.exe')
+Read-ProcessMemoryTier $readApi $Live $Seconds (Get-DeviceMap (Get-NativeProcessApi)) (Join-Path $env:WINDIR 'System32\lsass.exe') $NoLsass

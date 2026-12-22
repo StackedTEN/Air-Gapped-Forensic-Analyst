@@ -181,6 +181,24 @@ def validate(pkg: Path, args) -> None:
     print(f"   record times: {len(timed)} of {len(ev.filesystem)} listed files; counted {[i['provenance'][:300] for i in stomp['items']]}; ordinary {len(stomp['ordinary'])}")
     check("the second set of times was read for program files", len(timed) > 2)
     check("no file of a clean host counts as timestomped", not stomp["items"], str(stomp["items"])[:900])
+    # v2.15: was LSASS dumped
+    from afa.lsass import DUMPED, lsass_dump
+    d = lsass_dump(ev)
+    guard = ev.coverage.get("lsass_guard") or {}
+    print(f"   LSASS: {d['answer']}: {d['text']}\n   missing: {d['missing']}\n   protection: {d['protection']}\n   ordinary: {d['ordinary']}\n   dumps: {ev.file_scan.get('dumps')}")
+    for i in d["items"]:
+        print(f"   {i['level']}: {i['statement']}\n      " + "\n      ".join(i["evidence"][:3]))
+    print(f"   guard: {guard}")
+    print(f"   coverage: {[(r['log'].split('/')[0][-20:], r['event_id'], r['read'], r['kept'], r.get('others_counted'), r.get('self_skipped'), r['error']) for r in ev.coverage['events'] if r['event_id'] in (4656, 4663, 1121, 1122, 1000, 1001, 3000, 3001, 3033, 3063, 3065, 3066, 4610, 4614, 4622, 12)]}")
+    check("no clean host says that LSASS was dumped, and nothing there is a finding", d["answer"] != DUMPED and not [i for i in d["items"] if i["level"] == "finding"], str(d["items"])[:900])
+    check("how LSASS was protected was read", len(guard.get("settings") or []) == 7 and len(d["protection"]) >= 2 and all(s["state"] in ("read", "absent") for s in guard["settings"]), str(guard)[:600])
+    check("the search for dumps opened files and finished", d["searched"].get("opened", 0) > 50 and not d["searched"]["not_reached"], str(d["searched"]))
+    if not args.expect_sysmon:
+        mine = [o for o in d["other_dumps"] if o["path"].lower().endswith("\\public\\afa-notes.bin")]
+        check("a harmless program's own dump is found by its first bytes and named as not LSASS", len(mine) == 1 and mine[0]["lsass"] is False and "python" in mine[0]["of"].lower() and mine[0]["written"], str(d["other_dumps"])[:600])
+        check("Windows' own audit of LSASS is known to be on", not any("Audit Kernel Object" in x for x in d["missing"]), str(d["missing"]))
+    else:
+        check("Sysmon's record of who opens LSASS was read", any(r.get("event_id") == 10 for r in ev.sysmon) or "recorded no event 10" in " ".join(d["missing"]))
     # v2.13: reading process memory, off unless asked for
     tier = next((r for r in states if r.get("source") == "process memory"), {})
     if args.expect_changed_memory:

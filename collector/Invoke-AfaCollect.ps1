@@ -159,6 +159,8 @@ $ToolNames = @('adfind.exe', 'advanced_ip_scanner.exe', 'advanced_ip_scanner_con
 #   KeyIdx  EventData positions that make one "combination" (fast path for busy IDs)
 #   Key     EventData names that make one combination (everything else)
 #   All     keep every event in the window, never capped
+#   Provider  only events of this provider: several write the same number to one log
+#   Only    keep an event only when one of its values holds this text; the rest are counted
 #   Note    what the filter leaves out, in plain words (written to coverage.json)
 $BuiltinSids = @('S-1-5-18', 'S-1-5-19', 'S-1-5-20', 'S-1-5-7')
 $NotBuiltin = (($BuiltinSids | ForEach-Object { "Data[@Name='TargetUserSid']!='$_'" }) -join ' and ')
@@ -211,6 +213,29 @@ $EventTargets = @(
      Note='network share access; computer accounts are counted, not kept' },
   @{ Log='Security'; Id=5145; KeyIdx=@(1,5,7); ComputerAccountIdx=1
      Note='detailed file-share access, one row per file touched; computer accounts are counted, not kept' },
+  # v2.15: who asked for a handle to LSASS (4656) and used it (4663). Written only where
+  # 'Audit Kernel Object' is on; coverage.json holds that setting. Packages LSASS took in
+  # at start: 4610 authentication packages, 4614 password filters, 4622 security packages.
+  @{ Log='Security'; Id=4656; Filter="Data[@Name='ObjectType']='Process'"; Only='\lsass.exe'; Key=@('ProcessName','AccessMask')
+     Note='only requests for a handle to LSASS are kept; the collector itself is left out' },
+  @{ Log='Security'; Id=4663; Filter="Data[@Name='ObjectType']='Process'"; Only='\lsass.exe'; Key=@('ProcessName','AccessMask')
+     Note='only access to LSASS is kept; the collector itself is left out' },
+  @{ Log='Security'; Id=4610; Key=@('AuthenticationPackageName') },
+  @{ Log='Security'; Id=4614; Key=@('NotificationPackageName') },
+  @{ Log='Security'; Id=4622; Key=@('SecurityPackageName') },
+  # LSASS started as a protected process (Wininit 12); LSASS crashed (1000, 1001); a process
+  # that is watched ended (3000, 3001, only where someone set that up)
+  @{ Log='System'; Id=12; Provider='Microsoft-Windows-Wininit'; All=$true },
+  @{ Log='Application'; Id=1000; Provider='Application Error'; Only='lsass.exe'; All=$true; Note='only crashes of LSASS are kept' },
+  @{ Log='Application'; Id=1001; Provider='Windows Error Reporting'; Only='lsass.exe'; All=$true; Note='only reports about LSASS are kept' },
+  @{ Log='Application'; Id=3000; Provider='Microsoft-Windows-ProcessExitMonitor'; Only='lsass'; All=$true; Note='only events that name LSASS are kept' },
+  @{ Log='Application'; Id=3001; Provider='Microsoft-Windows-ProcessExitMonitor'; Only='lsass'; All=$true; Note='only events that name LSASS are kept' },
+  # Code Integrity on files LSASS tried to load: 3033 and 3063 did not meet what protection
+  # asks for; 3065 and 3066 would not have, and were loaded
+  @{ Log='Microsoft-Windows-CodeIntegrity/Operational'; Id=3033; Only='lsass.exe'; Key=@('FileNameBuffer'); Note='only files LSASS tried to load are kept' },
+  @{ Log='Microsoft-Windows-CodeIntegrity/Operational'; Id=3063; Only='lsass.exe'; Key=@('FileNameBuffer'); Note='only files LSASS tried to load are kept' },
+  @{ Log='Microsoft-Windows-CodeIntegrity/Operational'; Id=3065; Only='lsass.exe'; Key=@('FileNameBuffer'); Note='only files LSASS tried to load are kept' },
+  @{ Log='Microsoft-Windows-CodeIntegrity/Operational'; Id=3066; Only='lsass.exe'; Key=@('FileNameBuffer'); Note='only files LSASS tried to load are kept' },
   @{ Log='System'; Id=7045; Key=@('ServiceName','ImagePath') },
   @{ Log='System'; Id=7040; Key=@('param1') },
   @{ Log='System'; Id=104; All=$true },
@@ -231,6 +256,9 @@ $EventTargets = @(
   @{ Log='Microsoft-Windows-Windows Defender/Operational'; Id=1116; Key=@('Threat Name','Path') },
   @{ Log='Microsoft-Windows-Windows Defender/Operational'; Id=1117; Key=@('Threat Name','Path','Action Name') },
   @{ Log='Microsoft-Windows-Windows Defender/Operational'; Id=5001; All=$true },
+  # v2.15: an attack surface reduction rule stopped something (1121) or would have (1122)
+  @{ Log='Microsoft-Windows-Windows Defender/Operational'; Id=1121; Key=@('ID','Path','Process Name') },
+  @{ Log='Microsoft-Windows-Windows Defender/Operational'; Id=1122; Key=@('ID','Path','Process Name') },
   @{ Log='Microsoft-Windows-Windows Defender/Operational'; Id=5007; Key=@('Old Value','New Value') },
   # v2.8: the DESTINATION side of Remote Desktop, in logs of their own that survive a
   # cleared Security log. 1149 the network authentication succeeded (with the source
@@ -659,7 +687,71 @@ $CollectCore = {
                    'webp', 'avif', 'heic', 'import', 'thumb', 'thumbnail', 'preview', 'cache', 'cached', 'copy', 'idx', 'index', 'dat', 'bin', 'desc', 'info',
                    'snap', 'snapshot', 'received', 'verified', 'approved', 'expected', 'actual', 'baseline', 'nupkg', 'props', 'targets')) { $OrdinarySecond[$x] = $true }
 
-  function Read-FileScan([string[]]$roots, [int]$seconds, $toolNames, [string[]]$skip) {
+  # The header of a file that may be a memory dump: MINIDUMP_HEADER, its directory of streams and the
+  # names in its module list (Microsoft, minidumpapiset.h). The memory in it is never read. $null when
+  # it is no dump.
+  function Read-DumpHeader([string]$path) {
+    $fs = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]'ReadWrite, Delete'), 4096)
+    try {
+      $take = { param([int64]$at, [int]$n) if ($at -lt 0 -or $n -le 0 -or $at + $n -gt $fs.Length) { return $null }; [void]$fs.Seek($at, [System.IO.SeekOrigin]::Begin); $b = New-Object byte[] $n; $g = 0; while ($g -lt $n) { $x = $fs.Read($b, $g, $n - $g); if ($x -le 0) { return $null }; $g += $x }; return ,$b }
+      $h = & $take 0 32; if ($null -eq $h) { return $null }
+      $mark = [System.Text.Encoding]::ASCII.GetString($h, 0, 4)
+      if ($mark -ceq 'PAGE' -and @('DUMP', 'DU64') -ccontains [System.Text.Encoding]::ASCII.GetString($h, 4, 4)) { return [ordered]@{ kind = 'system memory'; written = ''; modules = 0; lsass = $null; first_module = ''; note = '' } }
+      if ($mark -cne 'MDMP') { return $null }
+      $r = [ordered]@{ kind = 'process dump'; written = ''; modules = 0; lsass = $null; first_module = ''; note = '' }
+      $stamp = [int64][BitConverter]::ToUInt32($h, 20); if ($stamp) { $r.written = ([DateTime]'1970-01-01').AddSeconds($stamp).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+      $n = [int64][BitConverter]::ToUInt32($h, 8); $dir = $null
+      if ($n -gt 0 -and $n -le 4096) { $dir = & $take ([int64][BitConverter]::ToUInt32($h, 12)) ([int]($n * 12)) }
+      if ($null -eq $dir) { $r.note = 'its directory could not be read'; return $r }
+      for ($i = 0; $i -lt $n; $i++) {
+        if ([BitConverter]::ToUInt32($dir, 12 * $i) -ne 4) { continue }                       # 4: ModuleListStream
+        $at = [int64][BitConverter]::ToUInt32($dir, 12 * $i + 8); $c = & $take $at 4
+        if ($null -eq $c) { break }
+        $count = [int64][BitConverter]::ToUInt32($c, 0); $r.modules = $count
+        if ($count -le 0 -or $count -gt 20000) { break }
+        $list = & $take ($at + 4) ([int]($count * 108)); if ($null -eq $list) { break }        # MINIDUMP_MODULE, 108 bytes; the name's place is at 20
+        $r.lsass = $false; $bad = 0
+        for ($j = 0; $j -lt $count; $j++) {
+          $s = [int64][BitConverter]::ToUInt32($list, 108 * $j + 20); $l = & $take $s 4
+          $size = $(if ($null -eq $l) { [int64]0 } else { [int64][BitConverter]::ToUInt32($l, 0) }); $t = $(if ($size -gt 0 -and $size -le 2048) { & $take ($s + 4) ([int]$size) } else { $null })
+          if ($null -eq $t) { $bad++; continue }
+          $name = [System.Text.Encoding]::Unicode.GetString($t).TrimEnd([char]0) -replace '[\x00-\x1f]', '?'
+          if ($j -eq 0) { $r.first_module = $name }
+          if (@('lsass.exe', 'lsasrv.dll') -contains ($name -split '[\\/]')[-1]) { $r.lsass = $true }
+        }
+        if ($bad -and -not $r.lsass) { $r.lsass = $null; $r.note = "$bad name(s) in its list of modules could not be read" }
+        return $r
+      }
+      $r.note = 'it has no list of modules that could be read'
+      return $r
+    } finally { $fs.Dispose() }
+  }
+
+  # Which of the large files are memory dumps, by their first bytes, whatever they are called. $files:
+  # path, size, created, modified, attributes. Names that say so are opened first, then the newest.
+  function Find-MemoryDumps($files, [double]$seconds) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $r = [ordered]@{ candidates = @($files).Count; opened = 0; not_reached = 0; kept_elsewhere = 0; failed = 0; seconds = 0; smallest = 1048576; found = @(); not_hashed = 0; list_full = $false }
+    $found = New-Object System.Collections.ArrayList
+    foreach ($f in @($files | Sort-Object @{ Expression = { -not ($_.path -match '(?i)\.[mh]?dmp$|lsass') } }, @{ Expression = { $_.created }; Descending = $true })) {
+      if ($sw.Elapsed.TotalSeconds -ge $seconds) { $r.not_reached++; continue }
+      if ($f.attributes -band 4460544) { $r.kept_elsewhere++; continue }        # kept in the cloud: opening it would fetch it
+      $d = $null; $r.opened++
+      try { $d = Read-DumpHeader $f.path } catch { $r.failed++; continue }
+      if (-not $d) { continue }
+      if ($found.Count -ge 500) { $r.list_full = $true; continue }
+      $d.path = $f.path; $d.size = $f.size; $d.created = $f.created; $d.modified = $f.modified; $d.sha256 = ''
+      [void]$found.Add($d)
+    }
+    foreach ($d in @($found | Sort-Object @{ Expression = { $_.lsass -ne $true } })) {          # LSASS's own first
+      if ($sw.Elapsed.TotalSeconds -ge $seconds -or $d.size -gt 4GB) { $r.not_hashed++; continue }
+      try { $d.sha256 = (Get-FileHash -LiteralPath $d.path -Algorithm SHA256 -ErrorAction Stop).Hash } catch { $r.not_hashed++ }
+    }
+    $r.found = @($found); $r.seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+    return $r
+  }
+
+  function Read-FileScan([string[]]$roots, [int]$seconds, $toolNames, [string[]]$skip, [string[]]$dumpPlaces = @()) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $tools = @{}; foreach ($t in $toolNames) { $tools["$t".ToLower()] = $true }
     $skipSet = @{}; foreach ($s in $skip) { if ($s) { $skipSet["$s".TrimEnd('\', '/').ToLower()] = $true } }
@@ -669,6 +761,7 @@ $CollectCore = {
     foreach ($r in $roots) { $queue.Enqueue($r) }
     $files = 0; $dirs = 0; $denied = 0; $failed = 0; $archiveCount = 0; $hashed = 0; $firstError = ''
     $links = 0; $repeatFull = $false; $appendedFull = $false; $out = $false
+    $large = New-Object System.Collections.ArrayList; $largeLeft = 0
     while ($queue.Count -gt 0 -and -not $out -and $sw.Elapsed.TotalSeconds -lt $seconds) {
       $d = $queue.Dequeue()
       # read entry by entry: a folder can hold more files than fit in memory or in the time left
@@ -697,6 +790,9 @@ $CollectCore = {
         }
         $files++
         $n = $f.Name; $e = $f.Extension.ToLower(); $len = [int64]$f.Length
+        if ($len -ge 1048576 -or ($len -ge 32 -and ($e -eq '.dmp' -or $e -eq '.mdmp' -or $n -like '*lsass*'))) {
+          if ($large.Count -lt 300000) { [void]$large.Add(@{ path = $f.FullName; size = $len; created = $f.CreationTimeUtc.ToString('o'); modified = $f.LastWriteTimeUtc.ToString('o'); attributes = $attr }) } else { $largeLeft++ }
+        }
         $x = $ext[$e]; if ($null -eq $x) { $ext[$e] = 1 } else { $ext[$e] = $x + 1 }
         $m = $AppendedRx.Match($n)
         if ($m.Success -and -not $OrdinarySecond.ContainsKey($m.Groups[2].Value.ToLower())) {
@@ -758,7 +854,17 @@ $CollectCore = {
       [ordered]@{ extension = $_.Key; count = $v.count; bytes = $v.bytes; folders = $v.folders.Count; first_modified = $v.first.ToString('o')
                   last_modified = $v.last.ToString('o'); samples = @($v.samples)
                   minutes = @($v.minutes.GetEnumerator() | Sort-Object Name | ForEach-Object { [ordered]@{ minute = "$($_.Name)Z"; count = $_.Value } }) } })
+    # the places in the Windows folder where dumps are written, without their subfolders
+    foreach ($d in $dumpPlaces) {
+      try {
+        foreach ($f in (New-Object System.IO.DirectoryInfo $d).EnumerateFiles()) {
+          if ($f.Length -ge 1048576 -or $f.Name -match '(?i)\.[mh]?dmp$|lsass.*\.(?!exe|dll|mui|pf)') { [void]$large.Add(@{ path = $f.FullName; size = [int64]$f.Length; created = $f.CreationTimeUtc.ToString('o'); modified = $f.LastWriteTimeUtc.ToString('o'); attributes = [int]$f.Attributes }) }
+        }
+      } catch { }
+    }
+    $dumps = Find-MemoryDumps $large ([math]::Max(5, $seconds / 2)); $dumps.not_reached += $largeLeft; $dumps.places = @($dumpPlaces)
     return [ordered]@{
+      dumps = $dumps
       complete = ($queue.Count -eq 0 -and -not $out); links_not_followed = $links
       lists_full = @($(if ($repeatFull) { 'repeated files' }) + $(if ($appendedFull) { 'added extensions' }) | Where-Object { $_ }); seconds = [math]::Round($sw.Elapsed.TotalSeconds, 1); budget_seconds = $seconds; roots = @($roots); skipped = @($skip)
       files = $files; folders = $dirs; folders_left = $queue.Count; folders_denied = $denied; folders_failed = $failed; first_error = $firstError
@@ -917,6 +1023,10 @@ $CollectCore = {
     4648 = 'A logon was attempted using explicit credentials'
     4697 = 'A service was installed in the system'
     4672 = 'Special privileges assigned to new logon';  4688 = 'A new process has been created'
+    4656 = 'A handle to an object was requested';       4663 = 'An attempt was made to access an object'
+    4610 = 'An authentication package was loaded by the Local Security Authority'
+    4614 = 'A notification package was loaded by the Security Account Manager'
+    4622 = 'A security package was loaded by the Local Security Authority'
     4720 = 'A user account was created';                4726 = 'A user account was deleted'
     4732 = 'A member was added to a security-enabled local group'
     4698 = 'A scheduled task was created';              4699 = 'A scheduled task was deleted'
@@ -937,6 +1047,7 @@ $CollectCore = {
   $TaskLog = 'Microsoft-Windows-TaskScheduler/Operational'
   $SysmonLog = 'Microsoft-Windows-Sysmon/Operational'
   $DefenderLog = 'Microsoft-Windows-Windows Defender/Operational'
+  $CiLog = 'Microsoft-Windows-CodeIntegrity/Operational'
   $RcmLog = 'Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational'
   $LsmLog = 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'
   $ClassicPsLog = 'Windows PowerShell'
@@ -1055,6 +1166,18 @@ $CollectCore = {
           $r.auth_package = Clean (Get-Field $d $evt 'AuthenticationPackageName' 12)
           $r.src_host = Clean (Get-Field $d $evt 'WorkstationName' 13); $r.src_ip = Clean (Get-Field $d $evt 'IpAddress' 19)
         }
+        { @(4656, 4663) -contains $eid } {   # a handle to LSASS (nothing else is kept): who, with which rights, and whether Windows gave it
+          $r.user = Clean (Get-Field $d $evt 'SubjectUserName' 1); $r.subject_logon_id = Get-Field $d $evt 'SubjectLogonId' 3
+          $r.target_info = Get-Field $d $evt 'ObjectName'; $prog = Get-Field $d $evt 'ProcessName'
+          $r.process = ($prog -split '\\')[-1]; $r.client_process_id = Get-Field $d $evt 'ProcessId'
+          try { $r.status = $(if (([int64]$evt.Keywords -band 0x10000000000000) -ne 0) { 'refused' } else { 'granted' }) } catch { }
+          $r.properties = "AccessMask=$(Get-Field $d $evt 'AccessMask'); Program=$prog"
+          $r.detail = "$($r.process) $(if ($eid -eq 4656) { 'asked for' } else { 'used' }) a handle to $($r.target_info), access $(Get-Field $d $evt 'AccessMask')$(if ($r.status -eq 'refused') { ', refused' })"
+        }
+        { @(4610, 4614, 4622) -contains $eid } {
+          $r.target_info = Clean ([string]@($vals)[0]); $r.detail = "${label}: $($r.target_info)"
+        }
+        12 { $r.detail = "Wininit: LSASS was started as a protected process, level $(@($vals)[0])"; $r.target_info = "$(@($vals)[0])" }
         4648 {  # explicit credentials, logged on the SOURCE of a remote logon
           $r.subject_user = Clean (Get-Field $d $evt 'SubjectUserName' 1); $r.subject_logon_id = Get-Field $d $evt 'SubjectLogonId' 3
           $r.user = Get-Field $d $evt 'TargetUserName' 5; $r.target_domain = Clean (Get-Field $d $evt 'TargetDomainName' 6)
@@ -1214,6 +1337,11 @@ $CollectCore = {
       $r.properties = (@(foreach ($n in @('Severity Name', 'Category Name', 'Detection ID', 'Origin Name', 'Old Value', 'New Value')) {
         $v = Clean (Get-Field $d $evt $n); if ($v) { "${n}=$v" } }) -join '; ')
       if ($r.properties.Length -gt 1200) { $r.properties = $r.properties.Substring(0, 1200) }
+      if (@(1121, 1122) -contains $eid) {   # attack surface reduction: ID is the rule, Path what was protected, Process Name who came
+        $prog = Get-Field $d $evt 'Process Name'
+        $r.target_info = (Get-Field $d $evt 'ID').Trim('{}'); $r.user = Clean (Get-Field $d $evt 'User'); $r.properties = "Rule=$($r.target_info); Program=$prog; Path=$($r.cmdline)"
+        $r.detail = "Attack surface reduction rule $($r.target_info) $(if ($eid -eq 1121) { 'blocked' } else { 'would have blocked' }) $prog on $($r.cmdline)"
+      }
       $sev = Get-Field $d $evt 'Severity Name'
       switch ($eid) {
         1116 { $r.detail = "Microsoft Defender detected $($r.target_info) ($sev) in $($r.cmdline)" }
@@ -1248,6 +1376,14 @@ $CollectCore = {
       $ver = [regex]::Match($blob, 'EngineVersion=([^\r\n]*)'); if ($ver.Success) { $r.properties = "EngineVersion=$($ver.Groups[1].Value.Trim())" }
       $one = ($app -replace '\s+', ' ').Trim(); if ($one.Length -gt 400) { $one = $one.Substring(0, 400) }
       $r.detail = "PowerShell engine started: $one"
+    } elseif ($log -eq 'Application' -or $log -eq $CiLog) {      # only events that name LSASS are read here
+      $r.process = 'lsass.exe'; $one = (($vals -join '; ') -replace '\s+', ' ')
+      if ($log -eq $CiLog) { $r.target_file = [string]@($vals | Where-Object { $_ -match '\\' -and $_ -notmatch 'lsass\.exe$' })[0] }
+      if ($one.Length -gt 1200) { $one = $one.Substring(0, 1200) }
+      $r.properties = $one
+      $r.detail = $(switch ($eid) { 1000 { 'LSASS crashed' } 1001 { 'Windows Error Reporting made a report about LSASS' } 3000 { 'The end of a watched process was recorded, and it names LSASS' } 3001 { 'The end of a watched process was recorded, and it names LSASS' }
+        3033 { "LSASS tried to load $($r.target_file), which is not signed as its protection asks" } 3063 { "LSASS tried to load $($r.target_file), which does not meet what its protection asks" }
+        3065 { "LSASS loaded $($r.target_file), which its protection would not allow" } 3066 { "LSASS loaded $($r.target_file), which is not signed as its protection asks" } })
     } elseif ($log -eq $TaskLog) {
       $r.task_name = Get-Field $d $evt 'TaskName' 0
       $r.user = if ($d.ContainsKey('UserContext')) { [string]$d['UserContext'] } else { Get-Field $d $evt 'UserName' 1 }
@@ -1458,6 +1594,15 @@ $CollectCore = {
   # Why an event is not read: a built-in account, a computer account (counted), or a
   # script block of this collector's own PowerShell process. '' = read it.
   function Get-SkipReason($target, $evt) {
+    if ($target.Only) {
+      $hit = $false
+      foreach ($p in $evt.Properties) { if ("$($p.Value)".IndexOf($target.Only, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { $hit = $true; break } }
+      if (-not $hit) { return 'other' }
+      if ([int]$target.Id -eq 4656 -or [int]$target.Id -eq 4663) {            # this collector's own look at LSASS
+        $m = Get-EventDataMap $evt; $n = "$($m['ProcessId'])"
+        try { if ($n -and [Convert]::ToInt64($n, $(if ($n -like '0x*') { 16 } else { 10 })) -eq $PID) { return 'self' } } catch { }
+      }
+    }
     if ($target.Skip) {
       foreach ($k in $target.Skip.Keys) {
         if (@($target.Skip[$k]) -contains (Get-Prop $evt ([int]$k))) { return 'builtin' }
@@ -1491,12 +1636,13 @@ $CollectCore = {
     $cov = [ordered]@{
       log = $log; event_id = $id; window_start = $startUtc.ToString('o'); note = "$($target.Note)"
       read = 0; kept = 0; complete = $true; complete_since = ''; first_of_combination = 0
-      repeats_not_kept = 0; computer_accounts_counted = 0; self_skipped = 0
+      repeats_not_kept = 0; computer_accounts_counted = 0; self_skipped = 0; others_counted = 0
       oldest_read = ''; newest_read = ''; server_filter = $false; error = ''; state = 'read'; repeats = @()
     }
     $rows = New-Object System.Collections.ArrayList
     $since = $startUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")
     $sys = "(EventID=$id) and TimeCreated[@SystemTime>='$since']"
+    if ($target.Provider) { $sys = "Provider[@Name='$($target.Provider)'] and $sys" }
 
     $open = {
       param([string]$cond, [bool]$reverse)
@@ -1533,6 +1679,7 @@ $CollectCore = {
           $why = Get-SkipReason $target $evt
           if ($why -eq 'computer') { $cov.computer_accounts_counted++; continue }
           if ($why -eq 'self') { $cov.self_skipped++; continue }
+          if ($why -eq 'other') { $cov.others_counted++; continue }
           if ($why) { continue }
           if ($target.All -or $rows.Count -lt $cap) {
             [void]$rows.Add($(if ($target.Sysmon) { ConvertTo-AfaSysmonEvent $evt } else { ConvertTo-AfaEvent $evt $log }))
@@ -1571,6 +1718,7 @@ $CollectCore = {
             $why = Get-SkipReason $target $evt
             if ($why -eq 'computer') { $cov.computer_accounts_counted++; continue }
             if ($why -eq 'self') { $cov.self_skipped++; continue }
+          if ($why -eq 'other') { $cov.others_counted++; continue }
             if ($why) { continue }
             $k = Get-ComboKey $target $evt
             if (-not $seen.ContainsKey($k)) {
@@ -2116,6 +2264,35 @@ $CollectCore = {
     sysmon_events_collected = $sysmon.Count
   }
 
+  # ---- how LSASS was protected, and who signed the programs that opened it (v2.15) ----
+  $guard = [ordered]@{ settings = @(); asr_rules = @(); security_services_running = $null; readers = @() }
+  $guard.settings = @(foreach ($at in @('SYSTEM\CurrentControlSet\Control\Lsa', @('RunAsPPL', 'RunAsPPLBoot', 'LsaCfgFlags', 'AuditBaseObjects')),
+      @('SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest', @('UseLogonCredential')),
+      @('SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\lsass.exe', @('AuditLevel', 'GlobalFlag', 'Debugger')),
+      @('SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit\lsass.exe', @('ReportingMode', 'LocalDumpFolder', 'DumpType', 'MonitorProcess', 'IgnoreSelfExits')),
+      @('SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit', @('LocalDumpFolder', 'DumpType', 'MonitorProcess')),
+      @('SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps', @('DumpFolder', 'DumpType', 'DumpCount')),
+      @('SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\lsass.exe', @('DumpFolder', 'DumpType', 'DumpCount'))) {
+    $row = [ordered]@{ key = "HKLM\$($at[0])"; state = 'read'; values = [ordered]@{} }
+    try { $k = Get-Item -LiteralPath "HKLM:\$($at[0])" -ErrorAction Stop; foreach ($n in $at[1]) { $v = $k.GetValue($n, $null); if ($null -ne $v) { $row.values[$n] = "$v" } } } catch { $row.state = Get-FailureState $_ }
+    $row
+  })
+  try {
+    $mp = Get-MpPreference -ErrorAction Stop; $ids = @($mp.AttackSurfaceReductionRules_Ids | Where-Object { $_ }); $acts = @($mp.AttackSurfaceReductionRules_Actions)
+    $guard.asr_rules = @(for ($i = 0; $i -lt $ids.Count; $i++) { [ordered]@{ id = "$($ids[$i])".ToLower(); action = "$($acts[$i])" } })
+  } catch { }
+  try { $guard.security_services_running = @((Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop).SecurityServicesRunning | ForEach-Object { [int]$_ }) } catch { }
+  $who = @{}
+  foreach ($s in $sysmon) { if ($s.event_id -eq 10 -and "$($s.target_image)" -like '*\lsass.exe') { $who["$($s.source_image)"] = $true } }
+  foreach ($s in $events) { if (@(4656, 4663, 1121, 1122) -contains $s.event_id -and "$($s.properties)" -match 'Program=([A-Za-z]:\\[^;]+)') { $who[$Matches[1].Trim()] = $true } }
+  if ($liveMemory) { foreach ($s in @($liveMemory.lsass.holders)) { $who["$($s.path)"] = $true } }
+  $guard.readers = @(foreach ($p in @($who.Keys | Where-Object { $_ -match '^[A-Za-z]:\\' } | Sort-Object | Select-Object -First 200)) {
+    $g = $null; $there = Test-Path -LiteralPath $p -PathType Leaf -ErrorAction SilentlyContinue
+    if ($there) { try { $g = Get-AuthenticodeSignature -LiteralPath $p -ErrorAction Stop } catch { } }
+    [ordered]@{ path = $p; on_disk = [bool]$there; signature = $(if ($g) { "$($g.Status)" } else { '' }); signer = $(if ($g -and $g.SignerCertificate) { "$($g.SignerCertificate.Subject)" } else { '' }); microsoft = [bool]($g -and $g.IsOSBinary) }
+  })
+  $coverage.lsass_guard = $guard
+
   # ---- raw event logs: every channel read above, exported whole (v2.8) ----
   # `wevtutil epl` copies a log's records, EventRecordIDs included, into a new .evtx
   # file; the live log is only read. Locally the export lands straight in the package's
@@ -2243,12 +2420,19 @@ $CollectCore = {
       $scanRoots = @($drives | Where-Object { $_ -ne $sysDrive }) + @("${sysDrive}Users", "$env:ProgramData", "$env:WINDIR\Temp", "${sysDrive}PerfLogs") + @($sysDrive)
       $scanRoots = @($scanRoots | Where-Object { Test-Path -LiteralPath $_ })
       $scanSkip = @("$env:WINDIR", "${sysDrive}Users", "$env:ProgramData", "${sysDrive}PerfLogs", "${sysDrive}System Volume Information") + @($drives | ForEach-Object { "${_}System Volume Information" })
-      $fileScan = Read-FileScan $scanRoots $FileScanSeconds $ToolNames $scanSkip
+      # LocalDumps and SilentProcessExit can name another folder
+      $dumpPlaces = @("$env:WINDIR", "$env:WINDIR\System32", "$env:WINDIR\SysWOW64", "$env:WINDIR\Minidump", "$env:WINDIR\LiveKernelReports", "$env:WINDIR\Debug", "$env:WINDIR\Tasks", "$env:WINDIR\System32\config\systemprofile\AppData\Local\CrashDumps",
+        "$env:WINDIR\ServiceProfiles\LocalService\AppData\Local\CrashDumps", "$env:WINDIR\ServiceProfiles\NetworkService\AppData\Local\CrashDumps")
+      foreach ($s in $guard.settings) { foreach ($n in 'DumpFolder', 'LocalDumpFolder') { if ($s.values[$n]) { $dumpPlaces += [Environment]::ExpandEnvironmentVariables("$($s.values[$n])") } } }
+      $dumpPlaces = @($dumpPlaces | Where-Object { $_ -match '^[A-Za-z]:\\' -and (Test-Path -LiteralPath $_ -PathType Container -ErrorAction SilentlyContinue) } | Select-Object -Unique)
+      $fileScan = Read-FileScan $scanRoots $FileScanSeconds $ToolNames $scanSkip $dumpPlaces
       $what = "$($fileScan.files) files in $($fileScan.folders) folders, $($fileScan.seconds) s; the Windows folder is left out except its Temp"
       if (-not $fileScan.complete) { $what += "; the time budget ran out with at least $($fileScan.folders_left) folder(s) not opened (raise -FileScanSeconds)" }
       if ($fileScan.links_not_followed) { $what += "; $($fileScan.links_not_followed) link(s) or mounted volume(s) not followed" }
       if (@($fileScan.lists_full).Count) { $what += "; too many different names to keep every one ($(@($fileScan.lists_full) -join ', '))" }
       if ($fileScan.folders_denied + $fileScan.folders_failed) { $what += "; $($fileScan.folders_denied) folder(s) refused, $($fileScan.folders_failed) unreadable, first: $($fileScan.first_error)" }
+      $dp = $fileScan.dumps
+      Add-Source 'memory dump files' "files of 1 MiB or more, and by name" $(if ($dp.not_reached + $dp.failed + $dp.kept_elsewhere -or -not $fileScan.complete -or $dp.list_full) { 'partial' } else { 'read' }) @($dp.found).Count "$($dp.opened) of $($dp.candidates) files opened for their first bytes, $($dp.seconds) s; not reached: $($dp.not_reached), could not be opened: $($dp.failed), kept in the cloud: $($dp.kept_elsewhere)"
       $state = if ($fileScan.complete -and -not ($fileScan.folders_denied + $fileScan.folders_failed) -and -not @($fileScan.lists_full).Count) { 'read' } else { 'partial' }
       Add-Source 'file scan' ($scanRoots -join ', ') $state $fileScan.files $what $fileScan.folders_denied
     } catch { Add-Source 'file scan' 'fixed drives' (Get-FailureState $_) 0 "$($_.Exception.Message)" }

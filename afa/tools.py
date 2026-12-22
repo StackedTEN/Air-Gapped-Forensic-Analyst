@@ -19,7 +19,7 @@ from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import execution, exfil, journal, livemem, lsa, memory, privesc, procmem, ransom, sysmon, timeutil, toolkit
+from . import execution, exfil, journal, livemem, lsa, lsass, memory, privesc, procmem, ransom, sysmon, timeutil, toolkit
 from .findings import LONG_SCRIPT
 from .loader import Evidence
 from .normalize import is_log_clear
@@ -1416,8 +1416,9 @@ ATTACK_RULES = [
      "tactics": ["Initial Access"], "match": lambda ev: _lineage_ev(ev, "T1566.001")},
     {"id": "T1003.001", "name": "OS Credential Dumping: LSASS Memory",
      "tactics": ["Credential Access"],
-     "match": lambda ev: _lineage_ev(ev, "T1003.001") + sysmon.lsass_ev(ev)
-                         + [_prov(c) for c in _command_records(ev) if _DUMPING.search(c["text"])]},
+     "match": lambda ev: _lineage_ev(ev, "T1003.001") + lsass.evidence_for(ev)
+                         + [_prov(c) for c in _command_records(ev) if _DUMPING.search(c["text"])],
+     "ordinary": lambda ev: lsass.ordinary_evidence(ev), "why": "a program opened LSASS with the right to read it, and nothing recorded about it stands out. Windows, security and monitoring software do so all day"},
     # --- v2.9: privilege escalation in Active Directory (findings only, afa/privesc.py) ---
     {"id": "T1098.007", "name": "Account Manipulation: Additional Local or Domain Groups",
      "tactics": ["Persistence", "Privilege Escalation"],
@@ -1948,6 +1949,7 @@ _REGISTRY = {
     "live_memory": (livemem.live_memory, {}),
     "process_memory": (procmem.process_memory, {}),
     "lsa_packages": (lsa.lsa_packages, {}),
+    "lsass_dump": (lsass.lsass_dump, {}),
     "file_journal": (journal.file_journal, {}),
 }
 

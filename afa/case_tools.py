@@ -208,6 +208,40 @@ def case_process_memory(case: Case) -> dict:
     return _memory_tier(case, process_memory)
 
 
+def case_lsass(case: Case) -> dict:
+    """Was LSASS dumped, on every host: one answer each, the accounts at risk, and where those accounts were used on other hosts afterwards."""
+    from . import timeutil
+    from .findings import bare
+    from .lsass import DUMPED, READ, SIGNS, UNSEEN, lsass_dump
+    hosts, later = [], []
+    for name, ev in case.evidence.items():
+        r = lsass_dump(ev)
+        since = r["when"][0] if r["when"] else ""
+        hosts.append({"host": name, "package": case.packages.get(name, ""), "since": since, **{k: r[k] for k in ("answer", "text", "items", "missing", "protection", "accounts_at_risk", "note")}})
+        names = {a["account"].lower() for a in r["accounts_at_risk"]}
+        if not names or not since:
+            continue
+        for other, oe in case.evidence.items():
+            if other == name:
+                continue
+            groups: dict = {}
+            for e in oe.events:
+                if e.get("event_id") != 4624 or bare(str(e.get("user") or "")).lower() not in names or timeutil.key(str(e.get("ts") or "")) <= timeutil.key(since):
+                    continue
+                g = groups.setdefault((bare(str(e.get("user"))).lower(), str(e.get("src_ip") or e.get("src_host") or "")), {
+                    "account": bare(str(e.get("user"))), "dumped_on": name, "used_on": other, "package": case.packages.get(other, ""), "from": str(e.get("src_ip") or e.get("src_host") or "the host itself"),
+                    "first": str(e.get("ts") or ""), "count": 0, "evidence": e.get("detail", ""), "source": e.get("source", "")})
+                g["count"] += 1
+                if timeutil.key(str(e.get("ts") or "")) < timeutil.key(g["first"]):
+                    g.update(first=str(e.get("ts") or ""), evidence=e.get("detail", ""), source=e.get("source", ""))
+            later += groups.values()
+    order = {DUMPED: 0, READ: 1, SIGNS: 2, UNSEEN: 3}
+    hosts.sort(key=lambda h: (order[h["answer"]], h["host"]))
+    later.sort(key=lambda u: timeutil.key(u["first"]))
+    return {"count": sum(h["answer"] != UNSEEN for h in hosts), "hosts": hosts, "used_later": later,
+            "note": "An account used later was used by someone who could log on with it. Its owner's ordinary work looks the same." if later else ""}
+
+
 def case_clocks(case: Case) -> dict:
     """Each host's clock offset at collection, how its times were corrected, and what the logon pairs show."""
     clock = case.campaign.get("clock") or {}
@@ -622,6 +656,7 @@ _CASE_REGISTRY = {
         "host": {"type": "string", "description": "limit to one host (optional)"}}),
     "case_live_memory": (case_live_memory, {}),
     "case_process_memory": (case_process_memory, {}),
+    "case_lsass": (case_lsass, {}),
     "case_vpn": (case_vpn, {}),
     "case_esxi": (case_esxi, {}),
     "case_linux": (case_linux, {}),

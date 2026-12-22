@@ -55,7 +55,7 @@ TIME_FIELDS: dict[str, tuple[str, ...]] = {
 
 # the file scan and the transfer tools' rows nest their times, so they are found by name
 _NESTED_TIMES = {"created", "modified", "first_created", "last_created", "first_modified", "last_modified",
-                 "read_at", "ts", "mft_modified", "fn_created", "fn_modified", "fn_record_change"}
+                 "read_at", "ts", "mft_modified", "fn_created", "fn_modified", "fn_record_change", "written"}
 
 
 def _shift_nested(value, n: int):

@@ -25,6 +25,9 @@ on:
       - "afa/execution.py"
       - "afa/livemem.py"
       - "afa/procmem.py"
+      - "afa/lsa.py"
+      - "afa/lsass.py"
+      - "tests/lab/own_dump.py"
       - "afa/journal.py"
       - "afa/tools.py"
       - "afa/rootcause.py"
@@ -78,6 +81,7 @@ jobs:
           auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null                  # Process Creation
           auditpol /set /subcategory:"{0CCE9227-69AE-11D9-BED3-505054503030}" /success:enable /failure:enable | Out-Null  # Other Object Access (4698)
           auditpol /set /subcategory:"{0CCE9211-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null                  # Security System Extension (4697)
+          auditpol /set /subcategory:"{0CCE921F-69AE-11D9-BED3-505054503030}" /success:enable /failure:enable | Out-Null  # Kernel Object (4656 and 4663 for LSASS)
           # record process command lines in 4688
           New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -Force | Out-Null
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -Name ProcessCreationIncludeCmdLine_Enabled -Value 1 -Type DWord
@@ -100,6 +104,9 @@ jobs:
           $jr = New-Item -ItemType Directory -Force -Path "$env:PUBLIC\afa-journal-check"
           Set-Content -Path "$jr\before.exe", "$jr\gone.exe" -Value 'not a program'
           Rename-Item -Path "$jr\before.exe" -NewName 'after.exe'; Remove-Item -Path "$jr\gone.exe"
+          # a memory dump of a harmless program of our own, under a name that does not say so
+          python tests\lab\own_dump.py "$env:PUBLIC\afa-notes.bin"
+          if ($LASTEXITCODE) { exit 1 }
           # a couple of ordinary process launches so 4688 has rows
           cmd.exe /c whoami | Out-Null
           Start-Sleep -Seconds 3
@@ -205,7 +212,7 @@ jobs:
           Invoke-WebRequest -Uri 'https://download.sysinternals.com/files/Sysmon.zip' -OutFile Sysmon.zip
           Expand-Archive -Path Sysmon.zip -DestinationPath sysmon -Force
           # capture ProcessCreate broadly (exclude nothing); enough to populate sysmon.json
-          Set-Content -Path sysmon.xml -Encoding ascii -Value '<Sysmon schemaversion="4.81"><EventFiltering><ProcessCreate onmatch="exclude"/></EventFiltering></Sysmon>'
+          Set-Content -Path sysmon.xml -Encoding ascii -Value '<Sysmon schemaversion="4.81"><EventFiltering><ProcessCreate onmatch="exclude"/><ProcessAccess onmatch="include"><TargetImage condition="image">lsass.exe</TargetImage></ProcessAccess></EventFiltering></Sysmon>'
           .\sysmon\Sysmon64.exe -accepteula -i sysmon.xml
           Start-Sleep -Seconds 3
 

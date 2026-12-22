@@ -340,3 +340,42 @@ def test_many_techniques_without_a_first_program_are_not_called_quiet():
     r, b = build_reconstruction(ev), build_brief(ev)
     assert r["verdict"] == "likely" and "how it began is open" in r["summary"] and "T1490" in r["summary"]
     assert b["severity"] == "Critical" and "how it began is open" in b["assessment"] and "confirmed" not in b["assessment"]
+
+
+def mft(path, si, fn, mod=""):
+    return {"path": path, "name": path.rsplit("\\", 1)[-1], "created": si, "modified": mod or si, "fn_created": fn, "fn_modified": fn, "deleted": False}
+
+
+class TestOlderTimesThanTheRecord:
+    """Installers, updates, archives and moves keep the times a file had before."""
+
+    DROP = mft(SYS + "drivers\\upd.sys", "2009-07-14T01:14:24Z", "2026-05-02T09:13:00.1234567Z")
+
+    def test_a_lone_program_with_both_marks_counts(self):
+        ev = Evidence(host_name="S", filesystem=[self.DROP])
+        assert "T1070.006" in ids(ev) and "impossible" not in str(map_attack(ev))
+
+    @pytest.mark.parametrize("rows", [
+        [mft(f"C:\\Program Files\\Vendor\\{n}.dll", "2025-11-03T08:00:00Z", f"2026-05-02T09:13:0{n}.1234567Z") for n in range(6)],                 # an installer
+        [mft("E:\\moved\\tool.exe", "2024-01-05T10:11:12.7654321Z", "2026-05-02T09:13:00.1234567Z")],                                                # moved from another drive
+        [mft("C:\\Users\\a\\Documents\\plan.docx", "2024-01-05T10:11:12Z", "2026-05-02T09:13:00.1234567Z")],                                        # out of an archive
+        [mft("C:\\Users\\a\\Downloads\\setup.exe", "2026-05-02T09:13:00.2234567Z", "2026-05-02T09:13:00.1234567Z", "2024-01-05T10:11:12Z")]])      # unzipped: only the modified time is old
+    def test_the_ordinary_causes_are_shown_and_not_counted(self, rows):
+        a = map_attack(Evidence(host_name="S", filesystem=rows))
+        assert not a["techniques"] and [(o["id"], o["count"]) for o in a["ordinary"]] == [("T1070.006", len(rows))]
+
+    def test_times_are_compared_as_instants(self):
+        row = mft("C:\\Tools\\a.exe", "2026-05-02T12:00:00+05:00", "2026-05-02T06:59:59Z")        # one second later, though it reads as hours later or earlier as text
+        assert "T1070.006" not in ids(Evidence(host_name="S", filesystem=[row, ]))
+        row["fn_created"] = "2026-05-02T07:00:01Z"
+        assert "T1070.006" in ids(Evidence(host_name="S", filesystem=[row]))
+
+    def test_the_older_times_never_date_a_phase(self):
+        from afa.tools import backdated_times
+        rows = [mft(f"C:\\Program Files\\Vendor\\{n}.dll", "2025-11-03T08:00:00Z", f"2026-05-02T09:13:0{n}.1234567Z") for n in range(6)]
+        assert len(backdated_times(Evidence(host_name="S", filesystem=rows))) == 1
+
+    def test_the_answer_names_both_lists(self):
+        ev = Evidence(host_name="S", filesystem=[self.DROP, mft("E:\\moved\\tool.exe", "2024-01-05T10:11:12.7654321Z", "2026-04-02T09:13:00.1234567Z")])
+        text = OfflinePlanner().investigate("Was any file timestomped?", ev).text
+        assert "Timestomping (1)" in text and "1 more file(s) carry older times" in text and "tool.exe" in text

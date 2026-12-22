@@ -15,6 +15,7 @@ import base64
 import binascii
 import math
 import re
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -1008,38 +1009,55 @@ def _frac(ts: str) -> str:
     return m.group(1).rstrip("0") if m else ""
 
 
-def detect_timestomping(ev: Evidence) -> dict:
-    """Timestomping: $STANDARD_INFORMATION (0x10) vs $FILE_NAME (0x30) disagreement.
+_STOMP_TOGETHER = 600      # s: files that arrived this close to each other came as one set
+_STOMP_SET = 3             # files: a set this large is an installer, an update or an archive
+_PROGRAM_FILE = re.compile(r"\.(?:exe|dll|sys|scr|com|ocx|cpl|ps1|bat|cmd|vbs|js|hta|aspx?|jsp|php)$", re.I)
 
-    Flags a file when its SI-created time precedes its FN-created time (impossible
-    naturally — FN is set at record creation), or when the SI timestamps have
-    zeroed sub-seconds while FN does not (a classic timestomp tell). Cites the
-    SI-vs-FN comparison as evidence. Degrades gracefully: rows without FN (0x30)
-    timestamps are skipped, never guessed.
+
+def detect_timestomping(ev: Evidence) -> dict:
+    """Files whose $STANDARD_INFORMATION times (0x10) look older than their $FILE_NAME times (0x30).
+
+    Windows writes the second set when the record is made, and programs can write the first. An installer, an
+    update, an archive and a move from another drive do that too: they keep the times a file had before. So a
+    difference alone is listed in `ordinary`. It is counted in `items` for a program file with both marks (created
+    before its own record, and whole seconds where the record has fractions) that did not arrive with a set of
+    others like it. Rows without $FILE_NAME times are skipped, never guessed.
     """
-    items: list[dict] = []
+    marked = []
     for f in ev.filesystem:
-        si_c = f.get("created") or ""
-        fn_c = f.get("fn_created") or ""
-        if not fn_c:                       # no $FILE_NAME data — cannot compare
+        si_c, fn_c = f.get("created") or "", f.get("fn_created") or ""
+        if not fn_c:                       # no $FILE_NAME data: cannot compare
             continue
         reasons: list[str] = []
-        if si_c and fn_c and si_c < fn_c:
-            reasons.append(f"SI-created ({si_c}) precedes FN-created ({fn_c}) — impossible naturally")
+        lead = timeutil.seconds_between(fn_c, si_c) if si_c else None
+        earlier = lead is not None and lead > 0
+        if earlier:
+            reasons.append(f"SI-created ({si_c}) precedes FN-created ({fn_c}): the file carries a time from before its record was made")
         si_m, fn_m = f.get("modified") or "", f.get("fn_modified") or ""
-        if si_c and fn_c and not _frac(si_c) and _frac(fn_c):
+        whole = bool(si_c and not _frac(si_c) and _frac(fn_c))
+        if whole:
             reasons.append("SI timestamps have zeroed sub-seconds while FN does not")
         elif si_m and fn_m and not _frac(si_m) and _frac(fn_m):
             reasons.append("SI modified has zeroed sub-seconds while FN does not")
         if reasons:
-            items.append({
-                "path": f.get("path") or "", "name": f.get("name") or "",
-                "si_created": si_c, "fn_created": fn_c, "si_modified": si_m, "fn_modified": fn_m,
-                "techniques": ["T1070.006"], "reasons": reasons, "host": ev.host,
-                "source": "filesystem.json ($MFT SI/FN)",
-                "provenance": f"{ev.host} [$MFT]: {f.get('path','')} — {'; '.join(reasons)}",
-            })
-    return {"count": len(items), "items": items}
+            # an export without fractions anywhere cannot show the second mark: it is not held against the first
+            marked.append((f, reasons, earlier and not _frac(si_c), timeutil.parse(fn_c)))
+    arrived = sorted(at.timestamp() for _, _, _, at in marked if at)
+    items, ordinary = [], []
+    for f, reasons, both, at in marked:
+        path = f.get("path") or ""
+        beside = bisect_right(arrived, at.timestamp() + _STOMP_TOGETHER) - bisect_left(arrived, at.timestamp() - _STOMP_TOGETHER) - 1 if at else 0
+        why = ("" if both and _PROGRAM_FILE.search(path) and beside < _STOMP_SET
+               else f"{beside} other files with such times arrived within ten minutes of it, as from an installer, an update or an archive" if beside >= _STOMP_SET
+               else "it is not a program file" if both else "only one of the two marks is there")
+        (ordinary if why else items).append({
+            "path": path, "name": f.get("name") or "",
+            "si_created": f.get("created") or "", "fn_created": f.get("fn_created") or "", "si_modified": f.get("modified") or "", "fn_modified": f.get("fn_modified") or "",
+            "techniques": [] if why else ["T1070.006"], "reasons": reasons, "why": why, "host": ev.host,
+            "source": "filesystem.json ($MFT SI/FN)",
+            "provenance": f"{ev.host} [$MFT]: {path} \u2014 {'; '.join(reasons)}" + (f". {why}" if why else ""),
+        })
+    return {"count": len(items), "items": items, "ordinary": ordinary}
 
 
 # --- evidence helpers for the ATT&CK rules (per-technique provenance pull) ---
@@ -1064,8 +1082,8 @@ def _antiforensic_ev(ev: Evidence, *ids: str) -> list[str]:
             if any(t in ids for t in i["techniques"])]
 
 
-def _timestomp_ev(ev: Evidence) -> list[str]:
-    return [i["provenance"] for i in detect_timestomping(ev)["items"]]
+def _timestomp_ev(ev: Evidence, telling: bool = True) -> list[str]:
+    return [i["provenance"] for i in detect_timestomping(ev)["items" if telling else "ordinary"]]
 
 
 def _deleted_dropper_ev(ev: Evidence) -> list[str]:
@@ -1431,7 +1449,8 @@ ATTACK_RULES = [
      "match": lambda ev: _antiforensic_ev(ev, "T1070.004") + _deleted_dropper_ev(ev)},
     {"id": "T1070.006", "name": "Indicator Removal: Timestomp",
      "tactics": ["Defense Evasion"],
-     "match": lambda ev: _timestomp_ev(ev) + sysmon.timestomp_ev(ev)},
+     "match": lambda ev: _timestomp_ev(ev) + sysmon.timestomp_ev(ev),
+     "ordinary": lambda ev: _timestomp_ev(ev, False), "why": "installers, updates, archives and moves between drives also leave a file with older times than its record"},
 
     # --- Sysmon-only techniques (image-load / in-memory telemetry that Windows
     # built-in auditing cannot record). Each appears only when a Sysmon event
@@ -1460,7 +1479,8 @@ def backdated_times(ev: Evidence) -> set:
     used to say when something happened; they are labeled where they appear.
     """
     out = set()
-    for i in detect_timestomping(ev)["items"]:
+    found = detect_timestomping(ev)
+    for i in found["items"] + found["ordinary"]:
         for k in ("si_created", "si_modified"):
             d = timeutil.parse(i.get(k))
             if d is not None:

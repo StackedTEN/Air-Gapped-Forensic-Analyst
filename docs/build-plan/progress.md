@@ -8,15 +8,16 @@ Newest entry first.
 - **A clean host reads as one** (pull request 24): the broad rules named in the last entry are narrowed. On the clean Windows runner the mapped techniques went from 13 to 2 (both from the runner's own agent), and no root cause is named. One function now says what a host's evidence amounts to, and every report reads it.
 - **v2.12, file system journals** (pull request 25): AFA reads a Velociraptor collection the operator ran. Renames date the encryption window; deleted, renamed and new programs are facts with their row.
 - **v3.0 item 1, VPN logs** (pull request 26): Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall, joined to Windows logons by the inside address and the session's time.
-- **v3.0 item 2, ESXi host logs** (this pull request): logins, typed commands, servers stopped and snapshots removed, from single logs, folders or support bundles, and which case host the login came from. `examples/sample-esxi` goes with the sample case.
-- **Tests:** 1182 pass on Python 3.13 with PowerShell. The Windows workflow passed for 23, 24 and 25. The VPN and ESXi parts change nothing it covers.
+- **v3.0 item 2, ESXi host logs** (pull request 27): logins, typed commands, servers stopped and snapshots removed, from single logs, folders or support bundles, and which case host the login came from. `examples/sample-esxi` goes with the sample case.
+- **Timestomping calibrated** (this pull request): the tool called a creation time before the file's own record "impossible naturally". Installers, updates, archives and moves between drives all cause it. Those are now shown with the reason and not counted, and the times are compared as instants instead of as text.
+- **Tests:** 1190 pass on Python 3.13 with PowerShell. The Windows workflow passed for 23, 24 and 25. The VPN and ESXi parts change nothing it covers.
 - Fresh reviewers went over every part, the VPN and ESXi parts more than once. All their points were fixed.
 
 Known limits:
 
 - The Velociraptor, VPN and ESXi readers were tested on made-up data in the documented or published forms, never on a real export. The Volatility reader has not seen a real run either.
 - The live memory tier has not run beside an EDR, and only with Defender's real-time protection off.
-- `detect_timestomping` calls a creation time before the `$FILE_NAME` time impossible in ordinary use. Installers and archives can cause it too. Worth calibrating like the other rules.
+- The timestomping rule counts a lone program file with both marks. A single driver or tool that keeps an old whole-second time can still be counted, and an attacker's own set of three or more files is listed as ordinary, with the reason.
 - Windows' own desktop programs (explorer.exe, dwm.exe) show small executable regions as leads in the live memory tier.
 - VPN sessions and ESXi logins stand beside the attack path. They never move its entry.
 

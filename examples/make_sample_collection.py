@@ -153,7 +153,7 @@ FILESYSTEM = [
      "mft_modified": "2026-05-02T09:13:40Z", "size": 18944, "is_directory": False},
     # Timestomped implant: SI (0x10) creation backdated to look like an OS driver,
     # but FN (0x30) — set when the record was created — shows the real drop time.
-    # SI-created < FN-created is impossible naturally, so this is a clear timestomp.
+    # A lone program with a whole-second time from before its own record: both marks.
     {"path": "C:\\Windows\\System32\\drivers\\update.sys", "name": "update.sys",
      "created": "2009-07-14T01:14:24Z", "modified": "2009-07-14T01:14:24Z",
      "mft_modified": "2026-05-02T09:13:10Z",

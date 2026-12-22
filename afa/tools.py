@@ -599,35 +599,50 @@ def detect_lolbins(ev: Evidence) -> dict:
 
 # --- 3b. Command-line / script-block deobfuscation + intent -----------------
 _B64_RE = re.compile(r"[A-Za-z0-9+/]{24,}={0,2}")
-# PowerShell's switch (any prefix of -EncodedCommand, and -ec) with the blob or the variable behind it.
-# `robocopy /e` is another program's switch, and what follows -File or -Command belongs to the script
-_ENC_FLAG_RE = re.compile(r"(?<![\w-])[-/](?:ec|e(?:n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?)?)?)?)?)?)?)?)\s*[:=]?\s+"
-                          r"(?:[\"']?([A-Za-z0-9+/]{4,}={0,2})(?![\w\\.:/-])|(%\w+%|\$[\w:{(]))", re.I)
+# a call of PowerShell itself: the word as a program, not as part of a folder or another name
+_PS_CALL_RE = re.compile(r"(?:^|[\s\"'\\/(&;|=])(?:powershell|pwsh)(?:\.exe)?[\"']?(?=\s|$)", re.I)
 _PS_RE = re.compile(r"\b(?:powershell|pwsh)\b", re.I)
-_PS_REST_RE = re.compile(r"(?<![\w-])[-/](?:f|fi|fil|file|c|co\w{0,5})\b", re.I)
-_HIDDEN_RE = re.compile(r"(?<![\w-])[-/]w(?:i(?:n(?:d\w{0,8})?)?)?\s{0,5}[:\s]\s{0,5}[\"']?(?:h\w{0,5}|1)\b", re.I)
+_WORD_RE = re.compile(r"\"([^\"]*)\"|'([^']*)'|(\S+)")
+# PowerShell's own switches that take a value, so that the value is not read as the command
+_PS_VALUED = ("executionpolicy", "ep", "windowstyle", "version", "inputformat", "if", "outputformat", "of", "configurationname", "psconsolefile",
+              "workingdirectory", "wd", "settingsfile", "custompipename")
 
 
-def _own_switches(text: str, process: str = "") -> list[str]:
-    """The part of each PowerShell call in a command that PowerShell reads itself."""
-    starts = [m.end() for m in _PS_RE.finditer(text)][:20]
+def _own_switches(text: str, process: str = "") -> list[tuple[str, str]]:
+    """(switch, value) pairs that PowerShell reads itself in each call. PowerShell stops at -File, at
+    -Command and at the first word that is no switch: what follows belongs to the script."""
+    starts = [m.end() for m in _PS_CALL_RE.finditer(text)][:20]
     if not starts and (process or "").lower() in ("powershell.exe", "pwsh.exe"):
         starts = [0]
     out = []
-    for i, a in enumerate(starts):
-        part = text[a:starts[i + 1] if i + 1 < len(starts) else None]
-        rest = _PS_REST_RE.search(part)
-        out.append(part[:rest.start()] if rest else part)
+    for a in starts:
+        words = (next(g for g in (*m.groups(), "") if g is not None) for m in _WORD_RE.finditer(text, a))
+        for _ in range(40):
+            w = next(words, "")
+            if w[:1] not in ("-", "/") or len(w) < 2:
+                break
+            name, colon, value = w[1:].lower().partition(":")
+            if "file".startswith(name) or "command".startswith(name) or name == "commandwithargs":
+                break
+            coded = "encodedcommand".startswith(name) or name == "ec"
+            if not colon and (coded or any(v.startswith(name) for v in _PS_VALUED)):
+                value = next(words, "")
+            out.append((name, value if not colon else w.partition(":")[2]))
     return out
 
 
 def _encoded(text: str, process: str = "") -> bool:
     """A PowerShell command given in base64, or taken encoded from a variable."""
-    return any(m.group(2) or len(m.group(1)) % 4 != 1 for part in _own_switches(text, process) for m in _ENC_FLAG_RE.finditer(part))
+    for name, value in _own_switches(text, process):
+        if not value or not ("encodedcommand".startswith(name) or name == "ec"):
+            continue
+        if len(name) > 2 or value[0] in "%$" or (re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", value) and (len(value) >= 16 or _try_b64(value))):
+            return True
+    return False
 
 
 def _hidden(text: str, process: str = "") -> bool:
-    return any(_HIDDEN_RE.search(part) for part in _own_switches(text, process))
+    return any("windowstyle".startswith(n) and v and ("hidden".startswith(v.lower()) or v == "1") for n, v in _own_switches(text, process))
 
 
 def _packed(token: str) -> bool:
@@ -643,7 +658,7 @@ INTENT_RULES: list[dict] = [
      "patterns": [r"net\.webclient", r"downloadstring", r"downloadfile", r"downloaddata",
                   r"invoke-webrequest", r"\biwr\b", r"\bcurl\b", r"\bwget\b",
                   r"\b(?:irm|invoke-restmethod)\b[^|;\n]{0,80}https?://",
-                  r"start-bitstransfer", r"certutil.*https?://"],
+                  r"start-bitstransfer"], "together": [(r"certutil", r"https?://")],
      "techniques": ["T1105"], "label": "remote download cradle"},
     {"tag": "in_memory_exec",
      "patterns": [r"\biex\b", r"invoke-expression", r"\[scriptblock\]::create", r"icm\s+-script"],
@@ -653,8 +668,9 @@ INTENT_RULES: list[dict] = [
      "techniques": ["T1059.001"], "label": "a script that talks over a raw socket"},
     {"tag": "reflective_load",
      # a load from bytes. LoadWithPartialName and LoadFrom name a file and are in countless admin scripts
-     "patterns": [r"\[(?:system\.)?reflection\.assembly\]::load\s*\("],
-     "together": [(r"\[(?:system\.)?appdomain\]::currentdomain", r"\.load\s*\("), (r"definedynamicassembly", r"getdelegateforfunctionpointer")],
+     "patterns": [r"\[(?:system\.)?reflection\.assembly\]::load\s*\(", r"\[(?:system\.)?appdomain\]::currentdomain\s{0,5}\.\s{0,5}load\s*\(",
+                  r"(?s)\$(\w{1,40})\s{0,5}=\s{0,5}\[(?:system\.)?appdomain\]::currentdomain\b.{0,600}?\$\1\.load\s*\("],
+     "together": [(r"definedynamicassembly", r"getdelegateforfunctionpointer")],
      "techniques": ["T1055"], "label": "reflective assembly load"},
     {"tag": "amsi_etw_bypass",
      "patterns": [r"amsiutils", r"amsiinitfailed", r"\[ref\]\.assembly\.gettype",
@@ -734,12 +750,13 @@ def _decode_command(text: str) -> tuple[str, bool]:
 _FORMAT_RE = re.compile(r"(?<!\})((?:\{\d{1,3}\}){2,60})(?=[^'\"]{0,40}['\"]\s{0,5}\)?\s{0,5}-f\b)")
 _REASSEMBLY = [re.compile(p) for p in (
     r"\[char\]\s{0,5}\(?\s{0,5}(?:0x)?\d(?:.{0,60}?\[char\]\s{0,5}\(?\s{0,5}(?:0x)?\d){2}",              # [char]73+[char]69+[char]88
-    r"\(\s{0,5}(?:(['\"]).{1,4}?\1\s{0,5},\s{0,5}){1,60}(['\"]).{1,4}?\2\s{0,5}\)\s{0,5}-join",               # ('ie','x') -join
+    r"\(\s{0,5}(?:(['\"]).{1,4}?\1\s{0,5},\s{0,5}){1,60}(['\"]).{1,4}?\2\s{0,5}\)\s{0,5}-join\s{0,5}(?:''|\"\")",     # ('ie','x') -join ''
+    r"&\s{0,5}\(\s{0,5}(['\"])[^'\"]{1,6}\1\s{0,5}\+",                                                    # & ('ie'+'x')
     r"\[char\[\]\]\s{0,5}\(?\s{0,5}\d{1,3}\s{0,5},",                                                    # [char[]](73,69,88)
     r"\d{1,3}\s{0,5},\s{0,5}\d{1,3}\s{0,5}\)?\s{0,5}\|\s{0,5}(?:%|foreach(?:-object)?)\s{0,5}\{[^}]{0,80}\[char\]",   # 73,69,88|%{[char]$_}
     r"-split\s{0,5}['\"][^'\"]{0,20}['\"]\s{0,5}\)?\s{0,5}\|\s{0,5}(?:%|foreach(?:-object)?)\s{0,5}\{[^}]{0,80}\[char\]",
-    r"\$(?:env:)?\w{1,40}\[\s{0,5}\d{1,3}(?:\s{0,5},\s{0,5}\d{1,3}){2,40}\s{0,5}\]\s{0,5}-join",             # $env:comspec[4,24,25]-join''
-    r"-join[^;\n]{0,80}\[\s{0,5}-1\s{0,5}\.\.|\[\s{0,5}-1\s{0,5}\.\.[^\]]{0,40}\]\s{0,5}\)?\s{0,5}-join",       # a reversed string
+    r"\$(?:env:)?\w{1,40}\[\s{0,5}\d{1,3}(?:\s{0,5},\s{0,5}\d{1,3}){2,40}\s{0,5}\]\s{0,5}\)?\s{0,5}-join\s{0,5}(?:''|\"\")",   # $env:comspec[4,24,25]-join''
+    r"-join\s{0,5}\(?\s{0,5}\$\w{1,40}\[\s{0,5}-1\s{0,5}\.\.|\[\s{0,5}-1\s{0,5}\.\.[^\]]{0,40}\]\s{0,5}\)?\s{0,5}-join\s{0,5}(?:''|\"\")",       # a reversed string
 )]
 
 
@@ -747,6 +764,31 @@ def _intent_matches(rule: dict, text: str) -> bool:
     """One of the rule's patterns, or both halves of one of its pairs, in any order."""
     return any(re.search(p, text) for p in rule["patterns"]) or any(
         re.search(a, text) and re.search(b, text) for a, b in rule.get("together", ()))
+
+
+def _obfuscation(text: str, process: str, had_encoding: bool, script: bool) -> list[str]:
+    """Why a command counts as obfuscated ([] when it does not)."""
+    low, out = text.lower(), []
+    if had_encoding:
+        out.append("base64-encoded command")
+    token = max((m.group(0) for m in _B64_RE.finditer(text) if _packed(m.group(0))), key=len, default="")
+    if token:
+        out.append(f"high-entropy blob ({_shannon_entropy(token):.1f} bits)")
+    # a backtick inside a word that is not one of PowerShell's own escapes (`n, `r, `t ...)
+    if len(re.findall(r"(?<=\w)`(?=[A-Zc-dg-mo-qsw-z])", text)) >= 3:
+        out.append("backtick obfuscation")
+    # -join / -split / [char] are PowerShell operators. Outside PowerShell the same text means something
+    # else (certutil -urlcache -split is a certutil switch). Joining a list is everyday code; joining a
+    # command's pieces, or numbers turned into letters, is not
+    is_ps = process.lower() in ("powershell.exe", "pwsh.exe") or script or bool(_PS_RE.search(low))
+    if is_ps and any(p.search(low) for p in _REASSEMBLY):
+        out.append("char-array / join-split reassembly")
+    # placeholders out of order, as in "{2}{0}{1}" -f 'x','y','z'. In order is ordinary formatting
+    if any(sorted(n) != n for n in ([int(x) for x in re.findall(r"\d+", m.group(1))] for m in _FORMAT_RE.finditer(low))):
+        out.append("format-string obfuscation")
+    if len(token) >= 200:
+        out.append("very long single-line base64")
+    return out
 
 
 def analyze_command_intent(ev: Evidence) -> dict:
@@ -774,29 +816,8 @@ def analyze_command_intent(ev: Evidence) -> dict:
                     if t not in techniques:
                         techniques.append(t)
 
-        # obfuscation heuristics
-        obf_reasons: list[str] = []
-        if had_encoding:
-            obf_reasons.append("base64-encoded command")
+        obf_reasons = _obfuscation(text, rec["process"], had_encoding, rec["event_id"] == 4104)
         token = max((m.group(0) for m in _B64_RE.finditer(text) if _packed(m.group(0))), key=len, default="")
-        if token:
-            obf_reasons.append(f"high-entropy blob ({_shannon_entropy(token):.1f} bits)")
-        # a backtick inside a word that is not one of PowerShell's own escapes (`n, `r, `t ...)
-        if len(re.findall(r"(?<=\w)`(?=[A-Zc-dg-mo-qsw-z])", text)) >= 3:
-            obf_reasons.append("backtick obfuscation")
-        # -join / -split / [char] are PowerShell operators. Outside PowerShell the same
-        # text means something else (certutil -urlcache -split is a certutil switch),
-        # so the reassembly tell only counts in a PowerShell command or script block.
-        is_ps = (rec["process"].lower() in ("powershell.exe", "pwsh.exe")
-                 or rec["event_id"] == 4104 or bool(_PS_RE.search(low)))
-        # joining a list is everyday code; joining a command's pieces, or numbers turned into letters, is not
-        if is_ps and any(p.search(low) for p in _REASSEMBLY):
-            obf_reasons.append("char-array / join-split reassembly")
-        # placeholders out of order, as in "{2}{0}{1}" -f 'x','y','z'. In order is ordinary formatting
-        if any(sorted(n) != n for n in ([int(x) for x in re.findall(r"\d+", m.group(1))] for m in _FORMAT_RE.finditer(low))):
-            obf_reasons.append("format-string obfuscation")
-        if len(token) >= 200:
-            obf_reasons.append("very long single-line base64")
         stealth = [name for pat, name in _STEALTH_RE if re.search(pat, low)]
 
         if had_encoding or token or (decoded and len(decoded) >= 16):
@@ -922,7 +943,7 @@ ANTIFORENSIC_CMD_RULES: list[dict] = [
      "techniques": ["T1562.001"], "label": "EventLog service stop"},
     {"patterns": [r"cipher", r"/w"], "techniques": ["T1070.004"], "label": "cipher /w secure wipe"},
     {"patterns": [r"\bsdelete\b"], "techniques": ["T1070.004"], "label": "sdelete secure wipe"},
-    {"patterns": [r"set-mppreference", r"disable"], "techniques": ["T1562.001"],
+    {"patterns": [r"set-mppreference\b[^|;\n]{0,200}-disable\w{1,40}[\s:]{1,5}(?!\$?false|0\b)"], "techniques": ["T1562.001"],
      "label": "Defender tampering (Set-MpPreference -Disable...)"},
     {"patterns": [r"add-mppreference", r"exclusionpath|exclusionextension"],
      "techniques": ["T1562.001"], "label": "Defender exclusion added"},
@@ -1085,26 +1106,48 @@ def _comes_with_windows(w: dict) -> bool:
 # where installed programs live; a path that leaves it again ("..") does not count
 _PROGRAM_FOLDERS = re.compile(r'^\W*(?:(?:\\\?\?\\)?[a-z]:\\(?:windows|program files(?: \(x86\))?|progra~[12])\\|(?:\\systemroot|%systemroot%|%windir%|%programfiles(?:\(x86\))?%)\\|system32\\)', re.I)
 _DEFENDER = re.compile(r"[a-z]:\\(?:programdata\\microsoft\\windows defender|program files\\windows defender)\\(?!.*\.\.)", re.I)
-# places where ordinary users can write, also as variables and short names, and other machines' shares.
-# A domain's own logon scripts (NETLOGON, SYSVOL) are the one share every member runs from
+# places where ordinary users can write, also as variables and short names, other machines' shares, and
+# folders where Windows never keeps a program. A domain's own logon scripts (NETLOGON, SYSVOL) are the
+# one share every member runs from, and it is reached by name
 _ODD_PLACE = re.compile(
-    r"\\(?:users|perflogs|temp|tmp|downloads|appdata|\$recycle\.bin)\\|[a-z]:\\users~?\d?\\|\\programdata\\|\\progra~3\\"
-    r"|\\windows\\(?:tasks|debug|tracing|temp)\\|\\spool\\drivers\\color\\|\.\.\\"
+    r"\\(?:users|perflogs|temp|tmp|downloads|appdata|\$recycle\.bin)\\|[a-z]:\\users~?\d?\\|\\programdata\\|\\progra~3\\|[a-z]:\\intel\\"
+    r"|\\windows\\(?:tasks|debug|tracing|temp|fonts|help|media|cursors|inf|web)\\|\\spool\\drivers\\color\\|\.\.\\"
+    r"|(?:^|[\s\"'])[a-z]:\\[^\\\s\"']{1,60}\.(?:exe|scr|com|dll|vbs|hta)\b"
     r"|%(?:temp|tmp|appdata|localappdata|public|programdata|allusersprofile|userprofile)%|\$\{?env:(?:temp|tmp|appdata|localappdata|public|programdata|userprofile)\b"
-    r"|(?<![\w:\\])\\\\(?![?.]\\)(?![^\\\s]{1,255}\\(?:netlogon|sysvol)\\)[\w.$-]{1,255}\\|https?://", re.I)
+    r"|(?<![\w:\\])\\\\(?![?.]\\)(?!(?!\d{1,3}\.\d{1,3}\.)[\w.-]{1,255}\\(?:netlogon|sysvol)\\)[\w.$@-]{1,255}\\", re.I)
+_URL = re.compile(r"\b(?:https?|ftp)://", re.I)
+_SLASHED = re.compile(r"(?<![\w:/])(?:[a-z]:|/)/[\w.@$-][^\s\"'|;]{0,1000}", re.I)
+_STEP_BACK = re.compile(r"\\[^\\\"\s:]{1,120}\\\.\.(?=\\)")
+# commands that stand out whatever starts them: backups and recovery removed, an account made by hand, defenses stopped, a shell on a socket
+_STANDS_OUT = re.compile(
+    r"vssadmin(?:\.exe)?\s{1,5}(?:delete|resize)\s|shadowcopy\s{1,5}delete|wbadmin(?:\.exe)?\s{1,5}delete\s|recoveryenabled\s{1,5}no\b|bootstatuspolicy\s{1,5}ignore"
+    r"|\bnet1?(?:\.exe)?\s{1,5}(?:user|localgroup|group)\s[^|&;\n]{1,200}/add\b|(?:stop-service|\bsc(?:\.exe)?\s{1,5}(?:stop|delete|config)|\bnet1?\s{1,5}stop)\s[^|&;\n]{0,80}(?:windefend|sense|wdnissvc|eventlog|sysmon)"
+    r"|\bnc(?:at|64)?(?:\.exe)?\s[^|&;\n]{0,80}-e\s", re.I)
 _DUMPING = re.compile(r"sekurlsa::|lsadump::|invoke-mimikatz|privilege::debug|comsvcs(?:\.dll)?[\s,\"']{1,5}(?:minidump|#\+?0*24)|minidump\s+\d|procdump\S*\s[^|;]{0,80}lsass", re.I)
-_TAMPER = re.compile(r"(?:set|add)-mppreference\b[^|;\n]{0,200}-(?:disable|exclusion)", re.I)
+_TAMPER = re.compile(r"(?:set|add)-mppreference\b[^|;\n]{0,200}-(?:disable\w{1,40}[\s:]{1,5}(?!\$?false|0\b)|exclusion)", re.I)
+_CHOCOLATEY = re.compile(r"https://(?:community\.)?chocolatey\.org/install\.ps1", re.I)     # the package manager's own published install line
+
 # programs that run what they are given: their own place says nothing, their arguments do
 _HOST_PROGRAMS = re.compile(r"(?:^|[\\\s\"'/])(?:cmd|powershell|pwsh|wscript|cscript|mshta|rundll32|regsvr32|msiexec|installutil|regasm|regsvcs|msbuild|forfiles|conhost)(?:\.exe)?(?=[\s\"']|$)|%comspec%", re.I)
-_IN_WINDOWS_ITSELF = re.compile(r'^\W*(?:(?:\\\?\?\\)?[a-z]:\\windows|\\systemroot|%systemroot%|%windir%)\\[^\\"\s]{1,80}(?=[\s"]|$)', re.I)
+_IN_WINDOWS_ITSELF = re.compile(r'^\W*(?:(?:\\\?\?\\)?[a-z]:\\windows|\\systemroot|%systemroot%|%windir%)\\(?!explorer\.exe|notepad\.exe|regedit\.exe|hh\.exe|splwow64\.exe)[^\\"\s]{1,80}(?=[\s"]|$)', re.I)
+
+
+def _plain_path(command: str) -> str:
+    """The command with forward slashes in its paths turned round and `x\\..` steps taken."""
+    text = _SLASHED.sub(lambda m: m.group(0).replace("/", "\\"), command or "")
+    for _ in range(10):
+        text, n = _STEP_BACK.subn("", text)
+        if not n:
+            break
+    return text
 
 
 def _odd_place(command: str) -> bool:
-    return bool(_ODD_PLACE.search(_DEFENDER.sub("", command or "")))
+    return bool(_ODD_PLACE.search(_DEFENDER.sub("", _plain_path(command))))
 
 
 def _in_program_folder(command: str) -> bool:
-    return bool(_DEFENDER.search(command or "") or _PROGRAM_FOLDERS.match(command or "")) and not _odd_place(command)
+    return bool(_DEFENDER.search(command or "") or _PROGRAM_FOLDERS.match(_plain_path(command))) and not _odd_place(command)
 
 
 def _telling(command: str, process: str = "") -> bool:
@@ -1113,26 +1156,34 @@ def _telling(command: str, process: str = "") -> bool:
     or anything in a place where users can write or on another machine."""
     if not command:
         return False
-    if _alarming(command, process) or _odd_place(command):
+    if (_alarming(command, process) or _odd_place(command) or _STANDS_OUT.search(command) or _IN_WINDOWS_ITSELF.match(command)
+            or (_URL.search(command) and _HOST_PROGRAMS.search(command))):
         return True
     low = command.lower()
-    scan = low + "\n" + _decode_command(command)[0].lower()
+    decoded, had = _decode_command(command)
+    if _obfuscation(command, process, had, False):
+        return True
+    scan = low + "\n" + decoded.lower()
     return any(_intent_matches(r, scan) for r in INTENT_RULES) or any(
         all(re.search(p, low) for p in r["patterns"]) for r in LOLBIN_RULES)
 
 
 def _alarming(command: str, process: str = "") -> bool:
     """The part of `_telling` that ordinary administration does not explain: enough to be the first
-    malicious activity on a host."""
+    malicious activity on a host. A place alone is never enough."""
     if not command:
         return False
     low = command.lower()
-    if _encoded(command, process) or _hidden(command, process) or _DUMPING.search(command) or _TAMPER.search(command) or any(
-            p in low for p in SUSPICIOUS_PATHS):
+    if _encoded(command, process) or _hidden(command, process) or _DUMPING.search(command) or _TAMPER.search(command):
         return True
-    scan = low + "\n" + _decode_command(command)[0].lower()
+    # a script in the folder every user shares; a script in Temp is what installers and Ansible run
+    if _PS_RE.search(command) and re.search(r"[-/]f(?:i(?:le?)?)?\s{1,5}[\"']?[a-z]:\\users\\public\\", _plain_path(command), re.I):
+        return True
+    scan = _CHOCOLATEY.sub("", low + "\n" + _decode_command(command)[0].lower())
     tags = {r["tag"] for r in INTENT_RULES if _intent_matches(r, scan)}
-    return bool(tags & {"amsi_etw_bypass", "process_injection", "script_socket"} or {"download_cradle", "in_memory_exec"} <= tags)
+    if _CHOCOLATEY.search(command) and not _URL.search(scan):
+        tags.discard("download_cradle")
+    return bool(tags & {"amsi_etw_bypass", "process_injection"} or {"download_cradle", "in_memory_exec"} <= tags or {"script_socket", "in_memory_exec"} <= tags)
 
 
 def _powershell_ev(ev: Evidence, telling: bool) -> list[str]:
@@ -1338,7 +1389,8 @@ ATTACK_RULES = [
      "tactics": ["Initial Access"], "match": lambda ev: _lineage_ev(ev, "T1566.001")},
     {"id": "T1003.001", "name": "OS Credential Dumping: LSASS Memory",
      "tactics": ["Credential Access"],
-     "match": lambda ev: _lineage_ev(ev, "T1003.001") + sysmon.lsass_ev(ev)},
+     "match": lambda ev: _lineage_ev(ev, "T1003.001") + sysmon.lsass_ev(ev)
+                         + [_prov(c) for c in _command_records(ev) if _DUMPING.search(c["text"])]},
     # --- v2.9: privilege escalation in Active Directory (findings only, afa/privesc.py) ---
     {"id": "T1098.007", "name": "Account Manipulation: Additional Local or Domain Groups",
      "tactics": ["Persistence", "Privilege Escalation"],

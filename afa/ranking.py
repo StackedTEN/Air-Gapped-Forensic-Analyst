@@ -50,13 +50,16 @@ def rank_hosts(campaign: dict, evidence: dict) -> dict:
             if i["kind"] == "transfer":
                 add("transfer", i["ts"], i["statement"], i["evidence"][0])
         h = by.get(host, {})
-        if host == campaign.get("entry_host") and h.get("compromised"):
+        unsure = h.get("verdict") == "possible"         # a program in a temporary folder, connected, and little more
+        if unsure:
+            add("leads", h.get("attack_start", ""), h.get("root_cause", ""), h.get("root_cause", ""))
+        if host == campaign.get("entry_host") and h.get("compromised") and not unsure:
             add("entry", campaign.get("entry_ts", ""), h.get("root_cause", ""), h.get("root_cause", ""))
         if host in hops:
             s = hops[host]
             add("path", s["ts"], f"reached from {s['from']} as {s['account']}" + (f" by {s['method']}" if s.get("method") else ""),
                 s["evidence"])
-        if host in campaign.get("other_footholds", []):
+        if host in campaign.get("other_footholds", []) and not unsure:
             add("foothold", h.get("attack_start", ""), h.get("root_cause", ""), h.get("root_cause", ""))
         for i in (esc["leads"] + enc["leads"] + out["leads"])[:5]:
             add("leads", i["ts"], f"lead: {i['statement']}", i["evidence"][0])

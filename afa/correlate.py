@@ -254,7 +254,7 @@ def _host_model(path: Path, ev, manifest: dict, custody: dict, clock: dict | Non
         # malicious execution), not merely the first event of any kind
         "compromised": bool(recon.get("malicious_activity")),
         # "location": all there is against this host is a connected program in a temporary folder
-        "malicious_basis": recon.get("malicious_basis", ""),
+        "malicious_basis": recon.get("malicious_basis", ""), "verdict": recon.get("verdict", ""),
         "attack_start": recon.get("root_cause_ts") or earliest,
         "clock": clock or {"measured": False, "note": "no clock measurement in the manifest"},
         "_events": ev.events,   # kept for timeline + directed-edge reconstruction
@@ -702,7 +702,7 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
                       f"indicators (C2 or file hash), so they are part of one campaign. "
                       f"Likely entry: {entry}, where the earliest malicious activity is.")
         confidence = "medium"
-        if not any(h["malicious_basis"] == "evidence" for h in hosts):
+        if not any(h["verdict"] in ("confirmed", "likely") for h in hosts):
             root_cause = (f"{n} hosts ({hosts_txt}) share an address or a file hash, but on none of them does anything confirm "
                           f"malicious activity. A product installed on all of them looks the same. Find out what they share first.")
             confidence = "low"
@@ -720,7 +720,7 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
         confidence = "low"
 
     notes: list[str] = []
-    unsure_hosts = [h["host"] for h in hosts if h["malicious_basis"] == "location"]
+    unsure_hosts = [h["host"] for h in hosts if h["verdict"] == "possible"]
     if unsure_hosts:
         notes.append(f"On {', '.join(unsure_hosts)} the only sign is a program that ran from a temporary folder and was connected to another "
                      "machine, as installers and updaters are. It is counted as compromised until someone finds out what it is.")
@@ -826,7 +826,7 @@ def _build_campaign(hosts: list[dict], rejected: list[dict]) -> dict:
         "host": h["host"], "package": h["package"], "ips": h["ips"],
         "manifest": h["manifest"], "host_meta": h["host_meta"], "custody": h["custody"],
         "root_cause": h["recon"]["root_cause"],
-        "root_cause_confidence": h["recon"]["root_cause_confidence"],
+        "root_cause_confidence": h["recon"]["root_cause_confidence"], "verdict": h["verdict"],
         "root_cause_lateral": bool(h["recon"].get("root_cause_lateral")),
         "attack_techniques": h["attack"]["technique_count"],
         "c2": sorted(h["c2"]), "hashes": sorted(h["hashes"]), "accounts": sorted(h["accounts"]),

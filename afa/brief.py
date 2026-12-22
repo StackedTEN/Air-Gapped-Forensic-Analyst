@@ -10,7 +10,7 @@ model can instead be handed the same structure to write the prose (see
 from __future__ import annotations
 
 from .loader import Evidence
-from .rootcause import _malicious_origin
+from .rootcause import _malicious_origin, verdict
 from .tools import (_remote_host, _telling, account_changes, analyze_command_intent, corroborated_c2,
                     detect_antiforensics, detect_lineage_anomalies, detect_lolbins,
                     detect_timestomping, filesystem_timeline, list_autoruns, map_attack,
@@ -76,27 +76,22 @@ def build_brief(ev: Evidence) -> dict:
     tactics = attack["tactics_covered"]
     held = [w for t, w in (("Persistence", "persistence"), ("Command and Control", "traffic that fits command and control"),
                            ("Exfiltration", "data leaving"), ("Impact", "damage")) if t in attack["tactics"]]
-    # what a program in a temporary folder brings along by itself is no sign on its own
-    firm = [t for t in attack["techniques"] if not (basis == "location" and t["id"] in ("T1036.005", "T1071.001"))]
     odd = any(o["id"] == "T1036.005" for o in attack["ordinary"])
-    known = "" if basis == "evidence" else " No first malicious program was identified, so how it began is open."
-    if not basis and not firm:
+    word, _ = verdict(basis, attack)
+    what = f"{tactics} tactics{', with ' + ', '.join(held) if held else ''}"
+    if word == "quiet":
         severity = "Low" if odd else "None found"
         assessment = ("Nothing in what was collected shows an intrusion. A program did run from a temporary folder: find out what it is." if odd else
                       "Nothing in what was collected points to an intrusion. That is not proof of a clean host: see the gaps.")
-    elif basis != "evidence" and len(firm) < 3:
+    elif word in ("open", "possible"):
         severity = "Moderate"
         assessment = "Some records need a closer look. Nothing collected confirms a compromise."
-    elif anti["count"] and tactics >= 5:
-        severity = "Critical"
-        assessment = (f"An intrusion across {tactics} tactics{', with ' + ', '.join(held) if held else ''} and deliberate "
-                      f"anti-forensics. Treat as a confirmed compromise.{known}")
-    elif tactics >= 3:
-        severity = "High"
-        assessment = f"Malicious activity across {tactics} tactics{', with ' + ', '.join(held) if held else ''}.{known}"
     else:
-        severity = "Moderate"
-        assessment = "Suspicious activity warranting full investigation."
+        severity = "Critical" if anti["count"] and tactics >= 5 else "High" if tactics >= 3 else "Moderate"
+        assessment = (f"An intrusion across {what}" + (" and deliberate anti-forensics" if anti["count"] else "") + ". Treat as a confirmed compromise."
+                      if word == "confirmed" else
+                      f"Records that fit an intrusion across {what}" + (" and anti-forensics" if anti["count"] else "")
+                      + ". Treat it as a compromise until shown otherwise: how it began is open.")
 
     return {
         "host": ev.host,

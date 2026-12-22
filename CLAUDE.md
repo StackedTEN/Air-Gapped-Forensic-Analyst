@@ -21,6 +21,8 @@ This is the whole point of the project, not a style preference. The model orches
   stands out. Every row lands in one of the two lists. A command that names a place where users can write, another machine or a hidden,
   encoded or downloading PowerShell is telling, whatever program starts it. `_alarming` is the smaller part that can name a first malicious program.
 - A program that only ran from a temporary folder is a `location` basis: possible, never confirmed, and only when it was connected to another machine.
+- `rootcause.verdict()` is the one place that says what a host's evidence amounts to (confirmed, likely, possible, open, quiet). The summary,
+  the brief, the case notes and the host order all read it, so they cannot disagree. A place alone never confirms anything.
 - Patterns here read text an attacker wrote. Bound every repeat, and add the text to the stalling test.
 - When you can't write a deterministic resolver for a question, that's the signal it's an analyst judgment call — surface it as a stated gap (see `rootcause`'s "what's missing" section), do **not** let the model assert it.
 - Stay calibrated, not confident: root cause carries an explicit confidence and an honest list of missing telemetry. Naming an unsupported root cause is the exact failure this project exists to prevent.
@@ -414,7 +416,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **714 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **767 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

@@ -230,7 +230,7 @@ WEB-01 is a DMZ web server whose clock is set an hour wrong, the way a server wi
 
 ### Ask questions across the whole case
 
-The grounding contract holds across hosts. `case-ask` sends a question to twenty deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
+The grounding contract holds across hosts. `case-ask` sends a question to 23 deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
 
 ```bash
 python -m afa.cli case-ask "Where else does A94A8FE5CCB19BA61C4C0873D391E987982FBBD3 appear?" --packages examples/sample-case
@@ -256,7 +256,7 @@ python -m afa.cli case-repl --packages examples/sample-case --mode local --model
 
 On its own, DC-01's evidence shows the attacker arrived over WinRM from another machine, but not which one. The case shows it was DB-02, at 09:50, as svc_backup, and the answer says so.
 
-The case tools are `case_overview`, `case_lateral_movement`, `case_clocks`, `case_shared_indicators`, `case_find_indicator`, `case_timeline`, `case_attack`, `case_coverage`, `case_sysmon`, `case_ioc_sweep`, `case_auto_sweep`, `case_host_findings`, `case_event_source`, `case_live_memory` (what the live memory tier showed on each host, and where the same program looks the same), `case_process_memory` (the same for code changed in memory), `case_lsass` (was LSASS dumped, on every host, and where the accounts at risk were used afterwards), `case_volatile` (what a reboot would erase, on every host), `case_hunt` (what stands out by timing, amounts or a one-off command), `case_host_ranking` (which host to work on first, with the reason and the record behind each place) and `case_rare_items` (what only one or two hosts have). `case_event_source` finds a record by its number on one host or across the case and returns the raw log it sits in, that file's hash and the command that shows it again. `case_sysmon` reports which hosts ran Sysmon and the injection, side-loading, C2 and persistence it caught on each, naming the hosts that ran no Sysmon rather than calling them clean. `case_auto_sweep` seeds a fleet sweep from the indicators the analysis itself surfaced, and `case_ioc_sweep` runs a whole intel list across every host at once (see below). `case_lateral_movement` returns each hop with its method, account scope and evidence, the failed attempts, the leads and the logons off the path; `case_clocks` returns each host's clock and the logon pairs that check it; `case_coverage` returns how far back each host's event log was read. `case_find_indicator` lists every host and artifact where an IP, hash, file name, account or URL appears, ordered by when it first appeared on each host. File-system times are shown per hit but never used for that ordering, because they can be timestomped. With `--mode local`, a local model gets the same fifteen tools through the same agent loop. Cloud mode isn't offered for a case: cross-host questions stay on the host.
+The case tools are `case_overview`, `case_lateral_movement`, `case_clocks`, `case_shared_indicators`, `case_find_indicator`, `case_timeline`, `case_attack`, `case_coverage`, `case_sysmon`, `case_ioc_sweep`, `case_auto_sweep`, `case_host_findings`, `case_event_source`, `case_live_memory` (what the live memory tier showed on each host, and where the same program looks the same), `case_process_memory` (the same for code changed in memory), `case_lsass` (was LSASS dumped, on every host, and where the accounts at risk were used afterwards), `case_volatile` (what a reboot would erase, on every host), `case_hunt` (what stands out by timing, amounts or a one-off command), `case_host_ranking` (which host to work on first, with the reason and the record behind each place) and `case_rare_items` (what only one or two hosts have). `case_event_source` finds a record by its number on one host or across the case and returns the raw log it sits in, that file's hash and the command that shows it again. `case_sysmon` reports which hosts ran Sysmon and the injection, side-loading, C2 and persistence it caught on each, naming the hosts that ran no Sysmon rather than calling them clean. `case_auto_sweep` seeds a fleet sweep from the indicators the analysis itself surfaced, and `case_ioc_sweep` runs a whole intel list across every host at once (see below). `case_lateral_movement` returns each hop with its method, account scope and evidence, the failed attempts, the leads and the logons off the path; `case_clocks` returns each host's clock and the logon pairs that check it; `case_coverage` returns how far back each host's event log was read. `case_find_indicator` lists every host and artifact where an IP, hash, file name, account or URL appears, ordered by when it first appeared on each host. File-system times are shown per hit but never used for that ordering, because they can be timestomped. With `--mode local`, a local model gets the same 23 tools through the same agent loop. Cloud mode isn't offered for a case: cross-host questions stay on the host.
 
 ## MITRE ATT&CK mapping
 
@@ -427,7 +427,7 @@ python -m afa.cli hunt --packages examples/sample-fleet
 python -m afa.cli hunt --package examples/sample-fleet/app-15      # one host, against its own history
 ```
 
-There is no model and no training: fixed rules over the case's own records, so the same packages always give the same answer. Every lead shows the value, what is usual on that host and what its peers have. A lead never changes a conclusion. The sample fleet has one planted case of each kind and its everyday twin. The [field guide](docs/field-guides/v2.16.md) says what each rule needs and how to collect for a hunt.
+There is no model and no training: fixed rules over the case's own records, so the same packages always give the same answer. Every lead shows the value, what is usual on that host and what its peers have. A lead never changes a conclusion. The sample fleet has one planted case of each kind and its everyday twin. The [field guide](docs/field-guides/v2.18.md) says what each rule needs and how to collect for a hunt.
 
 ## Quickstart (zero setup, no model, no network)
 
@@ -561,7 +561,7 @@ On the way to v3.0, beyond Windows:
 - **VPN logs.** Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. The address a VPN gave out is joined to the Windows logons from it, within the session's time (`afa vpn`, `case --vpn`, `case_vpn`, the console and the campaign report).
 - **ESXi host logs.** Logins, typed commands, servers stopped and snapshots removed, from auth.log, shell.log, hostd.log and vobd.log or a support bundle (`afa esxi`, `case --esxi`, `case_esxi`, the console and the campaign report).
 
-Shipped in v2.16, hunting without a model:
+Shipped in v2.18, hunting without a model:
 
 - **What stands out by itself:** steady connections, transfers far above the usual, one account on many hosts within an hour, failed logons, commands seen once. One host against its own history, and hosts of one role against each other (`afa hunt`, `hunt_host`, `case_hunt`, both reports and the console).
 

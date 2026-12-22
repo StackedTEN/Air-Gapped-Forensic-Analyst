@@ -252,6 +252,9 @@ to survive another examiner checking it. These are invariants, each with a test:
 
 - Leads only: no technique, no effect on a verdict, the path, the campaign or the host order, and never a seed for the sweep. No model, no training, nothing carried between cases. The same packages give the same answer.
 - Each lead shows `value`, `own` and `peers`. Never a score, a percentage or a probability. "Far" is `FAR` times the median deviation above the median **and** `TIMES_MORE` times the median. Every threshold is a constant with its reason in `decisions.md`.
+- Many failed logons and one account on many hosts are judged by their own number alone. What others show is beside it: an attacker who sprays from everywhere would set that measure himself.
+- Folding is by program **and** command with only the numbers set aside; an address stays. Leads are cut per kind, after the filter for one host, and every cut is said.
+- "Ran once" is never said about a command from before the log was kept in full.
 - Timing uses only the part of a log that was kept in full (`_whole`): past the cap one record per combination is left, and its rhythm means nothing.
 - Nearly hourly traffic needs a second sign. A steady rhythm with nothing beside it comes last. What happens again on other days comes after what happened once.
 - Peers are hosts of one role, at least `MIN_HOSTS`, by stacking's rules. Everyone left out is named with the reason. The other accounts' numbers are shown and are never a condition: a backup account among them would hide an attacker's.
@@ -533,7 +536,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1597 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1625 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

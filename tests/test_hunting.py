@@ -1,4 +1,4 @@
-"""v2.16: hunting without an indicator. Each rule, its everyday twin, and what it does not claim."""
+"""v2.18: hunting without an indicator. Each rule, its everyday twin, and what it does not claim."""
 
 import json
 from datetime import datetime, timedelta, timezone
@@ -44,7 +44,7 @@ def ran(cmd, t=0):
 
 
 def host(name="H", role=3, **kw):
-    return Evidence(host_name=name, host_meta={"domain_role": role}, coverage={"sysmon_present": bool(kw.get("sysmon")), **kw.pop("coverage", {})}, **kw)
+    return Evidence(host_name=name, host_meta={"domain_role": role}, coverage={"sysmon_present": bool(kw.get("sysmon")), "sources": [{"source": "srum", "state": "read" if kw.get("srum") else "absent"}], **kw.pop("coverage", {})}, **kw)
 
 
 def kinds(r):
@@ -119,8 +119,8 @@ class TestNumbers:
         assert kinds(r) == [BYTES] and "far more than its peers" not in r["items"][0]["statement"] and "too few to compare" in r["note"]
 
 
-def logon(user, t, ltype="3"):
-    return {"event_id": 4624, "ts": iso(t), "channel": "Security", "computer": "H", "user": user, "logon_type": ltype, "src_ip": "192.0.2.9", "detail": f"logon {user}"}
+def logon(user, t, ltype="3", ip="192.0.2.9"):
+    return {"event_id": 4624, "ts": iso(t), "channel": "Security", "computer": "H", "user": user, "logon_type": ltype, "src_ip": ip, "detail": f"logon {user}"}
 
 
 class TestSpread:
@@ -159,7 +159,7 @@ class TestCommands:
 class TestWhatItCannotSay:
     def test_a_host_with_neither_source_is_a_gap(self):
         r = hunt_host(Evidence(host_name="H"))
-        assert not r["items"] and not r["quiet"] and "gap, not a clean result" in r["note"] and "No host recorded enough" in r["note"]
+        assert not r["items"] and not r["quiet"] and "gap, not a clean result" in r["note"] and "did not record enough" in r["note"]
 
     def test_a_quiet_host_with_enough_records(self):
         r = hunt_host(host(srum=srum({h: 1000 for h in range(48)})))
@@ -173,7 +173,9 @@ class TestWhatItCannotSay:
         ev = open_case(FLEET).evidence
         assert json.dumps(hunt_fleet(ev)) == json.dumps(hunt_fleet(dict(ev)))
 
-    @pytest.mark.parametrize("damage", [{"sysmon": [{"event_id": 3, "ts": None, "dest_ip": None}]}, {"sysmon": net(range(0, 6000, 300), ts="never")}, {"srum": [{"kind": "network", "ts": "x", "bytes_sent": None}]}, {"events": [{"event_id": 4625, "ts": ""}, {"event_id": 4688, "cmdline": "\"" * 9}]}])
+    @pytest.mark.parametrize("damage", [{"sysmon": [{"event_id": 3, "ts": None, "dest_ip": None}]}, {"sysmon": net(range(0, 6000, 300), ts="never")}, {"srum": [{"kind": "network", "ts": "x", "bytes_sent": None}]}, {"events": [{"event_id": 4625, "ts": ""}, {"event_id": 4688, "cmdline": "\"" * 9}]},
+                                        {"events": [{"event_id": 4624, "ts": "never", "user": "a", "logon_type": "3", "src_ip": None}, {"event_id": 4625, "ts": "never", "user": 5, "src_ip": 7}, {"event_id": 4688, "ts": 5, "cmdline": 77}]},
+                                        {"sysmon": [{"event_id": 1, "ts": None, "image": 3, "command_line": 5}, {"event_id": 22, "ts": 1, "query_name": 5}]}, {"srum": [{"kind": "network", "ts": iso(0), "path": None, "bytes_sent": "many"}]}])
     def test_damage_stops_nothing(self, damage):
         assert hunt_host(host(**damage))["present"] and hunt_fleet({"A": host("A", **damage)})["present"]
 
@@ -181,7 +183,20 @@ class TestWhatItCannotSay:
         import time
         ev = host(sysmon=net([n * 7 for n in range(20000)]), events=[ran(f"C:\\a{n}.exe " + "x" * 200, n) for n in range(20000)] + failed([n % 86400 for n in range(20000)]))
         began = time.monotonic()
-        assert hunt_host(ev)["count"] > 300 and len(hunt_host(ev)["items"]) == 300 and time.monotonic() - began < 30
+        r = hunt_host(ev)
+        assert r["count"] > 20000 and len(r["items"]) == 102 and "more lead(s) of the kind 'command seen once'" in r["note"] and time.monotonic() - began < 30
+        assert FAILED in kinds(r) and TIMING in kinds(r)         # one kind's flood never takes another's place
+
+    def test_a_busy_hour_on_many_hosts_is_quick_and_small(self):
+        import time
+        import tracemalloc
+        fleet = {f"S{n}": host(f"S{n}", events=[logon("svc", s) for s in range(0, 3000, 3)] + failed(range(500))) for n in range(10)}
+        tracemalloc.start()
+        began = time.monotonic()
+        r = hunt_fleet(fleet)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert sorted(kinds(r)) == sorted([SPREAD, FAILED]) and time.monotonic() - began < 60 and peak < 200 << 20
 
 
 class TestTheSampleFleet:
@@ -229,3 +244,136 @@ class TestTheSampleFleet:
     @pytest.mark.parametrize("q", ["Hunt the fleet for these indicators", "What is rare on this fleet?", "Any anomalous process lineage?"])
     def test_other_questions_stay_elsewhere(self, q):
         assert "case_hunt" not in [c.name for c in CaseOfflinePlanner().investigate(q, open_case(CASE)).tool_calls]
+
+
+def capped(eid, since, log="Security"):
+    return {"events": [{"log": log, "event_id": eid, "complete": False, "complete_since": iso(since), "first_of_combination": 9, "repeats_not_kept": 90}]}
+
+
+class TestWhatTheReviewFound:
+    """Each of these hid something, or said more than the records show."""
+
+    def test_a_spray_from_many_addresses_does_not_hide_itself(self):
+        fleet = {f"S{n}": host(f"S{n}", events=[e for a in range(3) for e in failed(range(0, 900, 30), f"192.0.2.{a}")]) for n in range(6)}
+        r = hunt_fleet(fleet)
+        assert kinds(r) == [FAILED] * 3 and all(len(i["hosts"]) == 6 and "It tried 6 hosts" in i["statement"] and i["value"].startswith("180") for i in r["items"])        # one lead per address, not per host
+
+    def test_a_slow_spray_over_many_accounts(self):
+        slow = [e for n in range(12) for e in failed([7200 * n], user=f"user{n}")]
+        r = hunt_host(host(events=slow))
+        assert kinds(r) == [FAILED] and "12 different accounts" in r["items"][0]["statement"]
+        assert not kinds(hunt_host(host(events=[e for n in range(12) for e in failed([7200 * n], user=f"user{n % 3}")])))
+
+    def test_failed_logons_past_the_cap_are_a_minimum_and_the_host_is_no_peer(self):
+        fleet = {f"S{n}": host(f"S{n}", events=failed(range(0, 900, 30)) if n == 0 else failed([5], f"192.0.2.{n}"), coverage=capped(4625, 600) if n in (0, 5) else {}) for n in range(7)}
+        r = hunt_fleet(fleet)
+        assert r["items"][0]["statement"].startswith("At least 30 logons") and r["items"][0]["peers"].startswith("5 other hosts") and "S5 (kept in full only back to" in r["note"]
+
+    def test_commands_that_differ_only_in_numbers_are_one_lead(self):
+        usual = [ran("C:\\Windows\\System32\\a.exe", n) for n in range(120)]
+        noise = [ran(f"C:\\Windows\\System32\\conhost.exe 0xffff{n:04x} -h {n}", n) for n in range(300)]
+        r = hunt_host(host(events=usual + noise + [ran("C:\\Windows\\System32\\x.exe 203.0.113.5"), ran("C:\\Windows\\System32\\x.exe 203.0.113.6")]))
+        assert kinds(r) == [COMMAND] * 3 and "300 commands like this one" in r["items"][-1]["statement"] and "conhost" in r["items"][-1]["statement"]        # two addresses stay two leads
+        r = hunt_host(host(events=usual + [ran("C:\\Windows\\System32\\a1.exe"), ran("C:\\Windows\\System32\\a2.exe")]))
+        assert len(kinds(r)) == 2                                                                                                                        # two programs are two leads
+
+    def test_one_hosts_leads_are_not_cut_for_anothers(self):
+        many = [ran(f"C:\\Users\\Public\\p{'abcdefghij'[n % 10]}{'abcdefghij'[n // 10 % 10]}{'abcdefghij'[n // 100]}.exe") for n in range(400)]
+        usual = [ran("C:\\Windows\\System32\\a.exe", n) for n in range(120)]
+        r = hunt_fleet({"A": host("A", events=many), "B": host("B", events=usual + [ran("C:\\Windows\\System32\\once.exe")])}, "B")
+        assert kinds(r) == [COMMAND] and r["count"] == 1 and not r["quiet"] and [x["host"] for x in r["reach"]] == ["B"]
+
+    def test_the_two_records_of_one_start_are_one(self):
+        cmd = "C:\\Windows\\System32\\once.exe /a"
+        both = {"events": [ran("C:\\Windows\\System32\\a.exe", n) for n in range(120)] + [ran(cmd, 10)], "sysmon": [{"event_id": 1, "ts": iso(11), "image": cmd[:-3], "command_line": cmd}]}
+        assert kinds(hunt_host(host(**both))) == [COMMAND]
+        both["sysmon"][0]["ts"] = iso(900)
+        assert not kinds(hunt_host(host(**both)))                       # two starts, a quarter of an hour apart
+
+    def test_once_is_not_said_about_what_the_cap_thinned_out(self):
+        usual = [ran("C:\\Windows\\System32\\a.exe", 5000 + n) for n in range(120)]
+        r = hunt_host(host(events=usual + [ran("C:\\Windows\\System32\\old.exe", 10), ran("C:\\Windows\\System32\\new.exe", 6000)], coverage=capped(4688, 4000)))
+        assert kinds(r) == [COMMAND] and "new.exe" in r["items"][0]["statement"] and "1 command(s) from before" in r["note"]
+
+    def test_a_host_left_out_of_the_peers_keeps_its_own_history(self):
+        usual = [ran("C:\\Windows\\System32\\a.exe", 5000 + n) for n in range(120)]
+        fleet = {f"S{n}": host(f"S{n}", events=usual + ([ran("C:\\Windows\\System32\\new.exe", 6000)] if n == 5 else []), coverage=capped(4688, 4000) if n == 5 else {}) for n in range(6)}
+        r = hunt_fleet(fleet)
+        assert kinds(r) == [COMMAND] and r["items"][0]["host"] == "S5" and "ran once here" in r["items"][0]["statement"]
+
+    def test_logons_past_the_cap_still_count_and_are_said_to_be_incomplete(self):
+        r = hunt_fleet({f"S{n}": host(f"S{n}", events=[logon("svc_x", 60 * n)], coverage=capped(4624, 9000)) for n in range(5)})
+        assert kinds(r) == [SPREAD] and "were not all kept" in r["note"] and "logons complete only back to" in r["reach"][0]["text"]
+
+    def test_a_nightly_job_does_not_hide_the_same_account_at_noon(self):
+        night = lambda n: [logon("backup", 86400 * d + 7200 + 60 * n, ip="192.0.2.10") for d in range(4)]       # noqa: E731
+        fleet = {f"S{n}": host(f"S{n}", events=night(n) + ([logon("backup", 86400 + 43200 + 60 * n, ip="192.0.2.10")] if n < 5 else [])) for n in range(8)}
+        r = hunt_fleet(fleet)
+        assert [len(i["hosts"]) for i in r["items"]] == [5, 8] and "on no other day" in r["items"][0]["caveat"] and "3 other day(s)" in r["items"][1]["caveat"]
+        fleet = {f"S{n}": host(f"S{n}", events=night(n) + ([logon("backup", 86400 + 7200 + 60 * n, ip=f"192.0.2.{20 + n}")] if n < 5 else [])) for n in range(8)}
+        r = hunt_fleet(fleet)
+        assert [len(i["hosts"]) for i in r["items"]] == [5, 8] and "from more than one address" in r["items"][0]["statement"]        # from host to host, at the job's own hour
+
+    def test_the_order_goes_by_the_sign_and_not_by_a_word_in_it(self):
+        usual = [ran("C:\\Windows\\System32\\a.exe", n) for n in range(120)]
+        r = hunt_host(host(events=usual + [ran("C:\\Windows\\System32\\net.exe use \\\\192.0.2.7\\c$"), ran("C:\\Users\\Public\\r.exe"), ran("C:\\Temp\\svchost.exe")]))
+        assert [next(w for w in ("svchost", "r.exe", "net.exe") if w in i["statement"]) for i in r["items"]] == ["svchost", "r.exe", "net.exe"]
+
+    @pytest.mark.parametrize("path", ["\\??\\C:\\Windows\\System32\\conhost.exe", "%SystemRoot%\\System32\\svchost.exe", "%windir%\\system32\\cmd.exe", "\\SystemRoot\\System32\\smss.exe", "\\Device\\HarddiskVolume3\\Windows\\System32\\svchost.exe"])
+    def test_windows_own_ways_to_write_a_path_are_no_sign(self, path):
+        from afa.hunting import _signs
+        assert not _signs(path) and _signs(path.replace("ystem32", "ystem33"))
+
+    def test_a_beacon_that_takes_its_addresses_in_turn(self):
+        turn = [r for n in range(40) for r in net([300 * n + (n * 7919) % 11], ip=f"203.0.113.{[3, 1, 6, 2, 5, 4][(n * 7919 % 101) % 6]}")]
+        r = hunt_host(host(sysmon=turn))
+        assert kinds(r) == [TIMING] and "outside addresses in turn" in r["items"][0]["to"]
+
+    def test_a_check_in_of_several_connections(self):
+        r = hunt_host(host(sysmon=net(sorted(300 * n + k for n in range(20) for k in (0, 3, 6, 9)))))
+        assert kinds(r) == [TIMING] and "20 times, about every 5.0 minutes" in r["items"][0]["statement"]
+
+    def test_how_uneven_a_wait_may_be(self):
+        import random
+        rnd = random.Random(7)
+
+        def beat(low, high):
+            t, out = 0.0, []
+            for _ in range(200):
+                out.append(int(t))
+                t += rnd.uniform(low, high)
+            return kinds(hunt_host(host(sysmon=net(out))))
+        assert beat(300, 600) == [TIMING] and beat(120, 1080) == []           # shortened at random by up to half; and by far more
+
+    def test_only_the_hosts_own_domain_is_left_out(self):
+        rows = lambda q: [{"event_id": 22, "ts": iso(t), "image": UPD, "query_name": q, "detail": "x"} for t in range(0, 6000, 300)]       # noqa: E731
+        for q, want in (("dc.corp.example", []), ("corp.example", []), ("evilcorp.example", [TIMING])):
+            ev = host(sysmon=rows(q))
+            ev.host_meta["domain"] = "corp.example"
+            assert kinds(hunt_host(ev)) == want
+
+    def test_hours_say_only_what_was_there(self):
+        s = hunt_host(host(srum=srum({h: 5000 for h in range(24)}, EVIL)))["items"][0]["statement"]          # 2 May 2026 is a Saturday
+        assert "24 of them on a weekend (UTC)" in s and "night" not in s
+        s = hunt_host(host(srum=srum({h: 5000 for h in list(range(60, 80)) + list(range(90, 100))}, EVIL)))["items"][0]["statement"]
+        assert "weekend" not in s and "For 10 hour(s) in between SRUM has nothing" in s
+
+    def test_only_hosts_with_enough_of_srum_are_peers(self):
+        fleet = {f"S{n}": host(f"S{n}", srum=srum({h: 1 << 20 for h in range(48 if n < 5 else 3)})) for n in range(6)}
+        fleet["S7"] = host("S7", srum=srum({h: 1 << 20 for h in range(48)}), coverage={"sources": [{"source": "srum", "state": "partial"}]})
+        r = hunt_fleet(fleet)
+        assert r["groups"][0]["bytes"] == ["S0", "S1", "S2", "S3", "S4"] and "S5 (SRUM covers 3 hours)" in r["note"] and "S7 (SRUM: partial)" in r["note"]
+
+    def test_rare_among_its_peers_is_a_second_sign(self):
+        odd, every = "C:\\Program Files\\Odd\\odd.exe", {h: 5000 for h in range(48)}
+        proc = lambda p: [{"name": p.split("\\")[-1], "path": p, "pid": 5, "command_line": p}]       # noqa: E731
+        fleet = {f"S{n}": host(f"S{n}", processes=proc(odd if n == 1 else UPD), srum=srum(every, odd if n == 1 else UPD), sysmon=net(range(0, 6000, 300), odd) if n == 1 else [],
+                               coverage={"sources": [{"source": "srum", "state": "read"}, {"source": "processes", "state": "read"}]}) for n in range(6)}
+        r = hunt_fleet(fleet)
+        assert kinds(r) == [TIMING, HOURS] and all("rare among its peers" in i["signs"] and i["host"] == "S1" for i in r["items"])
+
+    def test_a_host_that_recorded_neither_is_a_gap_in_the_report_and_never_quiet(self):
+        from afa.report import render_hunt_section
+        assert "gap, not a clean result" in render_hunt_section(hunt_host(host(sysmon=[]))) and render_hunt_section(hunt_host(Evidence(host_name="H"))) == ""
+        r = hunt_fleet({"A": host("A", srum=srum({h: 1000 for h in range(48)})), "B": host("B", events=[ran("a.exe")])}, "B")
+        assert not r["quiet"] and "did not record enough" in r["note"]

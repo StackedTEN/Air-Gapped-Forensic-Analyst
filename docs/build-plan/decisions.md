@@ -6,12 +6,14 @@ Newest entry first.
 
 The numbers were chosen on the sample fleet and on what the clean Windows runner records. Each is a constant in `afa/hunting.py`.
 
-- **Steady means the gaps' median deviation is at most a fifth of their median.** Remote-control tools add a random part to their interval. Up to about half of the interval still fits. Connections that people cause are far more uneven. Twelve connections over half an hour are the least that shows a rhythm.
+- **Steady means the gaps' median deviation is at most a fifth of their median.** Remote-control tools add a random part to their interval. A wait shortened by up to half at random still fits. Connections that people cause are far more uneven. Twelve connections over half an hour are the least that shows a rhythm.
 - **Only outside addresses count for timing.** Inside a network everything has a rhythm.
-- **SRUM is judged from 24 hours up**, and "nearly every hour" is 90 %. Less than a day cannot show nights.
+- **SRUM is judged from 24 hours up**, and "nearly every hour" is 90 %. Less than a day cannot show a habit.
 - **A large hour is at least 50 MiB, ten times the usual, and ten deviations above it.** The deviation alone is zero for a program that is usually silent, so the other two are needed. The 50 MiB keep small talk out.
 - **Four hosts within an hour** is more than an administrator usually opens at once. The numbers of other accounts are shown and are not a condition, because a backup account would hide the one that matters.
-- **Twenty failed logons within an hour** is above what a person mistypes.
+- **Twenty failed logons within an hour** is above what a person mistypes. Ten different accounts from one address count too, however slowly, because spraying is done slowly on purpose. Neither is measured against other addresses: that would let a wide spray hide itself.
+- **One account is judged per source address and time of day.** Otherwise its nightly job would hide everything else it does.
+- **Built before v2.16 and v2.17, out of the plan's order.** The run had started it when the plan put two releases before it. It was finished and not thrown away. It needs nothing from them; wider collections from the v2.16 sweep will give it more peers. v2.16 is next.
 - **A command that ran once means something only among 100 or more.** Between hosts, stacking's own rule holds.
 - **The same program doing the same on several hosts is one lead** that names them all.
 - **The sample fleet grew by a week of activity.** Stacking's own answers did not change.

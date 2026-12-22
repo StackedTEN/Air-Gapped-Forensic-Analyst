@@ -142,7 +142,8 @@ def validate(pkg: Path, args) -> None:
               f"{len(m['modules'])} files; not: {[x['path'] for x in m['modules'] if x['on_disk'] is not True][:8]}")
         check("threads were read, nearly all of them starting in a program file", sum(p["threads_read"] for p in m["processes"]) > 100
               and sum(len(p["odd_threads"]) for p in m["processes"]) < 20)
-        check("refusals say access was denied", all(x["state"] in ("denied", "gone", "skipped") for x in m["not_read"]))
+        check("refusals say access was denied", all(x["state"] in ("denied", "gone", "skipped") for x in m["not_read"]),
+              str([x for x in m["not_read"] if x["state"] not in ("denied", "skipped")])[:600])
         check("LSASS was not mapped", any(x["name"].lower() == "lsass.exe" and x["state"] == "skipped" for x in m["not_read"])
               and not any(p["name"].lower() == "lsass.exe" for p in m["processes"]))
         check("the handle table names who holds LSASS", m["lsass"]["state"] == "read" and any(h["name"].lower() == "csrss.exe" for h in m["lsass"]["holders"]))
@@ -181,7 +182,7 @@ def validate(pkg: Path, args) -> None:
     print(f"   record times: {len(timed)} of {len(ev.filesystem)} listed files; counted {[i['provenance'][:300] for i in stomp['items']]}; ordinary {len(stomp['ordinary'])}")
     check("the second set of times was read for program files", len(timed) > 2)
     check("no file of a clean host counts as timestomped", not stomp["items"], str(stomp["items"])[:900])
-    # v2.16: hunting without an indicator, one host against its own history
+    # v2.18: hunting without an indicator, one host against its own history
     from afa.hunting import COMMAND, HOURS, TIMING, hunt_host
     hunt = hunt_host(ev)
     print(f"   hunt: {hunt['count']} leads; {hunt['note']} {hunt['quiet']} {[r['text'] for r in hunt['reach']]}")

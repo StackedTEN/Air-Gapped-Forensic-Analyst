@@ -111,7 +111,7 @@ def render_memory_section(ev: Evidence) -> str:
 
 def render_hunt_section(r: dict | None, whose: str = "against its own history") -> str:
     """What stood out by its timing, its numbers or its command, without an indicator ('' when nothing was there to judge)."""
-    if not r or not (r["items"] or r["quiet"]):
+    if not r or not (r["items"] or r["quiet"] or any(x["collected"] for x in r["reach"])):       # a package's gap is said
         return ""
     esc = html.escape
     rows = "".join(f'<div class="tc"><span class="tn">{esc(i["host"] or "case")}</span><span class="ta">{esc(i["statement"])} {esc(i["caveat"])} It still needs: {esc("; ".join(i["needs"]))}.<br>{"<br>".join(esc(x) for x in i["evidence"][:4])}</span>'

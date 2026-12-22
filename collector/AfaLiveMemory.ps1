@@ -270,14 +270,19 @@ function Read-LiveMemory($api, $known, [int]$seconds, $deviceMap, $threadMap, [s
     $skip = { param($state, $detail) [void]$notRead.Add([ordered]@{ pid = $id; name = "$($k.name)"; path = $path; state = $state; detail = $detail }) }
     if ($lsass.ContainsKey($id)) { & $skip 'skipped' 'LSASS: its memory map and threads are never read'; continue }
     if ($clock.ElapsedMilliseconds -gt $limitMs) { & $skip 'time' 'the time budget ran out before this process'; continue }
+    $ended = $false
     $h = $api::OpenProcess([uint32]0x400, $false, $id)                      # PROCESS_QUERY_INFORMATION: no right to read memory
     $code = $marshal::GetLastWin32Error()
     if ($h -eq [IntPtr]::Zero) { $f = Get-QueryFailure $code; & $skip $f.state $f.detail; continue }
     try {
       $m = Read-ProcessMap $api $h $deviceMap $clock $limitMs
-      if ($m.error -and -not $m.files.Count) { & $skip $(if ($m.error -like '*budget*') { 'time' } else { 'failed' }) $m.error; continue }
+      if ($m.error -and -not $m.files.Count) { $ended = $m.error -notlike '*budget*'; if (-not $ended) { & $skip 'time' $m.error }; continue }
       $t = Read-ThreadStarts $api $h @($threadMap[$id] | Where-Object { $null -ne $_ }) $clock $limitMs
-    } finally { [void]$api::CloseHandle($h) }
+    } finally {
+      [void]$api::CloseHandle($h)
+      # a process can end between the opening and the first question, and that answer does not say so
+      if ($ended) { if (Get-Process -Id $id -ErrorAction SilentlyContinue) { & $skip 'failed' $m.error } else { & $skip 'gone' "the process ended while it was read ($($m.error))" } }
+    }
     foreach ($f in @($m.files | Sort-Object -Unique)) {
       if (-not $modules.ContainsKey($f)) { $modules[$f] = New-Object System.Collections.ArrayList }
       [void]$modules[$f].Add($id)

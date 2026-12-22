@@ -137,6 +137,8 @@ The owner decided this on 2026-12-22: AFA can capture memory in two ways, both o
 
 The owner added this on 2026-12-22. Built after v2.17 and before the rest of v3.0. It needs the wide collections that the v2.16 sweep makes.
 
+Built on 2026-12-22, before v2.16 and v2.17 (see `decisions.md`).
+
 PEAK, the threat hunting framework from Splunk's SURGe team, has a hunt type in which algorithms find the leads: [model-assisted threat hunting](https://www.splunk.com/en_us/blog/security/peak-framework-math-model-assisted-threat-hunting.html) (M-ATH). Its methods are of four kinds: classification, clustering, time series and anomaly detection. AFA builds the three that need no training, as fixed rules over the case's own records. Classification is not built: it learns from labeled examples, and no finding here rests on a model. Nothing is trained, downloaded or carried from one case to the next, and the same packages always give the same answer.
 
 **Where it sits.** After collection and verification, offline, beside frequency stacking. The sweep starts from an indicator the analysis already found; this starts from none and looks for behavior that no rule names. It has two parts:

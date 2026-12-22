@@ -118,9 +118,9 @@ def render_journal_section(ev: Evidence) -> str:
     r, esc = file_journal(ev), html.escape
     rows = [(k, x["ts"], x["path"] + (f" -> {x['new_path']}" if x.get("new_path") else ""), x["source"])
             for k, key in (("deleted", "deletions"), ("renamed", "renames"), ("new", "creations")) for x in r[key][:40]]
-    rows += [("deleted ($MFT)", x["created"], x["path"], x["source"]) for x in r["mft_rows"] if x["deleted"]][:40]
-    rows += [("extension added", a["first_modified"], f".{a['extension']}: {a['count']:,} files in {a['folders']:,} folders, until {a['last_modified']}", a["samples"][0]["source"] if a["samples"] else "")
-             for a in r["appended"] if a["count"] >= 100]
+    rows += [("deleted ($MFT)", f"at an unknown time, created {x['created'] or 'at an unknown time too'}:", x["path"], x["source"]) for x in r["mft_rows"] if x["deleted"]][:40]
+    rows += [("new extension", a["first_modified"], f".{a['extension']}: {a['count']:,} files in {a['folders']:,} folders, until {a['last_modified']}", a["samples"][0]["source"] if a["samples"] else "")
+             for a in r["appended"] if a["count"] >= 100 and a["extension"] != "*"]
     body = "".join(f'<div class="tc"><span class="tn">{esc(k)}</span><span class="ta">{esc(t)} {esc(p)}</span><span class="tr">{esc(s)}</span></div>' for k, t, p, s in rows)
     n = sum(max(0, len(r[k]) - 40) for k in ("deletions", "renames", "creations"))
     text = r["note"] + (f" {n} more rows are not shown here; the console lists them." if n else "") + " What this cannot show: " + " ".join(r["limits"])

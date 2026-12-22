@@ -253,6 +253,10 @@ to survive another examiner checking it. These are invariants, each with a test:
 - Rows are added up as they stream past; a journal has hundreds of thousands. Lists are capped at `KEEP` and what is over is counted and said.
 - Created, renamed and deleted programs are **facts** and map to no technique: installers do the same all day. Renames feed `ransom.py`, whose
   rules do not change; only the window's source does, and its wording says which one it was.
+- What counts as a document, a note and an ordinary second extension is the collector's own rule, copied and compared by a test. Without it
+  every Chrome start looks like ransomware (`LOG` to `LOG.old` in a hundred folders).
+- A journal may add to what the disk shows and never take from it: its window is used only when its own records show the burst.
+- `uploads/` is evidence from the host, never a result. One damaged row is counted and never costs the rest. Names are made printable on the way in.
 - The reach (first and last record per drive) goes with every answer. A window that starts with the journal may have begun earlier.
 - A collection that names another host is refused; one that names none is the operator's statement. In a case it goes to the host it names,
   before the clock correction, because its times are that host's.
@@ -428,7 +432,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **794 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **835 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

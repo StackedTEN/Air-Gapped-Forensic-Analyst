@@ -635,10 +635,10 @@ const RENDER={
     const j=CASE.journal||{}, f=j.file||{};
     if(!j.present) return `<p class="vhead">File system journal</p><div class="dnone">\u2014 ${esc(j.note||"")}</div>`;
     const rows=[].concat((j.deletions||[]).map(x=>({...x,what:"deleted"})),(j.renames||[]).map(x=>({...x,what:"renamed"})),(j.creations||[]).map(x=>({...x,what:"new"})),
-      (j.mft_rows||[]).map(x=>({...x,ts:x.created,what:x.deleted?"deleted ($MFT record left)":"on disk ($MFT)"}))).map(x=>({...x,path:x.new_path?`${x.path} \u2192 ${x.new_path}`:x.path}));
-    const big=(j.appended||[]).filter(a=>a.count>=100);
+      (j.mft_rows||[]).map(x=>({...x,ts:"",what:(x.deleted?"deleted at an unknown time ($MFT record left)":"on disk ($MFT)")+", created "+(x.created||"at an unknown time")}))).map(x=>({...x,path:x.new_path?`${x.path} \u2192 ${x.new_path}`:x.path}));
+    const big=(j.appended||[]).filter(a=>a.count>=100&&a.extension!=="*");
     return `<div class="callout"><span class="lab">How far it reaches</span><p>${esc(j.note)}</p></div>
-      ${big.length?`<h2 class="sec">Extensions added to many files</h2>${big.map(a=>`<div class="find"><div class="ft"><b>.${esc(a.extension)}</b> ${esc((+a.count).toLocaleString("en-US"))} files in ${esc((+a.folders).toLocaleString("en-US"))} folders</div><div class="fr">${esc(a.first_modified)} to ${esc(a.last_modified)}</div>${(a.samples||[]).map(s=>`<div class="fp">${esc(s.ts)} ${esc(s.path)} \u2192 ${esc(s.new_name)} [${esc(s.source)}]</div>`).join("")}</div>`).join("")}`:""}
+      ${big.length?`<h2 class="sec">Extensions that many documents got</h2>${big.map(a=>`<div class="find"><div class="ft"><b>.${esc(a.extension)}</b> ${esc((+a.count).toLocaleString("en-US"))} files in ${esc((+a.folders).toLocaleString("en-US"))} folders</div><div class="fr">${esc(a.first_modified)} to ${esc(a.last_modified)}</div>${(a.samples||[]).map(s=>`<div class="fp">${esc(s.ts)} ${esc(s.path)} \u2192 ${esc(s.new_name)} [${esc(s.source)}]</div>`).join("")}</div>`).join("")}`:""}
       <p class="subnote" style="margin-top:14px">${esc((j.limits||[]).join(" "))} ${f.sha256?`SHA-256 of ${esc(f.file)}: ${esc(f.sha256)}`:""}</p>`
       +table("Programs and archives in places users can write, and event logs",rows,[["ts","Time"],["what","What happened"],["path","Path"],["source","Source"]]); },
   memory(){

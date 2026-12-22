@@ -70,7 +70,7 @@ class TestTheJournal:
         r = encryption_activity(beside(tmp_path, [*renames(300), *notes(20)]))
         i = r["findings"][0]
         assert i["files"] == 300 and i["window"]["start"] == "2026-05-02T10:00:00Z" and i["window"]["end"] == "2026-05-02T10:04:59Z"
-        assert "The change journal records 300 of these renames" in i["statement"] and "journal's times" in i["caveat"]
+        assert "The change journal records 300 of these changes" in i["statement"] and "journal's times" in i["caveat"]
         assert "a0.docx -> a0.docx.k7 [c.zip: Windows.Forensics.Usn.json row 2, USN 1]" in i["evidence"][0]
         assert {t["id"] for t in map_attack(beside(tmp_path, [*renames(300), *notes(20)]))["techniques"]} == {"T1486"}
 
@@ -125,6 +125,128 @@ class TestTheJournal:
         rows = [usn(f"a{i}.exe", ["FILE_DELETE"], "C:\\Users\\Public", i) for i in range(2100)]
         r = file_journal(beside(tmp_path, rows))
         assert len(r["deletions"]) == 2000 and "100 more deletions" in r["note"]
+
+
+SCAN = {"files": 9000, "appended_extensions": [{"extension": "k7", "count": 5000, "bytes": 5, "folders": 20, "first_modified": "2026-05-02T10:00:00Z",
+        "last_modified": "2026-05-02T10:04:00Z", "samples": ["D:\\F0\\a0.docx.k7"], "minutes": [{"minute": "2026-05-02T10:00Z", "count": 5000}]}],
+        "repeated_files": [{"name": "READ_ME_NOW.txt", "folders": 20, "first_created": "2026-05-02T10:00:10Z", "sample": "D:\\F0\\READ_ME_NOW.txt"}]}
+
+
+class TestAJournalNeverMakesThingsWorse:
+    def test_what_browsers_do_at_every_start_is_nothing(self, tmp_path):
+        rows = []
+        for i in range(150):
+            f = f"C:\\Users\\a\\AppData\\Local\\App\\{i}\\leveldb"
+            rows += [usn("LOG", ["RENAME_OLD_NAME"], f, i, i), usn("LOG.old", ["RENAME_NEW_NAME"], f, i, i), usn("LOG", ["FILE_CREATE"], f, 9000 + i, i)]
+        assert not encryption_activity(beside(tmp_path, rows))["items"]
+
+    @pytest.mark.parametrize("ext", ["bak", "old", "tmp", "zip", "lnk"])
+    def test_extensions_ordinary_software_adds_are_nothing(self, tmp_path, ext):
+        assert not encryption_activity(beside(tmp_path, [*renames(300, ext), *notes(20)]))["items"]
+
+    def test_the_rules_are_the_collectors_own(self):
+        import re
+        from pathlib import Path
+
+        from afa import journal
+        ps = Path("collector/Invoke-AfaCollect.ps1").read_text(encoding="utf-8")
+        assert f"({journal.DOCUMENTS})" in ps
+        block = ps[ps.index("$OrdinarySecond = @{}"):ps.index("$OrdinarySecond[$x] = $true")]
+        assert set(re.findall(r"'([^']+)'", block)) == set(journal.ORDINARY_SECOND)
+        assert "@('" + "', '".join(journal.NOTES) + "')" in ps
+
+    def test_a_journal_that_wrapped_keeps_the_disks_finding(self, tmp_path):
+        i = encryption_activity(beside(tmp_path, renames(120, step=700), scan=SCAN))["findings"][0]
+        assert "5,000 of them were last written" in i["statement"]
+
+    def test_a_note_the_journal_dates_counts_even_when_its_file_time_was_changed(self, tmp_path):
+        scan = {**SCAN, "repeated_files": [{**SCAN["repeated_files"][0], "first_created": "2019-01-01T00:00:00Z"}]}
+        i = encryption_activity(beside(tmp_path, [*renames(300), *notes(20)], scan=scan))["findings"][0]
+        assert "change journal" in i["support"][0]
+
+    def test_a_note_in_too_few_folders_is_not_one(self, tmp_path):
+        assert not encryption_activity(beside(tmp_path, [*renames(300, folders=5), *notes(4)]))["findings"]
+
+
+class TestOtherWaysToEncrypt:
+    def doc(self, i, new, old="a{i}.docx", create=False):
+        at, f = T0 + timedelta(seconds=i), f"D:\\F{i % 20}"
+        old = old.format(i=i)
+        if create:
+            return [usn(new, ["FILE_CREATE"], f, 100000 + i, i % 20, at), usn(old, ["FILE_DELETE"], f, 1000 + i, i % 20, at)]
+        return [usn(old, ["RENAME_OLD_NAME"], f, 1000 + i, i % 20, at), usn(new, ["RENAME_NEW_NAME"], f, 1000 + i, i % 20, at)]
+
+    @pytest.mark.parametrize("new, create, said", [
+        ("a{i}.K7", False, "had their extension replaced by .k7"), ("a{i}.docx.id-4F.[box@example.org].Combo", False, "gained the extension .combo"),
+        ("a{i}.docx.[box@example.org]", False, "gained the extension .[box@example.org]"), ("a{i}.docx.k7", True, "gained the extension .k7"),
+        ("f{i:x}9q", False, "no common extension"), ("a{i}.docx.r{i}x", False, "no common extension")])
+    def test_each_leaves_its_mark(self, tmp_path, new, create, said):
+        rows = [r for i in range(300) for r in self.doc(i, new.format(i=i), create=create)]
+        items = encryption_activity(beside(tmp_path, [*rows, *notes(20)]))["findings"]
+        assert len(items) == 1 and said in items[0]["statement"], [i["statement"] for i in items]
+
+    def test_documents_renamed_to_documents_are_nothing(self, tmp_path):
+        rows = [r for i in range(300) for r in self.doc(i, f"final-{i}.docx")]
+        assert not encryption_activity(beside(tmp_path, [*rows, *notes(20)]))["items"]
+
+
+class TestDamageAndDeceit:
+    @pytest.mark.parametrize("bad", [
+        {"Timestamp": "2026-99-99T10:00:00Z"}, {"MFTId": [1]}, {"ParentMFTId": {}}, {"Timestamp": "0001-01-01T00:00:00+05:00"}, {"Filename": 5}, {"OSPath": ["x"]},
+        {"Usn": "x"}, {"Reason": {"a": 1}}, {"Sequence": {}}])
+    def test_one_bad_row_never_costs_the_rest(self, tmp_path, bad):
+        r = file_journal(beside(tmp_path, [{**usn("b.exe", ["FILE_DELETE"], "C:\\Users\\Public", 8, usn=1), **bad}, usn("a.exe", ["FILE_DELETE"], "C:\\Users\\Public", 9, usn=2)]))
+        assert "C:\\Users\\Public\\a.exe" in [d["path"] for d in r["deletions"]]
+
+    def test_a_damaged_start_and_other_encodings_are_still_a_journal(self, tmp_path):
+        good = json.dumps(usn("a", ["CLOSE"]))
+        assert load(collection(tmp_path, ["{broken", good]))["journal"]["skipped"] == 1
+        for text in (("\n".join([good, good.replace('"Usn": 1', '"Usn": 2')])).encode("utf-16"), json.dumps([usn("a", ["CLOSE"]), usn("b", ["CLOSE"], usn=2)], indent=1).encode(),
+                     b"\xef\xbb\xbf" + good.encode() + b"\n" + good.replace('"Usn": 1', '"Usn": 2').encode()):
+            assert load(collection(tmp_path, extra={"results/Windows.Forensics.Usn.json": text}))["journal"]["records"] == 2
+        csv_text = "Timestamp,Filename,OSPath,Reason,MFTId,Usn\n2026-05-02T10:00:00Z,a.exe,C:\\Users\\Public\\a.exe,\"FILE_DELETE,CLOSE\",5,77\n"
+        assert load(collection(tmp_path, extra={"results/Windows.Forensics.Usn.csv": csv_text}))["journal"]["deleted"] == 1
+
+    def test_a_result_that_cannot_be_read_is_named_and_never_called_absent(self, tmp_path):
+        ev = beside(tmp_path, mft=[TestTheMft().row("C:\\Users\\Public\\e.exe")], extra={"results/Windows.Forensics.Usn.json": "{broken\n{broken\n"})
+        note = file_journal(ev)["note"]
+        assert "Windows.Forensics.Usn.json has none of the columns" in note and "There is no change journal" not in note
+
+    def test_files_taken_from_the_host_are_never_read_as_results(self, tmp_path):
+        extra = {"uploads/auto/C%3A/x/client_info.json": '{"Hostname": "OTHER"}', "uploads/auto/z.json": json.dumps(usn("evil.exe", ["FILE_DELETE"], "C:\\Users\\Public", usn=99))}
+        g = load(collection(tmp_path, [usn("a", ["CLOSE"])], extra=extra))
+        assert g["host"] == "H" and g["journal"]["records"] == 1
+
+    def test_two_raw_journals_are_two_drives(self, tmp_path):
+        extra = {f"uploads/ntfs/%5C%5C.%5C{d}%3A/$Extend/$UsnJrnl%3A$J": b"".join(record(f"{i}.exe", 0x200, ref=i | 1 << 48) for i in range(1, 5)) for d in "CD"}
+        g = load(collection(tmp_path, extra=extra))
+        assert g["journal"]["deleted"] == 8 and [d["drive"] for d in g["journal"]["drives"]] == ["C:", "D:"]
+
+    def test_every_documented_reason_is_a_record(self, tmp_path):
+        data = b"".join(record(f"{b}", 1 << b, usn_=b) for b in (0, 4, 5, 6, 10, 11, 14, 16, 17, 18, 19, 20, 21, 22, 23, 31))
+        g = load(collection(tmp_path, extra={"uploads/$J": data}))
+        assert g["journal"]["records"] == 16 and not g["journal"]["skipped"]
+
+    def test_the_same_result_twice_counts_once(self, tmp_path):
+        rows = [{**r, "Usn": n} for n, r in enumerate(renames(300))]
+        g = load(collection(tmp_path, rows, extra={"results/copy.json": "\n".join(json.dumps(r) for r in rows)}))
+        assert g["journal"]["renamed"] == 300 and g["journal"]["repeated_rows"] == 900
+
+    def test_shadow_copies_are_left_out_and_said(self, tmp_path):
+        row = {**usn("a.exe", ["FILE_DELETE"]), "OSPath": "\\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy3\\Users\\Public\\a.exe"}
+        assert "1 row(s) from volume shadow copies" in file_journal(beside(tmp_path, [row, usn("b", ["CLOSE"])]))["note"]
+
+    def test_names_that_would_break_a_screen_or_a_file(self, tmp_path):
+        ev = beside(tmp_path, [usn("\x1b[2J\u202e\ud800.exe", ["FILE_DELETE"], "C:\\Users\\Public")])
+        text = json.dumps(file_journal(ev), ensure_ascii=False)
+        assert text.encode("utf-8") and "\x1b" not in text and "\u202e" not in text and "\\\\x1b[2J" in text
+        assert render_html([], ev).encode("utf-8")
+
+    def test_a_cap_that_was_hit_is_said_and_a_note_still_counts(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("afa.journal.MAX_NAMES", 50)
+        many = [usn(f"n{i}.txt", ["FILE_CREATE"], f"D:\\X{i}", 20000 + i, i) for i in range(300)]
+        ev = beside(tmp_path, [*many, *renames(300), *notes(20)])
+        assert encryption_activity(ev)["findings"] and "names of small text files" in file_journal(ev)["note"]
 
 
 class TestTheMft:
@@ -196,6 +318,30 @@ class TestTheCollection:
 
 
 class TestAcrossTheTool:
+    @pytest.mark.parametrize("q, tool", [("Were shadow copies deleted?", "detect_antiforensics"), ("Were any accounts deleted?", "account_changes"),
+                                         ("Which files were deleted?", "file_journal"), ("Were programs renamed?", "file_journal")])
+    def test_other_questions_keep_their_tools(self, q, tool):
+        ev, _ = load_package(PKG)
+        attach(ev, load(VELO))
+        assert tool in [c.name for c in OfflinePlanner().investigate(q, ev).tool_calls]
+
+    def test_two_collections_of_one_host_complete_each_other(self, tmp_path):
+        d = tmp_path / "all"
+        d.mkdir()
+        (d / "a.zip").write_bytes(b"not a zip")
+        collection(d, [usn("a.exe", ["FILE_DELETE"], "C:\\Users\\Public")], host="DB-02", name="b.zip")
+        collection(d, mft=[TestTheMft().row("C:\\Users\\Public\\e.exe", False)], host="DB-02", name="c.zip")
+        collection(d, [usn("z", ["CLOSE"])], host="DB-02", name="d.zip")
+        case = open_case(CASE, velociraptor=d)
+        j = file_journal(case.evidence["DB-02"])
+        assert j["deletions"] and j["mft_rows"] and j["file"]["file"] == "b.zip and c.zip"
+        notes_ = " ".join(case.campaign["notes"])
+        assert "d.zip is from DB-02" in notes_ and "a.zip holds no rows" in notes_
+
+    def test_a_case_corrects_the_journal_with_the_host(self, tmp_path):
+        c = collection(tmp_path, [usn("a.exe", ["FILE_DELETE"], "C:\\Users\\Public")], host="WEB-01")          # its clock ran 1h 00m 07s ahead
+        assert file_journal(open_case(CASE, velociraptor=c).evidence["WEB-01"])["deletions"][0]["ts"].startswith("2026-05-02T08:59:53")
+
     def test_questions_report_and_console(self):
         ev, _ = load_package(PKG)
         attach(ev, load(VELO))

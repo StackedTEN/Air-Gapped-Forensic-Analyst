@@ -206,7 +206,8 @@ def rows_of(art: str, ev) -> list[dict]:
     if art == "journal":
         from .journal import file_journal
         f = file_journal(ev)
-        return [{**r, "what": w} for w, k in (("deleted", "deletions"), ("renamed", "renames"), ("created", "creations"), ("$MFT", "mft_rows")) for r in f[k]]
+        return [{**r, "what": w} for w, k in (("deleted", "deletions"), ("renamed", "renames"), ("created", "creations"), ("$MFT", "mft_rows")) for r in f[k]] + [
+            {**s, "what": "renamed"} for a in f["appended"] for s in a["samples"]]
     if art == "live_memory":
         live = ev.live_memory or {}
         names = {p.get("pid"): p.get("name") for p in live.get("processes") or []}

@@ -66,34 +66,39 @@ def encryption_activity(ev) -> dict:
     journal = ((getattr(ev, "journal", None) or {}).get("journal")) or {}
     renames = {a["extension"]: a for a in journal.get("appended_extensions") or []}
     items, windows = [], []
-    repeated = [n for n in scan.get("repeated_files") or [] if int(n.get("folders") or 0) >= NOTE_FOLDERS]
-    have = {n["name"].lower() for n in repeated}
-    repeated += [{**n, "where": f"[{n['source']}]"} for n in journal.get("repeated_files") or []
-                 if n["name"].lower() not in have and int(n.get("folders") or 0) >= NOTE_FOLDERS]
+    repeated = [{**n, "where": f"[{n['source']}]"} for n in journal.get("repeated_files") or []] + list(scan.get("repeated_files") or [])
+    repeated = [n for n in repeated if int(n.get("folders") or 0) >= NOTE_FOLDERS]
     on_disk = {a.get("extension") for a in scan.get("appended_extensions") or []}
-    for a in list(scan.get("appended_extensions") or []) + [{**a, "journal_only": True} for x, a in renames.items() if x not in on_disk]:
-        seen = renames.get(a.get("extension")) or {}
-        if int(seen.get("count") or 0) < MASS_FILES:
-            seen = {}
+    rows = list(scan.get("appended_extensions") or []) + [{**a, "journal_only": True} for x, a in renames.items() if x not in on_disk and x != "*"]
+    named = sum(int(a.get("count") or 0) for a in renames.values() if a["extension"] != "*" and int(a.get("count") or 0) >= MASS_FILES)
+    if "*" in renames and int(renames["*"]["count"]) >= 2 * max(named, MASS_FILES / 2):
+        rows.append({**renames["*"], "journal_only": True})         # most renamed documents share no extension
+    for a in rows:
         if int(a.get("count") or 0) < MASS_FILES or int(a.get("folders") or 0) < MASS_FOLDERS:
             continue
-        w = _window(seen or a)                  # the journal's own times, when it holds the renames
+        # the journal's own times when its records alone show the burst; a journal that has already
+        # overwritten most of them must not hide what the disk still shows
+        seen = renames.get(a.get("extension")) or {}
+        w = _window(seen) if seen else {"files": 0}
+        if w["files"] < MASS_FILES:
+            seen, w = {}, _window(a)
         if w["files"] < MASS_FILES:
             continue                            # a few files a night for months is a backup, not an encryptor
         notes = []
         for n in repeated:                      # first written inside the window, or shortly after it
             into = timeutil.seconds_between(n.get("first_created"), w["start"])
             past = timeutil.seconds_between(n.get("first_created"), w["end"])
-            if into is not None and past is not None and into >= -NOTE_SLACK and past <= NOTE_SLACK:
+            if into is not None and past is not None and into >= -NOTE_SLACK and past <= NOTE_SLACK and n["name"].lower() not in {x["name"].lower() for x in notes}:
                 notes.append(n)
         notes = [n for n in notes if int(n.get("folders") or 0) >= SHARE * int(a.get("folders") or 0)]
         notes.sort(key=lambda n: -int(n.get("folders") or 0))
         plain = bool(notes) and all(re.split(r"[.\-_ ]", n["name"].lower())[0] in [x.split("_")[0] for x in ORDINARY_NAMES] for n in notes)
         text = (f"{int(a['count']):,} files in {int(a['folders']):,}{'+' if int(a['folders']) >= 5000 else ''} folders on {ev.host} "
-                f"gained the extension .{a['extension']}")
+                + ("were renamed to names that show no common extension" if a["extension"] == "*" else
+                   f"had their extension replaced by .{a['extension']}" if a.get("how") == "replaced" else f"gained the extension .{a['extension']}"))
         evidence = ([f"{s['ts']} {ev.host} change journal: {s['path']} -> {s['new_name']} [{s['source']}]" for s in (seen.get("samples") or [])[:3]]
                     + ([] if a.get("journal_only") else [f"{'' if seen else w['start'] + ' '}{ev.host} file_scan.json: {s}" for s in (a.get("samples") or [])[:3]]))
-        span = (f"the change journal records {w['files']:,} of these renames between {w['start']} and {w['end']}" if seen else
+        span = (f"the change journal records {w['files']:,} of these changes between {w['start']} and {w['end']}" if seen else
                 f"{w['files']:,} of them were last written between {w['start']} and {w['end']}")
         begun = next((d for d in journal.get("drives") or [] if seen and timeutil.seconds_between(w["start"], d["first_created"]) is not None
                       and 0 <= timeutil.seconds_between(w["start"], d["first_created"]) < 60), None)
@@ -114,7 +119,7 @@ def encryption_activity(ev) -> dict:
             items.append(item("encryption", "T1486", "finding", w["start"],
                               f"{text}, and the same file '{n['name']}' was left in {int(n['folders']):,} folders. {span[0].upper() + span[1:]}",
                               evidence, support=[f"{n.get('first_created', '')} {ev.host} {'change journal' if n.get('where') else 'file_scan.json'}: {n.get('sample', '')} {n.get('where', '')}".rstrip()],
-                              caveat="The journal's times are written by Windows at each rename, on the host's own clock." if seen else
+                              caveat="The journal's times are written by Windows at each change, from the host's clock, and do not follow a file's own times." if seen else
                                      "File times show when these files were last written. An encryptor can keep or change them.", **kw))
         else:
             items.append(item("encryption", "T1486", "lead", w["start"], f"{text}. {span[0].upper() + span[1:]}", evidence,
@@ -129,7 +134,7 @@ def encryption_activity(ev) -> dict:
     return {"count": len(items), "items": items, "findings": [i for i in items if i["level"] == "finding"],
             "leads": [i for i in items if i["level"] == "lead"], "windows": windows, "state": state,
             "scan": {k: scan.get(k) for k in ("files", "folders", "complete", "seconds", "folders_left", "folders_denied")} if scan else {},
-            "limits": [n for n in (note, "encryption that keeps file names unchanged would not show here") if n]}
+            "limits": [n for n in (note, "encryption that keeps file names unchanged, or adds something other than an extension, would not show here") if n]}
 
 
 def evidence_for(ev, technique: str) -> list[str]:

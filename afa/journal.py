@@ -17,32 +17,64 @@ every answer says how far back it reaches, and nothing found before that is not 
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
 import json
 import re
 import struct
 import zipfile
+import zlib
 from collections import Counter
 from pathlib import Path
 from urllib.parse import unquote
 
 from . import timeutil
 
-REASONS = {0x1: "DATA_OVERWRITE", 0x2: "DATA_EXTEND", 0x4: "DATA_TRUNCATION", 0x100: "FILE_CREATE", 0x200: "FILE_DELETE",
-           0x1000: "RENAME_OLD_NAME", 0x2000: "RENAME_NEW_NAME", 0x8000: "BASIC_INFO_CHANGE", 0x80000000: "CLOSE"}
+REASONS = {0x1: "DATA_OVERWRITE", 0x2: "DATA_EXTEND", 0x4: "DATA_TRUNCATION", 0x10: "NAMED_DATA_OVERWRITE", 0x20: "NAMED_DATA_EXTEND",
+           0x40: "NAMED_DATA_TRUNCATION", 0x100: "FILE_CREATE", 0x200: "FILE_DELETE", 0x400: "EA_CHANGE", 0x800: "SECURITY_CHANGE", 0x1000: "RENAME_OLD_NAME",
+           0x2000: "RENAME_NEW_NAME", 0x4000: "INDEXABLE_CHANGE", 0x8000: "BASIC_INFO_CHANGE", 0x10000: "HARD_LINK_CHANGE", 0x20000: "COMPRESSION_CHANGE",
+           0x40000: "ENCRYPTION_CHANGE", 0x80000: "OBJECT_ID_CHANGE", 0x100000: "REPARSE_POINT_CHANGE", 0x200000: "STREAM_CHANGE", 0x400000: "TRANSACTED_CHANGE",
+           0x800000: "INTEGRITY_CHANGE", 0x80000000: "CLOSE"}
 USN_COLUMNS, MFT_COLUMNS = {"Usn", "Reason", "Timestamp"}, {"EntryNumber", "InUse", "Created0x10"}
 PROGRAMS = (".exe", ".dll", ".sys", ".scr", ".com", ".ps1", ".psm1", ".bat", ".cmd", ".vbs", ".js", ".jse", ".wsf", ".hta", ".msi", ".lnk")
 ARCHIVES = (".zip", ".7z", ".rar", ".tar", ".gz", ".cab", ".iso")
-NOTES = (".txt", ".html", ".htm", ".hta", ".rtf", ".md", ".log", ".png", ".bmp", ".url")
+# the same three rules as the collector's file scan (a test compares them): a ransom note is a small text
+# file, only a document can gain an extension that matters, and ordinary software adds these ones itself
+NOTES = (".txt", ".hta", ".html", ".htm", ".rtf", ".url")
+DOCUMENTS = ("docx?|xlsx?|pptx?|pdf|rtf|csv|jpe?g|png|tiff?|psd|dwg|dxf|pst|ost|msg|eml|mdb|accdb|mdf|ldf|ndf|sql|sqlite|db|bak|vhdx?|vmdk|vbk|vib|qbw|"
+             "zip|rar|7z|txt")
+ORDINARY_SECOND = frozenset(
+    "lnk bak old orig tmp temp part partial crdownload download gz bz2 xz zst zip 7z rar tar sig asc p7s p7m md5 sha1 sha256 sha512 json xml yml yaml config cfg "
+    "ini log txt md html htm url website map js ts cs py ps1 php resx resources template tmpl in dist sample example default j2 mui manifest meta metadata lock swp "
+    "exe dll msi cab cat pdf png jpg jpeg gif svg csv sql docx doc xlsx xls pptx webp avif heic import thumb thumbnail preview cache cached copy idx index dat bin "
+    "desc info snap snapshot received verified approved expected actual baseline nupkg props targets".split())
+_DOCUMENT = re.compile(rf"\.(?:{DOCUMENTS})$", re.I)
+_APPENDED = re.compile(rf"^(.+\.(?:{DOCUMENTS}))\.((?:.*\.)?([^.\s\\]{{2,40}}))$", re.I)
+ANY = "*"                           # documents renamed to names that show no common extension
 MAX_LINE = 4 << 20                  # bytes: a longer row is not a row
+MAX_LIST = 256 << 20                # bytes: a result written as one JSON list is read at once
 KEEP = 2000                         # rows kept per list; the rest are counted
 MAX_FOLDERS, MAX_NAMES = 5000, 50000
 LIMITS = [
     "The journal keeps only its newest records, so what came before its first one is unknown.",
     "It records that a name changed or a file was deleted, never by which program or account.",
     "A raw $UsnJrnl:$J has no folders in it, only names.",
+    "Only the files listed here are searched for indicators. The names of ordinary files are counted and not kept.",
 ]
+# control characters, and the marks that turn text round on screen
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
+
+
+def _text(v) -> str:
+    """A name as text that can be shown and written anywhere: a name on disk may hold anything."""
+    if v is None:
+        return ""
+    if not isinstance(v, str):
+        raise TypeError("not a text")
+    v = v.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", v)
 
 
 def _suffix(name: str) -> str:
@@ -54,6 +86,8 @@ def _reasons(v) -> set[str]:
     """The reasons of a record, from a list, a joined text or the number itself."""
     if isinstance(v, bool) or v is None:
         return set()
+    if isinstance(v, str) and v.strip().isdigit():
+        v = int(v)
     if isinstance(v, int):
         return {n for bit, n in REASONS.items() if v & bit}
     words = v if isinstance(v, list) else re.split(r"[\s,|;]+", str(v))
@@ -86,7 +120,7 @@ class _Journal:
     """Adds up one collection's change records without keeping them."""
 
     def __init__(self) -> None:
-        self.records = self.deleted = self.renamed = self.skipped = 0
+        self.records = self.deleted = self.renamed = self.skipped = self.repeated = self.shadow = 0
         self.drives: dict[str, dict] = {}
         self.pending: dict[tuple, tuple] = {}
         self.ext: dict[str, dict] = {}
@@ -94,6 +128,14 @@ class _Journal:
         self.lists = {"deletions": [], "renames": [], "creations": []}
         self.over = Counter()
         self.seen: set = set()
+        self.capped: set[str] = set()
+        self.ranges: dict[str, list] = {}           # per drive, the record numbers that earlier files held
+        self.here: dict[str, list] = {}
+
+    def next_file(self) -> None:
+        for d, span in self.here.items():
+            self.ranges.setdefault(d, []).append(tuple(span))
+        self.here = {}
 
     def keep(self, which: str, row: dict) -> None:
         if len(self.lists[which]) < KEEP:
@@ -103,66 +145,107 @@ class _Journal:
 
     def add(self, r: dict, at: str) -> None:
         from .tools import _odd_place
-        ts, name = _utc(str(r.get("Timestamp") or "")), str(r.get("Filename") or "")
-        path = str(r.get("OSPath") or r.get("FullPath") or name).removeprefix("\\\\.\\")
-        why = _reasons(r.get("Reason"))
+        ts, name = _utc(_text(r.get("Timestamp"))), _text(r.get("Filename"))
+        path = _text(r.get("OSPath") or r.get("FullPath") or name).removeprefix("\\\\.\\")
         name = name or path.replace("/", "\\").rpartition("\\")[2]
-        if not name or not why or not _ISO.match(ts):
-            self.skipped += 1
+        if not name or not _ISO.match(ts):
+            raise ValueError("no name or no time")
+        why = _reasons(r.get("Reason"))
+        if "harddiskvolumeshadowcopy" in path[:80].lower():
+            self.shadow += 1                          # a snapshot repeats the drive's own journal
             return
+        drive = str(r.get("Drive") or "").upper() or (path[:2].upper() if path[1:2] == ":" else "")
+        usn = r.get("Usn")
+        if isinstance(usn, int):
+            if any(lo <= usn <= hi for lo, hi in self.ranges.get(drive, ())):
+                self.repeated += 1                    # the same records in a second result file
+                return
+            span = self.here.setdefault(drive, [usn, usn])
+            span[0], span[1] = min(span[0], usn), max(span[1], usn)
         self.records += 1
-        drive = path[:2].upper() if path[1:2] == ":" else ""
         d = self.drives.setdefault(drive, {"drive": drive, "records": 0, "first_created": ts, "last_created": ts})
         d["records"] += 1
         _span(d, "first_created", "last_created", ts)
         file = (drive, r.get("MFTId"), r.get("Sequence"))
-        cite = f"{at}, USN {r.get('Usn')}"
-        folder = (drive, r.get("ParentMFTId")) if r.get("ParentMFTId") is not None else _parent(path).lower()
+        hash(file)
+        cite = f"{at}, USN {usn}"
+        parent = r.get("ParentMFTId")
+        folder = (drive, parent) if isinstance(parent, (int, str)) else _parent(path).lower()
         low, ext = name.lower(), _suffix(name)
         wanted = ext in PROGRAMS or ext in ARCHIVES
         if "FILE_DELETE" in why and "RENAME_OLD_NAME" not in why:
-            if (file, "x") not in self.seen or file[1] is None:
+            if file[1] is None or (file, "x") not in self.seen:
                 self._once((file, "x"))
                 self.deleted += 1
-                if wanted and _odd_place(path) or ext in (".evtx",):
+                if wanted and _odd_place(path) or ext == ".evtx":
                     self.keep("deletions", {"ts": ts, "path": path, "source": cite})
         # one rename is an old name, then a new name; the closing record repeats the new one
         if "RENAME_OLD_NAME" in why and "RENAME_NEW_NAME" not in why:
             if len(self.pending) >= 200000:
                 self.pending.clear()
+                self.capped.add("renames whose second half came late")
             self.pending[file] = (name, path)
         elif "RENAME_NEW_NAME" in why and file in self.pending:
             old, old_path = self.pending.pop(file)
             self.renamed += 1
-            if low.startswith(old.lower() + ".") and 1 <= len(ext) - 1 <= 32:
-                self._appended(ext[1:], old_path, path, ts, folder, cite)
+            if _DOCUMENT.search(old):
+                self._document(old, old_path, name, path, ts, folder, cite)
             elif (_suffix(old) in PROGRAMS or wanted) and (_odd_place(path) or _odd_place(old_path)) and old.lower() != low:
                 self.keep("renames", {"ts": ts, "path": old_path, "new_path": path, "source": cite})
-        if "FILE_CREATE" in why and (file, "c") not in self.seen:
+        if "FILE_CREATE" in why and (file[1] is None or (file, "c") not in self.seen):
             self._once((file, "c"))
             if ext in PROGRAMS and _odd_place(path):
                 self.keep("creations", {"ts": ts, "path": path, "source": cite})
-            if (ext in NOTES or not ext) and (low in self.made or len(self.made) < MAX_NAMES):
-                m = self.made.setdefault(low, {"name": name, "folders": set(), "first_created": ts, "last_created": ts, "sample": path, "source": cite})
-                if len(m["folders"]) < MAX_FOLDERS:
-                    m["folders"].add(folder)
-                _span(m, "first_created", "last_created", ts)
+            elif ext in NOTES:
+                self._note(low, name, path, folder, ts, cite)
+            elif m := _APPENDED.match(name):        # written as a new file beside the original, which is then deleted
+                old = m.group(1)
+                self._document(old, path[:len(path) - len(name)] + old, name, path, ts, folder, cite)
+
+    def _note(self, low, name, path, folder, ts, cite) -> None:
+        if low not in self.made and len(self.made) >= MAX_NAMES:
+            for k in [k for k, m in self.made.items() if len(m["folders"]) == 1]:
+                del self.made[k]
+            self.capped.add("names of small text files")
+            if len(self.made) >= MAX_NAMES:
+                return
+        m = self.made.setdefault(low, {"name": name, "folders": set(), "first_created": ts, "last_created": ts, "sample": path, "source": cite})
+        if len(m["folders"]) < MAX_FOLDERS:
+            m["folders"].add(folder)
+        _span(m, "first_created", "last_created", ts)
+
+    def _document(self, old, old_path, name, path, ts, folder, cite) -> None:
+        """A document that got another name: one more extension, another one in place of its own, or neither."""
+        low, was = name.lower(), old.lower()
+        how, ext = "", ""
+        if low.startswith(was + "."):
+            how, tail = "added", low[len(was) + 1:]
+            # `docx.id-4F.[box@example.org].abc` counts as .abc, and `docx.[box@example.org]` as the bracket
+            ext = tail[tail.rfind("["):] if tail.endswith("]") and "[" in tail else tail.rpartition(".")[2]
+        elif name.rpartition(".")[0].lower() == old.rpartition(".")[0].lower() and "." in name:
+            how, ext = "replaced", low.rpartition(".")[2]
+        if _DOCUMENT.search(name) or ext in ORDINARY_SECOND or _suffix(name)[1:] in ORDINARY_SECOND or len(ext) > 60:
+            return
+        for key, kind in ((ext, how), (ANY, "renamed")):
+            if not kind or (key == ANY and not _suffix(old)):
+                continue
+            if key not in self.ext and len(self.ext) >= MAX_NAMES:
+                self.capped.add("extensions")
+                continue
+            e = self.ext.setdefault(key, {"extension": key, "how": kind, "count": 0, "folders": set(), "first_modified": ts, "last_modified": ts, "samples": [], "minutes": Counter()})
+            e["count"] += 1
+            if len(e["folders"]) < MAX_FOLDERS:
+                e["folders"].add(folder)
+            _span(e, "first_modified", "last_modified", ts)
+            e["minutes"][ts[:16] + "Z"] += 1
+            if len(e["samples"]) < 3:
+                e["samples"].append({"ts": ts, "path": old_path, "new_name": name, "source": cite})
 
     def _once(self, key) -> None:
         if len(self.seen) < 2_000_000:
             self.seen.add(key)
-
-    def _appended(self, ext, old, new, ts, folder, cite) -> None:
-        if ext not in self.ext and len(self.ext) >= MAX_NAMES:
-            return
-        e = self.ext.setdefault(ext, {"extension": ext, "count": 0, "folders": set(), "first_modified": ts, "last_modified": ts, "samples": [], "minutes": Counter()})
-        e["count"] += 1
-        if len(e["folders"]) < MAX_FOLDERS:
-            e["folders"].add(folder)
-        _span(e, "first_modified", "last_modified", ts)
-        e["minutes"][ts[:16] + "Z"] += 1
-        if len(e["samples"]) < 3:
-            e["samples"].append({"ts": ts, "path": old, "new_name": new.rpartition("\\")[2], "source": cite})
+        else:
+            self.capped.add("repeats of one file's record")
 
     def result(self) -> dict:
         ext = sorted(self.ext.values(), key=lambda e: -e["count"])[:50]
@@ -170,7 +253,8 @@ class _Journal:
         return {"records": self.records, "skipped": self.skipped, "deleted": self.deleted, "renamed": self.renamed,
                 "drives": sorted(self.drives.values(), key=lambda d: d["drive"]),
                 "appended_extensions": [{**e, "folders": len(e["folders"]), "minutes": [{"minute": m, "count": c} for m, c in sorted(e["minutes"].items())]} for e in ext],
-                "repeated_files": [{**m, "folders": len(m["folders"])} for m in made], **self.lists, "not_listed": dict(self.over)}
+                "repeated_files": [{**m, "folders": len(m["folders"])} for m in made], **self.lists, "not_listed": dict(self.over),
+                "capped": sorted(self.capped), "repeated_rows": self.repeated, "shadow_rows": self.shadow}
 
 
 class _Mft:
@@ -181,24 +265,26 @@ class _Mft:
         self.rows: list[dict] = []
         self.over = 0
 
+    def next_file(self) -> None:
+        pass
+
     def add(self, r: dict, at: str) -> None:
         from .tools import _odd_place
-        path = str(r.get("OSPath") or r.get("FullPath") or "").removeprefix("\\\\.\\")
-        used = r.get("InUse")
-        if not path or not isinstance(used, bool):
-            self.skipped += 1
-            return
+        path = _text(r.get("OSPath") or r.get("FullPath")).removeprefix("\\\\.\\")
+        used = {"true": True, "false": False}.get(str(r.get("InUse")).lower())
+        if not path or used is None:
+            raise ValueError("no path, or not known whether it is in use")
         self.records += 1
         self.in_use += used
-        name = str(r.get("FileName") or path.rpartition("\\")[2])
-        if r.get("IsDir") or _suffix(name) not in PROGRAMS + ARCHIVES or not _odd_place(path):
+        name = _text(r.get("FileName")) or path.rpartition("\\")[2]
+        if str(r.get("IsDir")).lower() == "true" or _suffix(name) not in PROGRAMS + ARCHIVES or not _odd_place(path):
             return
         if len(self.rows) >= KEEP:
             self.over += 1
             return
 
         def t(k):
-            v = _utc(str(r.get(k) or ""))
+            v = _utc(_text(r.get(k)))
             return v if _ISO.match(v) else ""
         size = r.get("FileSize")
         self.rows.append({"path": path, "name": name, "created": t("Created0x10"), "modified": t("LastModified0x10"), "mft_modified": t("LastRecordChange0x10"),
@@ -258,17 +344,39 @@ def usn_records(stream):
 
 
 def _json_rows(stream):
-    """(row number, row) of a JSON Lines stream; None for a line that is not a row."""
+    """(row number, row) of a result file: JSON Lines, as Velociraptor writes it, one JSON list, or text in
+    UTF-16. None for a line that is not a row."""
+    head = stream.read(4)
+    stream.seek(0)
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        lines = iter(io.TextIOWrapper(stream, encoding="utf-16", errors="replace").readline, "")
+    else:
+        if head.lstrip(b"\xef\xbb\xbf \r\n\t")[:1] == b"[":
+            data = stream.read(MAX_LIST + 1)
+            if len(data) > MAX_LIST:
+                raise ValueError("a result file is one JSON list and too large to read at once: export it as JSON Lines")
+            rows = json.loads(data.decode("utf-8-sig"))
+            yield from ((n, r if isinstance(r, dict) else None) for n, r in enumerate(rows if isinstance(rows, list) else [rows], 1))
+            return
+        lines = iter(lambda: stream.readline(MAX_LINE), b"")
     n = 0
-    while line := stream.readline(MAX_LINE):
+    for line in lines:
         if not line.strip():
             continue
         n += 1
         try:
-            row = json.loads(line.decode("utf-8-sig"))
+            row = json.loads(line if isinstance(line, str) else line.decode("utf-8-sig"))
         except (ValueError, RecursionError):
             row = None
         yield n, row if isinstance(row, dict) else None
+
+
+def _csv_rows(stream):
+    csv.field_size_limit(MAX_LINE)
+    text = io.TextIOWrapper(stream, encoding="utf-8-sig", errors="replace", newline="")
+    for n, row in enumerate(csv.DictReader(text), 1):
+        row.pop(None, None)
+        yield n, {k: int(v) if k in ("Usn", "MFTId", "Sequence", "ParentMFTId", "FileSize", "EntryNumber") and (v or "").isdigit() else v for k, v in row.items()}
 
 
 def _members(p: Path):
@@ -298,7 +406,7 @@ def load(path: str | Path) -> dict:
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"no such file or folder: {p}")
-    out = {"file": p.name, "path": str(p), "sha256": "", "host": "", "read": [], "journal": {}, "mft": {}, "error": ""}
+    out = {"file": _text(p.name), "path": str(p), "sha256": "", "host": "", "read": [], "unread": [], "journal": {}, "mft": {}, "error": ""}
     if p.is_file():
         h = hashlib.sha256()
         with p.open("rb") as f:
@@ -306,65 +414,111 @@ def load(path: str | Path) -> dict:
                 h.update(chunk)
         out["sha256"] = h.hexdigest().upper()
     usn, mft = _Journal(), _Mft()
+    whole = p.is_dir() or zipfile.is_zipfile(p)
     try:
         for name, opened in _members(p):
-            base = unquote(name).rpartition("/")[2]
-            if base.lower() in ("client_info.json", "clientinfo.json"):
+            parts = unquote(name).split("/")
+            base, low = parts[-1], parts[-1].lower()
+            # what the host's own files say is not what Velociraptor says: uploads are evidence, never results
+            if whole and "uploads" in [x.lower() for x in parts[:-1]]:
+                continue
+            if low == "client_info.json":
                 with opened() as f:
-                    info = next((row for _, row in _json_rows_or_object(f)), None) or {}
-                low = {str(k).lower(): v for k, v in info.items()}
-                out["host"] = str(low.get("hostname") or low.get("fqdn") or "")
-            elif base.lower().endswith((".json", ".jsonl")) and not base.lower().startswith(("log.", "uploads.", "requests.", "collection_context.", "metadata.")):
-                kind = ""
-                with opened() as f:
-                    for n, row in _json_rows(f):
-                        if not kind:
-                            kind = "usn" if row and USN_COLUMNS <= set(row) else "mft" if row and MFT_COLUMNS <= set(row) else "other"
-                            if kind == "other":
-                                break
-                        into = usn if kind == "usn" else mft
-                        if row is None:
-                            into.skipped += 1
-                        else:
-                            into.add(row, f"{p.name}: {base} row {n}")
-                if kind in ("usn", "mft"):
-                    out["read"].append({"name": unquote(name), "kind": "change journal" if kind == "usn" else "$MFT", "rows": n})
+                    info = next((row for _, row in _json_rows_or_object(f) if isinstance(row, dict)), {})
+                names = {str(k).lower(): v for k, v in info.items()}
+                out["host"] = _text(next((v for v in (names.get("hostname"), names.get("fqdn")) if isinstance(v, str) and v), ""))
+            elif low.endswith((".json", ".jsonl", ".csv")) and low not in ("log.json", "uploads.json", "requests.json", "collection_context.json", "metadata.json"):
+                kind, n, bad = _read_result(opened, low.endswith(".csv"), f"{_text(p.name)}: {_text(base)}", usn, mft)
+                if kind:
+                    out["read"].append({"name": _text(unquote(name)), "kind": "change journal" if kind == "usn" else "$MFT", "rows": n})
+                if bad or (not kind and re.search(r"usn|mft", low)):
+                    out["unread"].append(f"{_text(unquote(name))} {bad or 'has none of the columns AFA reads'}")
         if not usn.records:                 # the parsed result has the folders; a raw file is read only without it
             for name, opened in _members(p):
                 if _is_journal(name):
-                    before = usn.records
+                    usn.next_file()
+                    before, drive = usn.records, re.search(r"(?:^|[\\/])([A-Za-z]):", unquote(name))
                     with opened() as f:
                         for row in usn_records(f):
-                            usn.add(row, f"{p.name}: {unquote(name).rpartition('/')[2]}")
-                    out["read"].append({"name": unquote(name), "kind": "change journal, raw (names without folders)", "rows": usn.records - before})
-    except (ValueError, OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
-        out["error"] = f"could not be read: {exc}"
-        return out
+                            if drive:
+                                row["Drive"] = drive.group(1) + ":"
+                            _add(usn, row, f"{_text(p.name)}: {_text(unquote(name).rpartition('/')[2])}")
+                    out["read"].append({"name": _text(unquote(name)), "kind": "change journal, raw (names without folders)", "rows": usn.records - before})
+    except (ValueError, OSError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError) as exc:
+        if not usn.records and not mft.records:
+            out["error"] = f"could not be read: {exc}"
+            return out
+        out["unread"].append(f"a part of the collection could not be read ({exc})")
     out["journal"] = usn.result() if usn.records else {}
     out["mft"] = mft.result() if mft.records else {}
     if not usn.records and not mft.records:
-        out["error"] = "holds no rows of Windows.Forensics.Usn or Windows.NTFS.MFT, and no $UsnJrnl:$J"
+        out["error"] = "holds no rows of Windows.Forensics.Usn or Windows.NTFS.MFT, and no $UsnJrnl:$J" + (f" ({'; '.join(out['unread'])})" if out["unread"] else "")
     return out
+
+
+def _add(into, row, at: str) -> None:
+    """One row; a damaged one is counted and never stops the rest."""
+    try:
+        if row is None:
+            raise ValueError("not a row")
+        into.add(row, at)
+    except (ValueError, TypeError, OverflowError, AttributeError):
+        into.skipped += 1
+
+
+def _read_result(opened, is_csv: bool, at: str, usn, mft) -> tuple[str, int, str]:
+    """(usn, mft or "", rows, what went wrong) for one result file, known by the columns of its first good rows."""
+    into, first, n = None, [], 0
+    try:
+        with opened() as f:
+            for n, row in (_csv_rows if is_csv else _json_rows)(f):
+                if into is None:
+                    into = usn if row and USN_COLUMNS <= set(row) else mft if row and MFT_COLUMNS <= set(row) else None
+                    if into is None:
+                        first.append(row)
+                        if len(first) >= 20:
+                            return "", n, ""
+                        continue
+                    into.next_file()
+                    into.skipped += len(first)
+                _add(into, row, f"{at} row {n}")
+    except (ValueError, OSError, zipfile.BadZipFile, zlib.error, EOFError, csv.Error, RecursionError) as exc:
+        return ("usn" if into is usn else "mft" if into is mft else ""), n, f"could not be read to its end ({exc})"
+    return ("usn" if into is usn else "mft" if into is mft else ""), n, ""
 
 
 def _json_rows_or_object(f):
     """client_info.json is one object, written over several lines or as one row."""
-    text = f.read(MAX_LINE).decode("utf-8-sig", "replace")
+    raw = f.read(MAX_LINE)
     try:
-        data = json.loads(text)
+        data = json.loads(raw.decode("utf-8-sig", "replace"))
         return [(1, data[0] if isinstance(data, list) and data else data)] if data else []
-    except ValueError:
-        import io
-        return list(_json_rows(io.BytesIO(text.encode())))
+    except (ValueError, RecursionError):
+        return list(_json_rows(io.BytesIO(raw)))
 
 
 def _short(host: str) -> str:
     return (host or "").split(".")[0].strip().lower()
 
 
+def names_host(given: dict, host: str) -> bool:
+    return bool(given["host"]) and _short(given["host"]) == _short(host)
+
+
+def merge(have: dict, more: dict) -> bool:
+    """Take from a second collection of the same host what the first lacks. False when it adds nothing."""
+    added = [k for k in ("journal", "mft") if more.get(k) and not have.get(k)]
+    for k in added:
+        have[k] = more[k]
+    if added:
+        have.update(file=f"{have['file']} and {more['file']}", sha256=f"{have['sha256']} and {more['sha256']}", read=have["read"] + more["read"],
+                    unread=have["unread"] + more["unread"])
+    return bool(added)
+
+
 def attach(ev, given: dict) -> None:
     """Put a collection beside a host's package. A collection that names another host is refused."""
-    if given["host"] and _short(given["host"]) != _short(ev.host):
+    if given["host"] and not names_host(given, ev.host):
         raise ValueError(f"{given['file']} says it is from {given['host']}, and the package is from {ev.host}")
     ev.journal = given
 
@@ -372,6 +526,8 @@ def attach(ev, given: dict) -> None:
 def collections(path: str | Path) -> list[dict]:
     """Every collection in a folder of them; one collection's own folder or .zip is a list of one."""
     p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"no such file or folder: {p}")
     if p.is_dir() and not any((p / x).exists() for x in ("client_info.json", "results", "uploads")):
         return [load(c) for c in sorted(p.iterdir()) if c.is_dir() or c.suffix.lower() == ".zip"]
     return [load(p)]
@@ -394,9 +550,17 @@ def file_journal(ev) -> dict:
         notes.append("The change journal covers " + "; ".join(f"{d['drive'] or 'one drive (not named)'} {d['first_created']} to {d['last_created']} ({d['records']:,} records)"
                                                              for d in j["drives"]) + ". What happened before that is not known from it.")
     else:
-        notes.append("There is no change journal in it, so nothing is said about renamed files.")
+        notes.append("No change journal was read from it, so nothing is said about renamed files.")
     if m:
         notes.append(f"$MFT: {m['records']:,} records, {m['not_in_use']:,} of them no longer in use (deleted files whose record was not reused yet).")
+    for u in g.get("unread") or []:
+        notes.append(f"{u}. Nothing is said about what it holds.")
+    if j.get("shadow_rows"):
+        notes.append(f"{j['shadow_rows']:,} row(s) from volume shadow copies were left out: they repeat the drive's own journal, but can reach further back.")
+    if j.get("repeated_rows"):
+        notes.append(f"{j['repeated_rows']:,} row(s) were in two result files and were counted once.")
+    if j.get("capped"):
+        notes.append(f"There were too many to follow all of these, so a pattern among them can be missing: {', '.join(j['capped'])}.")
     skipped = (j.get("skipped") or 0) + (m.get("skipped") or 0)
     if skipped:
         notes.append(f"{skipped:,} row(s) could not be read and were not judged.")

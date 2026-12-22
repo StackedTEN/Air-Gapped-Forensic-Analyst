@@ -376,7 +376,7 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
     """Launch the local web GUI (runs on 127.0.0.1, no egress)."""
     from .gui import serve
     if packages:
-        _open_case_or_exit(packages)   # fail fast on an empty or unreadable case
+        _open_case_or_exit(packages, velociraptor)   # fail fast on an empty or unreadable case
     if (vol and (packages or not package)) or (velociraptor and not (packages or package)):
         typer.secho("\n  --vol goes with --package, and --velociraptor with --package or --packages: they are read beside a host's package\n", fg=typer.colors.RED)
         raise typer.Exit(1)

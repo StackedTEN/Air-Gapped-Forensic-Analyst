@@ -57,7 +57,7 @@ def validate(pkg: Path, args) -> None:
           "" if custody["ok"] else str([f["name"] for f in custody["files"] if not f["ok"]]))
     ev, manifest = load_package(pkg)
 
-    check("collector version is 2.11.x", str(manifest.get("collector_version", "")).startswith("2.11."),
+    check("collector version is 2.13.x", str(manifest.get("collector_version", "")).startswith("2.13."),
           manifest.get("collector_version", ""))
     # v2.8: the method is recorded (the collector's own hash and the settings it ran with)
     check("manifest records the collector's SHA-256 and its settings",
@@ -156,6 +156,31 @@ def validate(pkg: Path, args) -> None:
                   bool(mine) and mine[0]["threads"] >= 1 and mine[0]["level"] == "lead", str(mine)[:600])
     else:
         check("the live memory tier did not run unasked", live.get("state") == "skipped" and not ev.live_memory and "live_memory.json" not in listed)
+    # v2.13: reading process memory, off unless asked for
+    tier = next((r for r in states if r.get("source") == "process memory"), {})
+    if args.expect_changed_memory:
+        from afa.procmem import process_memory
+        m, r, mine = ev.process_memory, process_memory(ev), args.expect_changed_memory
+        print(f"   process memory: {({k: v for k, v in m.items() if not isinstance(v, (list, dict))})} {m.get('totals')}")
+        print(f"   not read: {[(x['name'], x['pid'], x['state'], x['detail']) for x in m.get('not_read', [])]}")
+        for i in r["items"]:
+            print(f"   {i['level']}: {i['statement']}\n      " + "\n      ".join(i["evidence"][:4]))
+        print(f"   patches: {r['patches']}\n   starts: {r['starts']}\n   {r['note']}\n   {r['quiet']}")
+        print(f"   in part: {[(p['name'], p['pid'], p['files_in_part'], p['reads_refused'], p['threads_unread']) for p in m['processes'] if not p['complete'] or p['reads_refused']]}")
+        print(f"   main: {sorted({p['main']['state'] for p in m['processes']})}; .NET and other headers: {[(p['name'], f['path'], f['header'], f['header_differs']) for p in m['processes'] for f in p['changed'] if f['header'] != 'same'][:20]}")
+        check("process memory was read", tier.get("state") in ("read", "partial") and m.get("processes_read", 0) > 20, str(tier)[:400])
+        check("it finished inside its budget", not [x for x in m["not_read"] if x["state"] == "time"], f"{m.get('seconds')} s of {m.get('asked_seconds')}")
+        check("nearly every loaded file was compared", sum(p["files_compared"] for p in m["processes"]) > 0.95 * sum(p["files_loaded"] for p in m["processes"]))
+        check("LSASS was not read", not [p for p in m["processes"] if p["name"].lower() == "lsass.exe"] and "LSASS was not read" in tier.get("detail", ""))
+        check("the manifest names the script that read", len(str(manifest.get("process_memory_sha256", ""))) == 64)
+        own = [i for i in r["items"] if i["pid"] == mine]
+        check("replaced code with a thread in it is a finding", any(i["level"] == "finding" and "version.dll" in i["statement"] for i in own), str(own)[:900])
+        check("a program file in memory no file explains is a lead", any(i["level"] == "lead" and "starts like a program file" in i["statement"] for i in own))
+        check("a patched function is named with where it goes", any("timeGetTime" in p["functions"] and "winmm.dll" in p["into"].lower() for p in r["patches"]), str(r["patches"])[:600])
+        check("nothing else on this clean host is a finding", not [i for i in r["items"] if i["level"] == "finding" and i["pid"] != mine])
+        check("nothing else on this clean host has a long stretch of changed code", not [i for i in r["items"] if i["pid"] != mine and "bytes in one place" in i["statement"]])
+    else:
+        check("process memory was not read unasked", tier.get("state") == "skipped" and not ev.process_memory and "process_memory.json" not in listed)
     known = {"read", "partial", "off", "absent", "denied", "locked", "failed", "skipped"}
     check("source states are the documented ones", all(r.get("state") in known for r in states))
     check("nothing on this clean, elevated host was refused",
@@ -277,6 +302,7 @@ def main() -> int:
     ap.add_argument("--expect-sysmon", action="store_true")
     ap.add_argument("--expect-live-memory", action="store_true")
     ap.add_argument("--expect-odd-thread", type=int, default=0, metavar="PID")
+    ap.add_argument("--expect-changed-memory", type=int, default=0, metavar="PID")
     ap.add_argument("--expect-task", default="")
     ap.add_argument("--expect-service", default="")
     args = ap.parse_args()

@@ -19,7 +19,7 @@ from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import execution, exfil, journal, livemem, memory, privesc, ransom, sysmon, timeutil, toolkit
+from . import execution, exfil, journal, livemem, memory, privesc, procmem, ransom, sysmon, timeutil, toolkit
 from .findings import LONG_SCRIPT
 from .loader import Evidence
 from .normalize import is_log_clear
@@ -1446,7 +1446,7 @@ ATTACK_RULES = [
     {"id": "T1055", "name": "Process Injection",
      "tactics": ["Defense Evasion", "Privilege Escalation"],
      "match": lambda ev: _intent_ev(ev, "T1055") + _lolbin_ev(ev, "T1055") + sysmon.injection_ev(ev)
-                         + memory.injection_ev(ev) + livemem.injection_ev(ev)},
+                         + memory.injection_ev(ev) + livemem.injection_ev(ev) + procmem.evidence_for(ev, "T1055")},
     {"id": "T1490", "name": "Inhibit System Recovery",
      "tactics": ["Impact"], "match": lambda ev: _antiforensic_ev(ev, "T1490")},
     {"id": "T1070", "name": "Indicator Removal",
@@ -1463,7 +1463,7 @@ ATTACK_RULES = [
     # built-in auditing cannot record). Each appears only when a Sysmon event
     # supports it, so all are silent on a host without Sysmon. ---------------
     {"id": "T1055.012", "name": "Process Injection: Process Hollowing",
-     "tactics": ["Defense Evasion", "Privilege Escalation"], "match": sysmon.hollowing_ev},
+     "tactics": ["Defense Evasion", "Privilege Escalation"], "match": lambda ev: sysmon.hollowing_ev(ev) + procmem.evidence_for(ev, "T1055.012")},
     {"id": "T1574.002", "name": "Hijack Execution Flow: DLL Side-Loading",
      "tactics": ["Persistence", "Privilege Escalation", "Defense Evasion"], "match": sysmon.sideload_ev},
     {"id": "T1014", "name": "Rootkit",
@@ -1944,6 +1944,7 @@ _REGISTRY = {
     "encryption_activity": (ransom.encryption_activity, {}),
     "memory_analysis": (memory.memory_analysis, {}),
     "live_memory": (livemem.live_memory, {}),
+    "process_memory": (procmem.process_memory, {}),
     "file_journal": (journal.file_journal, {}),
 }
 

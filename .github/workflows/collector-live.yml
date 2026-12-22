@@ -24,10 +24,13 @@ on:
       - "afa/ese.py"
       - "afa/execution.py"
       - "afa/livemem.py"
+      - "afa/procmem.py"
       - "afa/tools.py"
       - "afa/rootcause.py"
       - "tests/live_memory_functions.ps1"
+      - "tests/process_memory_functions.ps1"
       - "tests/lab/callback_thread.py"
+      - "tests/lab/changed_memory.py"
       - "tests/collector_functions.ps1"
       - "tests/validate_live_package.py"
       - ".github/workflows/collector-live.yml"
@@ -61,6 +64,10 @@ jobs:
       - name: Live memory function unit tests (Windows PowerShell 5.1)
         shell: powershell
         run: .\tests\live_memory_functions.ps1
+
+      - name: Process memory function unit tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\tests\process_memory_functions.ps1
 
       - name: Turn on the auditing the collector reads
         shell: powershell
@@ -109,10 +116,13 @@ jobs:
           "Defender real-time protection: $((Get-MpComputerStatus -ErrorAction SilentlyContinue).RealTimeProtectionEnabled)"
           $py = Start-Process -FilePath (Get-Command python).Source -ArgumentList 'tests\lab\callback_thread.py' -PassThru -NoNewWindow
           "$($py.Id)" | Set-Content -Path odd-thread-pid.txt -Encoding ascii
+          # and one that changes its own memory in the ways the process memory reader looks for
+          $changed = Start-Process -FilePath (Get-Command python).Source -ArgumentList 'tests\lab\changed_memory.py' -PassThru -NoNewWindow
+          "$($changed.Id)" | Set-Content -Path changed-memory-pid.txt -Encoding ascii
           Start-Sleep -Seconds 3
           powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 `
-            -ComputerName localhost -Operator CI -CaseId CI-LIVE-WINRM -Days 1 -ThrottleLimit 2 -OutputPath .\out-winrm -LiveMemorySeconds 180
-          Stop-Process -Id $py.Id -Force -ErrorAction SilentlyContinue
+            -ComputerName localhost -Operator CI -CaseId CI-LIVE-WINRM -Days 1 -ThrottleLimit 2 -OutputPath .\out-winrm -LiveMemorySeconds 180 -ProcessMemorySeconds 600
+          Stop-Process -Id $py.Id, $changed.Id -Force -ErrorAction SilentlyContinue
           # the raw logs were staged on the "remote" host and must be gone after the copy
           $left = @(Get-ChildItem -Path "$env:SystemRoot\Temp" -Directory -Filter 'AFA-*' -ErrorAction SilentlyContinue)
           if ($left.Count) { Write-Error "staging folder(s) left behind: $($left.FullName -join ', ')"; exit 1 }
@@ -147,6 +157,7 @@ jobs:
         run: |
           python tests/validate_live_package.py .\out-winrm --expect-winrm --expect-live-memory `
             --expect-odd-thread (Get-Content odd-thread-pid.txt) `
+            --expect-changed-memory (Get-Content changed-memory-pid.txt) `
             --expect-task AFA-LiveCheck --expect-service AFALiveCheckSvc
 
       - name: Full analyzer test suite on Windows

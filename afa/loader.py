@@ -34,6 +34,7 @@ class Evidence:
     file_scan: dict = field(default_factory=dict)           # names, sizes and times across the drives (2.9+)
     transfer_tools: list[dict] = field(default_factory=list)  # rclone, WinSCP, MEGAsync settings and logs
     memory: dict = field(default_factory=dict)              # an existing Volatility 3 run (afa/memory.py)
+    process_memory: dict = field(default_factory=dict)      # what reading process memory showed (2.13+, only when asked for)
     live_memory: dict = field(default_factory=dict)         # what each process had mapped (2.11+, only when asked for)
     journal: dict = field(default_factory=dict)             # a Velociraptor collection's $UsnJrnl and $MFT (afa/journal.py)
     raw_files: list[dict] = field(default_factory=list)     # files copied whole (manifest raw_files)

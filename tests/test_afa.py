@@ -2866,7 +2866,7 @@ class TestRawLogsInThePackage:
     def test_the_report_documents_the_method_and_the_raw_logs(self, tmp_path):
         ev, _ = load_package(_pkg_with_raw(tmp_path))
         page = _render_html([], ev, map_attack(ev))
-        assert "Evidence sources and method" in page and "Invoke-AfaCollect.ps1 2.11.0" in page
+        assert "Evidence sources and method" in page and "Invoke-AfaCollect.ps1 2.13.0" in page
         assert "evtx/Security.evtx" in page and "matches the hash taken on the target" in page
 
 

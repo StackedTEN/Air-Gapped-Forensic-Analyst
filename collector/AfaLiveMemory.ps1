@@ -7,6 +7,7 @@
 #     addresses, sizes, protections and the names of mapped files.
 #   - It never writes, allocates, starts a thread, duplicates a handle, dumps a process or
 #     loads a driver. No such call is defined here.
+#     (Reading is a switch and a script of its own: AfaProcessMemory.ps1.)
 #   - LSASS is opened with PROCESS_QUERY_LIMITED_INFORMATION (0x1000) only, to recognize it in
 #     the system's handle table. Its memory map and its threads are not read at all.
 #   - A refusal is recorded and never worked around. A security product that blocks a query
@@ -16,15 +17,25 @@
 # PROCESS_QUERY_INFORMATION; QueryFullProcessImageNameW needs PROCESS_QUERY_LIMITED_INFORMATION.
 param([int]$Seconds = 120, $Known = @())
 
-function Get-NativeProcessApi {
-  # signatures defined in memory: Add-Type would start the C# compiler and write files here
-  if ('AfaProcessQuery' -as [type]) { return ('AfaProcessQuery' -as [type]) }
+# A type with these Windows calls, defined in memory: Add-Type would start the C# compiler and
+# write files here.
+function New-NativeApi([string]$name, $sigs) {
+  if ($name -as [type]) { return ($name -as [type]) }
   $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly(
-    (New-Object System.Reflection.AssemblyName 'AfaProcessQuery'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
-  $tb = $asm.DefineDynamicModule('AfaProcessQuery').DefineType('AfaProcessQuery', 'Public, Class')
+    (New-Object System.Reflection.AssemblyName $name), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+  $tb = $asm.DefineDynamicModule($name).DefineType($name, 'Public, Class')
   $di = [System.Runtime.InteropServices.DllImportAttribute]
   $fields = [System.Reflection.FieldInfo[]]@($di.GetField('SetLastError'), $di.GetField('CharSet'), $di.GetField('PreserveSig'), $di.GetField('ExactSpelling'))
   $values = [object[]]@($true, [System.Runtime.InteropServices.CharSet]::Unicode, $true, $true)
+  foreach ($s in $sigs) {
+    $m = $tb.DefineMethod($s.n, 'Public, Static, PinvokeImpl', $s.r, [type[]]$s.p)
+    $m.SetCustomAttribute((New-Object System.Reflection.Emit.CustomAttributeBuilder(
+      $di.GetConstructor([type[]]@([string])), [object[]]@($s.d), $fields, $values)))
+  }
+  return $tb.CreateType()
+}
+
+function Get-NativeProcessApi {
   $ptr = [IntPtr]; $u = [uint32]; $i = [int]; $b = [byte[]]
   $sigs = @(
     @{ d = 'kernel32.dll'; n = 'OpenProcess'; r = $ptr; p = @($u, [bool], $i) },
@@ -37,12 +48,7 @@ function Get-NativeProcessApi {
     @{ d = 'ntdll.dll'; n = 'NtQueryInformationThread'; r = $i; p = @($ptr, $i, $b, $i, $i.MakeByRefType()) },
     @{ d = 'ntdll.dll'; n = 'NtQuerySystemInformation'; r = $i; p = @($i, $b, $i, $i.MakeByRefType()) }
   )
-  foreach ($s in $sigs) {
-    $m = $tb.DefineMethod($s.n, 'Public, Static, PinvokeImpl', $s.r, [type[]]$s.p)
-    $m.SetCustomAttribute((New-Object System.Reflection.Emit.CustomAttributeBuilder(
-      $di.GetConstructor([type[]]@([string])), [object[]]@($s.d), $fields, $values)))
-  }
-  return $tb.CreateType()
+  return New-NativeApi 'AfaProcessQuery' $sigs
 }
 
 # A failed call's error code, as denied, gone or the error in words. The code is read in the very

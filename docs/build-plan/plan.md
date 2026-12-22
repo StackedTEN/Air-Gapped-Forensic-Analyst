@@ -43,7 +43,7 @@ Live `$MFT` and `$UsnJrnl` through Velociraptor's offline collector, plus parsin
 
 ### v2.13 Reading process memory to prove injection
 
-Built on 2026-12-22, except the LSASS read in item 3. **Next to build:** on 2026-12-22 the owner confirmed it, and the scheduled task's instructions now allow it: LSASS's code pages and module headers only, never its data pages. Where `CLAUDE.md` still says LSASS is never opened for reading, change it with that build. LsaIso stays unread.
+Built on 2026-12-22, item 3 (LSASS's code pages and module headers, never its data pages) included. LsaIso stays unread.
 
 The owner decided this on 2026-12-22: telling whether injection happened needs the memory itself, LSASS included. It is built before the rest of v3.0. AFA stays a forensic tool: it reads, and never writes to, starts a thread in, suspends or injects into another process.
 

@@ -260,6 +260,7 @@ def rows_of(art: str, ev) -> list[dict]:
             for f in _rows(p.get("changed")):
                 out += [{"path": f.get("path"), "what": f"changed in {who}", "jumps_to_file": r.get("jumps_to_file")} for r in _rows(f.get("runs")) or [{}]]
             out += [{"path": p.get("path"), "what": f"memory at {r.get('base')} in {who}, no file", "sha256": r.get("sha256")} for r in _rows(p.get("regions"))]
+            out += [{"path": x.get("path"), "what": f"loaded into {who}"} for x in _rows(p.get("loaded_files"))]
         return out
     if art == "file_scan":
         scan = ev.file_scan or {}

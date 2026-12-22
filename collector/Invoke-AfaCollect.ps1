@@ -80,9 +80,15 @@
   ask for it: how many seconds it may take on each host (300 is a good start). It needs
   -LiveMemorySeconds, which says where to look. It reads the start of executable memory that no
   file explains, and compares the code of each loaded program file with the file on disk. It only
-  reads: no write, no injection, no dump, no driver. LSASS is never read. No memory content is
-  kept, only addresses, sizes, hashes and what each check found. A security product may report
-  it, so tell the customer's SOC first. The code is in AfaProcessMemory.ps1, beside this script.
+  reads: no write, no injection, no dump, no driver. In LSASS it reads code and file headers
+  only, never the data pages where credentials live. No memory content is kept, only addresses,
+  sizes, hashes and what each check found. A security product may report it, the read of LSASS
+  above all, so tell the customer's SOC first. The code is in AfaProcessMemory.ps1, beside this
+  script.
+
+.PARAMETER NoLsassRead
+  With -ProcessMemorySeconds: leave LSASS out. Use it where a security product would end the
+  collection over it.
 
 .PARAMETER ThrottleLimit
   With -ComputerName: how many hosts are collected at the same time (default 16). Each
@@ -113,11 +119,12 @@ param(
   [ValidateRange(0, 86400)] [int]$JournalSeconds = 120,
   [ValidateRange(0, 86400)] [int]$LiveMemorySeconds = 0,
   [ValidateRange(0, 86400)] [int]$ProcessMemorySeconds = 0,
+  [switch]$NoLsassRead,
   [ValidateRange(1, 256)] [int]$ThrottleLimit = 16,
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
-$CollectorVersion = '2.14.0'
+$CollectorVersion = '2.15.0'
 
 # The live memory tier is its own script. Its text always goes along, so that script blocks an
 # earlier run of it left in the PowerShell log are recognized; it only runs with -LiveMemorySeconds.
@@ -271,7 +278,7 @@ $EventTargets = @(
 # ---- the collection scriptblock; runs locally or on a remote host ----
 $CollectCore = {
   # $ExportRawLogs, not $RawLogs: PowerShell names are case-insensitive, and $rawLogs below is the list
-  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds)
+  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, $NoLsassRead)
 
   $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)`n$LiveMemoryCode`n$ProcessMemoryCode"   # this code, to recognize its own script blocks
   $warnings = New-Object System.Collections.ArrayList
@@ -1738,9 +1745,10 @@ $CollectCore = {
   elseif (-not $liveMemory) { Add-Source 'process memory' 'running processes' 'failed' 0 'the live memory tier, which says where to look, did not run' }
   else {
     try {
-      $processMemory = @(& ([scriptblock]::Create($ProcessMemoryCode)) $ProcessMemorySeconds $liveMemory $LiveMemoryCode)[-1]
+      $processMemory = @(& ([scriptblock]::Create($ProcessMemoryCode)) $ProcessMemorySeconds $liveMemory $LiveMemoryCode ([bool]$NoLsassRead))[-1]
+      $lsassRead = @($processMemory.processes | Where-Object { $_.code_only })
       $refusedP = @($processMemory.not_read | Where-Object { $_.state -eq 'denied' })
-      $what = "process memory was READ, never changed: $($processMemory.processes_read) processes, $([math]::Round($processMemory.totals.bytes_read / 1MB, 1)) MiB in $($processMemory.totals.reads) reads, $($processMemory.seconds) s; LSASS was not read"
+      $what = "process memory was READ, never changed: $($processMemory.processes_read) processes, $([math]::Round($processMemory.totals.bytes_read / 1MB, 1)) MiB in $($processMemory.totals.reads) reads, $($processMemory.seconds) s; $(if ($lsassRead.Count) { 'in LSASS code and file headers only, never its data' } else { 'LSASS was not read' })"
       if ($refusedP.Count) { $what += "; refused: $(@($refusedP | ForEach-Object { "$($_.name) ($($_.pid))" }) -join ', ')" }
       $ended = @($processMemory.not_read | Where-Object { $_.state -eq 'gone' }).Count
       if ($ended) { $what += "; ended before they were read: $ended" }
@@ -2423,7 +2431,7 @@ $CollectorSha256 = ''
 try { if ($PSCommandPath) { $CollectorSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash } } catch { }
 $Parameters = [ordered]@{
   profile = $CollectionProfile; case_id = $CaseId; operator = $Operator; days = $Days; max_events = $MaxEvents
-  file_scan_seconds = $FileScanSeconds; journal_seconds = $JournalSeconds; live_memory_seconds = $LiveMemorySeconds; process_memory_seconds = $ProcessMemorySeconds; hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit
+  file_scan_seconds = $FileScanSeconds; journal_seconds = $JournalSeconds; live_memory_seconds = $LiveMemorySeconds; process_memory_seconds = $ProcessMemorySeconds; no_lsass_read = [bool]$NoLsassRead; hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit
   time_reference = "$TimeReference"; computer_name = @($ComputerName | Where-Object { $_ })
   credential_user = $(if ($Credential) { $Credential.UserName } else { '' }); output_path = "$OutputPath"
 }
@@ -2667,7 +2675,7 @@ if ($ComputerName) {
     Write-Host ("collecting from {0} host(s), up to {1} at a time ..." -f $sessions.Count, $ThrottleLimit)
     $started = (Get-Date).ToUniversalTime().ToString('o')
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
-      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead)
     Wait-Job -Job $job | Out-Null
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location
@@ -2701,7 +2709,7 @@ if ($ComputerName) {
   }
   $dir = New-PackageDir $env:COMPUTERNAME
   $stage = if ($NoRawLogs) { '' } else { Join-Path $dir 'evtx' }
-  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode $JournalSeconds
+  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode $JournalSeconds ([bool]$NoLsassRead)
   $raw = Get-LocalRawLogs $res $dir
   Write-Package $res $dir $clock $collection $raw | Out-Null
 }

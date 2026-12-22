@@ -17,7 +17,7 @@ from afa.gui import create_app
 from afa.loader import Evidence
 from afa.lsa import lsa_packages
 from afa.package import load_package
-from afa.procmem import CODE, DATA, HIDDEN, OTHER, OWN, SHUT, START, process_memory
+from afa.procmem import CODE, DATA, HIDDEN, IN_LSASS, OTHER, SLEEPS, OWN, SHUT, START, process_memory
 from afa.providers import CaseOfflinePlanner, OfflinePlanner
 from afa.report import render_html
 from afa.tools import map_attack
@@ -39,6 +39,15 @@ class TestTheCollector:
             "OpenProcess", "OpenThread", "CloseHandle", "VirtualQueryEx", "ReadProcessMemory", "QueryFullProcessImageNameW", "GetMappedFileNameW",
             "QueryWorkingSetEx", "NtQueryInformationThread", "NtQueryInformationProcess", "GetProcessTimes"}
         assert "Add-Type" not in code and code.count("::ReadProcessMemory(") == 1      # one place reads, so every read is counted
+
+    def test_lsass_is_read_under_its_own_rule_only(self):
+        # the rule stands inside the one function that reads, and it is on for whatever may be LSASS
+        body = SCRIPT[SCRIPT.index("function Read-Memory("):SCRIPT.index("function Get-AddressOwner(")]
+        assert body.index("$c.code_only -and -not (Test-CodePage $m $address $n)") < body.index("::ReadProcessMemory(")
+        assert "code_only = [bool]$isLsass; withheld" in SCRIPT and SCRIPT.count("LsaIso holds credentials for LSASS: its memory is never read") == 1
+        # a cast without its own parentheses is passed on as the text "[bool]False", which counts as true
+        assert not re.search(r"[, ]\[bool\]\$NoLsassRead", COLLECTOR.replace("no_lsass_read = [bool]$NoLsassRead", ""))
+        assert "[switch]$NoLsassRead" in COLLECTOR and "no_lsass_read = [bool]$NoLsassRead" in COLLECTOR
 
     def test_off_unless_asked_and_only_beside_the_live_tier(self):
         assert "[int]$ProcessMemorySeconds = 0" in COLLECTOR and "if ($ProcessMemorySeconds -le 0) { Add-Source 'process memory' 'running processes' 'skipped'" in COLLECTOR
@@ -64,6 +73,12 @@ class TestTheCollector:
         hidden = next(i for i in r["items"] if i["kind"] == HIDDEN)
         assert "app.exe (30)" in hidden["statement"] and "app.exe (37)" in hidden["statement"] and "header at 0x500000" in " ".join(hidden["evidence"])
         assert "1 refused: csrss.exe (5)" in r["note"] and not r["quiet"]
+        # LSASS, from its code and file headers
+        ev = Evidence(host_name="H", process_memory=json.loads(Path(f"{out}.3").read_text(encoding="utf-8-sig")))
+        r = process_memory(ev)
+        kinds = {i["kind"] for i in r["items"]}
+        assert r["lsass_read"] and {CODE, HIDDEN, IN_LSASS, START} <= kinds and "1 of its threads start outside" in next(i["statement"] for i in r["items"] if i["kind"] == IN_LSASS)
+        assert "sha256" not in json.dumps(ev.process_memory).replace('"sha256": ""', "") and "never its data" in r["note"]
 
 
 AT = "2026-05-02T10:00:00Z"
@@ -259,6 +274,84 @@ class TestWhatItCannotSay:
         assert len(r["files_not_compared"]) == 10 and "5 region(s) were not looked at" in r["quiet"]
 
 
+def inside(**kw):
+    return proc(pid=612, name="lsass.exe", path=W + "lsass.exe", code_only=True, listed_whole=True, regions_total=len(kw.get("regions", [])), regions_looked_at=len(kw.get("regions", [])), **kw)
+
+
+def held(name, signature="Valid", microsoft=True, folder=W):
+    return {"path": folder + name, "signature": signature, "signer": "O=Example" if not microsoft else "CN=Microsoft Windows", "microsoft": microsoft}
+
+
+class TestLsass:
+    def test_a_clean_one_is_quiet_and_says_what_was_read(self):
+        r = process_memory(host(proc(), inside(loaded_files=[held("lsasrv.dll")])))
+        assert not r["items"] and r["lsass_read"] and "In the code of LSASS that was compared, nothing was changed," in r["quiet"] and "never its data" in r["note"]
+        assert any("never a data page" in x and "hether credentials were taken does not show" in x for x in r["limits"]) and "LSASS was not read" not in r["note"] + " ".join(r["limits"])
+
+    def test_in_part_is_never_said_as_all(self):
+        r = process_memory(host({**inside(), "complete": False}))
+        assert "Not all of it could be read" in r["quiet"] and "nothing was changed" not in r["quiet"]
+        for part in ({"threads_unread": 3}, {"files_compared": 8}, {"left_out": [{"path": "C:\\gone.dll", "why": "not found"}], "complete": False}):
+            r = process_memory(host({**inside(), **part}))
+            assert "nothing was changed" not in r["quiet"], part
+        assert "Not compared in LSASS: C:\\gone.dll (not found)" in r["note"]
+
+    def test_a_lead_shared_with_another_process_is_not_quiet_here(self):
+        hook = changed(runs=[run(into="C:\\ProgramData\\evil.dll")])
+        r = process_memory(host(proc(changed=[hook]), inside(changed=[dict(hook)])))
+        assert len(r["items"]) == 1 and "lsass.exe (612)" in r["items"][0]["statement"] and "LSASS" not in r["quiet"]
+
+    def test_a_security_products_patch_is_named_not_hidden(self):
+        r = process_memory(host(inside(changed=[changed(runs=[run(into="C:\\Program Files\\EDR\\h.dll")])])))
+        assert not r["items"] and r["patches"] and "apart from the patches named above" in r["quiet"]
+
+    def test_code_that_cannot_run_is_a_lead(self):
+        ev = host(inside(changed=[changed(odd_protection=[{"section": ".text", "protect": "read/write", "size": 8192}])]))
+        assert shown(ev) == [(SLEEPS, "lead", "")] and "LSASS" not in process_memory(ev)["quiet"]
+
+    def test_a_list_that_is_not_whole_supports_no_absence(self):
+        for part in ({"files_unnamed": 3}, {"listed_whole": False}, {"error": "it broke"}):
+            ev = host({**inside(loaded_files=[held("lsasrv.dll")]), **part})
+            ev.registry = [lsa("sso", microsoft=False)]
+            r = lsa_packages(ev)
+            assert "did not have" not in str(r["items"]) and "Every file" not in r["quiet"] and "not all of them" in r["note"], part
+
+    def test_refused_is_not_clean(self):
+        r = process_memory(host(proc(), not_read=[{"pid": 612, "name": "lsass.exe", "state": "denied"}]))
+        assert not r["lsass_read"] and "LSASS was not read" in r["note"] and "1 refused: lsass.exe (612)" in r["note"] and "LSASS" not in r["quiet"]
+        assert any("LSASS was not read" in x for x in r["limits"])
+
+    def test_code_no_file_explains_is_a_lead_and_maps_to_nothing(self):
+        ev = host(inside(regions=[{"base": "0x500000", "size": 4096, "type": "private", "protect": "execute/read/write", "starts_like": "other"}],
+                         thread_starts=[{"tid": 9, "start": "0x500010", "state": "read", "looks": "code"}]))
+        assert shown(ev) == [(IN_LSASS, "lead", "")] and not map_attack(ev)["techniques"]
+        assert "1 of its threads start outside" in process_memory(ev)["items"][0]["statement"] and "LSASS" not in process_memory(ev)["quiet"]
+
+    def test_replaced_code_with_a_thread_in_it_is_the_same_finding_as_elsewhere(self):
+        assert shown(host(inside(changed=[changed(W + "lsasrv.dll", runs=[run(length=1500)], threads=[INSIDE])]))) == [(CODE, "finding", "T1055")]
+
+    def test_its_own_program_not_loaded(self):
+        assert shown(host({**inside(), "main": {"state": "not loaded"}})) == [(OWN, "lead", "")]
+
+    def test_what_it_has_loaded_and_who_signed_it(self):
+        ev = host(inside(loaded_files=[held("lsasrv.dll"), held("sso.dll", microsoft=False), held("odd.dll", "NotSigned", False, "C:\\ProgramData\\"), held("late.dll", "not reached", False)]))
+        ev.registry = [lsa("sso", microsoft=False), lsa("gone", microsoft=False), lsa("lsasrv")]
+        r = lsa_packages(ev)
+        say = " ".join(i["statement"] for i in r["items"])
+        assert len(r["items"]) == 3 and "C:\\ProgramData\\odd.dll loaded, whose signature is NotSigned. None of the lists" in say and "lsasrv" not in say and not r["quiet"]
+        assert "LSASS has this file loaded" in str(r["items"]) and "did not have this file loaded" in str(r["items"]) and "The signature of 1 of them was not checked" in r["note"]
+        assert not map_attack(ev)["techniques"] and any(x["what"] == "loaded into lsass.exe (612)" for x in rows_of("process_memory", ev))
+
+    def test_loaded_files_without_the_lists(self):
+        r = lsa_packages(host(inside(loaded_files=[held("lsasrv.dll")])))
+        assert r["present"] and not r["items"] and "only what was loaded is judged" in r["note"] and r["quiet"] == "Every file LSASS had loaded is signed as part of Windows."
+
+    @pytest.mark.parametrize("damage", [{"loaded_files": 7}, {"loaded_files": ["x", {"path": None}]}, {"thread_starts": 3}, {"regions": {"base": 1}}, {"pid": "x"}])
+    def test_damage_stops_nothing(self, damage):
+        ev = host({**inside(), **damage})
+        assert process_memory(ev)["present"] and isinstance(lsa_packages(ev)["items"], list) and isinstance(rows_of("process_memory", ev), list)
+
+
 class TestAcrossTheTool:
     def test_question_case_sweep_report_and_console(self):
         ev, _ = load_package(f"{CASE}/web-01")
@@ -273,7 +366,7 @@ class TestAcrossTheTool:
         assert [c.name for c in q.tool_calls] == ["case_process_memory"] and "DC-01: Process memory was not read" in q.text
         assert any(h["artifact"] == "process_memory.json" for h in case_find_indicator(case, "amsi.dll")["items"])
         m = TestClient(create_app({"packages": CASE})).get("/api/host/WEB-01").json()["memory"]
-        assert m["code"]["present"] and m["code"]["starts"] and not m["lsa"]["present"]
+        assert m["code"]["present"] and m["code"]["starts"] and m["code"]["lsass_read"] and len(m["lsa"]["files_loaded"]) == 4 and not m["lsa"]["items"]
 
     @pytest.mark.parametrize("question, tool", [
         ("Were files overwritten or encrypted?", "encryption_activity"), ("Was the event log overwritten?", "detect_antiforensics"),

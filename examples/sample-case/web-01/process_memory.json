@@ -4,15 +4,8 @@
   "complete": true,
   "read_at": "2026-05-02T11:29:55Z",
   "processes_listed": 5,
-  "processes_read": 3,
+  "processes_read": 4,
   "not_read": [
-    {
-      "pid": 612,
-      "name": "lsass.exe",
-      "path": "C:\\Windows\\System32\\lsass.exe",
-      "state": "skipped",
-      "detail": "not read by the live memory tier either: LSASS: its memory map and threads are never read"
-    },
     {
       "pid": 540,
       "name": "csrss.exe",
@@ -178,6 +171,64 @@
       "changed": [],
       "reads_refused": 0,
       "threads_unread": 0
+    },
+    {
+      "pid": 612,
+      "name": "lsass.exe",
+      "path": "C:\\Windows\\System32\\lsass.exe",
+      "created": "2026-05-02T09:00:07Z",
+      "complete": true,
+      "main": {
+        "state": "its own file",
+        "address": "0x7ff6a0000000",
+        "holds": "C:\\Windows\\System32\\lsass.exe",
+        "starts_like": ""
+      },
+      "error": "",
+      "regions_unread": 0,
+      "starts_total": 0,
+      "files_unnamed": 0,
+      "regions_total": 0,
+      "regions_looked_at": 0,
+      "regions": [],
+      "thread_starts": [],
+      "files_loaded": 4,
+      "files_compared": 4,
+      "files_late": 0,
+      "files_in_part": 0,
+      "changed": [],
+      "reads_refused": 0,
+      "threads_unread": 0,
+      "code_only": true,
+      "reads_withheld": 0,
+      "listed_whole": true,
+      "left_out": [],
+      "loaded_files": [
+        {
+          "path": "C:\\Windows\\System32\\kerberos.dll",
+          "signature": "Valid",
+          "signer": "CN=Microsoft Windows",
+          "microsoft": true
+        },
+        {
+          "path": "C:\\Windows\\System32\\lsass.exe",
+          "signature": "Valid",
+          "signer": "CN=Microsoft Windows",
+          "microsoft": true
+        },
+        {
+          "path": "C:\\Windows\\System32\\lsasrv.dll",
+          "signature": "Valid",
+          "signer": "CN=Microsoft Windows",
+          "microsoft": true
+        },
+        {
+          "path": "C:\\Windows\\System32\\ntdll.dll",
+          "signature": "Valid",
+          "signer": "CN=Microsoft Windows",
+          "microsoft": true
+        }
+      ]
     }
   ],
   "files_not_compared": [],

@@ -307,7 +307,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 
 - **Off unless asked for** (`-LiveMemorySeconds`, 0 by default). The script is a file of its own: only its text travels with a run
   that did not ask, so that script blocks of an earlier run are recognized.
-- **No process's memory is read in this tier.** Reading is `AfaProcessMemory.ps1`, with a switch of its own. The only rights any handle asks for here are 0x400 (query), 0x1000 (limited query) and 0x40 (thread
+- **No process's memory is read in this tier**, LSASS's map included. Reading is `AfaProcessMemory.ps1`, with a switch of its own. The only rights any handle asks for here are 0x400 (query), 0x1000 (limited query) and 0x40 (thread
   query). Never add PROCESS_VM_READ, a read, write, allocate, duplicate, dump or suspend call, or a driver. A test lists the rights and the calls.
 - Anything that may be LSASS (its name, with a path in System32 or not read) is opened with 0x1000 only and never mapped.
 - The error code of a call is read in the very next statement: a PowerShell function call in between overwrites it.
@@ -322,7 +322,10 @@ to survive another examiner checking it. These are invariants, each with a test:
 - **Off unless asked for** (`-ProcessMemorySeconds`, which needs `-LiveMemorySeconds`). The source row, the manifest and the report say that memory was read.
 - **It only reads.** Rights: 0x410 (query and read), 0x1000, and 0x40 for threads. Never add a call that writes, allocates, protects, suspends, starts, duplicates,
   dumps or loads a driver. A test lists the rights and the calls. All reads go through `Read-Memory`, so all of them are counted.
-- **LSASS and LsaIso are never opened for reading.** Plan v2.13 item 3 would read LSASS's code pages; the owner confirmed that on 2026-12-22, so change this rule with that build. Its data pages are never read, and LSASS is never dumped, not even in a test.
+- **In LSASS only code is read**: pages that can run, and the first page of each loaded file. Its data pages, where credentials live, are never read. `Test-CodePage` inside `Read-Memory` enforces it, so
+  no caller can ask for more; never add a read beside it. It asks before and after the read and wipes what stopped being code in between. A file's page that can be written is not read either; executable memory of no file is (one page, 512 bytes at a thread start).
+  LSASS is known by the number in `Lsa\LsaPid` as well as by its path, because its file can be renamed. Its process block is a data page too, so its own program is found by name. No part of LSASS is hashed, a section that is code and data in one is left alone,
+  and it comes last. LsaIso is never opened for reading. LSASS is never dumped, not even in a test. Executable memory no file explains is always a lead there.
 - **No memory content is kept**: addresses, sizes, hashes and the name of each check. `Read-Memory` asks Windows about every page first: a guard page is never read,
   because reading would use it up. A value read as an address is kept only when it is one.
 - Changed code is found by asking Windows which code pages are no longer shared with the file, then comparing those with the file on disk after relocations and the
@@ -331,7 +334,7 @@ to survive another examiner checking it. These are invariants, each with a test:
   **signed as part of Windows** (T1055): the folder alone is not enough, printer drivers live there too. Everything else is a lead. A jump of at most `JUMP` bytes into a file under Program Files is a
   **patch**, listed and not counted, but never for a function in `WATCH`. .NET's changes to itself are not counted only when every process that uses it shows the same places and none is a jump.
 - What was not looked at is counted and said (regions, unreadable pages, files, processes that ended), and any damaged row takes the quiet sentence away. These findings are never dated.
-- `lsa_packages` (`afa/lsa.py`) reads the registry's lists and the files' signatures, always collected. It says what Windows is told to load, never what LSASS has loaded.
+- `lsa_packages` (`afa/lsa.py`) reads the registry's lists and the files' signatures, always collected: what Windows is told to load. What LSASS **has** loaded comes only from `loaded_files`, when its memory was read, and is said apart.
 
 ### An existing Volatility 3 run (`afa/memory.py`, `afa memory`)
 
@@ -498,7 +501,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1427 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1445 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

@@ -190,7 +190,7 @@ def validate(pkg: Path, args) -> None:
     print(f"   drivers: {v['drivers_loaded']}; without a file: {[d['raw'] for d in raw['drivers'] if not d['on_disk']]}; not signed by Microsoft: {[(d['path'], d['signature'], d['signer'][:60]) for d in raw['drivers'] if d['on_disk'] and not d['microsoft']][:12]}")
     for i in v["items"]:
         print(f"   {i['level']}: {i['statement']}\n      {i['evidence'][0]}")
-    check("processes and threads were asked for in more than one way and agree", raw["lists"]["complete"] is True and raw["lists"]["processes_listed"] > 40 and raw["lists"]["threads_answered"] > 300
+    check("processes and threads were asked for in more than one way and agree", raw["lists"]["complete"] is True and raw["lists"]["processes_listed"] > 40 and raw["lists"]["control_answered"] > 0.9 * raw["lists"]["control_asked"] > 50 and raw["lists"]["wmi_compared"] and "agree with what answered" in v["quiet"]
           and not raw["lists"]["processes"] and not raw["lists"]["threads"], str(raw["lists"])[:700])
     check("the kernel's own list of drivers was read, with files and signatures", v["drivers_loaded"] > 80 and sum(d["signature"] == "Valid" for d in raw["drivers"]) > 0.8 * v["drivers_loaded"])
     check("no driver of a clean host stands out", not [i for i in v["items"] if i["kind"] == DRIVER], str([i["statement"] for i in v["items"] if i["kind"] == DRIVER])[:900])

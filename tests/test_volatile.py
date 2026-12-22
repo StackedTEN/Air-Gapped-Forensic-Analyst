@@ -29,9 +29,9 @@ def driver(path=D + "disk.sys", **kw):
 
 
 def host(lists=None, drivers=None, files=(), **kw):
-    whole = {"processes_listed": 90, "threads_listed": 1200, "asked_up_to": 40000, "complete": True, "processes": [], "threads": [], "not_in_wmi": []}
+    whole = {"processes_listed": 90, "threads_listed": 1200, "asked_up_to": 40000, "complete": True, "control_asked": 100, "control_answered": 100, "refused_threads": 0, "threads_not_listed_for": 0, "wmi_compared": True, "threads_found": 0, "processes": [], "threads": [], "not_in_wmi": []}
     return Evidence(host_name="H", volatile={"lists": {**whole, **(lists or {})}, "drivers": [driver()] if drivers is None else drivers, "program_files": list(files), "udp": [], "neighbors": [], "pipes": [], "smb_sessions": [],
-                                             "smb_open_files": [], "logon_sessions": [], "read_order": [{"what": "TCP connections", "at": T}], **kw})
+                                             "smb_open_files": [], "logon_sessions": [], "program_files_checked": 80, "program_files_skipped": 0, "read_order": [{"what": "TCP connections", "at": T}], **kw})
 
 
 def kinds(ev):
@@ -55,11 +55,13 @@ class TestLeads:
         assert kinds(ev) == [kind] and words in volatile_state(ev)["items"][0]["statement"]
 
     def test_everyday_twins_are_quiet(self):
-        ev = host(drivers=[driver(), driver(D + "dump_storahci.sys", on_disk=False, signature="")], files=[{"pid": 5, "name": "x.exe", "path": "C:\\A\\x.exe", "state": "not known"}], pipes=["lsass", "spoolss"])
+        ev = host(drivers=[driver(), driver(D + "storahci.sys"), driver(D + "dump_storahci.sys", on_disk=False, signature=""), driver(D + "dump_diskdump.sys", on_disk=False, signature="")], pipes=["lsass", "spoolss"])
         r = volatile_state(ev)
-        assert kinds(ev) == [] and "1 copies that Windows keeps" in r["quiet"] and "agree with what answered" in r["quiet"]
+        assert kinds(ev) == [] and "Each of the 80 running programs" in r["quiet"] and "dump_storahci.sys" in r["quiet"] and "2 copies that Windows keeps" in r["quiet"] and "agree with what answered" in r["quiet"]
 
-    def test_a_driver_only_named_like_a_crash_copy(self):
+    @pytest.mark.parametrize("path", [D + "dump_rootkit.sys", "C:\\Users\\Public\\dump_diskdump.sys", "C:\\Windows\\System32\\dump_disk.sys"])
+    def test_a_driver_only_named_like_a_crash_copy(self, path):
+        assert kinds(host(drivers=[driver(), driver(path, on_disk=False, signature="")])) == [DRIVER]
         assert kinds(host(drivers=[driver("C:\\Users\\Public\\dump_x.sys")])) == [DRIVER]
 
 
@@ -70,7 +72,7 @@ class TestWhatItCannotSay:
 
     def test_a_list_that_was_not_finished(self):
         r = volatile_state(host({"complete": False}))
-        assert "only up to 40,000" in r["note"] and "agree" not in r["quiet"]
+        assert "up to 40,000, which is not all of them" in r["note"] and "agree" not in r["quiet"]
         ev = host()
         ev.volatile["lists"] = None
         assert "were not compared" in volatile_state(ev)["note"] and "agree" not in volatile_state(ev)["quiet"]
@@ -78,8 +80,26 @@ class TestWhatItCannotSay:
     def test_drivers_that_were_not_read_or_not_checked(self):
         assert "was not read" in volatile_state(host(drivers=[]))["note"] and "loaded drivers has its file" not in volatile_state(host(drivers=[]))["quiet"]
         r = volatile_state(host(drivers=[driver("", base="0x0", raw="", on_disk=None)]))
-        assert "withheld the address and name of 1" in r["note"] and not r["items"] and "has its file" not in r["quiet"]
+        assert "withheld the address and name of 1" in r["note"] and not r["items"] and "loaded drivers has its file" not in r["quiet"]
         assert "signature of 1 driver(s) was not checked" in volatile_state(host(drivers=[driver(signature="not reached")]))["note"]
+
+    @pytest.mark.parametrize("lists, words", [({"control_answered": 3}, "Only 3 of 100"), ({"refused_threads": 2}, "2 thread number(s)"), ({"processes": "x"}, "damaged"), ({"processes_listed": 0}, "asked for up to 40,000")])
+    def test_agreement_is_said_only_when_asking_worked(self, lists, words):
+        r = volatile_state(host(lists))
+        assert "agree" not in r["quiet"] and words in r["note"]
+
+    def test_what_could_not_be_judged_is_counted(self):
+        ev = host({"wmi_compared": False, "threads_not_listed_for": 2}, files=[{"pid": 5, "name": "x.exe", "path": "C:\\A\\x.exe", "state": "not known"}], drivers=[driver("", raw="\\Device\\HarddiskVolume3\\x.sys", on_disk=None)])
+        ev.volatile["program_files_skipped"] = 3
+        ev.volatile["logon_sessions"] = [{"user": "\\", "logon_type": "3"}]
+        r = volatile_state(ev)
+        assert not r["items"] and all(w in r["note"] for w in ("not known for 4 running", "a form that was not understood", "WMI's list of processes was not whole", "threads of 2 process(es)", "1 logon session(s) have no account name")) and "running programs" not in r["quiet"]
+        assert "At least 1 thread(s)" in volatile_state(host({"threads": [{"tid": 1, "pid": 5}], "threads_found": 900}))["items"][0]["statement"]
+
+    def test_a_hidden_process_can_be_swept(self):
+        from afa.case_tools import rows_of
+        ev = host({"processes": [{"pid": 300, "path": "C:\\Users\\Public\\ghost.exe"}]})
+        assert any(r.get("path", "").endswith("ghost.exe") for r in rows_of("volatile", ev))
 
     def test_the_kernel_can_lie_is_on_every_answer(self):
         assert any("can lie to every list" in x for x in volatile_state(host())["limits"])
@@ -115,7 +135,7 @@ class TestTheCollector:
     def test_it_only_asks(self):
         part = COLLECTOR[COLLECTOR.index("function Get-NativeListApi"):COLLECTOR.index("function Get-LoadedDrivers")]
         assert sorted(set(re.findall(r"::Open(Process|Thread)\(\[uint32\](0x[0-9a-fA-F]+)", part))) == [("Process", "0x1000"), ("Thread", "0x800")]
-        assert set(re.findall(r"n = '(\w+)'; r = ", part)) == {"OpenProcess", "OpenThread", "CloseHandle", "GetExitCodeProcess", "GetExitCodeThread", "GetProcessIdOfThread", "QueryFullProcessImageNameW", "EnumDeviceDrivers", "GetDeviceDriverFileNameW"}
+        assert set(re.findall(r"n = '(\w+)'; r = ", part)) == {"OpenProcess", "OpenThread", "CloseHandle", "GetExitCodeProcess", "GetExitCodeThread", "GetProcessTimes", "GetThreadTimes", "GetProcessIdOfThread", "QueryFullProcessImageNameW", "EnumDeviceDrivers", "GetDeviceDriverFileNameW"}
 
     def test_what_goes_first_is_read_first(self):
         order = [COLLECTOR.index(x) for x in ("Get-NetTCPConnection -ErrorAction", "$volatile.lists = Compare-ProcessLists", "# ---- the live memory tier (v2.11), only when", "# ---- event logs: each event ID", "$fileScan = Read-FileScan $scanRoots")]

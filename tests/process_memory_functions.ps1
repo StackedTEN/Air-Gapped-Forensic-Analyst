@@ -243,7 +243,7 @@ Check 'an address too large for its place is not judged' {
 }
 Check 'few bytes are read, and all of them are counted' {
   $n = [int64]0; foreach ($r in [FakeMemory]::Reads) { $n += $r[2] }
-  $out.totals.reads -eq [FakeMemory]::Reads.Count -and $out.totals.bytes_read -eq $n
+  $out.totals.file_lists_asked -gt 5 -and $out.totals.reads -eq [FakeMemory]::Reads.Count -and $out.totals.bytes_read -eq $n
 }
 Check 'no memory content is in the result' {
   $keys = @([regex]::Matches($json, '"(\w+)":') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)

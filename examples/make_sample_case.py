@@ -597,8 +597,8 @@ def volatile(host: str) -> dict:
             "neighbors": [{"ip": HOST_IP["DB-02"], "mac": "00-00-5E-00-53-12", "state": "Reachable", "interface": "Ethernet"}, {"ip": HOST_IP["DC-01"], "mac": "00-00-5E-00-53-13", "state": "Stale", "interface": "Ethernet"}],
             "pipes": ["lsass", "ntsvcs", "spoolss"], "smb_sessions": [], "smb_open_files": [],
             "logon_sessions": [{"user": "WEB-01\\jdoe", "logon_type": "2", "logon_id": "0x1a2b3", "auth_package": "Negotiate", "created": at(host, "2026-05-02T08:00:05Z")}],
-            "program_files": [], "drivers": [driver("0xfffff80210000000", "disk.sys"), driver("0xfffff80210100000", "tcpip.sys"), driver("0xfffff80210200000", "dump_storahci.sys")],
-            "lists": {"processes_listed": 5, "threads_listed": 61, "asked_up_to": 12288, "answered": 5, "threads_answered": 61, "complete": True, "seconds": 2.1, "processes": [], "threads": [], "not_in_wmi": []}}
+            "program_files": [], "program_files_checked": 4, "program_files_skipped": 1, "drivers": [driver("0xfffff80210000000", "disk.sys"), driver("0xfffff80210050000", "storahci.sys"), driver("0xfffff80210100000", "tcpip.sys"), driver("0xfffff80210200000", "dump_storahci.sys")],
+            "lists": {"processes_listed": 5, "threads_listed": 61, "asked_up_to": 12288, "highest_listed": 4096, "control_asked": 54, "control_answered": 54, "refused_threads": 0, "threads_not_listed_for": 0, "threads_found": 0, "wmi_compared": True, "complete": True, "seconds": 2.1, "processes": [], "threads": [], "not_in_wmi": []}}
 
 
 def back_half(host: str) -> tuple[dict, dict, list, list]:

@@ -54,7 +54,7 @@ _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "srum": ("kind", "path", "account", "bytes_sent"),
          "file_scan": ("path", "name", "size", "sha256", "sample"),
          "transfer_tools": ("tool", "kind", "path", "remotes"),
-         "volatile": ("what", "path", "local", "ip", "mac", "client", "user"),
+         "volatile": ("what", "path", "name", "local", "ip", "mac", "client", "user"),
          "live_memory": ("path", "mapped_in"),
          "process_memory": ("path", "what", "jumps_to_file", "sha256"),
          "journal": ("path", "new_path", "what"),
@@ -292,9 +292,12 @@ def rows_of(art: str, ev) -> list[dict]:
     if art == "volatile":
         from .volatile import volatile_state
         v = volatile_state(ev)
-        rows = ev.volatile.get("drivers") if isinstance(ev.volatile, dict) else []
+        from .livemem import _rows
+        raw = ev.volatile if isinstance(ev.volatile, dict) else {}
+        lists = raw.get("lists") if isinstance(raw.get("lists"), dict) else {}
         return [{**r, "what": w} for w, k in (("UDP endpoint", v["udp"]), ("address on the local network", v["neighbors"]), ("file-share session", v["smb_sessions"]), ("file opened over the network", v["smb_open_files"]),
-                                              ("logon session", v["logon_sessions"]), ("loaded driver", rows if isinstance(rows, list) else [])) for r in k if isinstance(r, dict)] + [{"what": "named pipe", "path": p} for p in v["pipes"]]
+                                              ("logon session", v["logon_sessions"]), ("loaded driver", _rows(raw.get("drivers"))), ("process missing from the system's list", _rows(lists.get("processes"))),
+                                              ("process missing from WMI's list", _rows(lists.get("not_in_wmi"))), ("running program whose file is gone or newer", _rows(raw.get("program_files")))) for r in k] + [{"what": "named pipe", "path": p} for p in v["pipes"]]
     if art == "live_memory":
         live = ev.live_memory or {}
         names = {p.get("pid"): p.get("name") for p in live.get("processes") or []}

@@ -183,13 +183,15 @@ def memory_analysis(ev) -> dict:
                           [f"[{r['_at']}] {_hex(r.get('Base'))} {r.get('MappedPath') or 'no path'}" for r in mods[:10]],
                           "Files mapped only to be read, .NET native images and modules being unloaded look the same.",
                           ["the file on disk, its hash and signature"], pid=key[0], process=str(mods[0].get("Process") or ""), starts_like_program=False))
-    ended = []
+    ended, unsure = [], 0
     for r in rows.get("psxview", []):
         pid, name, left = _int(r.get("PID")), str(r.get("Name") or "with no name recorded"), str(r.get("Exit Time") or "")
         flags = {k: r.get(k) for k in ("pslist", "psscan", "thrdscan", "csrss")}
         if left and left.lower() not in ("n/a", "none", "-"):
             ended.append({"pid": pid, "process": name, "ended": left, "source": r["_at"]})
-        elif flags["pslist"] is False and (flags["psscan"] is True or flags["thrdscan"] is True):
+        elif not all(isinstance(x, bool) for x in flags.values()):
+            unsure += 1
+        elif not flags["pslist"] and any(flags.values()):
             items.append(item("hidden process", "", "lead", "", f"Process {name} ({'no process number recorded' if pid is None else pid}) is in memory and not in the list Windows keeps of running processes, and no end is recorded for it.",
                               [f"[{r['_at']}] " + ", ".join(f"{k}: {'yes' if v is True else 'no' if v is False else 'not known'}" for k, v in flags.items())],
                               "A process that was just starting or ending when the image was taken looks the same.", ["the process's own memory, dumped from the image", "whether other plugins find its threads or files"], pid=pid, process=name, starts_like_program=False))
@@ -208,6 +210,16 @@ def memory_analysis(ev) -> dict:
             items.append(item("kernel hook", "", "lead", "", f"Code at {_hex(r.get(what))} {where} ({r.get('Type') or 'entry ' + str(r.get('Index'))}), and " + ("no loaded module covers it." if unknown else f"it is in {module}, not in Windows' kernel."),
                               [f"[{r['_at']}] {_hex(r.get(what))}, module {module or 'none'}, symbol {r.get('Symbol') or 'none'}"], "Volatility can lack the symbols of a module that is there." if unknown else "Older security products answer system calls themselves.",
                               ["the memory at that address, from the image", "whether windows.modules lists a driver there"], plugin=plugin, pid=None, process="", starts_like_program=False))
+    # Volatility leaves out a system call whose address no module covers, so a hook into bare memory shows as a gap in the numbers
+    tables: dict = {}
+    for r in rows.get("ssdt", []):
+        tables.setdefault(str(r["_at"]).rpartition(" row ")[0], set()).add(_int(r.get("Index")))
+    for name, have in tables.items():
+        have.discard(None)
+        gaps = [n for n in range(max(have, default=-1) + 1) if n not in have] if max(have, default=0) < 100000 else []
+        if gaps:
+            items.append(item("kernel hook", "", "lead", "", f"{len(gaps)} system call(s) are missing from {name}: numbers {', '.join(map(str, gaps[:10]))}{' and more' if len(gaps) > 10 else ''}. Volatility leaves out a call that is answered from memory no module covers.",
+                              [f"[{name}] {len(have)} calls listed, the highest is {max(have)}"], "A call Volatility could not read is left out as well. A gap after the last number cannot be seen.", ["the table itself, from the image (volshell)"], plugin="ssdt", pid=None, process="", starts_like_program=False))
     items.sort(key=lambda i: (i["level"] != "finding", not i["starts_like_program"], not i["kind"].startswith("injected"), i["pid"] or 0, i["process"]))
     live = {str(n.get("remote") or "") for n in ev.network}
     conns = [{"ts": str(r.get("Created") or ""), "process": str(r.get("Owner") or "not recorded"), "pid": _int(r.get("PID")),
@@ -222,13 +234,14 @@ def memory_analysis(ev) -> dict:
             "psxview": "no running process that Windows' own list lacks", "drivermodule": "no driver outside the loaded modules", "callbacks": "no kernel callback outside the loaded modules", "ssdt": "no system call answered outside Windows' kernel"}
     kind = {"malfind": "injected code", "ldrmodules": "module missing from the lists", "psxview": "hidden process", "drivermodule": "driver without a module"}
     for p, words in said.items():
-        if p in rows and not any(i.get("plugin") == p or i["kind"] == kind.get(p) for i in items) and not (unclear and p == "ldrmodules"):
+        if p in rows and not any(i.get("plugin") == p or i["kind"] == kind.get(p) for i in items) and not (unclear and p == "ldrmodules") and not (unsure and p == "psxview"):
             quiet.append(f"{p} ran and lists {words}" + (", but another of its files could not be used" if p in failed | ({""} & failed) else "") + ".")
     if not rows:
         quiet = ["None of the files could be used, so nothing is said about memory. That is not a clean result."]
     note = " ".join(([f"Not given, or not usable: {', '.join(missing)}. Nothing is said about what they would show."] if missing else [])
                     + [f"{f['name']} {f['error']}." if f["error"].startswith("could") else f"{f['name']}: {f['error']}." for f in bad]
-                    + ([f"{unclear} ldrmodules row(s) have flags that could not be read and were not judged."] if unclear else []))
+                    + ([f"{unclear} ldrmodules row(s) have flags that could not be read and were not judged."] if unclear else [])
+                    + ([f"{unsure} psxview row(s) have flags that could not be read and were not judged."] if unsure else []))
     return {"count": len(items), "items": items, "connections": conns, "ended": ended, "files": mem["files"], "present": True, "quiet": " ".join(quiet),
             "same_host": same_host(ev), "note": note, "limits": LIMITS}
 

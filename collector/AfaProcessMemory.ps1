@@ -565,12 +565,23 @@ function Read-MainImage($c, [string]$path) {
 
 # Which loaded program files are not in the list that the process keeps itself? $null when the list
 # was not given. Windows takes it from the process's memory, so LSASS is never asked for it.
-function Find-UnlistedFiles($c, $images) {
+function Get-LoadedList($c) {
   $cb = 65536; $b = New-Object byte[] $cb; $need = [uint32]0
+  $c.stats.lists_asked++
   if (-not $c.api::EnumProcessModulesEx($c.handle, $b, [uint32]$cb, [ref]$need, [uint32]3)) { return $null }          # 3: 32-bit and 64-bit files
   $have = @{}; for ($i = 0; $i + 8 -le [math]::Min([int64]$need, [int64]$cb); $i += 8) { $have[[BitConverter]::ToInt64($b, $i)] = $true }
-  if (-not $have.Count) { return $null }
-  return ,@(foreach ($m in $images) { if (-not $have.ContainsKey($m.base)) { [ordered]@{ path = $m.path; base = ('0x{0:x}' -f $m.base); runnable = [bool]@($m.regions | Where-Object { $_.protect -band 0xF0 }).Count } } })
+  if (-not $have.Count -or $need -gt $cb) { return $null }                  # too long to have been given whole
+  return $have
+}
+
+function Find-UnlistedFiles($c, $images) {
+  $have = Get-LoadedList $c; if ($null -eq $have) { return $null }
+  $loose = @($images | Where-Object { -not $have.ContainsKey($_.base) })
+  if ($loose.Count) {                                                       # files come and go while this runs: is it still there, and still not listed?
+    $have = Get-LoadedList $c; if ($null -eq $have) { return $null }
+    $loose = @($loose | Where-Object { -not $have.ContainsKey($_.base) -and (Get-AddressOwner $c $_.base).type -eq 'image' })
+  }
+  return ,@(foreach ($m in $loose) { [ordered]@{ path = $m.path; base = ('0x{0:x}' -f $m.base); runnable = [bool]@($m.regions | Where-Object { $_.protect -band 0xF0 }).Count } })
 }
 
 # LSASS's own program file, from the names of what is loaded: where Windows says it is stands in
@@ -601,7 +612,7 @@ function Get-StartTime($api, $handle) {
 
 function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$lsassPath, [bool]$noLsass = $false, [int]$lsaPid = 0) {
   $clock = [System.Diagnostics.Stopwatch]::StartNew(); $limitMs = 1000.0 * $seconds
-  $stats = @{ reads = 0; failed = 0; left_alone = 0; bytes = [int64]0; pages_asked = 0; pages_compared = 0; paged_out = 0; signatures = 0 }
+  $stats = @{ reads = 0; failed = 0; left_alone = 0; bytes = [int64]0; pages_asked = 0; pages_compared = 0; paged_out = 0; signatures = 0; lists_asked = 0 }
   $out = [ordered]@{ asked_seconds = $seconds; seconds = 0; complete = $true; read_at = (Get-Date).ToUniversalTime().ToString('o'); processes_listed = 0; processes_read = 0
                      not_read = @(); processes = @(); files_not_compared = @(); totals = $null }
   $rows = New-Object System.Collections.ArrayList; $notRead = New-Object System.Collections.ArrayList
@@ -694,7 +705,7 @@ function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$l
   $out.files_not_compared = @(foreach ($p in @($missed.Keys | Sort-Object)) { [ordered]@{ path = $p; why = "$($files[$p].why)"; main = $missed[$p].main; pids = @($missed[$p].pids) } })
   $out.complete = -not (@($notRead | Where-Object { $_.state -eq 'time' }).Count + @($rows | Where-Object { -not $_.complete }).Count)
   $out.totals = [ordered]@{ reads = $stats.reads; reads_refused = $stats.failed; reads_left_alone = $stats.left_alone; bytes_read = $stats.bytes; code_pages_asked = $stats.pages_asked; code_pages_compared = $stats.pages_compared
-                            pages_not_resident = $stats.paged_out; files_on_disk = $files.Count }
+                            pages_not_resident = $stats.paged_out; files_on_disk = $files.Count; file_lists_asked = $stats.lists_asked }
   $out.seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
   return $out
 }

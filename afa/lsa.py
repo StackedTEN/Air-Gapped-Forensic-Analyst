@@ -38,6 +38,7 @@ def lsa_packages(ev) -> dict:
                           [f"{ev.host} registry.json: {r.get('hive')}\\{r.get('key')} {r.get('value_name')} names {r.get('value_data')}" + (f"; file {path}, signature {status or 'not known'}, signer {signer or 'none'}" if path else "")],
                           "Single sign-on, smart card and password policy products do this. A name left behind by a product that was removed has no file.",
                           ["which product on this host installed it", "when the registry value was last changed"], name=str(r.get("value_data") or "")))
+    items.sort(key=lambda i: ("signed by" in i["statement"], i["name"].lower()))          # unsigned and missing files first
     guard = {None: "Whether LSASS runs as a protected process was not recorded.", "": "No setting asks for LSASS to run as a protected process."}.get(
         setting, "LSASS is not set to run as a protected process." if setting == "0" else f"LSASS is set to run as a protected process (RunAsPPL = {setting}).")
     note = guard + (" Some of the lists could not be read, so this is not all of them." if state not in ("read", coverage.NOT_COLLECTED) else "")

@@ -244,12 +244,13 @@ def rows_of(art: str, ev) -> list[dict]:
         return [{"path": m.get("path"), "mapped_in": ", ".join(f"{names.get(i, 'process')} ({i})" for i in (m.get("pids") or [])[:20])}
                 for m in live.get("modules") or []]
     if art == "process_memory":
+        from .livemem import _rows
         out = []
-        for p in (ev.process_memory or {}).get("processes") or []:
+        for p in _rows((ev.process_memory or {}).get("processes")):
             who = f"{p.get('name')} ({p.get('pid')})"
-            for f in p.get("changed") or []:
-                out += [{"path": f.get("path"), "what": f"changed in {who}", "jumps_to_file": r.get("jumps_to_file")} for r in f.get("runs") or [{}]]
-            out += [{"path": p.get("path"), "what": f"memory at {r.get('base')} in {who}, no file", "sha256": r.get("sha256")} for r in p.get("regions") or []]
+            for f in _rows(p.get("changed")):
+                out += [{"path": f.get("path"), "what": f"changed in {who}", "jumps_to_file": r.get("jumps_to_file")} for r in _rows(f.get("runs")) or [{}]]
+            out += [{"path": p.get("path"), "what": f"memory at {r.get('base')} in {who}, no file", "sha256": r.get("sha256")} for r in _rows(p.get("regions"))]
         return out
     if art == "file_scan":
         scan = ev.file_scan or {}

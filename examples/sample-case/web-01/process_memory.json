@@ -3,9 +3,24 @@
   "seconds": 11.2,
   "complete": true,
   "read_at": "2026-05-02T11:29:55Z",
-  "processes_listed": 3,
+  "processes_listed": 5,
   "processes_read": 3,
-  "not_read": [],
+  "not_read": [
+    {
+      "pid": 612,
+      "name": "lsass.exe",
+      "path": "C:\\Windows\\System32\\lsass.exe",
+      "state": "skipped",
+      "detail": "not read by the live memory tier either: LSASS: its memory map and threads are never read"
+    },
+    {
+      "pid": 540,
+      "name": "csrss.exe",
+      "path": "C:\\Windows\\System32\\csrss.exe",
+      "state": "denied",
+      "detail": "not read by the live memory tier either: Access is denied (error 5)"
+    }
+  ],
   "processes": [
     {
       "pid": 700,
@@ -19,6 +34,10 @@
         "holds": "C:\\Windows\\explorer.exe",
         "starts_like": ""
       },
+      "error": "",
+      "regions_unread": 0,
+      "starts_total": 0,
+      "files_unnamed": 0,
       "regions_total": 0,
       "regions_looked_at": 0,
       "regions": [],
@@ -43,6 +62,10 @@
         "holds": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
         "starts_like": ""
       },
+      "error": "",
+      "regions_unread": 0,
+      "starts_total": 0,
+      "files_unnamed": 0,
       "regions_total": 2,
       "regions_looked_at": 2,
       "regions": [
@@ -52,6 +75,7 @@
           "type": "private",
           "protect": "execute/read",
           "starts_like": "other",
+          "header_at": "",
           "read": 393216,
           "sha256": "d999ee3b8afc69bc1b984c667bd728dd3a659f9bcdc781625a379d476650ddca"
         },
@@ -61,6 +85,7 @@
           "type": "private",
           "protect": "execute/read/write",
           "starts_like": "other",
+          "header_at": "",
           "read": 65536,
           "sha256": "85dd2ea1128124286d4845a36c1f228df1409a996fef8450e2cce4c5630d7d18"
         }
@@ -83,6 +108,8 @@
           "longest": 6,
           "changes": 1,
           "described": 1,
+          "unreadable": 0,
+          "windows_own": null,
           "runs": [
             {
               "rva": "0x3860",
@@ -115,6 +142,10 @@
         "holds": "C:\\Users\\Public\\svchost.exe",
         "starts_like": ""
       },
+      "error": "",
+      "regions_unread": 0,
+      "starts_total": 1,
+      "files_unnamed": 0,
       "regions_total": 1,
       "regions_looked_at": 1,
       "regions": [
@@ -124,6 +155,7 @@
           "type": "private",
           "protect": "execute/read/write",
           "starts_like": "program file, first mark erased",
+          "header_at": "",
           "read": 262144,
           "sha256": "72ba6ad65ca9a179f5ad1bbbf75c7c4d8a4212b65aa327d10a3044bf6e2d353b"
         }
@@ -152,6 +184,7 @@
   "totals": {
     "reads": 402,
     "reads_refused": 0,
+    "reads_left_alone": 0,
     "bytes_read": 2424832,
     "code_pages_asked": 18400,
     "code_pages_compared": 9,

@@ -79,11 +79,14 @@ def render_memory_section(ev: Evidence) -> str:
     """What was in memory: the live tier and an existing Volatility run, whichever was given ('' when neither was)."""
     from .livemem import live_memory
     from .memory import memory_analysis
-    from .procmem import process_memory
+    from .lsa import lsa_packages
+    from .procmem import NOT_ASKED, process_memory
+    code, lsa = process_memory(ev), lsa_packages(ev)
     esc = html.escape
     parts = []
     for title, given, r in (("At collection, from Windows itself", bool(ev.live_memory), live_memory(ev)),
-                            ("Code in process memory, compared with the files on disk", bool(ev.process_memory), process_memory(ev)),
+                            ("Code in process memory, compared with the files on disk", code["present"] or code["note"] != NOT_ASKED, code),       # asked for and refused is said too
+                            ("What Windows is told to load into LSASS", lsa["present"], lsa),
                             ("In the memory image, from Volatility 3", bool((ev.memory or {}).get("files")), memory_analysis(ev))):
         if not given:
             continue

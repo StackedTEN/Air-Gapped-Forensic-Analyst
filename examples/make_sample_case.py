@@ -564,22 +564,24 @@ def process_memory(host: str) -> dict:
     def proc(pid, name, path, created, loaded, regions=(), starts=(), changed=()):
         return {"pid": pid, "name": name, "path": path, "created": at(host, created), "complete": True,
                 "main": {"state": "its own file", "address": "0x7ff6a0000000", "holds": path, "starts_like": ""},
-                "regions_total": len(regions), "regions_looked_at": len(regions), "regions": list(regions), "thread_starts": list(starts), "files_loaded": loaded,
+                "error": "", "regions_unread": 0, "starts_total": len(starts), "files_unnamed": 0, "regions_total": len(regions), "regions_looked_at": len(regions), "regions": list(regions), "thread_starts": list(starts), "files_loaded": loaded,
                 "files_compared": loaded, "files_late": 0, "files_in_part": 0, "changed": list(changed), "reads_refused": 0, "threads_unread": 0}
 
     def region(base, size, like, protect="execute/read/write"):
-        return {"base": base, "size": size, "type": "private", "protect": protect, "starts_like": like, "read": min(size, 1048576),
+        return {"base": base, "size": size, "type": "private", "protect": protect, "starts_like": like, "header_at": "", "read": min(size, 1048576),
                 "sha256": hashlib.sha256(f"afa-sample-{base}".encode()).hexdigest()}
     amsi = {"path": w + "amsi.dll", "base": "0x7ff99c200000", "main": False, "header": "same", "header_differs": [], "pages_changed": 1, "pages_compared": 1, "bytes_changed": 6,
-            "longest": 6, "changes": 1, "described": 1, "runs": [{"rva": "0x3860", "address": "0x7ff99c203860", "length": 6, "bytes": 6, "function": "AmsiScanBuffer", "jumps_to": "", "jumps_to_file": ""}],
+            "longest": 6, "changes": 1, "described": 1, "unreadable": 0, "windows_own": None, "runs": [{"rva": "0x3860", "address": "0x7ff99c203860", "length": 6, "bytes": 6, "function": "AmsiScanBuffer", "jumps_to": "", "jumps_to_file": ""}],
             "threads": [], "runnable_data": [], "complete": True, "note": ""}
-    return {"asked_seconds": 300, "seconds": 11.2, "complete": True, "read_at": at(host, "2026-05-02T10:29:48Z"), "processes_listed": 3, "processes_read": 3, "not_read": [],
+    return {"asked_seconds": 300, "seconds": 11.2, "complete": True, "read_at": at(host, "2026-05-02T10:29:48Z"), "processes_listed": 5, "processes_read": 3,
+            "not_read": [{"pid": 612, "name": "lsass.exe", "path": w + "lsass.exe", "state": "skipped", "detail": "not read by the live memory tier either: LSASS: its memory map and threads are never read"},
+                         {"pid": 540, "name": "csrss.exe", "path": w + "csrss.exe", "state": "denied", "detail": "not read by the live memory tier either: Access is denied (error 5)"}],
             "processes": [proc(700, "explorer.exe", "C:\\Windows\\explorer.exe", "2026-05-02T08:00:00Z", 212),
                           proc(2104, "powershell.exe", w + "WindowsPowerShell\\v1.0\\powershell.exe", "2026-05-02T09:12:00Z", 96,
                                [region("0x7ff9a1200000", 393216, "other", "execute/read"), region("0x7ff9a1300000", 65536, "other")], changed=[amsi]),
                           proc(3320, "svchost.exe", "C:\\Users\\Public\\svchost.exe", "2026-05-02T09:12:30Z", 41, [region("0x1f0000", 262144, "program file, first mark erased")],
                                [{"tid": 3388, "start": "0x1f0040", "state": "read", "looks": "code", "reads_process_block": True, "jumps_to": "", "jumps_to_file": ""}])],
-            "files_not_compared": [], "totals": {"reads": 402, "reads_refused": 0, "bytes_read": 2424832, "code_pages_asked": 18400, "code_pages_compared": 9,
+            "files_not_compared": [], "totals": {"reads": 402, "reads_refused": 0, "reads_left_alone": 0, "bytes_read": 2424832, "code_pages_asked": 18400, "code_pages_compared": 9,
                                                  "pages_not_resident": 0, "files_on_disk": 236}}
 
 
@@ -607,7 +609,7 @@ def back_half(host: str) -> tuple[dict, dict, list, list]:
     if host == "WEB-01":        # the one host where the live memory tier was asked for
         srcs += [_src("live memory", "running processes", "partial", 3, "3 of 5 processes, 6.4 s; no process's memory was read, only what is mapped in it; refused: csrss.exe (540)"),
                  _src("LSASS handles", "system handle table", "read", 2, "48210 open handles on the host"),
-                 _src("process memory", "running processes", "read", 3, "process memory was READ, never changed: 3 processes, 2.3 MiB in 402 reads, 11.2 s; LSASS was not read")]
+                 _src("process memory", "running processes", "partial", 3, "process memory was READ, never changed: 3 processes, 2.3 MiB in 402 reads, 11.2 s; LSASS was not read; refused: csrss.exe (540)")]
     if host != "DB-02":
         def own(rows, key):     # this host's own clock wrote these times
             return [{**r, key: at(host, r[key])} for r in rows]

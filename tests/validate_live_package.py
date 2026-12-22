@@ -170,14 +170,20 @@ def validate(pkg: Path, args) -> None:
         print(f"   main: {sorted({p['main']['state'] for p in m['processes']})}; .NET and other headers: {[(p['name'], f['path'], f['header'], f['header_differs']) for p in m['processes'] for f in p['changed'] if f['header'] != 'same'][:20]}")
         check("process memory was read", tier.get("state") in ("read", "partial") and m.get("processes_read", 0) > 20, str(tier)[:400])
         check("it finished inside its budget", not [x for x in m["not_read"] if x["state"] == "time"], f"{m.get('seconds')} s of {m.get('asked_seconds')}")
-        check("nearly every loaded file was compared", sum(p["files_compared"] for p in m["processes"]) > 0.95 * sum(p["files_loaded"] for p in m["processes"]))
+        check("nearly every loaded file was compared", sum(p["files_compared"] for p in m["processes"]) > 0.95 * sum(p["files_loaded"] for p in m["processes"]), str(m["files_not_compared"])[:600])
+        check("no process failed on the way", not [p["error"] for p in m["processes"] if p["error"]], str([p["error"] for p in m["processes"] if p["error"]])[:400])
+        from afa.lsa import lsa_packages
+        lsa = lsa_packages(ev)
+        print(f"   LSA packages: {[(x['name'], x['path'], x['signature'], x['windows']) for x in lsa['packages']]}; {lsa['note']}")
+        check("a clean host loads only Windows' own packages into LSASS", lsa["present"] and not lsa["items"], str(lsa["items"])[:500])
         check("LSASS was not read", not [p for p in m["processes"] if p["name"].lower() == "lsass.exe"] and "LSASS was not read" in tier.get("detail", ""))
         check("the manifest names the script that read", len(str(manifest.get("process_memory_sha256", ""))) == 64)
         own = [i for i in r["items"] if i["pid"] == mine]
-        check("replaced code with a thread in it is a finding", any(i["level"] == "finding" and "version.dll" in i["statement"] for i in own), str(own)[:900])
+        check("replaced code with a thread in it is a finding", any(i["technique"] == "T1055" and "version.dll" in i["statement"] for i in own), str(own)[:900])
         check("a program file in memory no file explains is a lead", any(i["level"] == "lead" and "starts like a program file" in i["statement"] for i in own))
-        check("a patched function is named with where it goes", any("timeGetTime" in p["functions"] and "winmm.dll" in p["into"].lower() for p in r["patches"]), str(r["patches"])[:600])
+        check("a patched function is named with where it goes", any("timeGetTime" in i["statement"] and "winmm.dll" in i["statement"].lower() and "now jump to" in i["statement"] for i in own))
         check("nothing else on this clean host is a finding", not [i for i in r["items"] if i["level"] == "finding" and i["pid"] != mine])
+        check("beside the test program, this clean host has at most two leads", len([i for i in r["items"] if i["pid"] != mine]) <= 2, str([i["statement"] for i in r["items"] if i["pid"] != mine])[:900])
         check("nothing else on this clean host has a long stretch of changed code", not [i for i in r["items"] if i["pid"] != mine and "bytes in one place" in i["statement"]])
     else:
         check("process memory was not read unasked", tier.get("state") == "skipped" and not ev.process_memory and "process_memory.json" not in listed)

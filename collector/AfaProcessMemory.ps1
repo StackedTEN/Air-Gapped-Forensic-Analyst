@@ -26,10 +26,13 @@ param([int]$Seconds = 120, $Live = $null, [string]$LiveCode = '')
 
 $PageSize = 4096
 $RegionCap = 1MB          # of one unexplained region, for its hash
-$RegionsPerProcess = 200  # how many of them are looked at
+$RegionsPerProcess = 4000 # how many of them are looked at
+$StartsPerProcess = 1000
+$SignedAtMost = 60        # files with a long change whose signature is checked
 $PagesPerFile = 4096      # changed pages of one loaded file that are compared
 $DetailPages = 64         # changed pages of one loaded file that are described byte by byte
 $RunGap = 16              # changed bytes closer together than this are one change
+$Near = 512               # bytes from a thread's start in which changed ones are counted
 
 # The program file layout in the first bytes of a file or of memory, or $null when it is not one.
 # The first two bytes are not required: erasing them is a known way to hide one.
@@ -60,7 +63,7 @@ function Read-PeLayout([byte[]]$b, [int]$len) {
             entry = [int64][BitConverter]::ToUInt32($b, $o + 16); size = [int64][BitConverter]::ToUInt32($b, $o + 56)
             headers = [int64][BitConverter]::ToUInt32($b, $o + 60); base_at = $o + $(if ($wide) { 24 } else { 28 }); base_len = $(if ($wide) { 8 } else { 4 })
             base = $(if ($wide) { [BitConverter]::ToInt64($b, $o + 24) } else { [int64][BitConverter]::ToUInt32($b, $o + 28) })
-            dirs = $dirs; sections = $sections; sections_listed = $n }
+            dirs = $dirs; sections = $sections; sections_listed = $n }     # fewer in the list than listed: the table goes past these bytes
 }
 
 # A file on another machine is not opened: that would send this account's name there.
@@ -74,13 +77,14 @@ function Get-ThreadIds([int]$id) {
 
 # The file on disk behind a loaded program file: its first page and, when needed, the rest.
 function Open-DiskFile([string]$path) {
-  $f = @{ path = $path; pe = $null; head = $null; why = ''; relocs = $null; reloc_bytes = $null; exports = $null }
+  $f = @{ path = $path; pe = $null; head = $null; why = ''; relocs = $null; reloc_bytes = $null; exports = $null; signed = $null }
   if (-not (Test-LocalPath $path)) { $f.why = 'not on a local drive'; return $f }
   try {
     $fs = New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]'ReadWrite, Delete'))
     try { $f.head = New-Object byte[] $PageSize; $got = Read-Fully $fs $f.head } finally { $fs.Dispose() }
     $f.pe = Read-PeLayout $f.head $got
     if (-not $f.pe) { $f.why = 'the file on disk is not a program file' }
+    elseif ($f.pe.sections.Count -ne $f.pe.sections_listed) { $f.why = 'its section table is too long to read' }
   } catch { $f.why = "$($_.Exception.GetBaseException().Message)" }
   return $f
 }
@@ -95,7 +99,7 @@ function Read-Fully($stream, [byte[]]$buf) {
 function Read-DiskRange($f, $fs, [int64]$rva, [int]$n) {
   $out = New-Object byte[] $n
   foreach ($s in $f.pe.sections) {
-    $from = [math]::Max($rva, $s.rva); $to = [math]::Min($rva + $n, $s.rva + [math]::Min($s.rawsize, [math]::Max($s.vsize, 1)))
+    $from = [math]::Max($rva, $s.rva); $to = [math]::Min($rva + $n, $s.rva + [math]::Min($s.rawsize, [math]::Ceiling([math]::Max($s.vsize, 1) / $PageSize) * $PageSize))
     if ($from -ge $to) { continue }
     # Windows rounds the place of a section's bytes down to a 512-byte boundary
     [void]$fs.Seek(($s.raw - ($s.raw % 512)) + ($from - $s.rva), [System.IO.SeekOrigin]::Begin)
@@ -105,19 +109,23 @@ function Read-DiskRange($f, $fs, [int64]$rva, [int]$n) {
   return ,$out
 }
 
-# page -> where its relocation block is. $false when the table is damaged: then nothing is compared.
-function Read-RelocationIndex($f, $fs) {
+# page -> where its relocation block is. $false when the table is damaged or took too long: then nothing is compared.
+function Read-RelocationIndex($f, $fs, $clock, [double]$limitMs) {
   $f.relocs = @{}; $d = $f.pe.dirs[5]
   if (-not $d -or $d[1] -lt 8) { return $true }
-  if ($d[1] -gt 32MB) { return $false }
-  $f.reloc_bytes = Read-DiskRange $f $fs $d[0] ([int]$d[1]); $at = 0
+  if ($d[1] -gt 16MB -or $d[1] -gt $f.pe.size) { return $false }
+  $f.reloc_bytes = Read-DiskRange $f $fs $d[0] ([int]$d[1]); $at = 0; $n = 0
   while ($at + 8 -le $f.reloc_bytes.Length) {
     $page = [int64][BitConverter]::ToUInt32($f.reloc_bytes, $at); $size = [int64][BitConverter]::ToUInt32($f.reloc_bytes, $at + 4)
     if ($size -eq 0) { break }
     if ($size -lt 8 -or $at + $size -gt $f.reloc_bytes.Length -or $page % $PageSize) { return $false }
-    if (-not $f.relocs.ContainsKey($page)) { $f.relocs[$page] = New-Object System.Collections.ArrayList }
-    [void]$f.relocs[$page].Add(@(($at + 8), [int](($size - 8) / 2)))
-    $at += [int]$size
+    if ($size -gt 8) {
+      # an ordinary page has one block, of at most one entry for each of its bytes
+      if ($f.relocs.ContainsKey($page) -or $size -gt 8 + 2 * $PageSize) { return $false }
+      $f.relocs[$page] = @(($at + 8), [int](($size - 8) / 2))
+    }
+    $at += [int]$size; $n++
+    if ($n % 4096 -eq 0 -and $clock -and $clock.ElapsedMilliseconds -gt $limitMs) { return $false }
   }
   return $true
 }
@@ -131,7 +139,8 @@ function Get-ExpectedPage($f, $fs, [int64]$rva, [int64]$base, [byte[]]$mem) {
   if ($delta -ne 0) {
     foreach ($page in ($rva - $PageSize), $rva) {
       if (-not $f.relocs.ContainsKey($page)) { continue }
-      foreach ($block in $f.relocs[$page]) {
+      $block = $f.relocs[$page]
+      if ($block) {
         for ($i = 0; $i -lt $block[1]; $i++) {
           $e = [int][BitConverter]::ToUInt16($f.reloc_bytes, $block[0] + 2 * $i); $type = $e -shr 12
           if ($type -eq 0) { continue }
@@ -146,6 +155,11 @@ function Get-ExpectedPage($f, $fs, [int64]$rva, [int64]$base, [byte[]]$mem) {
     }
   }
   $out = New-Object byte[] $PageSize; [Array]::Copy($w, 8, $out, 0, $PageSize)
+  # past the end of a section, up to the end of its last page: the file's padding, or zeros
+  foreach ($s in $f.pe.sections) {
+    $end = $s.rva + $s.vsize - $rva
+    if ($s.vsize -and $end -gt 0 -and $end -lt $PageSize) { for ($i = [int]$end; $i -lt $PageSize; $i++) { if ($mem[$i] -eq 0) { $out[$i] = 0 } } }
+  }
   return ,$out
 }
 
@@ -180,8 +194,17 @@ function Get-ExportName($f, $fs, [int64]$rva) {
   return $(if ($rva -eq $f.exports.rvas[$i]) { $name } else { '{0}+0x{1:x}' -f $name, ($rva - $f.exports.rvas[$i]) })
 }
 
-# Every read goes through here, so that all of them are counted.
+# Every read goes through here: all of them are counted, and no page is touched before Windows has
+# said that it is committed, readable and no guard page (reading one would use up its guard).
 function Read-Memory($c, [int64]$address, [int]$n) {
+  if ($address -le 0 -or $n -le 0) { return $null }
+  $at = $address
+  while ($at -lt $address + $n) {
+    if ($c.api::VirtualQueryEx($c.handle, [IntPtr]$at, $c.info, [IntPtr]48).ToInt64() -eq 0) { $c.stats.left_alone++; return $null }
+    $m = ConvertFrom-MemoryInfo $c.info
+    if ($m.state -ne 0x1000 -or -not (Test-Readable $m.protect) -or $m.size -le 0) { $c.stats.left_alone++; return $null }
+    $at = $m.base + $m.size
+  }
   $buf = New-Object byte[] $n; $got = [IntPtr]::Zero
   $ok = $c.api::ReadProcessMemory($c.handle, [IntPtr]$address, $buf, [IntPtr]$n, [ref]$got)
   $c.stats.reads++; $c.stats.bytes += $got.ToInt64()
@@ -229,14 +252,14 @@ function Get-JumpTarget($c, [byte[]]$b, [int]$at, [int64]$address, [bool]$wide) 
 
 # Does code this early ask Windows for the list of loaded files itself? A program built by an
 # ordinary compiler never needs to; code that has to find its way without a loader does.
-function Test-ReadsProcessBlock([byte[]]$b, [bool]$wide) {
+function Test-ReadsProcessBlock([byte[]]$b) {
   for ($i = 0; $i -lt [math]::Min($b.Length, 512) - 9; $i++) {
-    if ($wide) {
-      if ($b[$i] -eq 0x65 -and ($b[$i + 1] -band 0xF8) -eq 0x48 -and $b[$i + 2] -eq 0x8B) {
+    if ($b[$i] -eq 0x65) {                                                 # 64-bit code: gs:[60h]
+      if ( ($b[$i + 1] -band 0xF8) -eq 0x48 -and $b[$i + 2] -eq 0x8B) {
         $rm = $b[$i + 3] -band 0xC7
         if (($rm -eq 4 -and $b[$i + 4] -eq 0x25 -and [BitConverter]::ToInt32($b, $i + 5) -eq 0x60) -or (($rm -band 0xC0) -eq 0x40 -and $b[$i + 4] -eq 0x60)) { return $true }
       }
-    } elseif ($b[$i] -eq 0x64) {
+    } elseif ($b[$i] -eq 0x64) {                                            # 32-bit code: fs:[30h]
       if ($b[$i + 1] -eq 0xA1 -and [BitConverter]::ToInt32($b, $i + 2) -eq 0x30) { return $true }
       if ($b[$i + 1] -eq 0x8B) {
         $rm = $b[$i + 2] -band 0xC7
@@ -249,18 +272,30 @@ function Test-ReadsProcessBlock([byte[]]$b, [bool]$wide) {
 
 function Get-Sha256($c, [byte[]]$b, [int]$from, [int]$n) { return ([BitConverter]::ToString($c.sha.ComputeHash($b, $from, $n)) -replace '-', '').ToLower() }
 
-# Executable memory no program file explains: what does it start like?
-function Read-UnexplainedRegion($c, $m, [int]$most) {
+# Executable memory no program file explains: what does it start like? A program loaded by hand
+# often has its header in a page of its own, before the code, so the start of the whole
+# allocation is looked at too.
+function Read-UnexplainedRegion($c, $m, [int]$most, $headersSeen) {
   $r = [ordered]@{ base = ('0x{0:x}' -f $m.base); size = $m.size; type = (Get-TypeName $m.type); protect = (Get-ProtectName $m.protect)
-                   starts_like = ''; read = 0; sha256 = '' }
+                   starts_like = ''; header_at = ''; read = 0; sha256 = '' }
   $n = [int][math]::Min($m.size, [int64]$most)
   $b = Read-Memory $c $m.base $n
-  if ($null -eq $b) { $r.starts_like = 'not read'; return $r }
-  $r.read = $n; $r.sha256 = Get-Sha256 $c $b 0 $n
-  $pe = Read-PeLayout $b ([math]::Min($n, $PageSize))
-  if ($pe) { $r.starts_like = $(if ($pe.marked) { 'program file' } else { 'program file, first mark erased' }) }
-  elseif (-not ($b[0..63] | Where-Object { $_ })) { $r.starts_like = 'zeros' }
-  else { $r.starts_like = 'other' }
+  if ($null -eq $b) { $r.starts_like = 'not read'; $c.regions_unread++ }
+  else {
+    $r.read = $n; if ($most -gt $PageSize) { $r.sha256 = Get-Sha256 $c $b 0 $n }
+    $pe = Read-PeLayout $b ([math]::Min($n, $PageSize))
+    if ($pe) { $r.starts_like = $(if ($pe.marked) { 'program file' } else { 'program file, first mark erased' }) }
+    elseif (-not ($b[0..63] | Where-Object { $_ })) { $r.starts_like = 'zeros' }
+    else { $r.starts_like = 'other' }
+  }
+  if ($r.starts_like -notlike 'program file*' -and $m.allocation -gt 0 -and $m.allocation -ne $m.base) {
+    if (-not $headersSeen.ContainsKey($m.allocation)) {
+      $headersSeen[$m.allocation] = ''
+      $h = Read-Memory $c $m.allocation $PageSize
+      if ($null -ne $h) { $pe = Read-PeLayout $h $PageSize; if ($pe) { $headersSeen[$m.allocation] = $(if ($pe.marked) { 'program file' } else { 'program file, first mark erased' }) } }
+    }
+    if ($headersSeen[$m.allocation]) { $r.starts_like = $headersSeen[$m.allocation]; $r.header_at = ('0x{0:x}' -f $m.allocation) }
+  }
   return $r
 }
 
@@ -268,20 +303,20 @@ function Read-ThreadStart($c, [int]$tid, [int64]$start, [bool]$wide) {
   $r = [ordered]@{ tid = $tid; start = ('0x{0:x}' -f $start); state = 'read'; looks = ''; reads_process_block = $false; jumps_to = ''; jumps_to_file = '' }
   $own = Get-AddressOwner $c $start
   if ($own.type -eq 'free') { $r.state = 'freed since'; return $r }
-  if (-not (Test-Readable $own.m.protect)) { $r.state = 'not readable at the moment'; return $r }
+  if (-not (Test-Readable $own.m.protect)) { $r.state = 'not readable at the moment'; $c.starts_unread++; return $r }
   $b = Read-Memory $c $start ([int][math]::Min([int64]512, $own.m.base + $own.m.size - $start))
-  if ($null -eq $b) { $r.state = 'refused'; return $r }
+  if ($null -eq $b) { $r.state = 'refused'; $c.starts_unread++; return $r }
   if (-not ($b | Select-Object -First 64 | Where-Object { $_ })) { $r.looks = 'zeros'; return $r }
   $r.looks = 'code'
   $to = Get-JumpTarget $c $b 0 $start $wide
-  if ($to -gt 0) {
-    $t = Get-AddressOwner $c $to
+  $t = $(if ($to -gt 0) { Get-AddressOwner $c $to } else { $null })
+  if ($t -and $t.type -ne 'free') {                                         # a target that is no memory is not kept: it may be data
     $r.looks = 'a jump'; $r.jumps_to = ('0x{0:x}' -f $to); $r.jumps_to_file = $(if ($t.file) { $t.file } else { "$($t.type) memory" })
-    if ($t.file -or $t.type -eq 'free' -or -not (Test-Readable $t.m.protect)) { return $r }
+    if ($t.file) { return $r }
     $b = Read-Memory $c $to ([int][math]::Min([int64]512, $t.m.base + $t.m.size - $to))   # one step on, to the code itself
     if ($null -eq $b) { return $r }
   }
-  $r.reads_process_block = Test-ReadsProcessBlock $b $wide
+  $r.reads_process_block = Test-ReadsProcessBlock $b
   return $r
 }
 
@@ -294,32 +329,43 @@ function Compare-Header($disk, [byte[]]$mem) {
   if (-not $m) { return @('not a program file header any more') }
   $w = New-Object System.Collections.ArrayList
   foreach ($k in 'machine', 'stamp', 'entry', 'size', 'sections_listed') { if ($m[$k] -ne $disk[$k]) { [void]$w.Add(@{ machine = 'processor type'; stamp = 'build stamp'; entry = 'entry point'; size = 'size in memory'; sections_listed = 'number of sections' }[$k]) } }
+  $layout = { param($p) ($p.sections | ForEach-Object { "$($_.rva):$($_.vsize)" }) -join ',' }
+  if ($m.sections_listed -eq $disk.sections_listed -and (& $layout $m) -ne (& $layout $disk)) { [void]$w.Add('sections') }
   if (-not $m.marked) { [void]$w.Add('first mark erased') }
   if (-not $w.Count) { [void]$w.Add('other bytes') }
   return @($w)
 }
 
+# Signed as part of Windows itself? $null when that was not checked.
+function Test-WindowsOwn($c, $f) {
+  if ($null -eq $f.signed -and $c.stats.signatures -lt $SignedAtMost) {
+    $c.stats.signatures++
+    try { $g = Get-AuthenticodeSignature -LiteralPath $f.path -ErrorAction Stop; $f.signed = [bool]($g.Status -eq 'Valid' -and $g.IsOSBinary) } catch { }
+  }
+  return $f.signed
+}
+
 # One loaded program file against the file on disk. $null when nothing about it stands out.
 function Compare-LoadedFile($c, $image, $f, [bool]$main) {
   $r = [ordered]@{ path = $image.path; base = ('0x{0:x}' -f $image.base); main = $main; header = 'same'; header_differs = @(); pages_changed = 0; pages_compared = 0
-                   bytes_changed = 0; longest = 0; changes = 0; described = 0; runs = @(); threads = @(); runnable_data = @(); complete = $true; note = '' }
+                   bytes_changed = 0; longest = 0; changes = 0; described = 0; runs = @(); threads = @(); runnable_data = @(); unreadable = 0; windows_own = $null; complete = $true; note = '' }
   $pe = $f.pe; $dotnet = [bool]($pe.dirs[14] -and $pe.dirs[14][0]); $odd = $false
   # read in every process, shared or not: a file mapped from other content is shared too
-  if (Test-Readable $image.head_protect) {
-    $n = [int][math]::Min([math]::Min($pe.headers, $image.head_size), $PageSize)
-    $mem = $null
-    if ($n -ge 0x100) { $mem = Read-Memory $c $image.base $n }
-    if ($null -ne $mem) {
-      $want = New-Object byte[] $n; [Array]::Copy($f.head, $want, $n)
-      [Array]::Copy($mem, $pe.base_at, $want, $pe.base_at, $pe.base_len)     # Windows writes the real address here
-      if ([System.Linq.Enumerable]::SequenceEqual([byte[]]$want, [byte[]]$mem)) { $r.header = 'same' }
-      elseif ($dotnet) { $r.header = 'rewritten for .NET' }                 # Windows does this when it loads one
-      else { $r.header = 'differs'; $r.header_differs = @(Compare-Header $pe $mem); $odd = $true }
-    } else { $r.header = 'not read' }
-  }
-  if ($r.header -eq 'differs' -and @($r.header_differs | Where-Object { $_ -in 'build stamp', 'size in memory', 'processor type' }).Count) {
-    # another program altogether: comparing its code byte by byte would only say so again
-    $r.note = 'the header is that of another program, so its code was not compared'
+  $n = [int][math]::Min([math]::Min($pe.headers, $image.head_size), $PageSize); $mem = $null
+  if ($n -ge 0x100) { $mem = Read-Memory $c $image.base $n }
+  if ($null -ne $mem) {
+    $want = New-Object byte[] $n; [Array]::Copy($f.head, $want, $n)
+    [Array]::Copy($mem, $pe.base_at, $want, $pe.base_at, $pe.base_len)       # Windows writes the real address here
+    if (-not [System.Linq.Enumerable]::SequenceEqual([byte[]]$want, [byte[]]$mem)) {
+      $what = @(Compare-Header $pe $mem)
+      # Windows rewrites the header of a .NET file as it loads one; what the file is stays the same
+      if ($dotnet -and -not @($what | Where-Object { $_ -notin 'entry point', 'other bytes' }).Count) { $r.header = 'rewritten for .NET' }
+      else { $r.header = 'differs'; $r.header_differs = $what; $odd = $true }
+    }
+  } else { $r.header = 'not read'; $r.complete = $false; $r.unreadable++; $odd = $true }
+  if (@($r.header_differs | Where-Object { $_ -in 'size in memory', 'processor type', 'number of sections', 'sections', 'not a program file header any more' }).Count) {
+    # laid out another way: comparing its code byte by byte would only say so again
+    $r.note = 'laid out as another program, so its code was not compared'
     return $r
   }
   # a section that is not code in the file, and can be run here
@@ -333,15 +379,15 @@ function Compare-LoadedFile($c, $image, $f, [bool]$main) {
     if ($n) { $r.runnable_data += [ordered]@{ section = $s.name; size = $n }; $odd = $true }
   }
   # the pages of code that this process no longer shares with the file
-  $pages = New-Object System.Collections.ArrayList
+  $pages = New-Object 'System.Collections.Generic.HashSet[long]'
   foreach ($s in $pe.sections) {
     if (-not $s.code) { continue }
     $from = $image.base + $s.rva; $to = $from + $s.vsize
     foreach ($g in $image.regions) {
-      if (-not (Test-Readable $g.protect)) { continue }
       $a = [math]::Max($g.base, $from); $z = [math]::Min($g.base + $g.size, $to)
       if ($a -ge $z) { continue }
       $a -= $a % $PageSize; $n = [int][math]::Ceiling(($z - $a) / $PageSize)
+      if (-not (Test-Readable $g.protect)) { $r.unreadable += $n; $r.complete = $false; $odd = $true; continue }
       for ($done = 0; $done -lt $n; $done += 8192) {
         $k = [math]::Min(8192, $n - $done); $q = New-Object long[] (2 * $k); $p = $a + [int64]$done * $PageSize
         for ($i = 0; $i -lt $k; $i++) { $q[2 * $i] = $p; $p += $PageSize }
@@ -351,22 +397,21 @@ function Compare-LoadedFile($c, $image, $f, [bool]$main) {
       }
     }
   }
-  if ($main) {                                                              # the process's own start is compared in any case
-    $e = $pe.entry - ($pe.entry % $PageSize)
-    if ($pe.entry -and -not $pages.Contains($e) -and @($pe.sections | Where-Object { $_.code -and $e -ge $_.rva -and $e -lt $_.rva + $_.vsize }).Count -and
-        @($image.regions | Where-Object { $image.base + $e -ge $_.base -and $image.base + $e -lt $_.base + $_.size -and (Test-Readable $_.protect) }).Count) { [void]$pages.Add($e) }
-  }
+  # the page where a program starts is compared though it is shared: in every process for its own
+  # program, and once for each other file at each address
+  $e = $pe.entry - ($pe.entry % $PageSize); $once = "$($image.path)|$($image.base)"
+  if ($pe.entry -and ($main -or -not $c.entrySame.ContainsKey($once)) -and @($pe.sections | Where-Object { $_.code -and $pe.entry -ge $_.rva -and $pe.entry -lt $_.rva + $_.vsize }).Count) { [void]$pages.Add($e) }
   if ($pages.Count) {
     $fs = $null
     try {
       $fs = New-Object System.IO.FileStream($f.path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]'ReadWrite, Delete'))
-      if ($null -eq $f.relocs) { if (-not (Read-RelocationIndex $f $fs)) { $f.why = 'its relocation table could not be read' } }
-      if ($f.why) { $c.incomplete++; $r.complete = $false; $r.note = $f.why; return $(if ($odd) { $r } else { $null }) }
-      $runs = New-Object System.Collections.ArrayList; $run = $null
-      foreach ($rva in @($pages | Sort-Object -Unique)) {
-        if ($r.pages_compared -ge $PagesPerFile -or $c.clock.ElapsedMilliseconds -gt $c.limitMs) { $r.complete = $false; break }
+      if ($null -eq $f.relocs) { if (-not (Read-RelocationIndex $f $fs $c.clock $c.limitMs)) { $f.why = 'its relocation table could not be read' } }
+      if ($f.why) { $r.complete = $false; $r.note = $f.why; $c.incomplete++; return $(if ($odd) { $r } else { $null }) }
+      $diff = New-Object System.Collections.ArrayList                        # pages that differ, with both sides
+      foreach ($rva in @($pages | Sort-Object)) {
+        if ($r.pages_compared -ge $PagesPerFile -or $c.clock.ElapsedMilliseconds -gt $c.limitMs) { $r.complete = $false; $r.note = 'not all of its changed pages were compared'; break }
         $mem = Read-Memory $c ($image.base + $rva) $PageSize
-        if ($null -eq $mem) { $r.complete = $false; continue }
+        if ($null -eq $mem) { $r.complete = $false; $r.unreadable++; continue }
         $want = Get-ExpectedPage $f $fs $rva $image.base $mem
         if ($null -eq $want) { $r.complete = $false; $r.note = 'a kind of relocation this does not know'; continue }
         $r.pages_compared++; $c.stats.pages_compared++
@@ -375,34 +420,47 @@ function Compare-LoadedFile($c, $image, $f, [bool]$main) {
           $t = $pe.dirs[$d]
           if ($t -and $t[1]) { $x = [math]::Max($t[0], $rva); $y = [math]::Min($t[0] + $t[1], $rva + $PageSize); if ($x -lt $y) { [Array]::Copy($mem, [int]($x - $rva), $want, [int]($x - $rva), [int]($y - $x)) } }
         }
-        if ([System.Linq.Enumerable]::SequenceEqual([byte[]]$want, [byte[]]$mem)) { continue }
+        if ([System.Linq.Enumerable]::SequenceEqual([byte[]]$want, [byte[]]$mem)) { if ($rva -eq $e) { $c.entrySame[$once] = $true }; continue }
         $r.pages_changed++
-        if ($r.pages_changed -gt $DetailPages) { continue }
-        for ($i = 0; $i -lt $PageSize; $i++) {
-          if ($want[$i] -eq $mem[$i]) { continue }
-          $at = $rva + $i; $r.bytes_changed++
-          if ($run -and $at - $run.last -le $RunGap) { $run.last = $at; $run.bytes++ }
-          else { $run = @{ rva = $at; last = $at; bytes = 1 }; [void]$runs.Add($run) }
-        }
+        [void]$diff.Add(@{ rva = $rva; want = $want; mem = $mem })
       }
-      $r.described = [math]::Min($r.pages_changed, $DetailPages); $r.changes = $runs.Count
-      foreach ($x in $runs) { $x.length = [int]($x.last - $x.rva + 1); if ($x.length -gt $r.longest) { $r.longest = $x.length } }
-      $r.runs = @($runs | Sort-Object @{ Expression = { $_.length }; Descending = $true }, @{ Expression = { $_.rva } } | Select-Object -First 12 | ForEach-Object {
-        $to = [int64]0; $x = $_
-        foreach ($back in 0, 1, 2) {                                        # the change may leave a jump's first bytes as they were
-          $h = Read-Memory $c ($image.base + $x.rva - $back) 24
-          if ($null -ne $h) { $to = [int64](Get-JumpTarget $c $h 0 ($image.base + $x.rva - $back) $pe.wide) }
-          if ($to -gt 0) { break }
-        }
-        $t = $(if ($to -gt 0) { Get-AddressOwner $c $to } else { $null })
-        [ordered]@{ rva = ('0x{0:x}' -f $_.rva); address = ('0x{0:x}' -f ($image.base + $_.rva)); length = $_.length; bytes = $_.bytes; function = (Get-ExportName $f $fs $_.rva)
-                    jumps_to = $(if ($t) { '0x{0:x}' -f $to } else { '' }); jumps_to_file = $(if (-not $t) { '' } elseif ($t.file) { $t.file } else { "$($t.type) memory" }) }
-      })
-      if ($r.pages_changed) {
+      if ($diff.Count) {
         $odd = $true
-        foreach ($t in @(Get-ThreadStarts $c)) {                            # does a thread start in what was changed?
-          foreach ($x in $runs) { $a = $t.start - $image.base; if ($a -ge $x.rva -and $a -le $x.last) { $r.threads += [ordered]@{ tid = $t.tid; start = ('0x{0:x}' -f $t.start); change = ('0x{0:x}' -f $x.rva); length = $x.length }; break } }
+        # pages where a thread starts are described first, then the rest from the front
+        $starts = @(Get-ThreadStarts $c | Where-Object { $_.start -ge $image.base -and $_.start -lt $image.base + $pe.size } | ForEach-Object { @{ tid = $_.tid; start = $_.start; rva = $_.start - $image.base } })
+        $hot = @{}; foreach ($t in $starts) { $p = $t.rva - ($t.rva % $PageSize); $hot[$p] = $true; $hot[$p + $PageSize] = $true }
+        $shown = @($diff | Sort-Object @{ Expression = { -not $hot.ContainsKey([int64]$_.rva) } }, @{ Expression = { $_.rva } } | Select-Object -First $DetailPages | Sort-Object @{ Expression = { $_.rva } })
+        $r.described = $shown.Count
+        $runs = New-Object System.Collections.ArrayList; $run = $null; $flags = @{}
+        foreach ($d in $shown) {
+          $want = $d.want; $mem = $d.mem; $rva = $d.rva; $flag = New-Object bool[] $PageSize; $flags[[int64]$rva] = $flag
+          for ($i = 0; $i -lt $PageSize; $i++) {
+            if ($want[$i] -eq $mem[$i]) { continue }
+            $flag[$i] = $true; $at = $rva + $i; $r.bytes_changed++
+            if ($run -and $at - $run.last -le $RunGap) { $run.last = $at; $run.bytes++ }
+            else { $run = @{ rva = $at; last = $at; bytes = 1; length = 0 }; [void]$runs.Add($run) }
+          }
         }
+        $r.changes = $runs.Count
+        foreach ($x in $runs) { $x.length = [int]($x.last - $x.rva + 1); if ($x.length -gt $r.longest) { $r.longest = $x.length } }
+        foreach ($t in $starts) {                                           # how much was changed right where a thread starts?
+          $n = 0
+          for ($a = $t.rva; $a -lt $t.rva + $Near; $a++) { $o = [int]($a % $PageSize); $flag = $flags[[int64]($a - $o)]; if ($flag -and $flag[$o]) { $n++ } }
+          if ($n) { $r.threads += [ordered]@{ tid = $t.tid; start = ('0x{0:x}' -f $t.start); changed = $n; of = $Near } }
+        }
+        if ($r.longest -ge 256 -or @($r.threads | Where-Object { $_.changed -ge 256 }).Count) { $r.windows_own = Test-WindowsOwn $c $f }
+        $r.runs = @($runs | Sort-Object @{ Expression = { $_.length }; Descending = $true }, @{ Expression = { $_.rva } } | Select-Object -First 24 | ForEach-Object {
+          $to = [int64]0; $x = $_
+          foreach ($back in 0, 1, 2) {                                      # the change may leave a jump's first bytes as they were
+            $h = Read-Memory $c ($image.base + $x.rva - $back) 24
+            if ($null -ne $h) { $to = [int64](Get-JumpTarget $c $h 0 ($image.base + $x.rva - $back) $c.wide) }
+            if ($to -gt 0) { break }
+          }
+          $t = $(if ($to -gt 0) { Get-AddressOwner $c $to } else { $null })
+          if ($t -and $t.type -eq 'free') { $t = $null }
+          [ordered]@{ rva = ('0x{0:x}' -f $x.rva); address = ('0x{0:x}' -f ($image.base + $x.rva)); length = $x.length; bytes = $x.bytes; function = (Get-ExportName $f $fs $x.rva)
+                      jumps_to = $(if ($t) { '0x{0:x}' -f $to } else { '' }); jumps_to_file = $(if (-not $t) { '' } elseif ($t.file) { $t.file } else { "$($t.type) memory" }) }
+        })
       }
     } catch { $r.complete = $false; $r.note = "$($_.Exception.GetBaseException().Message)" }
     finally { if ($fs) { $fs.Dispose() } }
@@ -447,37 +505,50 @@ function Read-AddressSpace($c) {
   return $r
 }
 
-# The process's own program file, where Windows says it is
+# The process's own program file, where Windows says it is. A 32-bit process has a second, 32-bit
+# block, and that is the one its loader goes by.
 function Read-MainImage($c, [string]$path) {
   $r = [ordered]@{ state = 'not read'; address = ''; holds = ''; starts_like = '' }
-  $b = New-Object byte[] 48; $len = [int]0
+  $b = New-Object byte[] 48; $len = [int]0; $w = New-Object byte[] 8
+  if ($c.api::NtQueryInformationProcess($c.handle, 26, $w, 8, [ref]$len) -ne 0) { return $r }                 # 26: the 32-bit block, 0 for a 64-bit process
+  $narrow = [BitConverter]::ToInt64($w, 0); $c.wide = $narrow -eq 0
   if ($c.api::NtQueryInformationProcess($c.handle, 0, $b, 48, [ref]$len) -ne 0) { return $r }
   $block = [BitConverter]::ToInt64($b, 8)
   if ($block -le 0) { $r.state = 'none'; return $r }                         # Windows' own processes without a program of their own
-  $p = Read-Memory $c ($block + 0x10) 8
+  if ($narrow) { $p = Read-Memory $c ($narrow + 8) 4 } else { $p = Read-Memory $c ($block + 0x10) 8 }
   if ($null -eq $p) { return $r }
-  $at = [BitConverter]::ToInt64($p, 0); $r.address = ('0x{0:x}' -f $at); $c.main_base = $at
+  $at = $(if ($narrow) { [int64][BitConverter]::ToUInt32($p, 0) } else { [BitConverter]::ToInt64($p, 0) }); $c.main_base = $at
   $own = Get-AddressOwner $c $at
+  if ($own.type -eq 'free') { $r.state = 'nothing there'; return $r }
+  $r.address = ('0x{0:x}' -f $at)
   $r.holds = $(if ($own.file) { $own.file } else { "$($own.type) memory" })
-  if ($own.type -eq 'image') { $r.state = $(if (-not $own.file -or -not $path) { 'name not read' } elseif ($own.file -ieq $path) { 'its own file' } else { 'another file' }) }
-  elseif ($own.type -eq 'free') { $r.state = 'nothing there' }
+  if ($own.type -eq 'image') { $r.state = $(if (-not $own.file) { 'a file with no name' } elseif (-not $path) { 'name not read' } elseif ($own.file -ieq $path) { 'its own file' } else { 'another file' }) }
   else {
     $r.state = 'not a program file'
-    if (Test-Readable $own.m.protect) { $h = Read-Memory $c $at ([int][math]::Min([int64]$PageSize, $own.m.size)); if ($null -ne $h) { $pe = Read-PeLayout $h $h.Length; $r.starts_like = $(if ($pe) { 'program file' } else { 'other' }) } }
+    $h = Read-Memory $c $at ([int][math]::Min([int64]$PageSize, $own.m.size)); if ($null -ne $h) { $pe = Read-PeLayout $h $h.Length; $r.starts_like = $(if ($pe) { 'program file' } else { 'other' }) } else { $r.starts_like = 'not read' }
   }
   return $r
 }
 
+# When a process started, to tell it from another that was given its number later
+function Get-StartTime($api, $handle) {
+  $t = [int64]0; $x = [int64]0; $y = [int64]0; $z = [int64]0
+  if ($api::GetProcessTimes($handle, [ref]$t, [ref]$x, [ref]$y, [ref]$z) -and $t -gt 0) { return [DateTime]::FromFileTimeUtc($t) }
+  return $null
+}
+
 function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$lsassPath) {
   $clock = [System.Diagnostics.Stopwatch]::StartNew(); $limitMs = 1000.0 * $seconds
-  $stats = @{ reads = 0; failed = 0; bytes = [int64]0; pages_asked = 0; pages_compared = 0; paged_out = 0 }
+  $stats = @{ reads = 0; failed = 0; left_alone = 0; bytes = [int64]0; pages_asked = 0; pages_compared = 0; paged_out = 0; signatures = 0 }
   $out = [ordered]@{ asked_seconds = $seconds; seconds = 0; complete = $true; read_at = (Get-Date).ToUniversalTime().ToString('o'); processes_listed = 0; processes_read = 0
                      not_read = @(); processes = @(); files_not_compared = @(); totals = $null }
   $rows = New-Object System.Collections.ArrayList; $notRead = New-Object System.Collections.ArrayList
-  $files = @{}; $missed = @{}; $sha = [System.Security.Cryptography.SHA256]::Create()
-  # what the live tier read, the processes it had something to say about first
+  $files = @{}; $missed = @{}; $entrySame = @{}; $sha = [System.Security.Cryptography.SHA256]::Create()
+  $isolated = ($lsassPath -replace '[^\\]+$', '') + 'lsaiso.exe'
+  # what the live tier read, the processes it had something to say about first; what it could not read stays unread
   $list = @(@($live.processes) | Where-Object { $_ } | Sort-Object @{ Expression = { @($_.odd_threads).Count -eq 0 } }, @{ Expression = { [int]$_.exec_regions -eq 0 } }, @{ Expression = { [int]$_.pid } })
-  $out.processes_listed = $list.Count
+  foreach ($x in @($live.not_read | Where-Object { $_ })) { [void]$notRead.Add([ordered]@{ pid = [int]$x.pid; name = "$($x.name)"; path = "$($x.path)"; state = "$($x.state)"; detail = "not read by the live memory tier either: $($x.detail)" }) }
+  $out.processes_listed = $list.Count + $notRead.Count
   foreach ($k in $list) {
     $id = [int]$k.pid; $path = "$($k.path)"
     $skip = { param($state, $detail) [void]$notRead.Add([ordered]@{ pid = $id; name = "$($k.name)"; path = $path; state = $state; detail = $detail }) }
@@ -487,59 +558,63 @@ function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$l
     if ($h -eq [IntPtr]::Zero) { $f = Get-QueryFailure $code; & $skip $f.state $f.detail; continue }
     try { $now = Get-ImagePath $api $h } finally { [void]$api::CloseHandle($h) }
     if ($now -ieq $lsassPath -or $now -like '*\System32\lsass.exe' -or ("$($k.name)" -ieq 'lsass.exe' -and -not $now)) { & $skip 'skipped' 'LSASS: its memory is never read'; continue }
-    if ("$($k.name)" -ieq 'lsaiso.exe' -or $now -like '*\lsaiso.exe') { & $skip 'skipped' 'LsaIso holds credentials for LSASS: its memory is never read'; continue }
-    if ($now -ine $path) { & $skip 'gone' 'the process number belongs to another program now'; continue }
+    if ($now -ieq $isolated -or $now -like '*\System32\lsaiso.exe' -or ("$($k.name)" -ieq 'lsaiso.exe' -and -not $now)) { & $skip 'skipped' 'LsaIso holds credentials for LSASS: its memory is never read'; continue }
     $h = $api::OpenProcess([uint32]0x410, $false, $id); $code = $marshal::GetLastWin32Error()
     if ($h -eq [IntPtr]::Zero) { $f = Get-QueryFailure $code; & $skip $f.state $f.detail; continue }
+    $row = $null
     try {
-      if ((Get-ImagePath $api $h) -ine $path) { & $skip 'gone' 'the process number belongs to another program now'; continue }
-      $c = @{ api = $api; handle = $h; devices = $devices; clock = $clock; limitMs = $limitMs; stats = $stats; sha = $sha; name = (New-Object byte[] 65536)
-              starts = $null; threads = @(); threads_unread = 0; incomplete = 0; main_base = [int64]0 }
+      # the same process as before, by when it started; by its path when that is not known. And still the one that was asked about just now.
+      $born = Get-StartTime $api $h; $was = [DateTime]::MinValue
+      $dated = $born -and [DateTime]::TryParse("$($k.created)", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AdjustToUniversal, AssumeUniversal', [ref]$was)
+      $same = $(if ($dated) { [math]::Abs(($born - $was).TotalSeconds) -le 2 } else { $now -ieq $path })
+      if (-not $same -or (Get-ImagePath $api $h) -ine $now) { & $skip 'gone' 'the process ended, and its number belongs to another one now'; continue }
+      $c = @{ api = $api; handle = $h; devices = $devices; clock = $clock; limitMs = $limitMs; stats = $stats; sha = $sha; entrySame = $entrySame; name = (New-Object byte[] 65536); info = (New-Object byte[] 48)
+              starts = $null; threads = @(); threads_unread = 0; incomplete = 0; main_base = [int64]0; wide = $true; regions_unread = 0; starts_unread = 0 }
       try { $c.threads = @(Get-ThreadIds $id) } catch { $c.threads_unread++ }
-      $failedBefore = $stats.failed
+      $failedBefore = $stats.failed; $headersSeen = @{}
+      $changed = New-Object System.Collections.ArrayList; $starts = New-Object System.Collections.ArrayList; $regions = New-Object System.Collections.ArrayList
+      $row = [ordered]@{ pid = $id; name = "$($k.name)"; path = $(if ($now) { $now } else { $path }); created = "$($k.created)"; complete = $false; error = ''
+                         main = $null; regions_total = 0; regions_looked_at = 0; regions_unread = 0; regions = @(); starts_total = 0; thread_starts = @()
+                         files_loaded = 0; files_compared = 0; files_late = 0; files_in_part = 0; files_unnamed = 0; changed = @(); reads_refused = 0; threads_unread = 0 }
+      [void]$rows.Add($row)
       $space = Read-AddressSpace $c
-      $main = Read-MainImage $c $path
-      $wide = $true
-      $changed = New-Object System.Collections.ArrayList; $compared = 0; $late = 0
-      $starts = New-Object System.Collections.ArrayList; $regions = New-Object System.Collections.ArrayList
-      foreach ($i in $space.images) {
-        if ($i.base -eq $c.main_base -and $i.path) {
-          if (-not $files.ContainsKey($i.path)) { $files[$i.path] = Open-DiskFile $i.path }
-          if ($files[$i.path].pe) { $wide = $files[$i.path].pe.machine -ne 0x14C }
-        }
-      }
+      $row.main = Read-MainImage $c $now
       # 1. what the live tier could not explain
-      $seen = 0; $odd = @($k.odd_threads | Where-Object { $_ }); $flagged = @($odd | ForEach-Object { "$($_.region)" })
-      foreach ($m in @($space.regions | Sort-Object @{ Expression = { ('0x{0:x}' -f $_.base) -notin $flagged } }, @{ Expression = { $_.size } })) {
-        if ($seen -ge $RegionsPerProcess -or $clock.ElapsedMilliseconds -gt $limitMs) { break }
-        $seen++
-        if (-not (Test-Readable $m.protect)) { continue }
-        $g = Read-UnexplainedRegion $c $m $(if ($seen -le 20) { $RegionCap } else { $PageSize })
+      $odd = @($k.odd_threads | Where-Object { $_ }); $flagged = @{}; foreach ($t in $odd) { $flagged["$($t.region)"] = $true }
+      $row.regions_total = $space.regions.Count; $row.starts_total = $odd.Count; $row.files_loaded = $space.images.Count
+      foreach ($m in @($space.regions | Sort-Object @{ Expression = { -not $flagged.ContainsKey(('0x{0:x}' -f $_.base)) } }, @{ Expression = { $_.size }; Descending = $true })) {
+        if ($row.regions_looked_at -ge $RegionsPerProcess -or $clock.ElapsedMilliseconds -gt $limitMs) { break }
+        $row.regions_looked_at++
+        $g = Read-UnexplainedRegion $c $m $(if ($row.regions_looked_at -le 20) { $RegionCap } else { $PageSize }) $headersSeen
         if ($g.starts_like -like 'program file*' -or $regions.Count -lt 20) { [void]$regions.Add($g) }
       }
-      foreach ($t in @($odd | Select-Object -First 50)) { [void]$starts.Add((Read-ThreadStart $c ([int]$t.tid) ([Convert]::ToInt64("$($t.start)", 16)) $wide)) }
+      foreach ($t in @($odd | Select-Object -First $StartsPerProcess)) { [void]$starts.Add((Read-ThreadStart $c ([int]$t.tid) ([Convert]::ToInt64("$($t.start)", 16)) $c.wide)) }
       # 2. each loaded program file against its file on disk
       foreach ($i in $space.images) {
-        if ($clock.ElapsedMilliseconds -gt $limitMs) { $late++; continue }
-        if (-not $i.path) { $c.incomplete++; continue }
+        if ($clock.ElapsedMilliseconds -gt $limitMs) { $row.files_late++; continue }
+        if (-not $i.path) { $row.files_unnamed++; continue }
         if (-not $files.ContainsKey($i.path)) { $files[$i.path] = Open-DiskFile $i.path }
-        $f = $files[$i.path]
-        if (-not $f.pe -or $f.why) { if (-not $missed.ContainsKey($i.path)) { $missed[$i.path] = New-Object System.Collections.ArrayList }; [void]$missed[$i.path].Add($id); continue }
-        $x = Compare-LoadedFile $c $i $f ($i.base -eq $c.main_base); $compared++
+        $f = $files[$i.path]; $isMain = $i.base -eq $c.main_base
+        if (-not $f.pe -or $f.why) { if (-not $missed.ContainsKey($i.path)) { $missed[$i.path] = @{ pids = (New-Object System.Collections.ArrayList); main = $false } }; [void]$missed[$i.path].pids.Add($id); if ($isMain) { $missed[$i.path].main = $true }; continue }
+        $x = Compare-LoadedFile $c $i $f $isMain; $row.files_compared++
         if ($x) { [void]$changed.Add($x) }
       }
-      [void]$rows.Add([ordered]@{ pid = $id; name = "$($k.name)"; path = $path; created = "$($k.created)"; complete = ($space.complete -and -not $late -and -not $c.incomplete)
-                                  main = $main; regions_total = $space.regions.Count; regions_looked_at = $seen; regions = @($regions); thread_starts = @($starts)
-                                  files_loaded = $space.images.Count; files_compared = $compared; files_late = $late; files_in_part = $c.incomplete; changed = @($changed)
-                                  reads_refused = ($stats.failed - $failedBefore); threads_unread = $c.threads_unread })
-    } catch { & $skip 'failed' "$($_.Exception.GetBaseException().Message)" }
-    finally { [void]$api::CloseHandle($h) }
+      $row.complete = $space.complete -and -not $row.files_late -and -not $c.incomplete -and -not $row.files_unnamed -and $row.regions_looked_at -eq $row.regions_total -and
+                      -not $c.regions_unread -and -not $c.starts_unread -and $starts.Count -eq $odd.Count -and $row.main.state -ne 'not read'
+    } catch { if ($row) { $row.error = "$($_.Exception.GetBaseException().Message)" } else { & $skip 'failed' "$($_.Exception.GetBaseException().Message)" } }
+    finally {
+      if ($row) {                                                          # what was found before a failure is kept
+        $row.regions = @($regions); $row.thread_starts = @($starts); $row.changed = @($changed); $row.files_in_part = $c.incomplete
+        $row.regions_unread = $c.regions_unread; $row.reads_refused = $stats.failed - $failedBefore; $row.threads_unread = $c.threads_unread
+      }
+      [void]$api::CloseHandle($h)
+    }
   }
   $sha.Dispose()
   $out.processes = @($rows); $out.processes_read = $rows.Count; $out.not_read = @($notRead)
-  $out.files_not_compared = @(foreach ($p in @($missed.Keys | Sort-Object)) { [ordered]@{ path = $p; why = "$($files[$p].why)"; pids = @($missed[$p]) } })
+  $out.files_not_compared = @(foreach ($p in @($missed.Keys | Sort-Object)) { [ordered]@{ path = $p; why = "$($files[$p].why)"; main = $missed[$p].main; pids = @($missed[$p].pids) } })
   $out.complete = -not (@($notRead | Where-Object { $_.state -eq 'time' }).Count + @($rows | Where-Object { -not $_.complete }).Count)
-  $out.totals = [ordered]@{ reads = $stats.reads; reads_refused = $stats.failed; bytes_read = $stats.bytes; code_pages_asked = $stats.pages_asked; code_pages_compared = $stats.pages_compared
+  $out.totals = [ordered]@{ reads = $stats.reads; reads_refused = $stats.failed; reads_left_alone = $stats.left_alone; bytes_read = $stats.bytes; code_pages_asked = $stats.pages_asked; code_pages_compared = $stats.pages_compared
                             pages_not_resident = $stats.paged_out; files_on_disk = $files.Count }
   $out.seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
   return $out
@@ -550,12 +625,13 @@ foreach ($fn in $parsed.FindAll({ param($n) $n -is [System.Management.Automation
 $marshal = [System.Runtime.InteropServices.Marshal]; [void]$marshal::GetLastWin32Error()
 if ([IntPtr]::Size -ne 8) { throw 'reading process memory needs 64-bit PowerShell on 64-bit Windows' }
 try { [System.Diagnostics.Process]::EnterDebugMode() } catch { }
-$ptr = [IntPtr]; $u = [uint32]; $i = [int]; $b = [byte[]]
+$ptr = [IntPtr]; $u = [uint32]; $i = [int]; $b = [byte[]]; $time = [int64].MakeByRefType()
 $readApi = New-NativeApi 'AfaMemoryRead' @(
   @{ d = 'kernel32.dll'; n = 'OpenProcess'; r = $ptr; p = @($u, [bool], $i) },
   @{ d = 'kernel32.dll'; n = 'OpenThread'; r = $ptr; p = @($u, [bool], $i) },
   @{ d = 'kernel32.dll'; n = 'CloseHandle'; r = [bool]; p = @($ptr) },
   @{ d = 'kernel32.dll'; n = 'VirtualQueryEx'; r = $ptr; p = @($ptr, $ptr, $b, $ptr) },
+  @{ d = 'kernel32.dll'; n = 'GetProcessTimes'; r = [bool]; p = @($ptr, $time, $time, $time, $time) },
   @{ d = 'kernel32.dll'; n = 'ReadProcessMemory'; r = [bool]; p = @($ptr, $ptr, $b, $ptr, $ptr.MakeByRefType()) },
   @{ d = 'kernel32.dll'; n = 'QueryFullProcessImageNameW'; r = [bool]; p = @($ptr, $u, $b, $i.MakeByRefType()) },
   @{ d = 'psapi.dll'; n = 'GetMappedFileNameW'; r = $u; p = @($ptr, $ptr, $b, $u) },

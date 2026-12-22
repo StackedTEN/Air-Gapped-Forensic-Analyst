@@ -286,11 +286,11 @@
     {
       "source": "process memory",
       "location": "running processes",
-      "state": "read",
+      "state": "partial",
       "count": 3,
       "denied_items": 0,
       "method": "",
-      "detail": "process memory was READ, never changed: 3 processes, 2.3 MiB in 402 reads, 11.2 s; LSASS was not read"
+      "detail": "process memory was READ, never changed: 3 processes, 2.3 MiB in 402 reads, 11.2 s; LSASS was not read; refused: csrss.exe (540)"
     }
   ]
 }

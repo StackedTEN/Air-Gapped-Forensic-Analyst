@@ -12,14 +12,14 @@ foreach ($file in 'AfaLiveMemory.ps1', 'AfaProcessMemory.ps1') {
   if ($errors.Count) { Write-Output "FAIL parse: $($errors[0].Message)"; exit 1 }
   foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) { . ([scriptblock]::Create($fn.Extent.Text)) }
   # the limits at the top of the script, which its functions read
-  foreach ($st in $ast.EndBlock.Statements) { if ($st -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($st.Left)" -in '$PageSize', '$RegionCap', '$RegionsPerProcess', '$PagesPerFile', '$DetailPages', '$RunGap') { . ([scriptblock]::Create($st.Extent.Text)) } }
+  foreach ($st in $ast.EndBlock.Statements) { if ($st -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($st.Left)" -in '$PageSize', '$RegionCap', '$RegionsPerProcess', '$PagesPerFile', '$DetailPages', '$RunGap', '$Near', '$StartsPerProcess', '$SignedAtMost') { . ([scriptblock]::Create($st.Extent.Text)) } }
 }
 $marshal = [System.Runtime.InteropServices.Marshal]; [void]$marshal::GetLastWin32Error()
 
 Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Reflection; using System.Runtime.InteropServices; using System.Text;
 public class Mem { public long Base, Alloc, Size; public int Protect, Type; public string File; public byte[] Data; }
-public class Prog { public string Path; public bool Protected; public long Peb = 0x20000; public List<Mem> Map = new List<Mem>(); public HashSet<long> Own = new HashSet<long>(); }
+public class Prog { public string Path; public bool Protected; public long Peb = 0x20000, Peb32 = 0, Born = 0; public List<Mem> Map = new List<Mem>(); public HashSet<long> Own = new HashSet<long>(); }
 public static class FakeMemory {
   public static Dictionary<int, Prog> Procs = new Dictionary<int, Prog>();
   public static Dictionary<int, long> Threads = new Dictionary<int, long>();
@@ -81,8 +81,11 @@ public static class FakeMemory {
     return true;
   }
   public static int NtQueryInformationThread(IntPtr h, int cls, byte[] b, int len, ref int got) { BitConverter.GetBytes(Threads[open[h.ToInt64()]]).CopyTo(b, 0); return 0; }
-  public static int NtQueryInformationProcess(IntPtr h, int cls, byte[] b, int len, ref int got) { if (cls != 0) return -1; Array.Clear(b, 0, len); BitConverter.GetBytes(Of(h).Peb).CopyTo(b, 8); return 0; }
+  public static int NtQueryInformationProcess(IntPtr h, int cls, byte[] b, int len, ref int got) {
+    if (cls == 26) { BitConverter.GetBytes(Of(h).Peb32).CopyTo(b, 0); return 0; }
+    if (cls != 0) return -1; Array.Clear(b, 0, len); BitConverter.GetBytes(Of(h).Peb).CopyTo(b, 8); return 0; }
 
+  public static bool GetProcessTimes(IntPtr h, ref long a, ref long b, ref long c, ref long d) { a = Of(h).Born; return a > 0; }
   static void U32(byte[] b, int at, long v) { BitConverter.GetBytes((uint)v).CopyTo(b, at); }
   static void U16(byte[] b, int at, int v) { BitConverter.GetBytes((ushort)v).CopyTo(b, at); }
   static void Section(byte[] b, int i, string name, int rva, int vsize, int raw, int rawsize, uint flags) {
@@ -142,7 +145,7 @@ function New-Prog([int]$id, [string]$name, [int64]$mainBase, $odd = @(), [int]$e
   return $p
 }
 $app = [FakeMemory]::Build(100, $false, 5); $lib = [FakeMemory]::Build(200, $false, 9); $net = [FakeMemory]::Build(300, $true, 3)
-Save-File 'app.exe' $app; Save-File 'lib.dll' $lib; Save-File 'net.exe' $net; Save-File 'hook.dll' $lib
+Save-File 'app.exe' $app; Save-File 'lib.dll' $lib; Save-File 'net.exe' $net; Save-File 'hook.dll' $lib; Save-File 'renamed.exe' $app
 $A = [int64]0x140000000; $L = [int64]0x7FF900000000; $H = [int64]0x7FF900100000
 
 # 10: loaded, moved, imports filled in, every page its own: nothing to say
@@ -168,7 +171,9 @@ Add-Mem $p 0x800000 0x1000 $RWX $Private; Add-Mem $p 0x900000 0x1000 ($X -bor 0x
 $p = New-Prog 16 'net.exe' $A; $m = [FakeMemory]::Load($net, $A); $m[0xA8] = 0x77; Add-Image $p 'net.exe' $A $m @(0x0)
 $p = New-Prog 17 'app.exe' $A; $p.Protected = $true
 $p = New-Prog 18 'x\System32\lsass.exe' $A
-$p = New-Prog 21 'LsaIso.exe' $A
+$p = New-Prog 21 'x\System32\LsaIso.exe' $A; $p = New-Prog 22 'Public\lsaiso.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A))
+[FakeMemory]::Procs[10].Born = ([DateTime]::Parse('2026-05-02T09:00:01Z').ToFileTimeUtc())
+$p = New-Prog 23 'app.exe' $A; $p.Path = "$root\renamed.exe"; $p.Born = ([DateTime]::Parse('2026-05-02T09:00:00Z').ToFileTimeUtc()); Add-Image $p 'renamed.exe' $A ([FakeMemory]::Load($app, $A))
 $p = New-Prog 19 'app.exe' $A; $p.Path = "$root\other.exe"
 $p = New-Prog 20 'app.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A)) @() $RWX; Add-Image $p 'missing.dll' $L ([FakeMemory]::Load($lib, $L))
 
@@ -201,12 +206,12 @@ Check 'a patched function is named, with where it goes' {
 }
 Check 'replaced code is one change across two pages, with the thread that starts in it' {
   $x = Row 12; $c = @($x.changed)[0]
-  if ($x.changed.Count -eq 1 -and $c.longest -ge 990 -and $c.longest -le 1000 -and $c.pages_changed -eq 2 -and $c.threads.Count -eq 1 -and $c.threads[0].tid -eq 1) { $true } else { Show $x }
+  if ($x.changed.Count -eq 1 -and $c.longest -ge 990 -and $c.longest -le 1000 -and $c.pages_changed -eq 2 -and $c.threads.Count -eq 1 -and $c.threads[0].tid -eq 1 -and $c.threads[0].changed -gt 480) { $true } else { Show $x }
 }
 Check 'a process whose own file is not where it starts' { $x = Row 13; if ($x.main.state -eq 'not a program file' -and $x.main.starts_like -eq 'program file' -and $x.main.address -eq '0x400000') { $true } else { Show $x } }
 Check 'another file than the one on disk, though every page is shared' {
   $x = Row 14; $c = @($x.changed)[0]
-  if ($c.main -and $c.header -eq 'differs' -and $c.header_differs -contains 'build stamp' -and $c.pages_compared -eq 0) { $true } else { Show $x }
+  if ($c.main -and $c.header -eq 'differs' -and $c.header_differs -contains 'build stamp' -and $c.pages_changed -ge 1) { $true } else { Show $x }
 }
 Check 'what memory no file explains starts like' {
   $x = Row 15; $by = @{}; foreach ($g in $x.regions) { $by[$g.base] = $g }
@@ -225,7 +230,7 @@ Check 'data that can be run, and a file that could not be compared' {
 }
 Check 'an address too large for its place is not judged' {
   $f = @{ path = 'x'; pe = @{ base = [int64]0x400000; size = [int64]0x6000; sections = @() }; relocs = @{}; reloc_bytes = [BitConverter]::GetBytes([uint16]0x3010) }
-  $f.relocs[[int64]0x1000] = New-Object System.Collections.ArrayList; [void]$f.relocs[[int64]0x1000].Add(@(0, 1)); $there = New-Object byte[] 4096; $there[0x10] = 7; $there[0x13] = 9; $there[0x14] = 5
+  $f.relocs[[int64]0x1000] = @(0, 1); $there = New-Object byte[] 4096; $there[0x10] = 7; $there[0x13] = 9; $there[0x14] = 5
   $high = Get-ExpectedPage $f $null 0x1000 0x15000000000 $there; $low = Get-ExpectedPage $f $null 0x1000 0x500000 $there
   $high[0x10] -eq 7 -and $high[0x13] -eq 9 -and $high[0x14] -eq 0 -and $low[0x12] -eq 0x10
 }
@@ -242,12 +247,46 @@ Check 'refused reads are never a quiet result' {
   [FakeMemory]::RefuseReads = $true; $no = Read-ProcessMemoryTier $api @{ processes = @($live.processes[0], $live.processes[5]) } 600 $map 'C:\x'; [FakeMemory]::RefuseReads = $false
   if ($no.totals.reads_refused -gt 0 -and -not $no.complete -and @($no.processes)[0].main.state -eq 'not read' -and @($no.processes)[0].reads_refused -gt 0) { $true } else { Show $no }
 }
+Check 'only LsaIso itself is left alone, not a namesake elsewhere' { (Row 22).main.state -eq 'another file' }
+Check 'a program renamed while it ran is the same process, by when it started' { $x = Row 23; if ($x -and $x.path -like '*renamed.exe' -and $x.main.state -eq 'its own file' -and -not $x.changed.Count) { $true } else { Show @($out.not_read) } }
+# a second host: what hides, and what is hostile
+[FakeMemory]::Procs.Clear(); $live.processes = @(); $live.not_read = @(@{ pid = 5; name = 'csrss.exe'; path = ''; state = 'denied'; detail = 'Access is denied' })
+$p = New-Prog 30 'app.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A)); $whole = [FakeMemory]::Load($lib, 0x500000)      # loaded by hand, its header in a page of its own
+$head = New-Object byte[] 0x1000; [Array]::Copy($whole, $head, 0x1000); $code = New-Object byte[] 0x2000; [Array]::Copy($whole, 0x1000, $code, 0, 0x2000); Add-Mem $p 0x500000 0x1000 $R $Private $head; Add-Mem $p 0x501000 0x2000 $X $Private $code $null 0x500000
+$p = New-Prog 31 'app.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A)); Add-Image $p 'lib.dll' $L ([FakeMemory]::Load($lib, $L)); foreach ($g in $p.Map) { if ($g.Base -eq $L + 0x1000) { $g.Protect = 0x101 } }
+$p = New-Prog 32 'app.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A)); $m = [FakeMemory]::Load($lib, $L); for ($i = 0; $i -lt 1000; $i++) { $m[0x1100 + $i] = 0x90 }; Add-Image $p 'lib.dll' $L $m      # other content mapped under the name: every page shared
+$jump = New-Object byte[] 0x1000; ([byte[]]@(0xFF, 0x25)).CopyTo($jump, 0); [BitConverter]::GetBytes([int](0x710000 - 0x700006)).CopyTo($jump, 2); ([byte[]]@(0xFF, 0x25)).CopyTo($jump, 0x20); [BitConverter]::GetBytes([int](0x80 - 0x26)).CopyTo($jump, 0x22); [BitConverter]::GetBytes([int64]0x4141414141414141).CopyTo($jump, 0x80)
+$p = New-Prog 33 'app.exe' $A @(@{ tid = 1; start = '0x700000'; region = '0x700000' }, @{ tid = 2; start = '0x700020'; region = '0x700000' }) 1; Add-Mem $p 0x700000 0x1000 $RWX $Private $jump; Add-Mem $p 0x710000 0x1000 ($RW -bor 0x100) $Private $stub; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A))
+$p = New-Prog 34 'app.exe' $A; $p.Peb32 = 0x30000; $narrow = New-Object byte[] 0x100; [BitConverter]::GetBytes([int]0x400000).CopyTo($narrow, 8); Add-Mem $p 0x30000 0x1000 $RW $Private $narrow; Add-Mem $p 0x400000 0x6000 $RWX $Private $whole; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A))
+$p = New-Prog 35 'net.exe' $A; $m = [FakeMemory]::Load($net, $A); $m[0x88] = 0x55; Add-Image $p 'net.exe' $A $m
+$p = New-Prog 36 'app.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A)); foreach ($g in $p.Map) { if ($g.Base -eq $A) { $g.File = $null } }
+$big = New-Prog 37 'app.exe' $A; Add-Image $big 'app.exe' $A ([FakeMemory]::Load($app, $A)); for ($i = 0; $i -lt 210; $i++) { Add-Mem $big (0x1000000 + 0x10000 * $i) 0x1000 $X $Private $stub }; Add-Mem $big 0x3000000 0x6000 $RWX $Private $whole
+[FakeMemory]::Reads.Clear(); $out = Read-ProcessMemoryTier $api $live 600 $map 'C:\Windows\System32\lsass.exe'
+if ($OutFile) { [System.IO.File]::WriteAllText("$OutFile.2", (ConvertTo-Json -InputObject $out -Depth 8).Replace(($root -replace '\\', '\\'), 'C:\\Tools')) }
+Check 'a program loaded by hand, its header in a page of its own' { $g = @((Row 30).regions)[0]; if ($g.starts_like -eq 'program file' -and $g.header_at -eq '0x500000') { $true } else { Show (Row 30) } }
+Check 'code that cannot be read is said, never passed over' { $x = Row 31; if ($x.changed[0].unreadable -ge 2 -and -not $x.complete) { $true } else { Show $x } }
+Check 'the page where a file starts is compared though it is shared' { $x = Row 32; if ($x.changed[0].path -like '*lib.dll' -and $x.changed[0].longest -ge 990) { $true } else { Show $x } }
+Check 'a jump through a guard page is not followed, and a value that is no address is not kept' {
+  $s = @((Row 33).thread_starts); if (@([FakeMemory]::Reads | Where-Object { $_[0] -eq 33 -and $_[1] -ge 0x710000 -and $_[1] -lt 0x711000 }).Count -eq 0 -and -not $s[0].jumps_to -and -not $s[1].jumps_to -and (Show $out) -notmatch '4141') { $true } else { Show $s }
+}
+Check 'a 32-bit process is judged by its own 32-bit block' { $x = Row 34; if ($x.main.state -eq 'not a program file' -and $x.main.starts_like -eq 'program file') { $true } else { Show $x } }
+Check 'a .NET file with another build stamp is another file' { $x = Row 35; if ($x.changed[0].header -eq 'differs' -and $x.changed[0].header_differs -contains 'build stamp') { $true } else { Show $x } }
+Check 'a program whose file has no name' { if ((Row 36).main.state -eq 'a file with no name' -and -not (Row 36).complete) { $true } else { Show (Row 36) } }
+Check 'every region is looked at, the largest first' { $x = Row 37; if ($x.regions_total -eq 211 -and $x.regions_looked_at -eq 211 -and @($x.regions | Where-Object { $_.starts_like -eq 'program file' }).Count -eq 1 -and $x.regions.Count -le 21) { $true } else { "$($x.regions_total) $($x.regions_looked_at)" } }
+Check 'what the live tier was refused stays named here' { $out.processes_listed -eq 9 -and @($out.not_read | Where-Object { $_.pid -eq 5 -and $_.state -eq 'denied' }).Count -eq 1 }
+Check 'a relocation table made to stall is given up on' {
+  $bad = [byte[]]$lib.Clone(); [BitConverter]::GetBytes([uint32]0x7FFFFFF0).CopyTo($bad, 0x98 + 112 + 44); Save-File 'lib.dll' $bad
+  $s = Read-ProcessMemoryTier $api @{ processes = @($live.processes | Where-Object { $_.pid -eq 32 }) } 600 $map 'C:\x'; Save-File 'lib.dll' $lib
+  @($s.files_not_compared).Count + @($s.processes | Where-Object { -not $_.complete }).Count -ge 1 -and $s.seconds -lt 5
+}
+$live.not_read = @()
 Check 'a budget that runs out names what was not reached' {
   $s = Read-ProcessMemoryTier $api $live 0 $map 'C:\x'; -not $s.complete -and $s.processes_read -eq 0 -and @($s.not_read | Where-Object { $_.state -eq 'time' }).Count -eq $live.processes.Count
 }
 Check 'a damaged file on disk ends nothing' {
+  $p = New-Prog 38 'app.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A)); Add-Image $p 'lib.dll' $L ([FakeMemory]::Load($lib, $L)) @(0x1000)
   $bad = [byte[]]$lib.Clone(); [BitConverter]::GetBytes([uint32]3).CopyTo($bad, 0x2804)
-  Save-File 'lib.dll' $bad; $s = Read-ProcessMemoryTier $api @{ processes = @($live.processes[0]) } 600 $map 'C:\x'; Save-File 'lib.dll' $lib
+  Save-File 'lib.dll' $bad; $s = Read-ProcessMemoryTier $api @{ processes = @($live.processes[-1]) } 600 $map 'C:\x'; Save-File 'lib.dll' $lib
   if ($s.processes_read -eq 1 -and -not @($s.processes)[0].complete -and -not @($s.processes)[0].changed.Count) { $true } else { Show $s }
 }
 foreach ($f in [System.IO.Directory]::GetFiles($root) + [System.IO.Directory]::GetFiles([System.IO.Path]::GetTempPath(), "$([System.IO.Path]::GetFileName($root))*")) { [System.IO.File]::Delete($f) }; [System.IO.Directory]::Delete($root)

@@ -1562,10 +1562,12 @@ $CollectCore = {
       $refusedP = @($processMemory.not_read | Where-Object { $_.state -eq 'denied' })
       $what = "process memory was READ, never changed: $($processMemory.processes_read) processes, $([math]::Round($processMemory.totals.bytes_read / 1MB, 1)) MiB in $($processMemory.totals.reads) reads, $($processMemory.seconds) s; LSASS was not read"
       if ($refusedP.Count) { $what += "; refused: $(@($refusedP | ForEach-Object { "$($_.name) ($($_.pid))" }) -join ', ')" }
+      $ended = @($processMemory.not_read | Where-Object { $_.state -eq 'gone' }).Count
+      if ($ended) { $what += "; ended before they were read: $ended" }
       if ($processMemory.totals.reads_refused) { $what += "; $($processMemory.totals.reads_refused) single reads refused" }
       if (@($processMemory.not_read | Where-Object { $_.state -eq 'time' }).Count) { $what += '; the time budget ran out (raise -ProcessMemorySeconds)' }
       $state = if (-not $processMemory.processes_read) { if ($refusedP.Count) { 'denied' } else { 'failed' } }
-               elseif (@($processMemory.not_read | Where-Object { $_.state -ne 'gone' }).Count -or -not $processMemory.complete) { 'partial' } else { 'read' }
+               elseif (@($processMemory.not_read | Where-Object { $_.state -notin 'gone', 'skipped' }).Count -or -not $processMemory.complete) { 'partial' } else { 'read' }
       Add-Source 'process memory' 'running processes' $state $processMemory.processes_read $what $refusedP.Count
     } catch {
       $why = if ("$($_.FullyQualifiedErrorId)" -like '*ScriptContainedMaliciousContent*') { 'denied' } else { Get-FailureState $_ }
@@ -1631,13 +1633,15 @@ $CollectCore = {
         foreach ($one in @($props.$value | ForEach-Object { "$_" -split ',' })) {
           $name = "$one".Trim().Trim('"')
           if (-not $name) { continue }
+          # as LSASS does: a name without an extension means the .dll
           $file = $(if ($name -match '^[A-Za-z]:\\') { $name } else { Join-Path $env:WINDIR "System32\$name" })
-          if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { $file = $(if (Test-Path -LiteralPath "$file.dll" -PathType Leaf) { "$file.dll" } else { '' }) }
+          if (-not [System.IO.Path]::GetExtension($name)) { $file += '.dll' }
+          if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { $file = '' }
           $sig = $null
           if ($file) { try { $sig = Get-AuthenticodeSignature -LiteralPath $file -ErrorAction Stop } catch { } }
           $subject = $(if ($sig -and $sig.SignerCertificate) { "$($sig.SignerCertificate.Subject)" } else { '' })
           [void]$registry.Add([ordered]@{ hive = 'HKLM'; key = $at[0]; value_name = $value; value_data = $name; last_write = ''; category = 'lsa'; path = $file
-                                          signature = $(if ($sig) { "$($sig.Status)" } else { '' }); signer = $subject; microsoft = [bool]($subject -match '(^|, )O=Microsoft Corporation(,|$)') })
+                                          signature = $(if ($sig) { "$($sig.Status)" } else { '' }); signer = $subject; microsoft = [bool]($sig -and $sig.IsOSBinary) })
         }
       }
       if ($at[0] -like '*\Lsa') { [void]$registry.Add([ordered]@{ hive = 'HKLM'; key = $at[0]; value_name = 'RunAsPPL'; value_data = "$($props.RunAsPPL)"; last_write = ''; category = 'lsa_setting' }) }

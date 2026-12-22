@@ -307,11 +307,14 @@ to survive another examiner checking it. These are invariants, each with a test:
 - **It only reads.** Rights: 0x410 (query and read), 0x1000, and 0x40 for threads. Never add a call that writes, allocates, protects, suspends, starts, duplicates,
   dumps or loads a driver. A test lists the rights and the calls. All reads go through `Read-Memory`, so all of them are counted.
 - **LSASS and LsaIso are never opened for reading.** Plan v2.13 item 3 would read LSASS's code pages; the scheduled task's own instructions forbid any LSASS read, and they win until the owner changes them.
-- **No memory content is kept**: addresses, sizes, hashes and the name of each check. A guard page is never read, because reading would use it up.
+- **No memory content is kept**: addresses, sizes, hashes and the name of each check. `Read-Memory` asks Windows about every page first: a guard page is never read,
+  because reading would use it up. A value read as an address is kept only when it is one.
 - Changed code is found by asking Windows which code pages are no longer shared with the file, then comparing those with the file on disk after relocations and the
   import table. The process's own entry page and every file's header are compared in any case, because a file mapped from other content is shared too.
-- Findings are two: another program where the process's own should be (T1055.012), and at least `LONG` bytes of a Windows file replaced with a thread that starts in them (T1055).
-  Everything else is a lead. A jump into a file in an installed program's folder is a **patch**, listed and not counted; .NET's changes to itself only when two processes show the same.
+- Findings are two: another program where the process's own should be (T1055.012), and code replaced right where a thread starts (`LONG` of 512 bytes) in a file
+  **signed as part of Windows** (T1055): the folder alone is not enough, printer drivers live there too. Everything else is a lead. A jump of at most `JUMP` bytes into a file under Program Files is a
+  **patch**, listed and not counted, but never for a function in `WATCH`. .NET's changes to itself are not counted only when every process that uses it shows the same places and none is a jump.
+- What was not looked at is counted and said (regions, unreadable pages, files, processes that ended), and any damaged row takes the quiet sentence away. These findings are never dated.
 - `lsa_packages` (`afa/lsa.py`) reads the registry's lists and the files' signatures, always collected. It says what Windows is told to load, never what LSASS has loaded.
 
 ### An existing Volatility 3 run (`afa/memory.py`, `afa memory`)

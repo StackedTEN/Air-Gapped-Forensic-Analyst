@@ -150,11 +150,11 @@
     {
       "source": "process memory",
       "location": "running processes",
-      "state": "read",
+      "state": "partial",
       "count": 3,
       "denied_items": 0,
       "method": "",
-      "detail": "process memory was READ, never changed: 3 processes, 2.3 MiB in 402 reads, 11.2 s; LSASS was not read"
+      "detail": "process memory was READ, never changed: 3 processes, 2.3 MiB in 402 reads, 11.2 s; LSASS was not read; refused: csrss.exe (540)"
     }
   ],
   "raw_logs_staging": {
@@ -226,7 +226,7 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "737A10C0EF22A942959D75DB43AD04EA58EBE0C2BA30ECB85EDA05202D851D1B",
+      "sha256": "D7407E13E07783E7F7F1804450BDDA2BDEA751662C30ACD7BFDCA4E4EE4C86E9",
       "count": 1
     },
     {
@@ -246,7 +246,7 @@
     },
     {
       "name": "process_memory.json",
-      "sha256": "13BA850EA30F164D1ADB09C44FFC4D1009568A97574C0BDD93FB2D0EB2564C68",
+      "sha256": "EC33A891860FCE7C5FCB20BB0937FCD84A74F30E2692C87170EE5BE32A9CBDF0",
       "count": 1
     },
     {

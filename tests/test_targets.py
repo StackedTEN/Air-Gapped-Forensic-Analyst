@@ -142,7 +142,7 @@ class TestNamesAndAddresses:
         assert not r["items"] and [(o["address"], o["names"], o["count"]) for o in r["outside"]] == [("198.51.100.7", ["KALI"], 2)]
         assert got(case([ev(4625, src_ip="198.51.100.7")], others=[("H2", ["198.51.100.9"])])) == [("198.51.100.7", NAMED)]        # a company with public addresses inside
 
-    @pytest.mark.parametrize("name", ["$(calc)", "a;b", "-ComputerName", "PC 7", "a\nb", "@{x=1}", "a" * 300, "a..b", "PC-7\u202e", "1234"])
+    @pytest.mark.parametrize("name", ["$(calc)", "a;b", "-ComputerName", "PC 7", "a\nb", "@{x=1}", "a" * 300, "a..b", "PC-7\u202e", "1234", "0xc6336407", "0xc6.0x33.100.7", "pc.7"])
     def test_a_made_up_name_never_reaches_the_list(self, name, tmp_path):
         r = find_targets(case([ev(4624, src_host=name), ev(4624, src_host=name, src_ip="10.0.0.7")]))
         assert [t["target"] for t in r["items"]] == ["10.0.0.7"] and r["unusable"][0]["count"] == 2
@@ -177,3 +177,65 @@ class TestWhatItCannotSay:
         e = [ev(4624, src_host=f"PC-{n % 5000}", src_ip=f"10.1.{n % 5000 // 250}.{n % 250 + 1}") for n in range(60000)]
         began = time.monotonic()
         assert find_targets(case(e))["count"] == 5000 and time.monotonic() - began < 30
+
+
+class TestWhatTheReviewFound:
+    @pytest.mark.parametrize("n", [("0.0.0.0:445", "0.0.0.0:0", "Listen"), (":::445", ":::0", "Listen"), ("127.0.0.1:50000", "127.0.0.1:445", "Established"), ("[fe80::1]:50000", "[fe80::2]:445", "Established")])
+    def test_a_listening_port_names_nobody(self, n, tmp_path):
+        r = find_targets(case([ev(4624, src_host="PC-7")], bad=True, network=[dict(zip(("local", "remote", "state"), n))]))
+        write_files(tmp_path, r, [])
+        assert (tmp_path / "targets.txt").read_text() == "pc-7\n"
+
+    @pytest.mark.parametrize("name", ["H1", "CORP", "corp.example"])
+    def test_a_machine_cannot_hide_behind_the_name_it_sends(self, name):
+        r = find_targets(case([ev(4624, src_host=name, src_ip="10.0.0.66")]))
+        assert [t["target"] for t in r["items"]] == ["10.0.0.66"] and "It called itself" in r["items"][0]["records"][0]["text"]
+
+    def test_a_name_from_a_collected_hosts_address_is_kept(self):
+        two = [("H2", ["10.0.0.2"])]
+        for e in (ev(4624, src_host="PC-7", src_ip="10.0.0.2"), ev(4624, src_host="PC-7", src_ip="10.0.0.1"), ev(4648, target_host="PC-7", net_address="10.0.0.2")):
+            r = find_targets(case([e], others=two))
+            assert [(t["target"], t["addresses"]) for t in r["items"]] == [("pc-7", [])]
+        assert "an address of H2" in r["items"][0]["records"][0]["text"]
+
+    def test_names_cut_to_fifteen_characters(self):
+        long = "finance-server-0012.corp.example"
+        r = find_targets(case([ev(4648, target_host=long)], others=[("FINANCE-SERVER-", [])]))
+        assert not r["items"] and "was taken as FINANCE-SERVER-" in r["note"]
+        assert not find_targets(case([ev(4624, src_host="FINANCE-SERVER-")], others=[(long, [])]))["items"]
+        assert [t["count"] for t in find_targets(case([ev(4624, src_host="FINANCE-SERVER-"), ev(4648, target_host=long)]))["items"]] == [2]
+
+    def test_the_same_name_in_another_domain_is_another_machine(self):
+        assert got(case([ev(4648, target_host="H1.other.example"), ev(4648, target_host="H1.corp.example")])) == [("h1.other.example", NAMED)]
+
+    def test_more_records_that_name_a_machine(self):
+        e = [ev(1149, channel="Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational", src_ip="10.0.0.7"), ev(4776, src_host="PC-9", user="a")]
+        assert dict(got(case(e, bad=True, volatile={"smb_sessions": [{"client": "10.0.0.8", "user": "CORP\\PC-8$"}, None, {"client": "PC-6"}]}))) == {"10.0.0.7": CAME, "pc-9": NAMED, "10.0.0.8": CAME, "pc-6": CAME}
+        hop = {"source": "H2", "dest": "H1", "account": "bob", "ts": T, "on_attack_path": True}
+        assert dict(got(case([ev(4769, user="bob", target_info="svc_x", src_ip="10.0.0.9"), ev(4776, src_host="PC-9", user="bob")], path=[hop], others=[("H2", [])]))) == {"10.0.0.9": REACHED, "pc-9": REACHED}
+
+    def test_computer_accounts_that_were_only_counted_are_said(self):
+        r = find_targets(case(coverage={"events": [None, {"log": "Security", "event_id": 4624, "computer_accounts_counted": 900}]}))
+        assert "900 logon(s) by computer accounts" in r["note"]
+
+    def test_the_companys_own_ipv6_network(self):
+        c = case([ev(4624, src_host="PC-7", src_ip="2001:db8:1::6"), ev(4624, src_ip="2001:db8:2::6")])
+        c.evidence["H1"].host_meta["ips"].append("2001:db8:1::5")
+        r = find_targets(c)
+        assert [t["target"] for t in r["items"]] == ["pc-7"] and [o["address"] for o in r["outside"]] == ["2001:db8:2::6"]
+
+    def test_a_port_in_a_remote_desktop_name(self):
+        ch = "Microsoft-Windows-TerminalServices-RDPClient/Operational"
+        assert {t for t, _ in got(case([ev(1024, channel=ch, target_host="SRV-2:3390"), ev(1024, channel=ch, target_host="10.0.0.9:3390")]))} == {"srv-2", "10.0.0.9"}
+
+    @pytest.mark.parametrize("bad", [{"sysmon": [{"event_id": 3, "dest_port": "\u00b2", "dest_ip": "10.0.0.3"}]}, {"network": [{"local": "10.0.0.1:\u00b2", "remote": "10.0.0.3:\u00b2"}]}, {"volatile": {"smb_sessions": 5 and [5]}}])
+    def test_more_damage(self, bad):
+        assert find_targets(case(**bad))["items"] == []
+
+    @pytest.mark.parametrize("q, mine", [("Which host did the attacker look at next?", False), ("Which machine did the attacker investigate next?", False), ("On which hosts was the Security log not collected?", False), ("Which hosts have Sysmon not collected?", False),
+                                         ("On which hosts was memory never collected?", False), ("What machines haven't been collected yet?", True), ("Which hosts still need to be collected?", True)])
+    def test_whose_question_it_is(self, q, mine):
+        assert ("case_targets" in [x.name for x in CaseOfflinePlanner().investigate(q, open_case([WEB])).tool_calls]) == mine
+
+    def test_a_mistyped_list_is_an_error(self):
+        assert CliRunner().invoke(app, ["targets", "--packages", WEB, "--iocs", "/nope/missing.txt"]).exit_code == 2

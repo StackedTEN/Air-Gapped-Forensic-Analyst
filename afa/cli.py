@@ -321,7 +321,7 @@ def case_tools_cmd():
 
 @app.command()
 def sweep(packages: str = _CASE_PKGS,
-          iocs: Path = typer.Option(None, "--iocs", help="an intel list file (one IOC per line) to merge in"),
+          iocs: Path = typer.Option(None, "--iocs", exists=True, dir_okay=False, help="an intel list file (one IOC per line) to merge in"),
           ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to sweep (repeatable), merged in"),
           from_analysis: bool = typer.Option(
               True, "--from-analysis/--manual-only",
@@ -354,7 +354,7 @@ def sweep(packages: str = _CASE_PKGS,
 
 @app.command()
 def targets(packages: str = _CASE_PKGS,
-            iocs: Path = typer.Option(None, "--iocs", help="an intel list file (one IOC per line) to add to indicators.txt"),
+            iocs: Path = typer.Option(None, "--iocs", exists=True, dir_okay=False, help="an intel list file (one IOC per line) to add to indicators.txt"),
             ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to add to indicators.txt (repeatable)"),
             top: int = typer.Option(25, help="how many targets to print"),
             out: Path = typer.Option(None, help="a folder for targets.txt, targets.json and indicators.txt")):

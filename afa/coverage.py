@@ -59,7 +59,7 @@ def event_rows(ev) -> list[dict]:
     """
     c = getattr(ev, "coverage", None) or {}
     out = []
-    for r in c.get("events", []):
+    for r in [r for r in c.get("events") or [] if isinstance(r, dict)]:
         capped = not r.get("complete", True) and bool(r.get("first_of_combination")
                                                        or r.get("repeats_not_kept"))
         out.append({

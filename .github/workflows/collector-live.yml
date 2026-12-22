@@ -20,6 +20,10 @@ on:
       - "afa/sysmon.py"
       - "afa/sources.py"
       - "afa/loader.py"
+      - "afa/regf.py"
+      - "afa/ese.py"
+      - "afa/execution.py"
+      - "tests/collector_functions.ps1"
       - "tests/validate_live_package.py"
       - ".github/workflows/collector-live.yml"
   workflow_dispatch:

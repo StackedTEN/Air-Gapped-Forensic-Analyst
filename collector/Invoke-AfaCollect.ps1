@@ -10,13 +10,14 @@
   data using OS-native facilities and never changes a log, registry value or file the
   investigation relies on. It writes to its output folder and, on a REMOTE host only, to
   one temporary folder (%SystemRoot%\Temp\AFA-<id>) that holds the raw .evtx exports
-  until they are copied back over the same WinRM session, hash-checked on both ends and
+  and the copies of Amcache.hve and SRUDB.dat until they are copied back over the same WinRM session, hash-checked on both ends and
   deleted. The manifest records every step. -NoRawLogs skips the raw exports entirely.
 
 .PARAMETER Profile
   quick   host, processes, network, autoruns, services, tasks, users, events, WMI
-          subscriptions, prefetch, file-system timeline (user-writable dirs), browser downloads
-  full    quick + image-file hashes + DNS cache + shimcache/amcache offline-parse note
+          subscriptions, prefetch, file-system timeline (user-writable dirs), browser downloads, shimcache,
+          and copies of Amcache.hve and SRUDB.dat (execution and traffic per program)
+  full    quick + image-file hashes + DNS cache
 
 .PARAMETER ComputerName
   One or more remote hosts to triage over WinRM. Omit to collect locally. Each host's
@@ -47,7 +48,10 @@
   Skip the raw .evtx exports. By default every event log the collector reads is also
   exported whole with `wevtutil epl` into the package's evtx\ folder and hashed in the
   manifest, so another examiner can go back to the exact record (EventRecordID) in the
-  original log. Use this switch only when nothing may be written on a remote target.
+  original log. The same switch covers the two locked files that hold execution and
+  traffic history, Amcache.hve and SRUDB.dat (v2.9): they are copied whole into the
+  package's raw\ folder, and are not collected with -NoRawLogs. Use this switch only when
+  nothing may be written on a remote target.
 
 .PARAMETER ThrottleLimit
   With -ComputerName: how many hosts are collected at the same time (default 16). Each
@@ -78,7 +82,7 @@ param(
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
-$CollectorVersion = '2.8.0'
+$CollectorVersion = '2.9.0'
 
 # What is read from the event logs. Every target is ONE event ID in ONE log, read on its
 # own over the -Days window, newest first, so a flood of one ID (4624 on a domain
@@ -208,13 +212,193 @@ $EventTargets = @(
 # ---- the collection scriptblock; runs locally or on a remote host ----
 $CollectCore = {
   # $ExportRawLogs, not $RawLogs: PowerShell names are case-insensitive, and $rawLogs below is the list
-  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir)
+  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir)
 
   $warnings = New-Object System.Collections.ArrayList
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
              ).IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)
   if (-not $isAdmin) {
     [void]$warnings.Add("Collector was NOT run elevated; the Security event log (4624/4625/4688/4720/1102 …) likely could not be read. Re-run as Administrator for a complete picture.")
+  }
+
+  # ---- what happened to each source (v2.9) ----
+  # Every source the collector reads ends in one stated condition, written to coverage.json
+  # and the manifest, and the collection carries on whatever it was:
+  #   read      it was read                      partial  read, but some items were not
+  #   off       the feature is switched off      absent   it does not exist on this host
+  #   denied    access was refused               locked   another process holds it exclusively
+  #   failed    any other error                  skipped  this run was told not to read it
+  # A refused source is never a clean one. A refusal does not say who refused (permissions
+  # and security products answer the same way), so the words of the error are kept.
+  $sources = New-Object System.Collections.ArrayList
+  function Get-FailureState($err) {
+    $e = if ($err -is [System.Management.Automation.ErrorRecord]) { $err.Exception } else { $err }
+    while ($e) {
+      $h = 0; try { $h = [int]$e.HResult } catch { }
+      $code = 0; try { if ($null -ne $e.NativeErrorCode) { $code = [int]$e.NativeErrorCode } } catch { }
+      if ($e -is [System.UnauthorizedAccessException] -or $e -is [System.Security.SecurityException] -or
+          $h -eq -2147024891 -or $h -eq -2147217405 -or $code -eq 5) { return 'denied' }   # 0x80070005, WMI 0x80041003
+      if (@(-2147024864, -2147024863) -contains $h -or @(32, 33) -contains $code) { return 'locked' }   # 0x80070020 / 21
+      if ($e -is [System.IO.FileNotFoundException] -or $e -is [System.IO.DirectoryNotFoundException] -or
+          $e -is [System.Management.Automation.ItemNotFoundException] -or
+          $e.GetType().Name -eq 'EventLogNotFoundException') { return 'absent' }
+      # CIM and WMI put the reason in a status code, not in the exception type
+      try { if ("$($e.StatusCode)" -eq 'AccessDenied' -or "$($e.ErrorCode)" -eq 'AccessDenied') { return 'denied' } } catch { }
+      $e = $e.InnerException
+    }
+    return 'failed'
+  }
+  function Add-Source([string]$source, [string]$location, [string]$state, [int]$count = 0, [string]$detail = '',
+                      [int]$denied = 0, [string]$method = '') {
+    [void]$sources.Add([ordered]@{ source = $source; location = $location; state = $state; count = $count
+                                   denied_items = $denied; method = $method; detail = $detail.Trim() })
+  }
+  # The outcome of a listing that may have hit refusals part way ($errs from -ErrorVariable).
+  function Add-ListSource([string]$source, [string]$location, [int]$count, $errs, [string]$note = '') {
+    $errs = @($errs | Where-Object { $_ -and ($_ -is [System.Management.Automation.ErrorRecord] -or $_ -is [System.Exception]) })
+    $states = @($errs | ForEach-Object { Get-FailureState $_ } | Where-Object { $_ -ne 'absent' })
+    $refused = @($states | Where-Object { $_ -eq 'denied' }).Count
+    if (-not $states.Count) { Add-Source $source $location 'read' $count $note 0; return }
+    $first = "$($errs[0].ToString())".Trim()
+    $state = if ($count -gt 0) { 'partial' } elseif ($refused) { 'denied' } else { $states[0] }
+    $text = "$($states.Count) item(s) could not be read; first error: $first"
+    if ($note) { $text = "$note; $text" }
+    Add-Source $source $location $state $count $text $refused
+  }
+
+  # ---- copying a file Windows itself keeps locked (v2.9) ----
+  # Amcache.hve and SRUDB.dat are held open by Windows services, so an ordinary read fails
+  # with a sharing violation. Their contents are then read from the volume (\\.\C:) at the
+  # clusters the file system reports for the file. That is a read: no snapshot is made, no
+  # service is stopped, nothing is written to the volume. It is used for a LOCK only. When
+  # access is REFUSED, the collector records the refusal and moves on; it never works
+  # around one.
+  function Get-NativeFileApi {
+    # kernel32 signatures defined in memory. Add-Type would start the C# compiler and
+    # write temporary files on the host, which this collector may not do.
+    if ('AfaKernel32' -as [type]) { return ('AfaKernel32' -as [type]) }
+    $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly(
+      (New-Object System.Reflection.AssemblyName 'AfaKernel32'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+    $tb = $asm.DefineDynamicModule('AfaKernel32').DefineType('AfaKernel32', 'Public, Class')
+    $di = [System.Runtime.InteropServices.DllImportAttribute]
+    $fields = [System.Reflection.FieldInfo[]]@($di.GetField('SetLastError'), $di.GetField('CharSet'), $di.GetField('PreserveSig'))
+    $values = [object[]]@($true, [System.Runtime.InteropServices.CharSet]::Unicode, $true)
+    $safe = [Microsoft.Win32.SafeHandles.SafeFileHandle]
+    $sigs = @(
+      @{ n = 'CreateFileW'; r = $safe; p = @([string], [uint32], [uint32], [IntPtr], [uint32], [uint32], [IntPtr]) },
+      @{ n = 'GetFileSizeEx'; r = [bool]; p = @($safe, [long].MakeByRefType()) },
+      @{ n = 'DeviceIoControl'; r = [bool]; p = @($safe, [uint32], [byte[]], [uint32], [byte[]], [uint32], [uint32].MakeByRefType(), [IntPtr]) }
+    )
+    foreach ($s in $sigs) {
+      $m = $tb.DefineMethod($s.n, 'Public, Static, PinvokeImpl', $s.r, [type[]]$s.p)
+      $m.SetCustomAttribute((New-Object System.Reflection.Emit.CustomAttributeBuilder(
+        $di.GetConstructor([type[]]@([string])), [object[]]@('kernel32.dll'), $fields, $values)))
+    }
+    return $tb.CreateType()
+  }
+
+  # One FSCTL_GET_RETRIEVAL_POINTERS answer: extent count, starting VCN, then (next VCN, LCN)
+  # pairs. Returns the extents as clusters + LCN (-1 = sparse) and the VCN to go on from.
+  function ConvertFrom-RetrievalPointers([byte[]]$b) {
+    $n = [BitConverter]::ToUInt32($b, 0); $vcn = [BitConverter]::ToInt64($b, 8)
+    $list = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt $n; $i++) {
+      $next = [BitConverter]::ToInt64($b, 16 + 16 * $i); $lcn = [BitConverter]::ToInt64($b, 24 + 16 * $i)
+      [void]$list.Add(@{ clusters = ($next - $vcn); lcn = $lcn }); $vcn = $next
+    }
+    return @{ extents = @($list); next_vcn = $vcn }
+  }
+
+  function Get-FileExtents($api, $handle) {
+    $all = New-Object System.Collections.ArrayList
+    $vcn = [int64]0
+    while ($true) {
+      $out = New-Object byte[] 65552; $got = [uint32]0
+      $ok = $api::DeviceIoControl($handle, [uint32]0x00090073, [BitConverter]::GetBytes($vcn), [uint32]8, $out, [uint32]$out.Length, [ref]$got, [IntPtr]::Zero)
+      $err = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+      if (-not $ok -and $err -ne 234) { throw (New-Object System.ComponentModel.Win32Exception($err)) }   # 234 = more data
+      $r = ConvertFrom-RetrievalPointers $out
+      foreach ($x in $r.extents) { [void]$all.Add($x) }
+      if ($ok) { break }
+      if ($r.next_vcn -le $vcn) { throw 'the file system returned no further extents' }
+      $vcn = $r.next_vcn
+    }
+    return @($all)
+  }
+
+  function Copy-FromVolume([string]$src, [string]$dst) {
+    $api = Get-NativeFileApi
+    $drive = [System.IO.Path]::GetPathRoot($src).TrimEnd('\')          # C:
+    $cluster = [int64](Get-CimInstance Win32_Volume -Filter "DriveLetter='$drive'" -ErrorAction Stop).BlockSize
+    if ($cluster -le 0) { throw "the cluster size of $drive is not known" }
+    $file = $null; $vol = $null; $fs = $null; $to = $null
+    try {
+      # attributes only: this never conflicts with the process that holds the file
+      $file = $api::CreateFileW($src, [uint32]0x80, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero)
+      if ($file.IsInvalid) { throw (New-Object System.ComponentModel.Win32Exception([System.Runtime.InteropServices.Marshal]::GetLastWin32Error())) }
+      $size = [long]0
+      if (-not $api::GetFileSizeEx($file, [ref]$size)) { throw 'the file size could not be read' }
+      $extents = @(Get-FileExtents $api $file)
+      $vol = $api::CreateFileW("\\.\$drive", [uint32]2147483648, [uint32]3, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero)
+      if ($vol.IsInvalid) { throw (New-Object System.ComponentModel.Win32Exception([System.Runtime.InteropServices.Marshal]::GetLastWin32Error())) }
+      $fs = New-Object System.IO.FileStream($vol, [System.IO.FileAccess]::Read, 4096, $false)
+      $to = [System.IO.File]::Create($dst)
+      $chunk = [int]([math]::Max($cluster, 1048576 - (1048576 % $cluster)))
+      $buf = New-Object byte[] $chunk
+      $left = $size
+      foreach ($x in $extents) {
+        $bytes = [int64]$x.clusters * $cluster
+        if ($x.lcn -ge 0) { [void]$fs.Seek([int64]$x.lcn * $cluster, [System.IO.SeekOrigin]::Begin) }
+        while ($bytes -gt 0 -and $left -gt 0) {
+          $want = [int][math]::Min([int64]$chunk, $bytes)
+          if ($x.lcn -ge 0) {
+            $n = $fs.Read($buf, 0, $want)
+            if ($n -le 0) { throw 'the volume returned no data' }
+          } else { [Array]::Clear($buf, 0, $want); $n = $want }
+          $to.Write($buf, 0, [int][math]::Min([int64]$n, $left))
+          $left -= [math]::Min([int64]$n, $left); $bytes -= $n
+        }
+      }
+      if ($left -gt 0) { throw "$left byte(s) of the file have no cluster on the volume" }
+      $after = @(Get-FileExtents $api $file)
+      $same = ((@($extents | ForEach-Object { "$($_.clusters):$($_.lcn)" }) -join ',') -eq (@($after | ForEach-Object { "$($_.clusters):$($_.lcn)" }) -join ','))
+      return $same
+    } finally {
+      if ($to) { $to.Dispose() }
+      if ($fs) { $fs.Dispose() }
+      if ($vol) { $vol.Dispose() }
+      if ($file) { $file.Dispose() }
+    }
+  }
+
+  # Copy one file: an ordinary shared read first, the volume only when the file is locked.
+  # Returns what happened; never throws.
+  function Copy-SourceFile([string]$src, [string]$dst) {
+    $r = [ordered]@{ state = 'read'; method = 'file read'; detail = '' }
+    $in = $null; $to = $null
+    try {
+      $in = New-Object System.IO.FileStream($src, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,
+              ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+      $to = [System.IO.File]::Create($dst)
+      $in.CopyTo($to)
+      return $r
+    } catch {
+      $r.state = Get-FailureState $_; $r.detail = "$($_.Exception.GetBaseException().Message)".Trim()
+    } finally { if ($to) { $to.Dispose() }; if ($in) { $in.Dispose() } }
+    if ($r.state -ne 'locked') { if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue }; return $r }
+    try {
+      $same = Copy-FromVolume $src $dst
+      $r.state = 'read'; $r.method = 'volume read'
+      $r.detail = 'the file was locked by Windows, so its clusters were read from the volume while it was in use'
+      if (-not $same) { $r.detail += '; its clusters moved during the read, so parts of the copy may be inconsistent' }
+    } catch {
+      $why = Get-FailureState $_
+      $r.state = if ($why -eq 'denied') { 'denied' } else { 'locked' }
+      $r.method = 'volume read'
+      $r.detail = "locked, and the volume read failed: $("$($_.Exception.GetBaseException().Message)".Trim())"
+      if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue }
+    }
+    return $r
   }
 
   function Cat-RegKey([string]$key) {
@@ -802,7 +986,7 @@ $CollectCore = {
       log = $log; event_id = $id; window_start = $startUtc.ToString('o'); note = "$($target.Note)"
       read = 0; kept = 0; complete = $true; complete_since = ''; first_of_combination = 0
       repeats_not_kept = 0; computer_accounts_counted = 0; self_skipped = 0
-      oldest_read = ''; newest_read = ''; server_filter = $false; error = ''; repeats = @()
+      oldest_read = ''; newest_read = ''; server_filter = $false; error = ''; state = 'read'; repeats = @()
     }
     $rows = New-Object System.Collections.ArrayList
     $since = $startUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")
@@ -855,9 +1039,10 @@ $CollectCore = {
         } finally { $evt.Dispose() }
       }
     } catch [System.Diagnostics.Eventing.Reader.EventLogNotFoundException] {
-      $cov.error = 'log not found on this host'
+      $cov.error = 'log not found on this host'; $cov.state = 'absent'
     } catch {
-      $cov.error = $_.Exception.Message.Trim()
+      $cov.error = $_.Exception.Message.Trim(); $cov.state = Get-FailureState $_
+      if ($cov.read) { $cov.state = 'partial'; $cov.complete = $false; $cov.complete_since = $cov.oldest_read }
     } finally { if ($reader) { $reader.Dispose() } }
 
     if ($cov.complete) {
@@ -895,7 +1080,7 @@ $CollectCore = {
           } finally { $evt.Dispose() }
         }
       } catch {
-        $cov.error = "second pass: $($_.Exception.Message.Trim())"
+        $cov.error = "second pass: $($_.Exception.Message.Trim())"; $cov.state = 'partial'
       } finally { if ($reader) { $reader.Dispose() } }
       # for logons, say exactly which repeats were counted and not kept
       if ($id -eq 4624 -or $id -eq 4625) {
@@ -1002,7 +1187,7 @@ $CollectCore = {
   }
 
   # processes (read-only): pid, ppid, image, command line, owner
-  $processes = @(Get-CimInstance Win32_Process | ForEach-Object {
+  $processes = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
     $pidInt = [int]$_.ProcessId
     [ordered]@{
       pid = $_.ProcessId; ppid = $_.ParentProcessId
@@ -1012,6 +1197,8 @@ $CollectCore = {
       hash = ''
     }
   })
+
+  Add-ListSource 'processes' 'Win32_Process' $processes.Count $srcErr
 
   # optional: hash process images (slower) for the full profile
   if ($CollectionProfile -eq 'full') {
@@ -1024,13 +1211,15 @@ $CollectCore = {
 
   # network connections joined to owning process
   $procById = @{}; foreach ($p in $processes) { $procById[[int]$p.pid] = $p.name }
-  $network = @(Get-NetTCPConnection -ErrorAction SilentlyContinue | ForEach-Object {
+  $network = @(Get-NetTCPConnection -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
     [ordered]@{
       proto = 'tcp'; local = "$($_.LocalAddress):$($_.LocalPort)"
       remote = "$($_.RemoteAddress):$($_.RemotePort)"; state = "$($_.State)"
       pid = $_.OwningProcess; process = $procById[[int]$_.OwningProcess]
     }
   })
+
+  Add-ListSource 'network connections' 'Get-NetTCPConnection' $network.Count $srcErr
 
   # autoruns / registry persistence (normalized rows)
   $registry = New-Object System.Collections.ArrayList
@@ -1040,8 +1229,11 @@ $CollectCore = {
     'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
   )
   foreach ($rk in $runKeys) {
-    if (Test-Path $rk) {
-      $props = Get-ItemProperty $rk
+    $before = $registry.Count
+    $props = $null
+    try { $props = Get-ItemProperty -LiteralPath $rk -ErrorAction Stop }
+    catch { Add-Source 'run keys' $rk (Get-FailureState $_) 0 "$($_.Exception.Message)"; continue }
+    if ($props) {
       foreach ($n in ($props.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' })) {
         $hive = if ($rk -like 'HKLM*') { 'HKLM' } else { 'HKCU' }
         [void]$registry.Add([ordered]@{
@@ -1050,10 +1242,11 @@ $CollectCore = {
         })
       }
     }
+    Add-Source 'run keys' $rk 'read' ($registry.Count - $before)
   }
 
   # services as registry-style rows (ImagePath + start type)
-  $services = @(Get-CimInstance Win32_Service | ForEach-Object {
+  $services = @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
     [void]$registry.Add([ordered]@{
       hive='HKLM'; key="SYSTEM\CurrentControlSet\Services\$($_.Name)";
       value_name='ImagePath'; value_data="$($_.PathName)"; last_write=''; category='service'
@@ -1068,6 +1261,8 @@ $CollectCore = {
     [ordered]@{ name=$_.Name; display=$_.DisplayName; path=$_.PathName;
                 start=$_.StartMode; state=$_.State; account=$_.StartName; signature=$signed }
   })
+
+  Add-ListSource 'services' 'Win32_Service' $services.Count $srcErr
 
   # program-execution evidence: distinct process images + executables dropped in
   # user-writable directories (the high-value triage subset; full disk = $MFT/Amcache later)
@@ -1100,29 +1295,37 @@ $CollectCore = {
 
   # USBSTOR (removable media history)
   $usbPath = 'HKLM:\SYSTEM\CurrentControlSet\Enum\USBSTOR'
-  if (Test-Path $usbPath) {
-    Get-ChildItem $usbPath -ErrorAction SilentlyContinue | ForEach-Object {
+  if (-not (Test-Path $usbPath)) {
+    Add-Source 'USB storage history' $usbPath 'absent' 0 'no USB storage device has been recorded'
+  } else {
+    $before = $registry.Count
+    Get-ChildItem $usbPath -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
       $fn = (Get-ItemProperty (Join-Path $_.PSPath '*') -Name FriendlyName -ErrorAction SilentlyContinue).FriendlyName
       if ($fn) { [void]$registry.Add([ordered]@{
         hive='HKLM'; key=($_.PSChildName); value_name='FriendlyName'; value_data="$fn";
         last_write=''; category='usbstor' }) }
     }
+    Add-ListSource 'USB storage history' $usbPath ($registry.Count - $before) $srcErr
   }
 
   # scheduled tasks registered on the host (an inventory, not creation events: a task
   # created during the window is the 4698 event; this is what exists at collection)
-  $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object {
+  $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
     $acts = @($_.Actions | ForEach-Object { ("$($_.Execute) $($_.Arguments)").Trim() } | Where-Object { $_ })
     [ordered]@{ path = "$($_.TaskPath)"; name = "$($_.TaskName)"; state = "$($_.State)"
                 author = "$($_.Author)"; date = "$($_.Date)"; user = "$($_.Principal.UserId)"
                 run_level = "$($_.Principal.RunLevel)"; action = ($acts -join '; ') }
   })
 
+  Add-ListSource 'scheduled tasks' 'Get-ScheduledTask' $tasks.Count $srcErr
+
   # local users + admins (a domain controller has no local accounts: Get-LocalUser fails there)
-  $users = @(Get-LocalUser -ErrorAction SilentlyContinue | ForEach-Object {
+  $users = @(Get-LocalUser -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
     [ordered]@{ name=$_.Name; enabled=[bool]$_.Enabled; last_logon=
       $(if ($_.LastLogon) { $_.LastLogon.ToUniversalTime().ToString('o') } else { '' }); groups='' }
   })
+  if ($cs -and [int]$cs.DomainRole -ge 4) { Add-Source 'local users' 'Get-LocalUser' 'absent' 0 'a domain controller has no local accounts' }
+  else { Add-ListSource 'local users' 'Get-LocalUser' $users.Count $srcErr }
   $admins = @((Get-LocalGroupMember -Group 'Administrators' -ErrorAction SilentlyContinue).Name)
   foreach ($u in $users) { if ($admins -contains "$env:COMPUTERNAME\$($u.name)") { $u.groups = 'Administrators' } }
 
@@ -1146,7 +1349,9 @@ $CollectCore = {
         query = $(if ($f) { "$($f.Query)" } else { '' })
         command = "$cmd" })
     }
+    Add-Source 'WMI subscriptions' 'root\subscription' 'read' $wmi.Count
   } catch {
+    Add-Source 'WMI subscriptions' 'root\subscription' $(if ($_.Exception.Message -match 'Invalid namespace') { 'absent' } else { Get-FailureState $_ }) 0 "$($_.Exception.Message)"
     if ($_.Exception.Message -notmatch 'Invalid namespace') {
       [void]$warnings.Add("Could not enumerate WMI subscriptions: $($_.Exception.Message.Trim())")
     }
@@ -1157,8 +1362,16 @@ $CollectCore = {
   # Windows Server ships with prefetch off, so an empty listing there is normal.
   $prefetch = New-Object System.Collections.ArrayList
   $pfDir = Join-Path $env:WINDIR 'Prefetch'
+  # whether Windows was writing prefetch files at all: EnablePrefetcher 0 = off, 1 = programs,
+  # 2 = boot files only, 3 = both; and the SysMain service, which writes them
+  $pfSetting = $null; $pfNote = ''; $srcErr = @()
+  try {
+    $pfSetting = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters' -ErrorAction Stop).EnablePrefetcher
+  } catch { }
+  $sysMain = @($services | Where-Object { $_.name -eq 'SysMain' })
+  $pfNote = "EnablePrefetcher=$(if ($null -eq $pfSetting) { 'not set' } else { $pfSetting }); SysMain service $(if ($sysMain.Count) { "$($sysMain[0].state) ($($sysMain[0].start))" } else { 'not installed' })"
   if (Test-Path $pfDir) {
-    Get-ChildItem -Path $pfDir -Filter *.pf -ErrorAction SilentlyContinue |
+    Get-ChildItem -Path $pfDir -Filter *.pf -ErrorAction SilentlyContinue -ErrorVariable srcErr |
       Select-Object -First 512 | ForEach-Object {
         [void]$prefetch.Add([ordered]@{
           name = ($_.BaseName -split '-')[0]; path = ''; run_count = ''
@@ -1166,20 +1379,30 @@ $CollectCore = {
           prefetch_file = $_.Name })
       }
   }
+  $pfOff = ($null -ne $pfSetting -and @(0, 2) -contains [int]$pfSetting) -or ($sysMain.Count -and "$($sysMain[0].start)" -eq 'Disabled')
+  if ($pfOff) {
+    $left = if ($prefetch.Count) { '; the files listed are older than the setting' } else { '' }
+    Add-Source 'prefetch' $pfDir 'off' $prefetch.Count "Windows is not writing program prefetch files ($pfNote)$left"
+  } elseif (-not (Test-Path $pfDir) -and -not $srcErr.Count) { Add-Source 'prefetch' $pfDir 'absent' 0 $pfNote }
+  else { Add-ListSource 'prefetch' $pfDir $prefetch.Count $srcErr $pfNote }
 
   # File-system timeline of user-writable locations — a pragmatic $MFT subset that
   # pins dropper first-write times. Full $MFT parsing (MFTECmd) is an offline ingest path.
   $filesystem = New-Object System.Collections.ArrayList
   foreach ($d in @("$env:PUBLIC", "$env:WINDIR\Temp", "$env:LOCALAPPDATA\Temp",
                    "$env:ProgramData", "$env:USERPROFILE\Downloads")) {
-    if (Test-Path $d) {
-      Get-ChildItem -Path $d -Recurse -File -ErrorAction SilentlyContinue -Force |
+    if (-not (Test-Path $d)) { Add-Source 'file listing' $d 'absent' }
+    else {
+      $before = $filesystem.Count
+      Get-ChildItem -Path $d -Recurse -File -ErrorAction SilentlyContinue -ErrorVariable srcErr -Force |
         Select-Object -First 200 | ForEach-Object {
           [void]$filesystem.Add([ordered]@{
             path = $_.FullName; name = $_.Name
             created = $_.CreationTimeUtc.ToString('o'); modified = $_.LastWriteTimeUtc.ToString('o')
             mft_modified = ''; size = [int64]$_.Length; is_directory = $false })
         }
+      $n = $filesystem.Count - $before
+      Add-ListSource 'file listing' $d $n $srcErr $(if ($n -ge 200) { 'only the first 200 files were listed' } else { '' })
     }
   }
 
@@ -1197,13 +1420,19 @@ $CollectCore = {
       }
   }
 
-  # Shimcache/Amcache: AppCompatCache is a binary registry blob and Amcache.hve is
-  # locked live; both are parsed offline. Record presence and point to the ingest path.
+  # Shimcache: the AppCompatCache registry value, taken whole. Windows writes it at shutdown,
+  # so it shows the host as it was when it last went down. The analyzer decodes the bytes
+  # (afa/execution.py), so another examiner can decode the same bytes with another tool.
   $shimcache = @()
-  if ($CollectionProfile -eq 'full' -and
-      (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\AppCompatCache')) {
-    [void]$warnings.Add("Shimcache/Amcache need offline parsing (AppCompatCacheParser / AmcacheParser); none parsed live. Ingest the parsed CSV with --shimcache.")
-  }
+  $appCompat = ''
+  $shimKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\AppCompatCache'
+  try {
+    $blob = (Get-ItemProperty -LiteralPath $shimKey -Name AppCompatCache -ErrorAction Stop).AppCompatCache
+    if ($blob -and $blob.Length) {
+      $appCompat = [Convert]::ToBase64String([byte[]]$blob)
+      Add-Source 'shimcache' $shimKey 'read' 1 "$($blob.Length) bytes, decoded by the analyzer" 0 'registry value'
+    } else { Add-Source 'shimcache' $shimKey 'absent' 0 'the value is empty' }
+  } catch { Add-Source 'shimcache' $shimKey (Get-FailureState $_) 0 "$($_.Exception.Message)" }
 
   # ---- event logs: each event ID over the window, with its coverage recorded ----
   $events = New-Object System.Collections.ArrayList
@@ -1294,6 +1523,66 @@ $CollectCore = {
     }
   }
 
+  # ---- Amcache.hve and SRUDB.dat, copied whole (v2.9) ----
+  # Amcache lists programs and drivers Windows inventoried, with a SHA-1. SRUM (SRUDB.dat)
+  # holds about a month or two of network bytes and resource use per program and account.
+  # Both are parsed by the analyzer from the copies, never on the host.
+  $rawFiles = New-Object System.Collections.ArrayList
+  $wanted = @(
+    @{ source = 'amcache'; path = (Join-Path $env:WINDIR 'appcompat\Programs\Amcache.hve'); main = $true },
+    @{ source = 'amcache'; path = (Join-Path $env:WINDIR 'appcompat\Programs\Amcache.hve.LOG1') },
+    @{ source = 'amcache'; path = (Join-Path $env:WINDIR 'appcompat\Programs\Amcache.hve.LOG2') },
+    @{ source = 'srum'; path = (Join-Path $env:WINDIR 'System32\sru\SRUDB.dat'); main = $true }
+  )
+  $fileStage = if ($FileStageDir) { $FileStageDir } else { $rawStage }
+  if ($ExportRawLogs -and $FileStageDir) {
+    try { New-Item -ItemType Directory -Force -Path $FileStageDir -ErrorAction Stop | Out-Null } catch { $fileStage = '' }
+  }
+  foreach ($w in $wanted) {
+    if (-not $ExportRawLogs) {
+      if ($w.main) { Add-Source $w.source $w.path 'skipped' 0 '-NoRawLogs: raw files were not copied' }
+      continue
+    }
+    if (-not $fileStage) {
+      if ($w.main) { Add-Source $w.source $w.path 'failed' 0 'there was no folder to copy it into; see the warnings' }
+      continue
+    }
+    $file = Split-Path -Leaf $w.path
+    $dest = Join-Path $fileStage $file
+    $c = Copy-SourceFile $w.path $dest
+    if (-not $w.main -and $c.state -eq 'absent') { continue }
+    $entry = [ordered]@{ source = $w.source; path = $w.path; file = $file; size = 0; source_sha256 = ''
+                         exported_at = ''; method = $c.method; note = $c.detail; error = '' }
+    if ($c.state -eq 'read') {
+      try {
+        $entry.size = (Get-Item -LiteralPath $dest).Length
+        $entry.source_sha256 = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+        $entry.exported_at = (Get-Date).ToUniversalTime().ToString('o')
+      } catch { $entry.error = "$($_.Exception.Message)".Trim(); $c.state = 'failed'; $c.detail = $entry.error }
+    } else { $entry.error = "$($c.state): $($c.detail)" }
+    if ($w.main -or $c.state -ne 'read') {
+      Add-Source $w.source $w.path $c.state $(if ($c.state -eq 'read') { 1 } else { 0 }) $c.detail 0 $c.method
+    }
+    if ($w.main -and @('denied', 'locked', 'failed') -contains $c.state) {
+      [void]$warnings.Add("$($w.path) was not collected ($($c.state)): $($c.detail)")
+    }
+    if ($c.state -ne 'absent') { [void]$rawFiles.Add($entry) }
+  }
+
+  # each event log as one source: read, partial, absent, denied ...
+  foreach ($g in @($eventCoverage | Group-Object { $_.log })) {
+    $st = @($g.Group | ForEach-Object { "$($_.state)" } | Select-Object -Unique)
+    $state = if ($st.Count -eq 1) { $st[0] } else { 'partial' }
+    $kept = 0; foreach ($r in $g.Group) { $kept += [int]$r.kept }
+    $why = @($g.Group | Where-Object { $_.error } | ForEach-Object { "$($_.error)" } | Select-Object -Unique) -join '; '
+    Add-Source 'event log' "$($g.Name)" $state $kept $why
+  }
+  $refused = @($sources | Where-Object { @('denied', 'locked') -contains $_.state })
+  if ($refused.Count) {
+    [void]$warnings.Add("$($refused.Count) source(s) were refused or locked and are NOT covered by this package: $(@($refused | ForEach-Object { "$($_.source) ($($_.location))" }) -join '; ')")
+  }
+  $coverage.sources = @($sources)
+
   $extra = @{ channel_counts = $channelCounts }
   if ($CollectionProfile -eq 'full') {
     $extra.dns = @(Get-DnsClientCache -ErrorAction SilentlyContinue |
@@ -1306,7 +1595,7 @@ $CollectCore = {
     programs = $programs; events = $events; sysmon = $sysmon; extra = $extra
     prefetch = $prefetch; shimcache = $shimcache; filesystem = $filesystem
     browser = $browser; wmi = $wmi; tasks = $tasks; coverage = $coverage
-    raw_logs = $rawLogs; raw_stage = $rawStage
+    raw_logs = $rawLogs; raw_stage = $rawStage; raw_files = $rawFiles; app_compat_cache = $appCompat
     warnings = $warnings
   }
 }
@@ -1412,40 +1701,47 @@ function New-PackageDir([string]$targetName) {
   return $dir
 }
 
-function New-RawRecord($r) {
-  [ordered]@{ channel = "$($r.channel)"; name = "evtx/$($r.file)"; sha256 = ''; source_sha256 = "$($r.source_sha256)"
-              size = $r.size; match = $false; exported_at = "$($r.exported_at)"; error = "$($r.error)" }
+function New-RawRecord($r, [string]$folder = 'evtx') {
+  $e = [ordered]@{ channel = "$($r.channel)"; name = "$folder/$($r.file)"; sha256 = ''; source_sha256 = "$($r.source_sha256)"
+                   size = $r.size; match = $false; exported_at = "$($r.exported_at)"; error = "$($r.error)" }
+  if ($folder -ne 'evtx') {   # a copied file, not an event log: where it was and how it was read
+    $e.Remove('channel')
+    $e.source = "$($r.source)"; $e.path = "$($r.path)"; $e.method = "$($r.method)"; $e.note = "$($r.note)"
+  }
+  return $e
 }
 
-# Raw logs of a LOCAL run: exported straight into the package's evtx folder.
+# Raw logs and files of a LOCAL run: they were written straight into the package's folders.
 function Get-LocalRawLogs($res, [string]$dir) {
-  $out = [ordered]@{ entries = @(); staging = [ordered]@{ mode = 'off'; target_path = ''; removed = $null
-                                                         note = '-NoRawLogs: raw event logs were not exported' } }
+  $out = [ordered]@{ entries = @(); files = @(); staging = [ordered]@{ mode = 'off'; target_path = ''; removed = $null
+                                                         note = '-NoRawLogs: raw event logs and files were not exported' } }
   if ($NoRawLogs) { return $out }
-  $entries = @()
-  foreach ($r in @($res.raw_logs)) {
-    $e = New-RawRecord $r
-    if (-not $e.error) {
-      $p = Join-Path (Join-Path $dir 'evtx') "$($r.file)"
-      if (Test-Path -LiteralPath $p) {
-        $e.sha256 = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
-        $e.match = ($e.sha256 -eq $e.source_sha256)
-      } else { $e.error = 'the export is not in the package folder' }
+  foreach ($set in @(@{ rows = $res.raw_logs; folder = 'evtx'; to = 'entries' }, @{ rows = $res.raw_files; folder = 'raw'; to = 'files' })) {
+    $entries = @()
+    foreach ($r in @($set.rows | Where-Object { $_ })) {
+      $e = New-RawRecord $r $set.folder
+      if (-not $e.error) {
+        $p = Join-Path (Join-Path $dir $set.folder) "$($r.file)"
+        if (Test-Path -LiteralPath $p) {
+          $e.sha256 = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
+          $e.match = ($e.sha256 -eq $e.source_sha256)
+        } else { $e.error = 'the export is not in the package folder' }
+      }
+      $entries += $e
     }
-    $entries += $e
+    $out[$set.to] = $entries
   }
-  $out.entries = $entries
   $out.staging = [ordered]@{ mode = 'package'; target_path = ''; removed = $null
-                             note = "exported straight into the package's evtx folder" }
+                             note = "exported straight into the package's evtx and raw folders" }
   return $out
 }
 
-# Raw logs of a REMOTE run: staged on the target, copied back over the same session,
-# hashed on this workstation and compared with the hash taken on the target, then the
-# staging folder is deleted. Only a folder this collector made (Temp\AFA-<12 hex>) is touched.
+# Raw logs and files of a REMOTE run: staged on the target, copied back over the same
+# session, hashed on this workstation and compared with the hash taken on the target, then
+# the staging folder is deleted. Only a folder this collector made (Temp\AFA-<12 hex>) is touched.
 function Receive-RawLogs($session, $res, [string]$dir) {
-  $out = [ordered]@{ entries = @(); staging = [ordered]@{ mode = 'off'; target_path = ''; removed = $null
-                                                         note = '-NoRawLogs: raw event logs were not exported' } }
+  $out = [ordered]@{ entries = @(); files = @(); staging = [ordered]@{ mode = 'off'; target_path = ''; removed = $null
+                                                         note = '-NoRawLogs: raw event logs and files were not exported' } }
   if ($NoRawLogs) { return $out }
   $stage = "$($res.raw_stage)"
   if (-not $stage) {
@@ -1453,22 +1749,25 @@ function Receive-RawLogs($session, $res, [string]$dir) {
                                note = 'the target could not create its staging folder; see the warnings' }
     return $out
   }
-  $evtx = Join-Path $dir 'evtx'
-  New-Item -ItemType Directory -Force -Path $evtx | Out-Null
-  $entries = @()
-  foreach ($r in @($res.raw_logs)) {
-    $e = New-RawRecord $r
-    if (-not $e.error) {
-      try {
-        # the target's path is built as a string: Join-Path would look for its drive on THIS machine
-        Copy-Item -FromSession $session -LiteralPath ("$stage\" + "$($r.file)") -Destination (Join-Path $evtx "$($r.file)") -ErrorAction Stop
-        $e.sha256 = (Get-FileHash -LiteralPath (Join-Path $evtx "$($r.file)") -Algorithm SHA256).Hash
-        $e.match = ($e.sha256 -eq $e.source_sha256)
-        if (-not $e.match) { $e.error = 'the hash taken on this workstation does not match the hash taken on the target' }
-      } catch { $e.error = "copy from the target failed: $($_.Exception.Message.Trim())" }
+  foreach ($set in @(@{ rows = $res.raw_logs; folder = 'evtx'; to = 'entries' }, @{ rows = $res.raw_files; folder = 'raw'; to = 'files' })) {
+    $here = Join-Path $dir $set.folder
+    New-Item -ItemType Directory -Force -Path $here | Out-Null
+    $entries = @()
+    foreach ($r in @($set.rows | Where-Object { $_ })) {
+      $e = New-RawRecord $r $set.folder
+      if (-not $e.error) {
+        try {
+          # the target's path is built as a string: Join-Path would look for its drive on THIS machine
+          Copy-Item -FromSession $session -LiteralPath ("$stage\" + "$($r.file)") -Destination (Join-Path $here "$($r.file)") -ErrorAction Stop
+          $e.sha256 = (Get-FileHash -LiteralPath (Join-Path $here "$($r.file)") -Algorithm SHA256).Hash
+          $e.match = ($e.sha256 -eq $e.source_sha256)
+          if (-not $e.match) { $e.error = 'the hash taken on this workstation does not match the hash taken on the target' }
+        } catch { $e.error = "copy from the target failed: $($_.Exception.Message.Trim())" }
+      }
+      if ($e.error) { Write-Warning "  $($session.ComputerName): raw copy of '$($r.file)': $($e.error)" }
+      $entries += $e
     }
-    if ($e.error) { Write-Warning "  $($session.ComputerName): raw log '$($e.channel)': $($e.error)" }
-    $entries += $e
+    $out[$set.to] = $entries
   }
   $removed = $false
   if ($stage -match '\\Temp\\AFA-[0-9a-f]{12}$') {
@@ -1478,7 +1777,6 @@ function Receive-RawLogs($session, $res, [string]$dir) {
     } catch { Write-Warning "  $($session.ComputerName): could not remove the staging folder ${stage}: $($_.Exception.Message.Trim())" }
   }
   if (-not $removed) { Write-Warning "  $($session.ComputerName): the staging folder $stage is still on the target" }
-  $out.entries = $entries
   $out.staging = [ordered]@{ mode = 'remote-temp'; target_path = $stage; removed = $removed
                              note = 'exported on the target into this folder, copied back over the WinRM session, hash-checked on both ends, then the folder was deleted' }
   return $out
@@ -1525,6 +1823,25 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
     if ($r.sha256 -and -not $r.error) { $entries += [ordered]@{ name = $r.name; sha256 = $r.sha256; count = 0; raw = $true } }
   }
 
+  # the copied files (Amcache.hve, SRUDB.dat) likewise, and the shimcache registry value,
+  # which came back in memory and is written here
+  foreach ($r in @($raw.files | Where-Object { $_ })) {
+    if ($r.sha256 -and -not $r.error) { $entries += [ordered]@{ name = $r.name; sha256 = $r.sha256; count = 0; raw = $true } }
+  }
+  $rawFileList = @($raw.files | Where-Object { $_ })
+  if ($result.app_compat_cache) {
+    $rawDir = Join-Path $dir 'raw'
+    New-Item -ItemType Directory -Force -Path $rawDir | Out-Null
+    $shimPath = Join-Path $rawDir 'AppCompatCache.bin'
+    $bytes = [Convert]::FromBase64String("$($result.app_compat_cache)")
+    [System.IO.File]::WriteAllBytes($shimPath, $bytes)
+    $shimHash = (Get-FileHash -LiteralPath $shimPath -Algorithm SHA256).Hash
+    $entries += [ordered]@{ name = 'raw/AppCompatCache.bin'; sha256 = $shimHash; count = 0; raw = $true }
+    $rawFileList += [ordered]@{ name = 'raw/AppCompatCache.bin'; sha256 = $shimHash; source_sha256 = ''; size = $bytes.Length; match = $true
+                                exported_at = "$($result.host.collected_at)"; error = ''; source = 'shimcache'; method = 'registry value'
+                                path = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\AppCompatCache\AppCompatCache'; note = '' }
+  }
+
   if (-not $clock) { $clock = [ordered]@{ method = 'none'; note = 'not measured' } }
   $clock.time_source = $result.host.time_source
   $clock.last_sync = $result.host.last_sync
@@ -1543,6 +1860,10 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
     # each event log exported whole: channel, file, hash here and on the target
     raw_logs = @($raw.entries)
     raw_logs_staging = $raw.staging
+    # files copied whole (Amcache.hve, SRUDB.dat, the shimcache value), and what happened to
+    # every source: a refused or locked source is named here, never silently missing
+    raw_files = @($rawFileList)
+    sources = @($result.coverage.sources)
     files = $entries
   }
   [System.IO.File]::WriteAllText((Join-Path $dir 'manifest.json'),
@@ -1593,7 +1914,7 @@ if ($ComputerName) {
     Write-Host ("collecting from {0} host(s), up to {1} at a time ..." -f $sessions.Count, $ThrottleLimit)
     $started = (Get-Date).ToUniversalTime().ToString('o')
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
-      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), ''
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', ''
     Wait-Job -Job $job | Out-Null
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location
@@ -1627,7 +1948,7 @@ if ($ComputerName) {
   }
   $dir = New-PackageDir $env:COMPUTERNAME
   $stage = if ($NoRawLogs) { '' } else { Join-Path $dir 'evtx' }
-  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage
+  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' })
   $raw = Get-LocalRawLogs $res $dir
   Write-Package $res $dir $clock $collection $raw | Out-Null
 }

@@ -1,7 +1,9 @@
 """v2.12: a Velociraptor collection's change journal and $MFT, read beside a host's package."""
 
+import hashlib
 import io
 import json
+import shutil
 import struct
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -308,7 +310,7 @@ class TestTheCollection:
                 data[i + off] |= 1
         p.write_bytes(data)
         assert "protected with a password" in load(p)["error"]
-        assert "No file system journal was given" in file_journal(Evidence())["note"]
+        assert "No file system journal is in this package" in file_journal(Evidence())["note"]
 
     def test_an_unpacked_folder_is_the_same(self, tmp_path):
         with zipfile.ZipFile(VELO) as z:
@@ -376,3 +378,116 @@ class TestAcrossTheTool:
         assert run(app, ["journal", "--package", PKG, "--velociraptor", str(tmp_path / "none.zip")]).exit_code == 1
         assert run(app, ["case", "--packages", CASE, "--velociraptor", "examples/sample-velociraptor"]).exit_code == 0
         assert run(app, ["gui", "--velociraptor", VELO]).exit_code == 1
+
+
+# --------------------------------------------------------------------------
+# v2.14: the journal AFA's own collector saved
+# --------------------------------------------------------------------------
+def rec(name, reason=0x100, ref=(1000, 1), parent=(40, 1), at=T0, usn=0, folder=False):
+    """One USN_RECORD_V2, as FSCTL_READ_USN_JOURNAL and FSCTL_ENUM_USN_DATA give it."""
+    text = name.encode("utf-16-le")
+    size = (60 + len(text) + 7) & ~7
+    when = int((at - datetime(1601, 1, 1, tzinfo=timezone.utc)).total_seconds() * 10_000_000)
+    return struct.pack("<IHHQQqqIIIIHH", size, 2, 0, ref[1] << 48 | ref[0], parent[1] << 48 | parent[0], usn, when, reason, 0, 0, 0x10 if folder else 0x20,
+                       len(text), 60) .ljust(60, b"\0") + text.ljust(size - 60, b"\0")
+
+
+TOP = (5, 5)
+FOLDERS = b"".join([rec(".", 0, TOP, TOP, folder=True), rec("Users", 0, (40, 1), TOP, folder=True), rec("Public", 0, (41, 1), (40, 1), folder=True)])
+
+
+def packed(tmp_path, records, folders=FOLDERS, row=None, listed=True, sources=None):
+    """The sample case's DB-02 with a change journal its own collector saved."""
+    dst = tmp_path / "db-02"
+    shutil.copytree(PKG, dst)
+    m = json.loads((dst / "manifest.json").read_text())
+    rows = [{"drive": "C:", "state": "read", "detail": "", "file": "UsnJrnl_C.bin", "folders_file": "Folders_C.bin", **(row or {})}]
+    for name, data in (("raw/UsnJrnl_C.bin", b"".join(records)), ("raw/Folders_C.bin", folders), ("journal.json", json.dumps(rows).encode())):
+        (dst / name).write_bytes(data)
+        sha = hashlib.sha256(data).hexdigest().upper()
+        m["files"] = [f for f in m["files"] if f["name"] != name] + ([{"name": name, "sha256": sha, "count": 1}] if listed or name == "journal.json" else [])
+        if name.startswith("raw/"):
+            m["raw_files"].append({"name": name, "sha256": sha, "source_sha256": sha, "size": len(data), "match": True, "error": "", "source": "change journal", "method": "volume query"})
+    (dst / "manifest.json").write_text(json.dumps(m))
+    return dst
+
+
+class TestOurOwnCollectorsJournal:
+    def test_a_deleted_program_with_its_whole_path_and_record(self, tmp_path):
+        r = file_journal(load_package(packed(tmp_path, [rec("evil.exe", 0x200, parent=(41, 1), usn=4096)]))[0])
+        assert [(d["path"], d["source"]) for d in r["deletions"]] == [("C:\\Users\\Public\\evil.exe", "raw/UsnJrnl_C.bin, USN 4096")]
+        assert r["present"] and "Read from the host itself by AFA's collector" in r["note"] and "operator's statement" not in r["note"]
+        assert r["file"]["sha256"] and any("names they had at collection" in x for x in r["limits"])
+
+    def test_the_same_rules_date_the_encryption(self, tmp_path):
+        rows = []
+        for i in range(400):
+            at, ref, parent = T0 + timedelta(seconds=i), (1000 + i, 1), (100 + i % 20, 1)
+            rows += [rec(f"a{i}.docx", 0x1000, ref, parent, at, 8 * i), rec(f"a{i}.docx.k7", 0x2000, ref, parent, at, 8 * i + 4)]
+        rows += [rec("READ_ME_NOW.txt", 0x100, (9000 + i, 1), (100 + i, 1), T0, 9000 + i) for i in range(20)]
+        folders = FOLDERS + b"".join(rec(f"F{i}", 0, (100 + i, 1), TOP, folder=True) for i in range(20))
+        pkg = packed(tmp_path, rows, folders)
+        (pkg / "file_scan.json").unlink()
+        m = json.loads((pkg / "manifest.json").read_text())
+        m["files"] = [f for f in m["files"] if f["name"] != "file_scan.json"]
+        (pkg / "manifest.json").write_text(json.dumps(m))
+        i = encryption_activity(load_package(pkg)[0])["findings"][0]
+        assert i["window"]["start"].startswith("2026-05-02T10:00:00") and "C:\\F0\\a0.docx" in i["evidence"][0] and "raw/UsnJrnl_C.bin" in i["evidence"][0]
+
+    def test_a_folder_that_is_gone_is_named_from_the_journal_and_an_unknown_one_is_said(self, tmp_path):
+        gone = [rec("Temp7", 0x100, (77, 3), (41, 1), folder=True, usn=1), rec("a.exe", 0x200, (300, 1), (77, 3), usn=2), rec("Temp7", 0x200, (77, 3), (41, 1), folder=True, usn=3),
+                rec("b.exe", 0x200, (301, 1), (77, 4), usn=4)]                         # the number was given out again: another folder
+        r = file_journal(load_package(packed(tmp_path, gone))[0])
+        assert [d["path"] for d in r["deletions"]] == ["C:\\Users\\Public\\Temp7\\a.exe"]
+        assert "1 change(s) were in a folder whose name is not known any more" in r["note"]
+
+    def test_a_loop_of_folders_or_junk_never_stops_the_package(self, tmp_path):
+        loop = rec("a", 0, (50, 1), (51, 1), folder=True) + rec("b", 0, (51, 1), (50, 1), folder=True)
+        assert file_journal(load_package(packed(tmp_path / "1", [rec("x.exe", 0x200, parent=(50, 1))], loop))[0])["present"]
+        ev = load_package(packed(tmp_path / "2", [b"junk" * 999], b"\x01" * 777))[0]
+        assert not file_journal(ev)["present"] and "not a clean result" in file_journal(ev)["note"]
+
+    @pytest.mark.parametrize("state, words", [("off", "not read (off: no journal)"), ("denied", "not read (denied: no journal)")])
+    def test_a_drive_without_one_is_never_clean(self, tmp_path, state, words):
+        ev = load_package(packed(tmp_path, [], row={"state": state, "detail": "no journal", "file": "", "folders_file": ""}))[0]
+        r = file_journal(ev)
+        assert not r["present"] and words in r["note"] and "not a clean result" in r["note"]
+
+    def test_what_was_not_read_is_said_beside_what_was(self, tmp_path):
+        r = file_journal(load_package(packed(tmp_path, [rec("evil.exe", 0x200, parent=(41, 1))], row={"state": "partial", "detail": "only the newest 256 MB were read"}))[0])
+        assert r["present"] and "read in part (partial: only the newest 256 MB were read)" in r["note"]
+
+    def test_a_copy_outside_the_custody_list_is_not_read_and_a_changed_one_blocks(self, tmp_path):
+        r = file_journal(load_package(packed(tmp_path / "1", [rec("evil.exe", 0x200)], listed=False))[0])
+        assert not r["present"] and "did not arrive intact" in r["note"]
+        p = packed(tmp_path / "2", [rec("evil.exe", 0x200)])
+        (p / "raw/UsnJrnl_C.bin").write_bytes(b"changed")
+        with pytest.raises(ValueError):
+            load_package(p)
+
+    def test_a_velociraptor_collection_comes_first_and_the_rest_is_kept(self, tmp_path):
+        ev = load_package(packed(tmp_path, [rec("evil.exe", 0x200, parent=(41, 1))]))[0]
+        attach(ev, load(VELO))
+        assert "enc.exe" in json.dumps(file_journal(ev)["deletions"]) and "was set aside" in file_journal(ev)["note"]
+        ev = load_package(tmp_path / "db-02")[0]
+        attach(ev, load(collection(tmp_path, mft=[TestTheMft().row("C:\\Users\\Public\\e.exe", False)], host="DB-02")))
+        r = file_journal(ev)
+        assert r["mft_rows"] and r["deletions"][0]["path"].endswith("evil.exe")
+
+    def test_a_case_a_sweep_and_the_command_line_use_it(self, tmp_path):
+        packed(tmp_path, [rec("evil.exe", 0x200, parent=(41, 1))])
+        shutil.copytree(f"{CASE}/web-01", tmp_path / "web-01")
+        case = open_case(tmp_path)
+        assert "raw/UsnJrnl_C.bin" in [h["artifact"] for h in case_find_indicator(case, "evil.exe")["items"]]
+        ok = CliRunner().invoke(app, ["journal", "--package", str(tmp_path / "db-02")])
+        assert ok.exit_code == 0 and "evil.exe" in ok.output
+        assert CliRunner().invoke(app, ["journal", "--package", PKG]).exit_code == 1            # neither has one
+
+    def test_changes_that_are_only_counted_still_set_the_reach(self, tmp_path):
+        rows = [rec("a.txt", 0x2, at=T0 - timedelta(days=2)), rec("evil.exe", 0x200, parent=(41, 1)), rec("a.txt", 0x80000002, at=T0 + timedelta(hours=1))]
+        d = file_journal(load_package(packed(tmp_path, rows))[0])["drives"][0]
+        assert d["records"] == 3 and d["first_created"].startswith("2026-04-30T10:00:00") and d["last_created"].startswith("2026-05-02T11:00:00")
+
+    def test_a_run_that_skipped_it(self):
+        ev = Evidence(host_name="H", coverage={"sources": [{"source": "change journal", "location": "fixed drives", "state": "skipped", "detail": "-JournalSeconds 0"}]})
+        assert "was not read (fixed drives: skipped, -JournalSeconds 0)" in file_journal(ev)["note"]

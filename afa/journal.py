@@ -1,7 +1,10 @@
-"""What the file system itself recorded: a Velociraptor collection's change journal ($UsnJrnl) and $MFT.
+"""What the file system itself recorded: the change journal ($UsnJrnl), and $MFT where it was given.
 
-The operator runs Velociraptor's offline collector; AFA reads what it wrote and neither bundles nor
-downloads it. From a collection (the .zip, or its folder) these are read, one row at a time:
+AFA's own collector (2.14+) saves the journal's records and the names of the drive's folders as Windows
+gives them (raw/UsnJrnl_C.bin and raw/Folders_C.bin, USN_RECORD_V2), and from_package() reads them.
+
+A Velociraptor collection is an optional extra source. The operator runs its offline collector; AFA reads
+what it wrote and neither bundles nor downloads it. From a collection (the .zip, or its folder) these are read:
 
   results of Windows.Forensics.Usn   Timestamp, OSPath, Filename, Reason, MFTId, Sequence, ParentMFTId, Usn ...
   results of Windows.NTFS.MFT        EntryNumber, InUse, OSPath, Created0x10, Created0x30 ...
@@ -26,10 +29,11 @@ import struct
 import zipfile
 import zlib
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import timeutil
+from . import coverage, timeutil
 
 REASONS = {0x1: "DATA_OVERWRITE", 0x2: "DATA_EXTEND", 0x4: "DATA_TRUNCATION", 0x10: "NAMED_DATA_OVERWRITE", 0x20: "NAMED_DATA_EXTEND",
            0x40: "NAMED_DATA_TRUNCATION", 0x100: "FILE_CREATE", 0x200: "FILE_DELETE", 0x400: "EA_CHANGE", 0x800: "SECURITY_CHANGE", 0x1000: "RENAME_OLD_NAME",
@@ -62,6 +66,10 @@ LIMITS = [
     "A raw $UsnJrnl:$J has no folders in it, only names.",
     "Only the files listed here are searched for indicators. The names of ordinary files are counted and not kept.",
 ]
+OWN_LIMITS = LIMITS[:2] + [
+    "Folders have the names they had at collection. A file whose folder was renamed since is shown under the new name.",
+    "The records that deleted files leave in $MFT are not read, only what the journal says of them.",
+    LIMITS[3]]
 # control characters, and the marks that turn text round on screen
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
@@ -73,6 +81,8 @@ def _text(v) -> str:
         return ""
     if not isinstance(v, str):
         raise TypeError("not a text")
+    if v.isprintable():                 # none of the characters below, nor half a surrogate pair
+        return v
     v = v.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
     return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", v)
 
@@ -89,9 +99,14 @@ def _reasons(v) -> set[str]:
     if isinstance(v, str) and v.strip().isdigit():
         v = int(v)
     if isinstance(v, int):
-        return {n for bit, n in REASONS.items() if v & bit}
+        return _reason_names(v)
     words = v if isinstance(v, list) else re.split(r"[\s,|;]+", str(v))
     return {str(w).upper().removeprefix("USN_REASON_") for w in words if w}
+
+
+@lru_cache(maxsize=4096)
+def _reason_names(v: int) -> frozenset[str]:
+    return frozenset(n for bit, n in REASONS.items() if v & bit)
 
 
 def _utc(ts: str) -> str:
@@ -105,7 +120,11 @@ def _utc(ts: str) -> str:
 
 def _span(row: dict, first: str, last: str, ts: str) -> None:
     """Widen a row's first and last time, compared as instants. Records come nearly in order, so the
-    cheap comparison of the whole seconds settles almost all of them."""
+    cheap comparison of the whole seconds settles almost all of them. Two times written alike, in UTC with
+    as many digits, are in the order of their text."""
+    if len(ts) == len(row[first]) == len(row[last]) and ts[-1:] == row[first][-1:] == row[last][-1:] == "Z":
+        row[first], row[last] = min(row[first], ts), max(row[last], ts)
+        return
     if ts[:19] < row[first][:19] or (ts[:19] == row[first][:19] and timeutil.key(ts) < timeutil.key(row[first])):
         row[first] = ts
     if ts[:19] > row[last][:19] or (ts[:19] == row[last][:19] and timeutil.key(ts) > timeutil.key(row[last])):
@@ -202,6 +221,17 @@ class _Journal:
                 old = m.group(1)
                 self._document(old, path[:len(path) - len(name)] + old, name, path, ts, folder, cite)
 
+    def add_others(self, drive: str, others: dict) -> None:
+        """Records that were only counted (usn_records)."""
+        if not others:
+            return
+        first, last = map(_filetime, others["when"])
+        self.records += others["n"]
+        d = self.drives.setdefault(drive, {"drive": drive, "records": 0, "first_created": first, "last_created": last})
+        d["records"] += others["n"]
+        _span(d, "first_created", "last_created", first)
+        _span(d, "first_created", "last_created", last)
+
     def _note(self, low, name, path, folder, ts, cite) -> None:
         if low not in self.made and len(self.made) >= MAX_NAMES:
             for k in [k for k, m in self.made.items() if len(m["folders"]) == 1]:
@@ -297,20 +327,29 @@ class _Mft:
 
 def _filetime(v: int) -> str:
     """A FILETIME (100 ns since 1601) as ISO text with all seven digits."""
+    second = _second(v // 10_000_000)
+    return f"{second}.{v % 10_000_000:07d}Z" if second else ""
+
+
+@lru_cache(maxsize=4096)
+def _second(n: int) -> str:
     from datetime import datetime, timedelta, timezone
     try:
-        d = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=v // 10_000_000)
+        return (datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=n)).strftime("%Y-%m-%dT%H:%M:%S")
     except OverflowError:
         return ""
-    return f"{d:%Y-%m-%dT%H:%M:%S}.{v % 10_000_000:07d}Z"
 
 
 _NOT_ZERO = re.compile(rb"[^\0]")
 
 
-def usn_records(stream):
+NAMED = 0x3300                      # created, deleted, or either half of a rename: the only changes that are looked into
+
+
+def usn_records(stream, others: dict | None = None):
     """The records of a raw $UsnJrnl:$J, skipping the empty start of the sparse file. Records are 8-byte
-    aligned and never cross a 4096-byte page boundary."""
+    aligned and never cross a 4096-byte page boundary. With `others`, records of any other change (written,
+    closed) are only added up there: how many, and the first and last time and record number."""
     buf = b""
     while chunk := stream.read(1 << 20):
         buf += chunk
@@ -335,8 +374,17 @@ def usn_records(stream):
                 ref, parent = int.from_bytes(buf[pos + 8:pos + 24], "little"), int.from_bytes(buf[pos + 24:pos + 40], "little")
                 refs = (ref & 0xFFFFFFFFFFFF, (ref >> 48) & 0xFFFF, parent & 0xFFFFFFFFFFFF)
             if at >= head and at + n <= size and n and not n % 2 and when > 0:
+                if others is not None and not why & NAMED:
+                    if others:
+                        others["n"] += 1
+                        others["when"] = (min(others["when"][0], when), max(others["when"][1], when))
+                        others["usn"] = (min(others["usn"][0], usn), max(others["usn"][1], usn))
+                    else:
+                        others.update(n=1, when=(when, when), usn=(usn, usn))
+                    pos += size
+                    continue
                 yield {"Timestamp": _filetime(when), "Filename": buf[pos + at:pos + at + n].decode("utf-16-le", "replace"), "Reason": why,
-                       "MFTId": refs[0], "Sequence": refs[1], "ParentMFTId": refs[2], "Usn": usn}
+                       "MFTId": refs[0], "Sequence": refs[1], "ParentMFTId": refs[2], "ParentSequence": parent >> 48 & 0xFFFF, "Usn": usn}
                 pos += size
             else:
                 pos += 8
@@ -517,10 +565,114 @@ def merge(have: dict, more: dict) -> bool:
 
 
 def attach(ev, given: dict) -> None:
-    """Put a collection beside a host's package. A collection that names another host is refused."""
+    """Put a collection beside a host's package. A collection that names another host is refused. It comes
+    before the journal in the package itself, which then only fills what the collection lacks."""
     if given["host"] and not names_host(given, ev.host):
         raise ValueError(f"{given['file']} says it is from {given['host']}, and the package is from {ev.host}")
+    own = ev.journal if (ev.journal or {}).get("own") else None
+    if own and given.get("error"):
+        own["unread"].append(f"{given['file']} {given['error']}")
+        return
+    if own and given.get("journal"):
+        given["unread"].append(f"{own['file']}, the journal in the package itself, was set aside for this collection's")
+    elif own:
+        merge(given, own)
     ev.journal = given
+
+
+# --------------------------------------------------------------------------
+# the journal AFA's own collector saved
+# --------------------------------------------------------------------------
+UNKNOWN = "(folder not known)"
+ROOT = 5                            # the record number of every NTFS drive's own top folder
+
+
+def _folders(data: bytes, into: dict, only_new: bool) -> None:
+    """(number, sequence) -> (name, parent's number and sequence) of the folders among USN_RECORD_V2 records."""
+    pos, new = 0, set()
+    while pos + 60 <= len(data):
+        size, major = struct.unpack_from("<IH", data, pos)
+        if major != 2 or size < 60 or size % 8 or pos + size > len(data):
+            pos += 8
+            continue
+        if data[pos + 52] & 0x10:
+            ref, parent = struct.unpack_from("<QQ", data, pos + 8)
+            n, at = struct.unpack_from("<HH", data, pos + 56)
+            if n and not n % 2 and at >= 60 and at + n <= size and (not only_new or ref not in into or ref in new):
+                into[ref] = (_text(data[pos + at:pos + at + n].decode("utf-16-le", "replace")), parent)
+                new.add(ref)
+        pos += size
+
+
+class _Paths:
+    """The path of a folder by its number, climbed once and remembered."""
+
+    def __init__(self, drive: str, names: dict) -> None:
+        self.names, self.known, self.unknown = names, {}, 0
+        self.drive = drive
+
+    def of(self, ref: int) -> str:
+        climbed, at = [], ref
+        while at not in self.known:
+            if at & 0xFFFFFFFFFFFF == ROOT:
+                self.known[at] = self.drive
+            elif at not in self.names or len(climbed) > 255 or at in climbed:
+                self.known[at] = f"{self.drive}\\{UNKNOWN}"
+            else:
+                climbed.append(at)
+                at = self.names[at][1]
+        for ref_ in reversed(climbed):
+            if ref_ not in self.known:
+                self.known[ref_] = f"{self.known[self.names[ref_][1]]}\\{self.names[ref_][0]}"
+        return self.known[ref]
+
+
+def from_package(root: Path, manifest: dict, host: str) -> dict:
+    """The change journals in a verified package, in the shape load() gives; {} when it has none. Only files
+    the custody list covers are read."""
+    fp = root / "journal.json"
+    if not fp.is_file():
+        return {}
+    listed = {f.get("name") for f in manifest.get("files") or [] if isinstance(f, dict)}
+    good = {str(r.get("name")): r for r in manifest.get("raw_files") or []
+            if isinstance(r, dict) and r.get("sha256") and not r.get("error") and r.get("name") in listed and (root / str(r.get("name"))).is_file()}
+    rows = json.loads(fp.read_text(encoding="utf-8-sig"))
+    out = {"file": "", "path": str(root), "sha256": "", "host": host, "read": [], "unread": [], "journal": {}, "mft": {}, "error": "", "own": True}
+    usn, unknown, files = _Journal(), 0, []
+    for r in rows if isinstance(rows, list) else [rows]:
+        if not isinstance(r, dict) or not re.fullmatch(r"[A-Za-z]:", str(r.get("drive") or "")):
+            continue
+        drive, name = str(r["drive"]).upper(), f"raw/{r.get('file')}"
+        if r.get("state") != "read":
+            out["unread"].append(f"The change journal of {drive} was {'read in part' if r.get('state') == 'partial' else 'not read'} ({_text(str(r.get('state')))}: {_text(str(r.get('detail') or 'no detail'))})")
+        if not r.get("file"):
+            continue
+        if name not in good:
+            out["unread"].append(f"The copy of the change journal of {drive} did not arrive intact")
+            continue
+        names: dict = {}
+        dirs = f"raw/{r.get('folders_file')}"
+        if dirs in good:
+            _folders((root / dirs).read_bytes(), names, False)
+        data = (root / name).read_bytes()
+        _folders(data, names, True)                 # folders that are gone by now, from the journal's own records
+        paths, before = _Paths(drive, names), usn.records
+        usn.next_file()
+        others: dict = {}
+        for row in usn_records(io.BytesIO(data), others):
+            row["Drive"] = drive
+            folder = paths.of(row["ParentSequence"] << 48 | row["ParentMFTId"])
+            unknown += folder.endswith(UNKNOWN) or f"{UNKNOWN}\\" in folder
+            row["OSPath"] = f"{folder}\\{row['Filename']}"
+            _add(usn, row, name)
+        usn.add_others(drive, others)
+        files.append(name)
+        out["read"].append({"name": name, "kind": "change journal", "rows": usn.records - before})
+    out["file"], out["sha256"] = " and ".join(files), " and ".join(str(good[f]["sha256"]).upper() for f in files)
+    out["journal"] = usn.result() if usn.records else {}
+    if unknown:
+        out["unread"].append(f"{unknown:,} change(s) were in a folder whose name is not known any more, and are shown as {UNKNOWN}")
+    return out if files or out["unread"] else {}
 
 
 def collections(path: str | Path) -> list[dict]:
@@ -534,17 +686,25 @@ def collections(path: str | Path) -> list[dict]:
 
 
 def file_journal(ev) -> dict:
-    """What the change journal and $MFT of a Velociraptor collection show: how far back they reach, deleted, renamed and new programs in places users can write, and files that gained an extension."""
+    """What the file system's own change journal shows, and $MFT where a Velociraptor collection was given: how far back they reach, deleted, renamed and new programs in places users can write, and files that gained an extension."""
     g = getattr(ev, "journal", None) or {}
     base = {"count": 0, "present": False, "deletions": [], "renames": [], "creations": [], "appended": [], "mft_rows": [], "drives": [], "file": {}, "limits": LIMITS}
+    if g.get("own"):
+        base["limits"] = OWN_LIMITS
     if not g:
-        return {**base, "note": "No file system journal was given (afa journal --package <package> --velociraptor <collection>), so nothing is said about deleted "
+        state = coverage.source_state(ev, "change journal")
+        if state in ("skipped", "failed", "denied", "off", "absent", "locked"):
+            why = "; ".join(f"{r.get('location')}: {r.get('state')}, {str(r.get('detail') or 'no detail').rstrip('.')}" for r in coverage.source_rows(ev) if r.get("source") == "change journal")
+            return {**base, "note": f"The change journal was not read ({why}), so nothing is said about deleted and renamed files. That is not a clean result."}
+        return {**base, "note": "No file system journal is in this package (collector 2.14 or later reads it), and none was given with --velociraptor, so nothing is said about deleted "
                                 "and renamed files. That is not a clean result."}
     file = {k: g.get(k, "") for k in ("file", "sha256", "host", "error", "read")}
     if g.get("error"):
         return {**base, "file": file, "note": f"{g['file']} {g['error']}. Nothing is said about deleted and renamed files. That is not a clean result."}
     j, m = g.get("journal") or {}, g.get("mft") or {}
-    notes = [f"{g['file']} says it is from {g['host']}." if g.get("host") else
+    if g.get("own") and not j and not m:
+        return {**base, "file": file, "note": f"{'. '.join(g.get('unread') or ['The change journal holds no records'])}. Nothing is said about deleted and renamed files. That is not a clean result."}
+    notes = [f"Read from the host itself by AFA's collector ({g['file'] or 'no drive'})." if g.get("own") else f"{g['file']} says it is from {g['host']}." if g.get("host") else
              f"{g['file']} does not name its host: that it is from {ev.host} is the operator's statement."]
     if j:
         notes.append("The change journal covers " + "; ".join(f"{d['drive'] or 'one drive (not named)'} {d['first_created']} to {d['last_created']} ({d['records']:,} records)"

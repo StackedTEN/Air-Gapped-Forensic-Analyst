@@ -59,6 +59,12 @@
   tools, copies of ntds.dit, files that gained a second extension and repeated notes. When
   the time runs out the package says how much was not reached. Raise it on a file server.
 
+.PARAMETER JournalSeconds
+  How long the file system's own change journal may take on each host (default 120; 0 turns it
+  off). Windows records every create, rename and delete there, with the time. It is read
+  through Windows' own read-only volume queries, the newest 128 MB of each NTFS drive, together
+  with the names of the drive's folders. The journal overwrites its oldest records, so collect soon.
+
 .PARAMETER LiveMemorySeconds
   The live memory tier (v2.11), OFF unless you ask for it: how many seconds it may take on
   each host (120 is a good start; 0, the default, leaves it off). It asks Windows what each
@@ -104,13 +110,14 @@ param(
   [string]$TimeReference,
   [switch]$NoRawLogs,
   [ValidateRange(0, 86400)] [int]$FileScanSeconds = 120,
+  [ValidateRange(0, 86400)] [int]$JournalSeconds = 120,
   [ValidateRange(0, 86400)] [int]$LiveMemorySeconds = 0,
   [ValidateRange(0, 86400)] [int]$ProcessMemorySeconds = 0,
   [ValidateRange(1, 256)] [int]$ThrottleLimit = 16,
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
-$CollectorVersion = '2.13.0'
+$CollectorVersion = '2.14.0'
 
 # The live memory tier is its own script. Its text always goes along, so that script blocks an
 # earlier run of it left in the PowerShell log are recognized; it only runs with -LiveMemorySeconds.
@@ -264,7 +271,7 @@ $EventTargets = @(
 # ---- the collection scriptblock; runs locally or on a remote host ----
 $CollectCore = {
   # $ExportRawLogs, not $RawLogs: PowerShell names are case-insensitive, and $rawLogs below is the list
-  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode)
+  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds)
 
   $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)`n$LiveMemoryCode`n$ProcessMemoryCode"   # this code, to recognize its own script blocks
   $warnings = New-Object System.Collections.ArrayList
@@ -340,6 +347,7 @@ $CollectCore = {
     $sigs = @(
       @{ n = 'CreateFileW'; r = $safe; p = @([string], [uint32], [uint32], [IntPtr], [uint32], [uint32], [IntPtr]) },
       @{ n = 'GetFileSizeEx'; r = [bool]; p = @($safe, [long].MakeByRefType()) },
+      @{ n = 'GetFileInformationByHandle'; r = [bool]; p = @($safe, [byte[]]) },
       @{ n = 'DeviceIoControl'; r = [bool]; p = @($safe, [uint32], [byte[]], [uint32], [byte[]], [uint32], [uint32].MakeByRefType(), [IntPtr]) }
     )
     foreach ($s in $sigs) {
@@ -452,6 +460,157 @@ $CollectCore = {
       if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue }
     }
     return $r
+  }
+
+  # ---- the change journal (v2.14) ----
+  # Windows' own record of every create, rename and delete on an NTFS drive, read through the
+  # documented volume queries (winioctl.h): FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL and, for
+  # the names of the folders, FSCTL_ENUM_USN_DATA. All of them only read. The records are saved as
+  # Windows gives them (USN_RECORD_V2), and the analyzer decodes them (afa/journal.py).
+  function Invoke-VolumeQuery($api, $volume, [uint32]$control, [byte[]]$in, [byte[]]$out) {
+    $got = [uint32]0
+    $ok = $api::DeviceIoControl($volume, $control, $in, [uint32]$in.Length, $out, [uint32]$out.Length, [ref]$got, [IntPtr]::Zero)
+    $code = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    return @{ ok = $ok; code = $(if ($ok) { 0 } else { $code }); got = [int]$got }
+  }
+
+  function Get-JournalState($api, $volume) {
+    $out = New-Object byte[] 80
+    $q = Invoke-VolumeQuery $api $volume ([uint32]0x000900F4) (New-Object byte[] 0) $out
+    if (-not $q.ok) { return @{ code = $q.code } }
+    return @{ code = 0; id = [BitConverter]::ToUInt64($out, 0); first = [BitConverter]::ToInt64($out, 8); next = [BitConverter]::ToInt64($out, 16); size = [BitConverter]::ToInt64($out, 40) }
+  }
+
+  # The newest $cap bytes of the journal, up to where it was when this began, into $to (a stream).
+  # A record number is a place in the journal, and a record never crosses a 4096-byte page, so a
+  # read can start at any page.
+  function Read-ChangeJournal($api, $volume, $to, [int64]$cap, $clock, [double]$limitMs) {
+    $r = @{ code = 0; id = ''; first = [int64]0; start = [int64]0; next = [int64]0; reached = [int64]0; size = [int64]0; bytes = [int64]0; complete = $true; overtaken = $false }
+    $j = Get-JournalState $api $volume
+    if ($j.code) { $r.code = $j.code; $r.complete = $false; return $r }
+    $r.id = '{0:x16}' -f $j.id; $r.first = $j.first; $r.next = $j.next; $r.size = $j.size; $at = $j.first
+    if ($j.next - $j.first -gt $cap) { $at = $j.next - $cap; $at += (4096 - $at % 4096) % 4096 }
+    $r.start = $at; $r.reached = $at
+    $out = New-Object byte[] 1048576; $in = New-Object byte[] 40
+    [BitConverter]::GetBytes([uint32]::MaxValue).CopyTo($in, 8); [BitConverter]::GetBytes([uint64]$j.id).CopyTo($in, 32)
+    while ($at -lt $j.next) {
+      if ($clock.ElapsedMilliseconds -gt $limitMs) { $r.complete = $false; break }
+      [BitConverter]::GetBytes([int64]$at).CopyTo($in, 0)
+      $q = Invoke-VolumeQuery $api $volume ([uint32]0x000900BB) $in $out
+      if ($q.code -eq 1181 -and -not $r.overtaken) {                        # the oldest records were overwritten meanwhile: go on from what is left
+        $now = Get-JournalState $api $volume
+        if ($now.code -or $now.id -ne $j.id -or $now.first -le $at) { $r.code = 1181; $r.complete = $false; break }
+        $r.overtaken = $true; $at = $now.first; if (-not $r.bytes) { $r.start = $at }; continue
+      }
+      if (-not $q.ok) { $r.code = $q.code; $r.complete = $false; break }
+      if ($q.got -le 8) { break }
+      $to.Write($out, 8, $q.got - 8); $r.bytes += $q.got - 8
+      $next = [BitConverter]::ToInt64($out, 0)
+      if ($next -le $at) { break }
+      $at = $next; $r.reached = $at
+    }
+    return $r
+  }
+
+  # Every folder of the drive by number, name and parent, so that the journal's names get a path
+  function Read-FolderNames($api, $volume, $to, $clock, [double]$limitMs) {
+    $r = @{ code = 0; folders = 0; files = 0; complete = $true }
+    $out = New-Object byte[] 1048576; $in = New-Object byte[] 24; [BitConverter]::GetBytes([int64]::MaxValue).CopyTo($in, 16)
+    while ($true) {
+      if ($clock.ElapsedMilliseconds -gt $limitMs) { $r.complete = $false; break }
+      $q = Invoke-VolumeQuery $api $volume ([uint32]0x000900B3) $in $out
+      if ($q.code -eq 38) { break }                                         # past the last file
+      if (-not $q.ok) { $r.code = $q.code; $r.complete = $false; break }
+      $o = 8; $end = $q.got
+      while ($o + 60 -le $end) {
+        $n = [BitConverter]::ToInt32($out, $o)
+        if ($n -lt 60 -or $o + $n -gt $end) { break }
+        if ($out[$o + 52] -band 0x10) { $to.Write($out, $o, $n); $r.folders++ } else { $r.files++ }
+        $o += $n
+      }
+      if ($end -le 8 -or [BitConverter]::ToInt64($out, 0) -eq [BitConverter]::ToInt64($in, 0)) { break }
+      [Array]::Copy($out, 0, $in, 0, 8)
+    }
+    return $r
+  }
+
+  function Read-DriveJournal([string]$drive, [string]$folder, [int64]$cap, $clock, [double]$limitMs) {
+    $letter = $drive.Substring(0, 1)
+    $r = [ordered]@{ drive = "${letter}:"; state = 'read'; detail = ''; file = ''; folders_file = ''; journal_id = ''; first_usn = 0; start_usn = 0; next_usn = 0; reached_usn = 0; max_size = 0; bytes = 0
+                     folders = 0; files_seen = 0; folders_complete = $false }
+    $api = Get-NativeFileApi; $vol = $null; $to = $null; $names = $null
+    try {
+      $vol = $api::CreateFileW("\\.\${letter}:", [uint32]2147483648, [uint32]3, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero)
+      $code = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+      if ($vol.IsInvalid) { throw (New-Object System.ComponentModel.Win32Exception($code)) }
+      $file = "UsnJrnl_$letter.bin"; $to = [System.IO.File]::Create((Join-Path $folder $file))
+      $j = Read-ChangeJournal $api $vol $to $cap $clock $limitMs
+      $to.Dispose(); $to = $null
+      if ($j.code -in 1178, 1179) {                                         # being deleted, or not there
+        [System.IO.File]::Delete((Join-Path $folder $file))
+        $r.state = 'off'; $r.detail = "this drive has no change journal: $((New-Object System.ComponentModel.Win32Exception([int]$j.code)).Message)"; return $r
+      }
+      if ($j.code -and -not $j.bytes) { [System.IO.File]::Delete((Join-Path $folder $file)); throw (New-Object System.ComponentModel.Win32Exception([int]$j.code)) }
+      $r.file = $file; $r.journal_id = $j.id; $r.first_usn = $j.first; $r.start_usn = $j.start; $r.next_usn = $j.next; $r.reached_usn = $j.reached; $r.max_size = $j.size; $r.bytes = $j.bytes
+      $r.detail = "$([math]::Round($j.bytes / 1MB, 1)) MB of records"
+      if ($j.start -gt $j.first -and -not $j.overtaken) { $r.state = 'partial'; $r.detail += "; only the newest $([math]::Round($cap / 1MB)) MB were read, older records are still on the host" }
+      if ($j.overtaken) { $r.state = 'partial'; $r.detail += '; the oldest records were overwritten while it was read' }
+      if (-not $j.complete) { $r.state = 'partial'; $r.detail += $(if ($j.code) { "; the read broke off: $((New-Object System.ComponentModel.Win32Exception([int]$j.code)).Message)" } else { '; the time budget ran out before its newest records (raise -JournalSeconds)' }) }
+      $dirs = "Folders_$letter.bin"; $names = [System.IO.File]::Create((Join-Path $folder $dirs))
+      $f = Read-FolderNames $api $vol $names $clock $limitMs
+      $r.folders_file = $dirs; $r.folders = $f.folders; $r.files_seen = $f.files; $r.folders_complete = $f.complete
+      $r.detail += "; $($f.folders) folder names"
+      if (-not $f.complete) { $r.state = 'partial'; $r.detail += ', not all of them, so some paths are not known' }
+    } catch { $r.state = Get-FailureState $_; $r.detail = "$($_.Exception.GetBaseException().Message)".Trim() }
+    finally { if ($to) { $to.Dispose() }; if ($names) { $names.Dispose() }; if ($vol) { $vol.Dispose() } }
+    return $r
+  }
+
+  # The second set of a file's times ($FILE_NAME), which programs cannot set, from its own $MFT record.
+  # Layout: MS-FSCC and the NTFS on-disk record: attributes 0x10 and 0x30, both always inside the record.
+  function ConvertFrom-FileRecord([byte[]]$b, [int]$from, [int]$len) {
+    if ($len -lt 0x38 -or [BitConverter]::ToUInt32($b, $from) -ne 0x454C4946) { return $null }                 # FILE
+    $r = @{ changed = ''; created = ''; modified = ''; record = '' }; $o = $from + [BitConverter]::ToUInt16($b, $from + 0x14); $end = $from + $len
+    $time = { param($at) $v = [BitConverter]::ToInt64($b, $at); if ($v -le 0 -or $v -ge 2650467743999999999) { '' } else { [DateTime]::FromFileTimeUtc($v).ToString('o') } }
+    while ($o + 24 -le $end) {
+      $type = [BitConverter]::ToUInt32($b, $o); $n = [int64][BitConverter]::ToUInt32($b, $o + 4)
+      if ($type -eq [uint32]::MaxValue -or $n -lt 24 -or $o + $n -gt $end) { break }
+      if (-not $b[$o + 8]) {
+        $c = $o + [BitConverter]::ToUInt16($b, $o + 20)
+        if ($type -eq 0x10 -and $c + 32 -le $end) { $r.changed = & $time ($c + 16) }
+        if ($type -eq 0x30 -and $c + 66 -le $end -and $b[$c + 65] -ne 2) { $r.created = & $time ($c + 8); $r.modified = & $time ($c + 16); $r.record = & $time ($c + 24) }     # 2: the short 8.3 name
+      }
+      $o += [int]$n
+    }
+    return $r
+  }
+
+  function Add-RecordTimes($rows, $clock, [double]$limitMs) {
+    $api = Get-NativeFileApi; $vols = @{}; $n = 0; $missed = 0
+    try {
+      foreach ($row in $rows) {
+        if ($row.name -notmatch '\.(exe|dll|sys|scr|com|ps1|bat|cmd|vbs|js|hta|msi)$') { continue }
+        if ($clock.ElapsedMilliseconds -gt $limitMs) { $missed++; continue }
+        $h = $null
+        try {
+          $drive = $row.path.Substring(0, 2)
+          if (-not $vols.ContainsKey($drive)) { $vols[$drive] = $api::CreateFileW("\\.\$drive", [uint32]2147483648, [uint32]3, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero) }
+          if ($vols[$drive].IsInvalid) { $missed++; continue }
+          $h = $api::CreateFileW($row.path, [uint32]0x80, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0x00200000, [IntPtr]::Zero)          # attributes only, no link followed
+          $info = New-Object byte[] 52
+          if ($h.IsInvalid -or -not $api::GetFileInformationByHandle($h, $info)) { $missed++; continue }
+          $number = ([int64][BitConverter]::ToUInt32($info, 44) -shl 32) -bor [int64][BitConverter]::ToUInt32($info, 48)
+          $in = [BitConverter]::GetBytes([int64]($number -band 0xFFFFFFFFFFFF)); $out = New-Object byte[] 8192
+          $q = Invoke-VolumeQuery $api $vols[$drive] ([uint32]0x00090068) $in $out
+          # Windows answers with the nearest record in use when this one is not
+          if (-not $q.ok -or ([BitConverter]::ToInt64($out, 0) -band 0xFFFFFFFFFFFF) -ne ($number -band 0xFFFFFFFFFFFF)) { $missed++; continue }
+          $t = ConvertFrom-FileRecord $out 12 ([math]::Min([int][BitConverter]::ToUInt32($out, 8), $q.got - 12))
+          if (-not $t -or -not $t.created) { $missed++; continue }
+          $row.mft_modified = $t.changed; $row.fn_created = $t.created; $row.fn_modified = $t.modified; $row.fn_record_change = $t.record; $n++
+        } catch { $missed++ } finally { if ($h) { $h.Dispose() } }
+      }
+    } finally { foreach ($v in $vols.Values) { $v.Dispose() } }
+    return @{ read = $n; missed = $missed }
   }
 
   # ---- the file scan (v2.9): names, sizes and times only ----
@@ -1824,7 +1983,7 @@ $CollectCore = {
           [void]$filesystem.Add([ordered]@{
             path = $_.FullName; name = $_.Name
             created = $_.CreationTimeUtc.ToString('o'); modified = $_.LastWriteTimeUtc.ToString('o')
-            mft_modified = ''; size = [int64]$_.Length; is_directory = $false })
+            mft_modified = ''; fn_created = ''; fn_modified = ''; fn_record_change = ''; size = [int64]$_.Length; is_directory = $false })
         }
       $n = $filesystem.Count - $before
       Add-ListSource 'file listing' $d $n $srcErr
@@ -1833,6 +1992,14 @@ $CollectCore = {
         $sources[$sources.Count - 1].detail = ("only the first 200 files were listed. $($sources[$sources.Count - 1].detail)").Trim()
       }
     }
+  }
+
+  if ($JournalSeconds -le 0) { Add-Source 'file record times' '$MFT' 'skipped' 0 '-JournalSeconds 0' }
+  else {
+    try {
+      $t = Add-RecordTimes $filesystem ([System.Diagnostics.Stopwatch]::StartNew()) (1000.0 * [math]::Min($JournalSeconds, 30))
+      Add-Source 'file record times' '$MFT' $(if ($t.missed) { if ($t.read) { 'partial' } else { 'failed' } } else { 'read' }) $t.read "the program files of the file listing$(if ($t.missed) { "; $($t.missed) more could not be read" })"
+    } catch { Add-Source 'file record times' '$MFT' (Get-FailureState $_) 0 "$($_.Exception.Message)" }
   }
 
   # Browser delivery evidence. Live history DBs are locked by the running browser;
@@ -2001,6 +2168,30 @@ $CollectCore = {
     if ($c.state -ne 'absent') { [void]$rawFiles.Add($entry) }
   }
 
+  # ---- the change journal of each fixed drive (v2.14) ----
+  $journals = New-Object System.Collections.ArrayList
+  if ($JournalSeconds -le 0) { Add-Source 'change journal' 'fixed drives' 'skipped' 0 '-JournalSeconds 0' }
+  elseif (-not $ExportRawLogs) { Add-Source 'change journal' 'fixed drives' 'skipped' 0 '-NoRawLogs: raw files were not copied' }
+  elseif (-not $fileStage) { Add-Source 'change journal' 'fixed drives' 'failed' 0 'there was no folder to write it into; see the warnings' }
+  else {
+    try {
+      $clock = [System.Diagnostics.Stopwatch]::StartNew()
+      foreach ($d in @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop)) {
+        if ("$($d.FileSystem)" -ne 'NTFS') { Add-Source 'change journal' "$($d.DeviceID)" 'absent' 0 "the drive is $(if ($d.FileSystem) { $d.FileSystem } else { 'not readable as a file system' }); only NTFS is read"; continue }
+        $j = Read-DriveJournal "$($d.DeviceID)" $fileStage 128MB $clock (1000.0 * $JournalSeconds)
+        foreach ($name in @($j.file, $j.folders_file) | Where-Object { $_ }) {
+          $dest = Join-Path $fileStage $name
+          [void]$rawFiles.Add([ordered]@{ source = 'change journal'; path = "$($j.drive)\`$Extend\`$UsnJrnl"; file = $name; size = (Get-Item -LiteralPath $dest).Length
+                                          source_sha256 = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash; exported_at = (Get-Date).ToUniversalTime().ToString('o')
+                                          method = 'volume query'; note = $(if ($name -eq $j.file) { 'change records as Windows gives them (USN_RECORD_V2)' } else { 'one record per folder of the drive (USN_RECORD_V2)' }); error = '' })
+        }
+        [void]$journals.Add($j)
+        Add-Source 'change journal' $j.drive $j.state $(if ($j.file) { 1 } else { 0 }) $j.detail 0 'volume query'
+        if ($j.state -in 'denied', 'failed') { [void]$warnings.Add("The change journal of $($j.drive) was not collected ($($j.state)): $($j.detail)") }
+      }
+    } catch { Add-Source 'change journal' 'fixed drives' (Get-FailureState $_) 0 "$($_.Exception.Message)" }
+  }
+
   $dnsRows = @()
   if ($CollectionProfile -eq 'full') {
     $dnsRows = @(Get-DnsClientCache -ErrorAction SilentlyContinue -ErrorVariable srcErr | ForEach-Object {
@@ -2115,7 +2306,7 @@ $CollectCore = {
     prefetch = $prefetch; shimcache = $shimcache; filesystem = $filesystem
     browser = $browser; wmi = $wmi; tasks = $tasks; coverage = $coverage
     raw_logs = $rawLogs; raw_stage = $rawStage; raw_files = $rawFiles; app_compat_cache = $appCompat
-    file_scan = $fileScan; transfer_tools = $transferTools; live_memory = $liveMemory; process_memory = $processMemory
+    file_scan = $fileScan; transfer_tools = $transferTools; live_memory = $liveMemory; process_memory = $processMemory; journals = $journals
     warnings = $warnings
   }
 }
@@ -2207,7 +2398,7 @@ $CollectorSha256 = ''
 try { if ($PSCommandPath) { $CollectorSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash } } catch { }
 $Parameters = [ordered]@{
   profile = $CollectionProfile; case_id = $CaseId; operator = $Operator; days = $Days; max_events = $MaxEvents
-  file_scan_seconds = $FileScanSeconds; live_memory_seconds = $LiveMemorySeconds; process_memory_seconds = $ProcessMemorySeconds; hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit
+  file_scan_seconds = $FileScanSeconds; journal_seconds = $JournalSeconds; live_memory_seconds = $LiveMemorySeconds; process_memory_seconds = $ProcessMemorySeconds; hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit
   time_reference = "$TimeReference"; computer_name = @($ComputerName | Where-Object { $_ })
   credential_user = $(if ($Credential) { $Credential.UserName } else { '' }); output_path = "$OutputPath"
 }
@@ -2321,6 +2512,7 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
     'tasks.json'     = $result.tasks
     'sysmon.json'    = $result.sysmon
     'transfer_tools.json' = $result.transfer_tools
+    'journal.json'   = $result.journals
   }
   if ($result.extra.dns) { $files['dns.json'] = $result.extra.dns }   # full profile only
   # write UTF-8 WITHOUT a BOM (PS 5.1 `Out-File -Encoding utf8` adds one, which
@@ -2450,7 +2642,7 @@ if ($ComputerName) {
     Write-Host ("collecting from {0} host(s), up to {1} at a time ..." -f $sessions.Count, $ThrottleLimit)
     $started = (Get-Date).ToUniversalTime().ToString('o')
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
-      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds
     Wait-Job -Job $job | Out-Null
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location
@@ -2484,7 +2676,7 @@ if ($ComputerName) {
   }
   $dir = New-PackageDir $env:COMPUTERNAME
   $stage = if ($NoRawLogs) { '' } else { Join-Path $dir 'evtx' }
-  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode
+  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode $JournalSeconds
   $raw = Get-LocalRawLogs $res $dir
   Write-Package $res $dir $clock $collection $raw | Out-Null
 }

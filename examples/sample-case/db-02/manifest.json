@@ -1,7 +1,7 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.13.0",
+  "collector_version": "2.14.0",
   "live_memory_sha256": "",
   "process_memory_sha256": "",
   "profile": "quick",

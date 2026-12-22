@@ -474,17 +474,17 @@ def memory(package: Path = typer.Option(..., "--package", help="the host's colle
 
 @app.command()
 def journal(package: Path = typer.Option(..., "--package", help="the host's collection package (folder or .zip)"),
-            velociraptor: Path = typer.Option(..., "--velociraptor", help="a Velociraptor collection (.zip or folder), or one of its result files"),
+            velociraptor: Path = typer.Option(None, "--velociraptor", help="a Velociraptor collection (.zip or folder), or one of its result files (optional: the collector reads the journal itself since 2.14)"),
             register: Path = typer.Option(None, "--register", help="also record the collection in this evidence register"),
             question: str = typer.Option("What does the change journal show?", "--ask", help="a question to answer with the collection loaded")):
-    """Read a Velociraptor collection's change journal ($UsnJrnl) and $MFT beside a host's package. AFA does not run Velociraptor."""
+    """Show a host's change journal ($UsnJrnl): the one in its package, or a Velociraptor collection's, with its $MFT, given beside it."""
     ev = _evidence(None, None, None, package, velociraptor=velociraptor)
-    if register and velociraptor.is_file():
+    if register and velociraptor and velociraptor.is_file():
         from .register import intake as _intake
         rows = _intake([velociraptor], register, note=f"Velociraptor collection, given as {ev.host}")
         typer.echo(f"  {len(rows)} file(s) recorded in {register}")
     render_terminal(_build("offline", None).investigate(question, ev))
-    if ev.journal.get("error"):
+    if not ev.journal or ev.journal.get("error"):
         raise typer.Exit(1)
 
 

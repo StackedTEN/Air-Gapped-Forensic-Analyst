@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 from afa import memory
 from afa.cli import app
 from afa.loader import Evidence
+from afa.package import load_package
 from afa.providers import OfflinePlanner
 from afa.tools import map_attack
 
@@ -46,32 +47,85 @@ def test_executable_memory_alone_is_a_lead_and_maps_to_nothing(tmp_path):
     assert ".NET" in memory.memory_analysis(ev)["items"][0]["caveat"]
 
 
-def test_a_program_in_private_memory_with_a_second_sign_is_a_finding(tmp_path):
-    ev = run(tmp_path, malfind=[malfind(mz=True)], ldrmodules=[ldr()], netscan=[net()])
+S8 = {"event_id": 8, "ts": "2026-05-02T09:32:00Z", "target_pid": "5210", "target_image": "C:\\Windows\\System32\\svchost.exe",
+      "detail": "CreateRemoteThread"}
+
+
+def test_a_program_in_private_memory_and_a_remote_thread_is_a_finding(tmp_path):
+    ev = run(tmp_path, sysmon=[S8], malfind=[malfind(mz=True)], netscan=[net()])
     r = memory.memory_analysis(ev)
     top = r["items"][0]
     assert (top["level"], top["technique"], top["pid"]) == ("finding", "T1055", 5210) and "malfind.json row 1" in top["evidence"][0]
-    assert "ldrmodules.json row 1" in top["support"][0]
+    assert "Sysmon 8" in top["support"][0]
     t = next(t for t in map_attack(ev)["techniques"] if t["id"] == "T1055")
-    assert "malfind.json row 1" in t["evidence"][0]
+    assert any("malfind.json row 1" in x for x in t["evidence"])
     assert [(c["remote"], c["in_package"]) for c in r["connections"]] == [("203.0.113.45:443", False)]
-
-
-def test_the_same_region_seen_by_two_plugins_is_one_sign(tmp_path):
-    ev = run(tmp_path, malfind=[malfind(mz=True)], ldrmodules=[ldr(base=0x1A0000, path=None)])
-    assert ("injected code", "lead") in levels(ev) and ("injected code", "finding") not in levels(ev)
-
-
-def test_sysmon_counts_only_for_the_same_process(tmp_path):
-    s = {"event_id": 8, "target_pid": "5210", "target_image": "C:\\Windows\\System32\\svchost.exe", "detail": "CreateRemoteThread"}
-    assert ("injected code", "finding") in levels(run(tmp_path, malfind=[malfind(mz=True)], sysmon=[s]))
     # the number was used again by another program: not the same process
-    assert ("injected code", "finding") not in levels(run(tmp_path, malfind=[malfind(mz=True, name="other.exe")], sysmon=[s]))
+    assert ("injected code", "finding") not in levels(run(tmp_path, malfind=[malfind(mz=True, name="other.exe")], sysmon=[S8]))
+
+
+def test_an_unlisted_mapped_file_never_makes_a_finding(tmp_path):
+    # ordinary in .NET: native images and language files are mapped and in no list
+    ev = run(tmp_path, malfind=[malfind(mz=True, name="powershell.exe")],
+             ldrmodules=[ldr(name="powershell.exe", path="\\Windows\\assembly\\NativeImages_v4.0.30319_64\\System\\System.ni.dll")])
+    assert {x[1] for x in levels(ev)} == {"lead"} and "T1055" not in {t["id"] for t in map_attack(ev)["techniques"]}
+
+
+def test_quiet_answers_say_only_what_ran(tmp_path):
+    def text(name, **files):
+        d = tmp_path / name
+        d.mkdir()
+        for k, v in files.items():
+            (d / f"{k}.json").write_text(v)
+        ev = Evidence(host_name="H", memory=memory.load([d]))
+        return OfflinePlanner().investigate("volatility", ev).text
+    assert "not a clean result" in text("a", malfind="{bad", ldrmodules="") and "ran and lists no" not in text("a2", malfind="{bad")
+    assert "ran and lists no" not in text("b", netscan="[]")
+    c = text("c", malfind="", ldrmodules="[]")
+    assert "ldrmodules ran" in c and "malfind ran" not in c and "Not given, or not usable: malfind" in c
+    assert "another of its files could not be used" in text("d", malfind1="[]", malfind2="{bad")
+    ev = run(tmp_path, ldrmodules=[{**ldr(), "InLoad": None}])
+    r = memory.memory_analysis(ev)
+    assert not r["quiet"] and "1 ldrmodules row(s) have flags that could not be read" in r["note"]
+
+
+def test_odd_values_do_not_crash_or_mislead(tmp_path):
+    (tmp_path / "malfind.json").write_text('[{"PID": 1e400, "Process": null, "Start VPN": null, "End VPN": "N/A", "Protection": null}]')
+    (tmp_path / "ldrmodules.json").write_text("[" * 200000)
+    r = memory.memory_analysis(Evidence(host_name="H", memory=memory.load([tmp_path])))
+    assert "with no name recorded (no process number recorded)" in r["items"][0]["statement"] and "ldrmodules.json could not be read" in r["note"]
+
+
+def test_the_strongest_come_first_and_the_rest_are_counted(tmp_path):
+    ev = run(tmp_path, malfind=[malfind(pid=i, name=f"p{i}.exe") for i in range(1, 30)] + [malfind(pid=500, mz=True)])
+    assert memory.memory_analysis(ev)["items"][0]["pid"] == 500
+    assert "0 more finding(s) and 18 more lead(s)" in OfflinePlanner().investigate("malfind", ev).text
+
+
+def test_the_same_file_twice_is_counted_once(tmp_path):
+    for n in ("netscan.json", "netscan-copy.json"):
+        (tmp_path / n).write_text(json.dumps([net()]))
+    r = memory.memory_analysis(Evidence(host_name="H", memory=memory.load([tmp_path])))
+    assert len(r["connections"]) == 1 and "counted once" in r["note"]
+
+
+def test_a_register_in_the_same_folder_is_not_evidence(tmp_path):
+    from afa.register import verify
+    run(tmp_path, malfind=[])
+    reg = tmp_path / "evidence.jsonl"
+    for _ in range(2):
+        assert CliRunner().invoke(app, ["memory", "--package", PKG, "--vol", str(tmp_path), "--register", str(reg)]).exit_code == 0
+    assert verify(reg, rehash=True)["ok"] and len(reg.read_text().splitlines()) == 2
+
+
+@pytest.mark.parametrize("q, tool", [("Was code injected in memory?", "process_injection"), ("What network connections were in memory?", "network_connections")])
+def test_questions_about_memory_keep_their_tools_without_an_image(q, tool):
+    assert tool in [c.name for c in OfflinePlanner().investigate(q, load_package(PKG)[0]).tool_calls]
 
 
 def test_ran_and_found_nothing_is_not_the_same_as_not_given(tmp_path):
     r = memory.memory_analysis(run(tmp_path, malfind=[]))
-    assert r["present"] and not r["items"] and "Not given: ldrmodules, netscan" in r["note"]
+    assert r["present"] and not r["items"] and "Not given, or not usable: ldrmodules, netscan" in r["note"]
     r = memory.memory_analysis(Evidence(host_name="H"))
     assert not r["present"] and "not a clean result" in r["note"]
 

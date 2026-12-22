@@ -73,7 +73,8 @@ class OfflinePlanner:
         if any(w in ql for w in ("denied", "locked source", "locked file", "could not be read", "not collected",
                                  "sources were", "each source", "which sources", "refused")):
             return [("collection_sources", {})]
-        if any(w in ql for w in ("volatility", "malfind", "ldrmodules", "netscan", "memory image", "memory analysis", "in memory", "ram image")):
+        if any(w in ql for w in ("volatility", "malfind", "ldrmodules", "netscan")) or (
+                (getattr(ev, "memory", None) or {}).get("files") and "memory" in ql):
             return [("memory_analysis", {})]
         prog = fm.group(0) if fm else ""
         if any(w in ql for w in ("srum", "bytes sent", "bytes per program", "traffic per program", "how much data",
@@ -721,10 +722,12 @@ def _say_memory(r: dict) -> str:
         f"{'Finding' if i['level'] == 'finding' else 'Lead only'}: {i['statement']} Evidence: {'; '.join(i['evidence'][:3])}."
         + (f" Also relied on: {'; '.join(i['support'][:3])}." if i["support"] else "") + f" {i['caveat']}"
         + (f" It still needs: {'; '.join(i['needs'])}." if i["needs"] else "") for i in r["items"][:12]]
-    if r["count"] > 12:
-        out.append(f"{r['count'] - 12} more lead(s) are not shown here.")
-    if not r["items"]:
-        out.append("The output that was given shows no executable private memory and no module missing from the lists.")
+    rest = r["items"][12:]
+    if rest:
+        more = sum(i["level"] == "finding" for i in rest)
+        out.append(f"Not shown here: {more} more finding(s) and {len(rest) - more} more lead(s).")
+    if r["quiet"]:
+        out.append(r["quiet"])
     if r["connections"]:
         out.append(f"{len(r['connections'])} connection(s) to outside addresses in memory: " + "; ".join(
             f"{c['process']} ({c['pid']}) to {c['remote']} {c['state']}{'' if c['in_package'] else ', not in the live list'} [{c['source']}]"

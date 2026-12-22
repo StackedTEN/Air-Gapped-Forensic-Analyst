@@ -6,7 +6,7 @@ Newest entry first.
 
 - **Item 4 came before items 1 to 3.** The live memory tier needs new Windows calls in the collector and several rounds on the Windows runner. The reader needs neither and was finished in the time left.
 - **It is its own command**, not part of a package. A package is what the collector wrote and its manifest is not changed afterwards; the memory files are hashed on their own and can be recorded in the evidence register.
-- **A second sign is needed for a finding**, and a connection to an outside address is not one: browsers have both executable memory and outside connections.
+- **A finding needs Sysmon's record of a remote thread** beside the region. An outside connection or a mapped file missing from the module lists is not enough: browsers have the first and .NET programs the second, every day.
 
 ## 2026-12-22: frequency stacking
 

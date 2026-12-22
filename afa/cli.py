@@ -370,7 +370,7 @@ def memory(package: Path = typer.Option(..., "--package", help="the host's colle
     from . import memory as _memory
     ev, _ = load_package(package, verify=True)
     try:
-        ev.memory = _memory.load(vol)
+        ev.memory = _memory.load(vol, skip=register)
     except FileNotFoundError as exc:
         typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
         raise typer.Exit(1)

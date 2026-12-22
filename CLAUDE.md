@@ -241,8 +241,8 @@ to survive another examiner checking it. These are invariants, each with a test:
 - AFA never takes a memory image and never runs Volatility. It reads JSON or JSONL output the operator gives, hashed first.
 - A plugin is recognized by its columns, never by the file name. The one exception is an empty list, which has no columns.
 - malfind alone is a **lead**, because of JIT memory. A finding (T1055) needs a region that starts like a program file
-  **and** a second sign for the same process: a different unlisted module, or Sysmon 8. Two plugins seeing the same region are one sign.
-- An empty file is an error and an empty list is "ran, found nothing". A plugin not given is named.
+  **and** a Sysmon 8 thread into the same process (number and name). An unlisted ldrmodules row is ordinary in .NET and never supports a finding.
+- An empty file is an error and an empty list is "ran, found nothing". A plugin not given is named, and a quiet sentence names the plugin that ran.
 - The output names no host, so `same_host` counts matching processes and says the rest is the operator's statement.
 
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
@@ -388,7 +388,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **532 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **538 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

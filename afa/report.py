@@ -109,6 +109,18 @@ def render_memory_section(ev: Evidence) -> str:
             'findings and leads; executable memory alone is never a finding</span></div>' + "".join(parts) + "</section>")
 
 
+def render_hunt_section(r: dict | None, whose: str = "against its own history") -> str:
+    """What stood out by its timing, its numbers or its command, without an indicator ('' when nothing was there to judge)."""
+    if not r or not (r["items"] or r["quiet"] or any(x["collected"] for x in r["reach"])):       # a package's gap is said
+        return ""
+    esc = html.escape
+    rows = "".join(f'<div class="tc"><span class="tn">{esc(i["host"] or "case")}</span><span class="ta">{esc(i["statement"])} {esc(i["caveat"])} It still needs: {esc("; ".join(i["needs"]))}.<br>{"<br>".join(esc(x) for x in i["evidence"][:4])}</span>'
+                   f'<span class="tr">{esc(" · ".join(x for x in (i.get("value", ""), i.get("own", ""), i.get("peers", "")) if x))}</span></div>' for i in r["items"][:40])
+    more = f'<p class="sub">{r["count"] - 40} more are not shown here; the console lists them.</p>' if r["count"] > 40 else ""
+    return (f'<section class="attack-wrap"><div class="attack-head"><h2>Hunting without an indicator</h2><span class="attack-meta">{r["count"]} lead(s) {esc(whose)}; none changes a conclusion</span></div>'
+            f'<div class="prov">{rows}</div>{more}<p class="sub">{esc(r["quiet"])} {esc(r["note"])}</p><p class="sub">What each host could show: {esc(" ".join(x["text"] for x in r["reach"]))}</p><p class="sub">What this cannot show: {esc(" ".join(r["limits"]))}</p></section>')
+
+
 def render_lsass_section(ev: Evidence) -> str:
     """Was LSASS dumped: the answer, its evidence, what was missing and the accounts to reset. '' for exports that are no package."""
     from .lsass import UNSEEN, lsass_dump
@@ -319,7 +331,8 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
             f'<div class="prov">{body}</div></section>'
         )
 
-    memory_html = render_lsass_section(ev) + render_memory_section(ev) + render_journal_section(ev)
+    from .hunting import hunt_host
+    memory_html = render_lsass_section(ev) + render_memory_section(ev) + render_journal_section(ev) + render_hunt_section(hunt_host(ev))
     sources_html = render_sources_section(ev)
 
     egress_badge = (
@@ -678,7 +691,7 @@ def render_case_html(campaign: dict) -> str:
             + (f'<br>Not everything could be read here: {esc(", ".join(r["unread"]))}' if r["unread"] else "")
             + "</span></div>" for r in ranking["items"])
         rank_html = f'<h2>Which host first</h2><p class="sub">{esc(ranking["note"])}</p>{rows}'
-    vpn_html = _vpn_html(campaign.get("vpn")) + _esxi_html(campaign.get("esxi")) + _esxi_html(campaign.get("linux"), "Linux hosts")
+    vpn_html = _vpn_html(campaign.get("vpn")) + _esxi_html(campaign.get("esxi")) + _esxi_html(campaign.get("linux"), "Linux hosts") + render_hunt_section(campaign.get("hunt"), "across hosts of one role and against their own history")
     clocks_html = (f'<h2>Host clocks</h2><p class="sub">Each host\'s clock offset, measured by the '
                    f'collector against one reference at collection and subtracted from every time that '
                    f'host recorded before hosts are compared. The logons recorded at both ends check '
@@ -1082,6 +1095,18 @@ def render_stack_terminal(result: dict, case_id: str = "") -> str:
         out += ["", "NOT COMPARED, LISTED APART (only on hosts outside every count)"]
         out += [f"  {r['kind']} {r['name']}  {r['runs']}   {r['why']}" for r in result["apart"]]
     return "\n".join(out + [""] + [f"  {n}" for n in result["notes"]])
+
+
+def render_hunt_terminal(result: dict, top: int = 25) -> str:
+    """Plain text (printed literally by the CLI, never through Rich markup)."""
+    out = [f"HUNT WITHOUT AN INDICATOR  ·  {len(result['reach'])} host(s)  ·  {result['count']} lead(s), none of them a verdict", ""]
+    for i in result["items"][:top]:
+        out.append(f"LEAD  {i['host'] + ': ' if i['host'] else ''}{i['statement']}")
+        out += [f"      {n}: {i[k]}" for n, k in (("value", "value"), ("this host", "own"), ("its peers", "peers")) if i.get(k)]
+        out += [f"      record: {x}" for x in i["evidence"][:3]] + [f"      {i['caveat']}", f"      check: {'; '.join(i['needs'])}"]
+    if result["count"] > top:
+        out.append(f"{result['count'] - top} more, later in reading order (--top, or --out for all of them)")
+    return "\n".join(out + [x for x in [result["quiet"]] if x] + [""] + [f"  {n}" for n in result["notes"]] + ["", "WHAT EACH HOST COULD SHOW"] + [f"  {r['text']}" for r in result["reach"]])
 
 
 def render_stack_html(result: dict, case_id: str = "") -> str:

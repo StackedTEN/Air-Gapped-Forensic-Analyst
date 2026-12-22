@@ -203,6 +203,16 @@ def case_live_memory(case: Case) -> dict:
     return _memory_tier(case, live_memory)
 
 
+def case_hunt(case: Case, host: str | None = None) -> dict:
+    """Hunting without an indicator across the case: steady connections, unusual transfers, accounts on many hosts within an hour, and commands only one or two hosts ran. Leads, never verdicts."""
+    from .hunting import hunt_fleet
+    name = case.resolve_host(host) if host else None
+    if host and not name:
+        return {"error": f"unknown host: {host}", "count": 0, "items": [], "hosts": sorted(case.evidence)}
+    r = hunt_fleet(case.evidence, name or "")
+    return {**r, "items": [{**i, "package": case.packages.get(i["host"], "")} for i in r["items"]]}
+
+
 def case_volatile(case: Case) -> dict:
     """What a reboot would erase, on every host: hidden processes, drivers that stand out, programs running without their file, and where the same shows on several hosts."""
     from .volatile import volatile_state
@@ -675,6 +685,8 @@ _CASE_REGISTRY = {
     "case_process_memory": (case_process_memory, {}),
     "case_lsass": (case_lsass, {}),
     "case_volatile": (case_volatile, {}),
+    "case_hunt": (case_hunt, {
+        "host": {"type": "string", "description": "limit to one host (optional)"}}),
     "case_vpn": (case_vpn, {}),
     "case_esxi": (case_esxi, {}),
     "case_linux": (case_linux, {}),

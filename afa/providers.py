@@ -102,6 +102,8 @@ class OfflinePlanner:
             return [("lsass_dump", {})]
         if _VOLATILE.search(ql):
             return [("volatile_state", {})]
+        if _HUNT.search(ql):
+            return [("hunt_host", {})]
         if _asks_changed(ql) and (ev.process_memory or not ev.sysmon):
             return [("process_memory", {})] + ([("process_injection", {})] if "hollow" in ql and ev.sysmon else [])
         given = ([("memory_analysis", {})] if ev.memory.get("files") else []) + ([("live_memory", {})] if ev.live_memory else []) + ([("process_memory", {})] if ev.process_memory and "live" not in ql else [])
@@ -805,6 +807,11 @@ _VOLATILE = re.compile(r"\bhidden (?:process|thread|driver)|\brootkits?\b|\bload
                        r"|\brunning\b.{0,40}\b(?:without|no longer has|deleted)\b.{0,20}\b(?:file|disk)|\bnamed pipes?\b.{0,20}\bopen|\bopen (?:named )?pipes?\b|\budp (?:ports?|endpoints?)\b|\b(?:arp|neighbou?rs?) (?:table|cache|list)\b|\bopen (?:shared )?files? on (?:the|a|this) shares?")
 
 
+# hunting without an indicator: rhythm, volume, spread, one-off commands
+_HUNT = re.compile(r"\bbeacon|\b(?:steady|regular|fixed|even) (?:interval|rhythm|schedule)|\bcall\w* home\b|\bphon\w* home\b|\bwithout (?:an? |any )?(?:indicators?|iocs?|intel)\b|\banomaly detection\b|\banomalies\b|\b(?:unusual|abnormal|odd) (?:amount|traffic|transfer|volume|commands?|timing|behaviou?r)"
+                   r"|\bcommands? (?:seen|run|ran|used) (?:only )?once\b|\bmany hosts (?:in|within) (?:an|one) hour\b|\bstands? out\b.{0,30}\b(?:history|peers|timing|traffic|numbers)")
+
+
 def _asks_dumped(ql: str) -> bool:
     return bool(_DUMP_Q.search(ql)) and "handle" not in ql and "access" not in ql
 
@@ -818,6 +825,15 @@ def _say_lsass(r: dict) -> str:
     if r["accounts_at_risk"]:
         out.append(f"Accounts whose credentials LSASS may have held then, " + ("to reset" if r["reset"] else "to check, and to reset if the program that opened LSASS does not belong here") + f" ({len(r['accounts_at_risk'])}): " + "; ".join(f"{a['account']} ({', '.join(a['how'])})" for a in r["accounts_at_risk"][:20]) + ".")
     return " ".join(out + [r["note"]] + (["How LSASS was protected: " + " ".join(r["protection"])] if r["protection"] else []) + ["What this cannot show: " + " ".join(r["limits"])])
+
+
+def _say_hunt(r: dict) -> str:
+    if r.get("error"):
+        return r["error"]
+    out = [f"Lead only: {i['statement']} Evidence: {'; '.join(i['evidence'][:2])}. {i['caveat']}" for i in r["items"][:12]]
+    if r["count"] > 12:
+        out.append(f"Not shown here: {r['count'] - 12} more lead(s), later in reading order.")
+    return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What each host could show: " + " ".join(x["text"] for x in r["reach"])] + ["What this cannot show: " + " ".join(r["limits"])])
 
 
 def _say_volatile(r: dict) -> str:
@@ -919,7 +935,7 @@ _V28_COMPOSE = {"event_source": _say_event_source, "defender_detections": _say_d
                 "privilege_escalation": _say_privesc, "attacker_toolkit": _say_toolkit,
                 "staging_exfiltration": _say_exfil, "encryption_activity": _say_encryption,
                 "execution_evidence": _say_execution, "memory_analysis": _say_memory, "live_memory": _say_live_memory, "process_memory": _say_live_memory,
-                "lsa_packages": _say_lsa, "lsass_dump": _say_lsass, "volatile_state": _say_volatile, "file_journal": _say_journal, "collection_sources": _say_sources}
+                "lsa_packages": _say_lsa, "lsass_dump": _say_lsass, "volatile_state": _say_volatile, "hunt_host": _say_hunt, "file_journal": _say_journal, "collection_sources": _say_sources}
 
 
 # --------------------------------------------------------------------------
@@ -1034,6 +1050,8 @@ class CaseOfflinePlanner:
             return [("case_lsass", {})]
         if _VOLATILE.search(ql):
             return [("case_volatile", {})]
+        if _HUNT.search(ql):
+            return [("case_hunt", {"host": host} if host else {})]
         if _asks_changed(ql) and any(e.process_memory for e in case.evidence.values()):
             return [("case_process_memory", {})]
         if _has(ql, _MEMORY):
@@ -1171,6 +1189,8 @@ class CaseOfflinePlanner:
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]
+            elif c.name == "case_hunt":
+                parts.append(_say_hunt(r))
             elif c.name == "case_lsass":
                 for h in r["hosts"]:
                     parts.append(f"{h['host']} ({h['package']}): {h['answer']}. {h['text']}" + (f" Evidence: {h['items'][0]['evidence'][0]}." if h["items"] else "")

@@ -222,14 +222,17 @@ def _net(ev: Evidence) -> list[dict]:
 
 
 def _dns(ev: Evidence) -> list[dict]:
-    """E22: DNS queries. Flagged = asked by a process seen launching from a user-writable
-    path, or resolving to an external address; the rest are inventoried."""
+    """E22: DNS queries. Flagged = asked by a process seen launching from a user-writable path, or answered
+    with an address that already counts as C2 on this host; the rest are inventoried. An outside answer alone
+    is every lookup of a browser or an updater."""
+    from .tools import _remote_host, corroborated_c2
     susp = _suspicious_images(ev)
+    c2 = {i["dest_ip"] for i in _net(ev) if i["flagged"]} | {_remote_host(c["endpoint"]) for c in corroborated_c2(ev)}
     out = []
     for r in _sm(ev, 22):
         results = r.get("query_results", "")
-        ext = any(_external(tok.strip()) for tok in str(results).replace(";", ",").split(",") if tok.strip())
-        flagged = (r.get("image") or "").lower() in susp or ext
+        known = any(tok.strip().removeprefix("::ffff:") in c2 for tok in str(results).replace(";", ",").split(",") if tok.strip())
+        flagged = (r.get("image") or "").lower() in susp or known
         out.append({"technique": "T1071.004", "kind": "dns", "flagged": flagged,
                     "image": r.get("image", ""), "query_name": r.get("query_name", ""),
                     "query_results": results, "ts": r.get("ts", ""), "provenance": _prov(ev, r)})

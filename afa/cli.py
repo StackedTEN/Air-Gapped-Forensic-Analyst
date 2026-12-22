@@ -192,7 +192,8 @@ def case(packages: str = typer.Option(..., "--packages",
     """
     from .correlate import open_case, render_case_terminal
     try:
-        campaign = open_case(packages, velociraptor=velociraptor, vpn=_vpn_logs(vpn, vpn_zone, vpn_year), esxi=_esxi_logs(esxi), linux=_linux_hosts(linux, linux_zone, linux_year)).campaign
+        whole = open_case(packages, velociraptor=velociraptor, vpn=_vpn_logs(vpn, vpn_zone, vpn_year), esxi=_esxi_logs(esxi), linux=_linux_hosts(linux, linux_zone, linux_year))
+        campaign = whole.campaign
     except FileNotFoundError as exc:
         typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
         raise typer.Exit(1)
@@ -204,8 +205,9 @@ def case(packages: str = typer.Option(..., "--packages",
         typer.secho(f"  {len(campaign['rejected'])} package(s) rejected for custody failure "
                     "(excluded from the campaign).", fg=typer.colors.RED)
     if out:
+        from .case_tools import case_hunt
         from .report import render_case_html
-        out.write_text(render_case_html(campaign), encoding="utf-8")
+        out.write_text(render_case_html({**campaign, "hunt": case_hunt(whole)}), encoding="utf-8")
         typer.echo(f"  wrote campaign report -> {out}")
 
 
@@ -348,6 +350,33 @@ def sweep(packages: str = _CASE_PKGS,
     if out:
         out.write_text(render_sweep_html(result, case.campaign.get("case_id", "")), encoding="utf-8")
         typer.echo(f"  wrote IOC sweep report -> {out}")
+
+
+@app.command()
+def hunt(package: Path = typer.Option(None, "--package", help="one host's collection package (folder or .zip)"),
+         packages: str = typer.Option(None, "--packages", help="a folder of packages, or a glob: hosts are compared with each other"),
+         host: str = typer.Option(None, help="with --packages: only what this host is in"),
+         top: int = typer.Option(25, help="how many leads to print"),
+         out: Path = typer.Option(None, help="optional JSON file with every lead")):
+    """Hunt without an indicator: what stands out by its timing, its numbers or its command. Leads to check, never verdicts."""
+    import json
+    from .hunting import hunt_host
+    from .report import render_hunt_terminal
+    if bool(package) == bool(packages):
+        typer.echo("give either --package for one host or --packages for a case")
+        raise typer.Exit(2)
+    if packages:
+        from .case_tools import case_hunt
+        result = case_hunt(_open_case_or_exit(packages), host=host)
+    else:
+        result = hunt_host(_evidence(None, None, None, package))
+    if result.get("error"):
+        typer.echo(f"Hunt: {result['error']}")
+        raise typer.Exit(1)
+    typer.echo("\n" + render_hunt_terminal(result, top) + "\n")
+    if out:
+        out.write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
+        typer.echo(f"  wrote every lead -> {out}")
 
 
 @app.command()

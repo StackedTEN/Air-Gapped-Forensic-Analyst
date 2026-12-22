@@ -33,6 +33,7 @@ class Evidence:
     srum: list[dict] = field(default_factory=list)          # SRUDB.dat: bytes and resource use per program
     file_scan: dict = field(default_factory=dict)           # names, sizes and times across the drives (2.9+)
     transfer_tools: list[dict] = field(default_factory=list)  # rclone, WinSCP, MEGAsync settings and logs
+    memory: dict = field(default_factory=dict)              # an existing Volatility 3 run (afa/memory.py)
     raw_files: list[dict] = field(default_factory=list)     # files copied whole (manifest raw_files)
     parsed_files: dict = field(default_factory=dict)        # what parsing each of them gave (afa/execution.py)
     collection_warnings: list[str] = field(default_factory=list)

@@ -2,6 +2,12 @@
 
 Newest entry first.
 
+## 2026-12-22: v2.11 begins with the Volatility reader
+
+- **Item 4 came before items 1 to 3.** The live memory tier needs new Windows calls in the collector and several rounds on the Windows runner. The reader needs neither and was finished in the time left.
+- **It is its own command**, not part of a package. A package is what the collector wrote and its manifest is not changed afterwards; the memory files are hashed on their own and can be recorded in the evidence register.
+- **A finding needs Sysmon's record of a remote thread** beside the region. An outside connection or a mapped file missing from the module lists is not enough: browsers have the first and .NET programs the second, every day.
+
 ## 2026-12-22: frequency stacking
 
 - **The eight hosts are their own sample** (`examples/sample-fleet`), not more hosts in `examples/sample-case`. Stacking matters when nothing has raised an alert, and the attacked case already gives its answer away.

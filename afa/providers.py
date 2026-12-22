@@ -73,6 +73,9 @@ class OfflinePlanner:
         if any(w in ql for w in ("denied", "locked source", "locked file", "could not be read", "not collected",
                                  "sources were", "each source", "which sources", "refused")):
             return [("collection_sources", {})]
+        if any(w in ql for w in ("volatility", "malfind", "ldrmodules", "netscan")) or (
+                (getattr(ev, "memory", None) or {}).get("files") and "memory" in ql):
+            return [("memory_analysis", {})]
         prog = fm.group(0) if fm else ""
         if any(w in ql for w in ("srum", "bytes sent", "bytes per program", "traffic per program", "how much data",
                                  "sent by each program", "network usage")):
@@ -712,6 +715,28 @@ def _say_toolkit(r: dict) -> str:
     return ". ".join(out) + f". {r['dual_use']} {r['note']}".rstrip()
 
 
+def _say_memory(r: dict) -> str:
+    if not r["present"]:
+        return r["note"]
+    out = [r["same_host"]["text"]] + [
+        f"{'Finding' if i['level'] == 'finding' else 'Lead only'}: {i['statement']} Evidence: {'; '.join(i['evidence'][:3])}."
+        + (f" Also relied on: {'; '.join(i['support'][:3])}." if i["support"] else "") + f" {i['caveat']}"
+        + (f" It still needs: {'; '.join(i['needs'])}." if i["needs"] else "") for i in r["items"][:12]]
+    rest = r["items"][12:]
+    if rest:
+        more = sum(i["level"] == "finding" for i in rest)
+        out.append(f"Not shown here: {more} more finding(s) and {len(rest) - more} more lead(s).")
+    if r["quiet"]:
+        out.append(r["quiet"])
+    if r["connections"]:
+        out.append(f"{len(r['connections'])} connection(s) to outside addresses in memory: " + "; ".join(
+            f"{c['process']} ({c['pid']}) to {c['remote']} {c['state']}{'' if c['in_package'] else ', not in the live list'} [{c['source']}]"
+            for c in r["connections"][:15]) + ".")
+    out += [r["note"]] if r["note"] else []
+    out.append("Files: " + "; ".join(f"{f['name']} SHA-256 {f['sha256']}" for f in r["files"]) + ".")
+    return " ".join(out + ["What this cannot show: " + " ".join(r["limits"])])
+
+
 def _say_exfil(r: dict) -> str:
     out = _say_items(r)
     if not out:
@@ -771,7 +796,7 @@ _V28_COMPOSE = {"event_source": _say_event_source, "defender_detections": _say_d
                 "amcache_entries": _say_amcache, "srum_usage": _say_srum,
                 "privilege_escalation": _say_privesc, "attacker_toolkit": _say_toolkit,
                 "staging_exfiltration": _say_exfil, "encryption_activity": _say_encryption,
-                "execution_evidence": _say_execution, "collection_sources": _say_sources}
+                "execution_evidence": _say_execution, "memory_analysis": _say_memory, "collection_sources": _say_sources}
 
 
 # --------------------------------------------------------------------------

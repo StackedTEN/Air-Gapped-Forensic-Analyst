@@ -361,6 +361,28 @@ def intake(paths: list[Path] = typer.Argument(..., help="files or folders the cu
     typer.echo(f"\n  {len(entries)} file(s) recorded in {register}\n")
 
 
+@app.command()
+def memory(package: Path = typer.Option(..., "--package", help="the host's collection package (folder or .zip)"),
+           vol: list[Path] = typer.Option(..., "--vol", help="Volatility 3 JSON output: a file (repeatable) or a folder"),
+           register: Path = typer.Option(None, "--register", help="also record the files in this evidence register"),
+           question: str = typer.Option("What does the memory analysis show?", "--ask", help="a question to answer with the memory output loaded")):
+    """Read an existing Volatility 3 run (malfind, ldrmodules, netscan) beside a host's package. Takes no memory image."""
+    from . import memory as _memory
+    ev, _ = load_package(package, verify=True)
+    try:
+        ev.memory = _memory.load(vol, skip=register)
+    except FileNotFoundError as exc:
+        typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    if register:
+        from .register import intake as _intake
+        rows = _intake([f["path"] for f in ev.memory["files"]], register, note=f"Volatility 3 output, given as {ev.host}")
+        typer.echo(f"  {len(rows)} file(s) recorded in {register}")
+    render_terminal(_build("offline", None).investigate(question, ev))
+    if not ev.memory["rows"]:
+        raise typer.Exit(1)
+
+
 @app.command("register-verify")
 def register_verify(register: Path = typer.Option(..., "--register", help="the case's evidence register"),
                     rehash: bool = typer.Option(False, "--rehash", help="also re-hash every file still on disk")):

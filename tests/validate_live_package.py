@@ -119,6 +119,16 @@ def validate(pkg: Path, args) -> None:
           not [r for r in states if r.get("state") in ("denied", "failed")],
           "; ".join(f"{r.get('source')} {r.get('location')}: {r.get('detail')}" for r in states
                     if r.get("state") in ("denied", "failed"))[:500])
+    # v2.10: the driver list, and whether real paths level to one form for stacking
+    from afa.stacking import _rows, stack
+    rows, _ = _rows("driver", ev)
+    odd = [r[3] for r in rows if not r[1].startswith("<windows>")]
+    check("the drivers were listed and their paths level to the Windows folder", len(rows) > 50 and len(odd) <= len(rows) // 10,
+          f"{len(rows)} drivers; other forms: {odd[:8]}")
+    alone = stack({ev.host: ev})
+    check("one host is never stacked", not alone["stacked"] and not alone["items"])
+    twins = {f"{ev.host}-{i}": ev for i in range(8)}
+    check("eight copies of one real host have nothing rare", stack(twins)["count"] == 0 and stack(twins)["stacked"])
     files = manifest.get("raw_files") or []
     for r in files:
         print(f"   raw file {r.get('name')}: {r.get('size')} bytes, {r.get('method')}, match={r.get('match')} "

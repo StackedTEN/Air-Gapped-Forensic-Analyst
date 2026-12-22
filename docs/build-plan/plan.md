@@ -35,7 +35,7 @@ Work top to bottom. Each release is one or more pull requests, and each merged p
 2. Hard limits of this release (v2.13 changes the first one, on the owner's decision of 2026-12-22). The collector enumerates and never reads LSASS memory, never dumps a process, never injects and never loads a driver. It never tries to evade or disable an EDR; if one blocks a query, that is recorded and the collection moves on.
 3. JIT runtimes create private executable memory in normal use. Findings account for that and are labeled as leads unless independent evidence supports them.
 4. Ingest the JSON output of an existing Volatility 3 run (malfind, ldrmodules, netscan) as an optional offline source, hashed into custody.
-5. Full RAM acquisition is not built under this plan. It stays an explicit opt-in that waits for the owner's decision.
+5. Full RAM acquisition was left out of this release. The owner decided it on 2026-12-22: see v2.17.
 
 ### v2.12 File system journals
 
@@ -109,6 +109,32 @@ A lead names what it needs. Its address, hash or path can be swept across the ca
 6. **How it is used.** `afa hunt --package` for one host and `afa hunt --packages` for a case, a tool for each in `tools.py` and `case_tools.py` so `ask` and `case-ask` can call them, a section in both HTML reports and a console screen. The field guide says to collect with a longer `-Days` and a larger `-MaxEvents` when hunting, and to collect hosts that look clean as well, because peers are what make an outlier.
 
 **Done means** what section 3 says, and: a planted case in `examples/sample-fleet` for each kind (a program calling out on a steady interval, an account logging onto many hosts within an hour, a program sending far more than its peers, a command seen once); an everyday twin for each (an updater's schedule, a backup job's transfer, an administrator's one-off command), shown as a lead with its reason and placed by the reading order; a clean Windows runner where any timing lead belongs to Windows or the runner's own agent and comes last; and a single host with no peers that still gets its own-history answers and a sentence saying that no peers were compared.
+
+### v2.17 Capturing memory
+
+The owner decided this on 2026-12-22: AFA can capture memory in two ways, both off unless the operator asks, for one named host at a time. AFA writes no driver of its own.
+
+**A. Windows' own live kernel dump.** No driver and no crash.
+
+1. Use the documented ways first. Microsoft's Task Manager has made these dumps since Windows 11 build 22621.1992, and Lenovo documents Windows Server 2025, there also with `Get-StorageDiagnosticInfo -IncludeLiveDump`. Find out on real Windows which versions support which way, and say so per version. Where none works, the state is "not available on this Windows", never a failure passed over. If an undocumented call is used, the output says that it is one.
+2. Kernel memory only by default. Task Manager also offers the memory of running programs. That is a second switch, because it can hold passwords.
+3. Windows needs free memory to hold the copy, and a dump can be incomplete when there is too little. Check first, ask Windows to stop under pressure where that can be asked, and record whether the dump is complete.
+
+**B. A capture tool the operator supplies**, such as WinPmem. AFA never bundles or downloads one.
+
+1. The operator gives the file, its expected SHA-256 and its command line. AFA checks the hash and the signature, runs exactly that, and records file, hash, signer, command line, start, end and exit code.
+2. This is the one exception to the rule that AFA loads no driver: the tool loads its own. AFA records which drivers were loaded before and after, and says so when one stays behind.
+3. If Windows or a security product blocks the tool or its driver, that is recorded and never worked around. AFA never turns on test signing and never turns off a protection.
+4. The field guide says what is known about the tool. For WinPmem, today: versions 4.1 and below have a published flaw that lets an administrator crash the machine (CVE-2024-10972), and its newest driver is only test signed. Check this again when building.
+
+**Both.**
+
+1. **Where it is written.** The operator names the place. A drive of the examined host is refused unless the operator accepts, by a switch of its own, that writing there can overwrite deleted evidence. A network share or an external drive is recommended. Check the space first: a full image is about as large as the memory.
+2. **Custody.** Hash the image when it is written, record it in the manifest and the evidence register by path, size and hash, and never put it inside the package.
+3. **It is marked as sensitive.** A full image, or a dump with the memory of programs, holds passwords, LSASS's included. AFA extracts none.
+4. **Order.** Memory is captured before anything else is collected, and the package says so.
+5. **What it is good for today is said plainly**: AFA captures the image, and another tool such as Volatility reads it. AFA's own image reader is not decided yet.
+6. **Tests.** Way A runs for real on the Windows runner. The dump stays there, is never uploaded and is deleted. Way B is tested with a harmless stand-in program, never with a downloaded driver. The first real run of way B is the owner's, in the lab.
 
 ### v3.0 Beyond Windows
 

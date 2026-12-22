@@ -92,7 +92,7 @@ class OfflinePlanner:
             return [("lsa_packages", {})]
         if _has(ql, _CHANGED) and (ev.process_memory or not ev.sysmon):
             return [("process_memory", {})] + ([("process_injection", {})] if "hollow" in ql and ev.sysmon else [])
-        given = ([("memory_analysis", {})] if ev.memory.get("files") else []) + ([("live_memory", {})] if ev.live_memory else []) + ([("process_memory", {})] if ev.process_memory else [])
+        given = ([("memory_analysis", {})] if ev.memory.get("files") else []) + ([("live_memory", {})] if ev.live_memory else []) + ([("process_memory", {})] if ev.process_memory and "live" not in ql else [])
         if any(w in ql for w in _MEMORY) or (given and re.search(r"\bmemory\b", ql)):
             return given or [("live_memory", {})]
         prog = fm.group(0) if fm else ""

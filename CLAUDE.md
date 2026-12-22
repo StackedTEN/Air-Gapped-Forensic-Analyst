@@ -291,7 +291,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 
 - **Off unless asked for** (`-LiveMemorySeconds`, 0 by default). The script is a file of its own: only its text travels with a run
   that did not ask, so that script blocks of an earlier run are recognized.
-- **No process's memory is read in this tier as released.** v2.13 in the build plan adds that, on the owner's decision, behind a switch of its own; until then: the only rights any handle asks for are 0x400 (query), 0x1000 (limited query) and 0x40 (thread
+- **No process's memory is read in this tier.** Reading is `AfaProcessMemory.ps1`, with a switch of its own. The only rights any handle asks for here are 0x400 (query), 0x1000 (limited query) and 0x40 (thread
   query). Never add PROCESS_VM_READ, a read, write, allocate, duplicate, dump or suspend call, or a driver. A test lists the rights and the calls.
 - Anything that may be LSASS (its name, with a path in System32 or not read) is opened with 0x1000 only and never mapped.
 - The error code of a call is read in the very next statement: a PowerShell function call in between overwrites it.
@@ -300,6 +300,19 @@ to survive another examiner checking it. These are invariants, each with a test:
 - An engine that compiles code (`ENGINES`) counts only from a program folder. Such processes are listed as **not judged**, never as clean.
 - A handle to LSASS shows the ability to reach its memory, never that it was used. The usual holders are known by name **and** folder.
 - Refused, late and partly read processes, freed thread starts and unlisted threads go into the note, and the quiet sentence says what it covers.
+
+### Reading process memory (`collector/AfaProcessMemory.ps1`, `afa/procmem.py`)
+
+- **Off unless asked for** (`-ProcessMemorySeconds`, which needs `-LiveMemorySeconds`). The source row, the manifest and the report say that memory was read.
+- **It only reads.** Rights: 0x410 (query and read), 0x1000, and 0x40 for threads. Never add a call that writes, allocates, protects, suspends, starts, duplicates,
+  dumps or loads a driver. A test lists the rights and the calls. All reads go through `Read-Memory`, so all of them are counted.
+- **LSASS and LsaIso are never opened for reading.** Plan v2.13 item 3 would read LSASS's code pages; the scheduled task's own instructions forbid any LSASS read, and they win until the owner changes them.
+- **No memory content is kept**: addresses, sizes, hashes and the name of each check. A guard page is never read, because reading would use it up.
+- Changed code is found by asking Windows which code pages are no longer shared with the file, then comparing those with the file on disk after relocations and the
+  import table. The process's own entry page and every file's header are compared in any case, because a file mapped from other content is shared too.
+- Findings are two: another program where the process's own should be (T1055.012), and at least `LONG` bytes of a Windows file replaced with a thread that starts in them (T1055).
+  Everything else is a lead. A jump into a file in an installed program's folder is a **patch**, listed and not counted; .NET's changes to itself only when two processes show the same.
+- `lsa_packages` (`afa/lsa.py`) reads the registry's lists and the files' signatures, always collected. It says what Windows is told to load, never what LSASS has loaded.
 
 ### An existing Volatility 3 run (`afa/memory.py`, `afa memory`)
 
@@ -330,6 +343,7 @@ Pipeline: **COLLECT → PACKAGE → ANALYZE**.
 collector/Invoke-AfaCollect.ps1   read-only live triage collector (Windows, PowerShell)
                                   → writes a collection package (artifacts + manifest)
 collector/AfaLiveMemory.ps1       the live memory tier: queries only, off unless asked for
+collector/AfaProcessMemory.ps1    reads process memory to find injected or changed code, off unless asked for
 
 afa/package.py    load a collection package + verify chain-of-custody (SHA-256) before analysis
 afa/loader.py     Evidence dataclass; load bundled/own evidence into the schema the tools expect
@@ -363,10 +377,12 @@ afa/register.py   the evidence register: files the customer sends, hashed into a
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (18 tools) for grounded questions across every host,
+afa/case_tools.py the case-level tool belt (19 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
 afa/livemem.py    the live memory tier read back: mapped files, unexplained code, LSASS handles; leads
+afa/procmem.py    what reading process memory showed: replaced programs, changed code, hidden programs; two finding rules
+afa/lsa.py        the packages Windows is told to load into LSASS, and who signed them
 afa/memory.py     an existing Volatility 3 run (malfind, ldrmodules, netscan), read offline
 afa/journal.py    a Velociraptor collection's $UsnJrnl and $MFT: renames, deletions, reach; raw $J too
 afa/vpn.py        VPN logs of five vendors: sessions, inside addresses, rejected logins, the 4624s behind them; leads
@@ -393,10 +409,11 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
+tests/process_memory_functions.ps1  reading process memory against a stand-in with made-up program files
 tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
 .github/workflows/collector-live.yml  runs the collector on a Windows PS 5.1 runner, then validates it
 ```
@@ -407,7 +424,7 @@ A **collection package** = normalized artifact JSON files (`events.json`, `regis
 `processes.json`, `network.json`, `users.json`, `services.json`, `drivers.json` (collector 2.10+), `programs.json`, plus
 `prefetch/shimcache/filesystem/browser/wmi/tasks.json`, a `sysmon.json` when the host ran Sysmon
 (collector 2.4+), and a `coverage.json`, and with collector 2.9+ `file_scan.json`, `transfer_tools.json` and a `raw/`
-folder of copied files, and a `live_memory.json` when that tier was asked for) plus a
+folder of copied files, and a `live_memory.json` and `process_memory.json` when those were asked for) plus a
 `manifest.json` carrying chain-of-custody (case id, operator, host, collector version, time),
 the host's measured `clock` offset (collector 2.2+), the host's domain membership and the
 `collection` record of who collected from where (collector 2.3+), and a SHA-256 per file.

@@ -213,8 +213,8 @@ $EventTargets = @(
      Note='network share access; computer accounts are counted, not kept' },
   @{ Log='Security'; Id=5145; KeyIdx=@(1,5,7); ComputerAccountIdx=1
      Note='detailed file-share access, one row per file touched; computer accounts are counted, not kept' },
-  # v2.15: who asked for a handle to LSASS (4656) and used it (4663). Written only where
-  # 'Audit Kernel Object' is on; coverage.json holds that setting. Packages LSASS took in
+  # v2.15: who asked for a handle to LSASS (4656) and used it (4663). 4663 is written only where
+  # 'Audit Kernel Object' is on, 4656 where 'Audit Handle Manipulation' is on as well; coverage.json holds that setting. Packages LSASS took in
   # at start: 4610 authentication packages, 4614 password filters, 4622 security packages.
   @{ Log='Security'; Id=4656; Filter="Data[@Name='ObjectType']='Process'"; Only='\lsass.exe'; Key=@('ProcessName','AccessMask')
      Note='only requests for a handle to LSASS are kept; the collector itself is left out' },
@@ -732,11 +732,11 @@ $CollectCore = {
   # path, size, created, modified, attributes. Names that say so are opened first, then the newest.
   function Find-MemoryDumps($files, [double]$seconds) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $r = [ordered]@{ candidates = @($files).Count; opened = 0; not_reached = 0; kept_elsewhere = 0; failed = 0; seconds = 0; smallest = 1048576; places_refused = @(); last_access_setting = ''; found = @(); not_hashed = 0; list_full = $false }
+    $r = [ordered]@{ candidates = @($files).Count; opened = 0; not_reached = 0; kept_elsewhere = 0; kept_elsewhere_first = ''; failed = 0; seconds = 0; smallest = 1048576; places_refused = @(); last_access_setting = ''; found = @(); not_hashed = 0; list_full = $false }
     $found = New-Object System.Collections.ArrayList
     foreach ($f in @($files | Sort-Object @{ Expression = { -not ($_.path -match '(?i)\.[mh]?dmp$|lsass') } }, @{ Expression = { $_.created }; Descending = $true })) {
       if ($sw.Elapsed.TotalSeconds -ge $seconds) { $r.not_reached++; continue }
-      if ($f.attributes -band 4460544) { $r.kept_elsewhere++; continue }        # kept in the cloud: opening it would fetch it
+      if ($f.attributes -band 4460544) { if (-not $r.kept_elsewhere) { $r.kept_elsewhere_first = $f.path }; $r.kept_elsewhere++; continue }        # kept in the cloud: opening it would fetch it
       $d = $null; $r.opened++
       try { $d = Read-DumpHeader $f.path } catch { $r.failed++; continue }
       if (-not $d) { continue }
@@ -760,7 +760,7 @@ $CollectCore = {
 
   function Read-FileScan([string[]]$roots, [int]$seconds, $toolNames, [string[]]$skip, [string[]]$dumpPlaces = @(), [string[]]$dumpTrees = @()) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew(); $all = $seconds
-    if ($seconds -gt 0) { $seconds = [int][math]::Ceiling($seconds * 0.8) }        # the rest is for the first bytes of large files
+    if ($seconds -gt 0) { $seconds = [int][math]::Ceiling($seconds * 0.7) }        # the rest is for the first bytes of large files
     $tools = @{}; foreach ($t in $toolNames) { $tools["$t".ToLower()] = $true }
     $skipSet = @{}; foreach ($s in $skip) { if ($s) { $skipSet["$s".TrimEnd('\', '/').ToLower()] = $true } }
     $ext = @{}; $appended = @{}; $repeat = @{}
@@ -874,7 +874,7 @@ $CollectCore = {
       } catch { [void]$refusedPlaces.Add("${d}: $($_.Exception.GetBaseException().Message)") }
     }
     $once = @{}; $large = @($large | Where-Object { $k = $_.path.ToLower(); if ($once.ContainsKey($k)) { $false } else { $once[$k] = $true; $true } })
-    $dumps = Find-MemoryDumps $large ([math]::Max($all - $sw.Elapsed.TotalSeconds, 0.1 * $all)); $dumps.not_reached += $largeLeft; $dumps.places = @($dumpPlaces) + @($dumpTrees); $dumps.places_refused = @($refusedPlaces)
+    $dumps = Find-MemoryDumps $large ([math]::Max($all - $sw.Elapsed.TotalSeconds, 0.2 * $all)); $dumps.not_reached += $largeLeft; $dumps.places = @($dumpPlaces) + @($dumpTrees); $dumps.places_refused = @($refusedPlaces)
     # opening a file can move its last access time where Windows keeps those: the setting says whether it does
     try { $dumps.last_access_setting = "$((Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name NtfsDisableLastAccessUpdate -ErrorAction Stop).NtfsDisableLastAccessUpdate)" } catch { }
     return [ordered]@{
@@ -2449,7 +2449,7 @@ $CollectCore = {
       if (@($fileScan.lists_full).Count) { $what += "; too many different names to keep every one ($(@($fileScan.lists_full) -join ', '))" }
       if ($fileScan.folders_denied + $fileScan.folders_failed) { $what += "; $($fileScan.folders_denied) folder(s) refused, $($fileScan.folders_failed) unreadable, first: $($fileScan.first_error)" }
       $dp = $fileScan.dumps
-      Add-Source 'memory dump files' "files of 1 MiB or more, and by name" $(if ($dp.not_reached + $dp.failed + $dp.kept_elsewhere + @($dp.places_refused).Count -or -not $fileScan.complete -or $dp.list_full) { 'partial' } else { 'read' }) @($dp.found).Count "$($dp.opened) of $($dp.candidates) files opened for their first bytes, $($dp.seconds) s; not reached: $($dp.not_reached), could not be opened: $($dp.failed), kept in the cloud: $($dp.kept_elsewhere)"
+      Add-Source 'memory dump files' "files of 1 MiB or more, and by name" $(if ($dp.not_reached + $dp.failed + $dp.kept_elsewhere + @($dp.places_refused).Count -or -not $fileScan.complete -or $dp.list_full) { 'partial' } else { 'read' }) @($dp.found).Count "$($dp.opened) of $($dp.candidates) files opened for their first bytes, $($dp.seconds) s; not reached: $($dp.not_reached), could not be opened: $($dp.failed), not on this disk as a whole (cloud files, container layers) and so not opened: $($dp.kept_elsewhere)$(if ($dp.kept_elsewhere_first) { ', first ' + $dp.kept_elsewhere_first })"
       $state = if ($fileScan.complete -and -not ($fileScan.folders_denied + $fileScan.folders_failed) -and -not @($fileScan.lists_full).Count) { 'read' } else { 'partial' }
       Add-Source 'file scan' ($scanRoots -join ', ') $state $fileScan.files $what $fileScan.folders_denied
     } catch { Add-Source 'file scan' 'fixed drives' (Get-FailureState $_) 0 "$($_.Exception.Message)" }

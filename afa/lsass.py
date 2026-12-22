@@ -9,7 +9,7 @@ never a bare no:
   not visible      nothing was seen, with what was missing on this host and what would have shown it
 
 Sources, each from its vendor's page (learn.microsoft.com):
-  Sysmon 10, 11, 23, 26; Security 4656 and 4663 for lsass.exe ("Audit Kernel Object" writes them)
+  Sysmon 10, 11, 23, 26; Security 4663 for lsass.exe ("Audit Kernel Object" writes it; 4656 needs "Audit Handle Manipulation" too)
   Defender 1121 and 1122: the attack surface reduction rule for LSASS (RULE below)
   SilentProcessExit, Image File Execution Options and LocalDumps in the registry
   minidump files found by their first bytes, and the names in their list of modules (minidumpapiset.h)
@@ -222,9 +222,9 @@ def _missing(ev, search: dict) -> list[str]:
         out.append("Sysmon ran and recorded no event 10 for LSASS. Its settings may leave out who opens it.")
     audit = next((a for a in _rows(cov.get("audit_policy")) if KERNEL_OBJECT in _low(a.get("guid"))), None)
     if audit is None:
-        out.append("Whether 'Audit Kernel Object' was on is not known. It writes 4656 and 4663 when a program opens LSASS.")
+        out.append("Whether 'Audit Kernel Object' was on is not known. It writes 4663 when a program opens LSASS.")
     elif str(audit.get("value")) == "0" or _low(audit.get("setting")) == "no auditing":
-        out.append("'Audit Kernel Object' was off at collection, so Windows wrote no 4656 or 4663 for LSASS.")
+        out.append("'Audit Kernel Object' was off at collection, so Windows wrote no 4663 for LSASS.")
     elif str(audit.get("value")) == "2" or _low(audit.get("setting")) == "failure":
         out.append("'Audit Kernel Object' recorded only refused requests at collection, so an open of LSASS that worked is not in the log.")
     cleared = [e for e in ev.events if is_log_clear(e)]
@@ -242,7 +242,7 @@ def _missing(ev, search: dict) -> list[str]:
         state = coverage.source_state(ev, "file scan")
         out.append(f"No search for dump files was made ({'the file scan was ' + state if state != coverage.NOT_COLLECTED else 'collector 2.15 or later makes one'}).")
     elif _num(search.get("not_reached")) + _num(search.get("failed")) + _num(search.get("kept_elsewhere")) or coverage.source_state(ev, "file scan") != "read":
-        out.append(f"Not every file was checked for being a dump: {_num(search.get('not_reached')):,} not reached, {_num(search.get('failed')):,} could not be opened, {_num(search.get('kept_elsewhere')):,} kept in the cloud"
+        out.append(f"Not every file was checked for being a dump: {_num(search.get('not_reached')):,} not reached, {_num(search.get('failed')):,} could not be opened, {_num(search.get('kept_elsewhere')):,} not opened because they are not on this disk as a whole (cloud files, container layers)"
                    + ("" if coverage.source_state(ev, "file scan") == "read" else ", and the file scan itself did not reach every folder") + ".")
     if _num(search.get("list_full")) or search.get("list_full") is True:
         out.append("More than 500 dump files were found, and not all are listed.")

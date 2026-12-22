@@ -2,6 +2,15 @@
 
 Newest entry first.
 
+## 2026-12-22: was LSASS dumped
+
+- **"Dumped" needs a file that names LSASS, or a record of one next to a program that opened it.** A command alone shows the attempt and stays "signs only", although the command itself is a finding.
+- **Unknown signatures are leads.** Updaters run from folders where users can write and delete themselves. A finding needs a broken signature, an unsigned program in such a folder, a Windows name in the wrong folder, `C:\Users\Public` or a drive's root, or the dump-writing part of Windows in the call trace.
+- **Dump files are searched from 1 MiB up, with 30 % of the file scan's time.** Opening every small file would take too long. A real dump of LSASS is tens of megabytes. Smaller files are opened only when their name says dump.
+- **Ten minutes** join a dump file and a program that opened LSASS. A judgment, kept as `WITHIN`.
+- **Accounts from network logons are not listed.** They normally leave no credentials in LSASS.
+- **The Application and Code Integrity logs are now exported raw too**, because records from them are cited.
+
 ## 2026-12-22: LSASS's code
 
 - **A read is refused inside the one function that reads**, not by its callers. It lets through pages that can run and the first page of a loaded file. Windows is asked again after the read, and what stopped being code in between is wiped.

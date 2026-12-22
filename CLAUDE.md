@@ -261,6 +261,18 @@ to survive another examiner checking it. These are invariants, each with a test:
 - A collection that names another host is refused; one that names none is the operator's statement. In a case it goes to the host it names,
   before the clock correction, because its times are that host's.
 
+### VPN logs (`afa/vpn.py`, `afa vpn`, `case --vpn`)
+
+- Each parser follows the vendor's documented form, named at the top of the file. Only named messages are read; a new one needs its source there.
+- A time without a zone or a year is **not a time**: the line is shown as written and joined to nothing until the operator gives `--vpn-zone` or
+  `--vpn-year` (the year of each file's first line, or `2026,vpn-2027*=2027`; how each file was dated is said). A zone in the line always wins. NetScaler's day and month order comes from the file, or is said to be assumed.
+- A join needs a 4624 from the inside address while a session held it. Each logon goes to **one** session, the latest holder
+  on that device. When two VPN devices had given out the same address, both are named as one of two. Five minutes outside a session is shown and counted as that.
+- An end goes to the session its duration points at, and to none when it fits none. Without a duration, when two open sessions fit, both are marked and neither is ended. An unended session is followed for a day at most.
+- A VPN logon is a **lead** to the start: it never adds a pivot and never changes the root cause, the entry host or any confidence. One after the activity it would explain is never a start.
+- "An account of the same name" is all the names show; VPN and Windows domains are written differently. Starts are listed first and never cut.
+- User names are typed by whoever knocks. The first mark in a line decides its vendor (`_MARK`), so a typed name cannot pass for another device's line. The device's own address is the one the message puts last (ASA) or first (key=value), and every regex is bounded.
+
 ### The live memory tier (`collector/AfaLiveMemory.ps1`, `afa/livemem.py`)
 
 - **Off unless asked for** (`-LiveMemorySeconds`, 0 by default). The script is a file of its own: only its text travels with a run
@@ -337,12 +349,13 @@ afa/register.py   the evidence register: files the customer sends, hashed into a
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (16 tools) for grounded questions across every host,
+afa/case_tools.py the case-level tool belt (17 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
 afa/livemem.py    the live memory tier read back: mapped files, unexplained code, LSASS handles; leads
 afa/memory.py     an existing Volatility 3 run (malfind, ldrmodules, netscan), read offline
 afa/journal.py    a Velociraptor collection's $UsnJrnl and $MFT: renames, deletions, reach; raw $J too
+afa/vpn.py        VPN logs of five vendors: sessions, inside addresses, rejected logins, the 4624s behind them; leads
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have, as leads
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
 afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
@@ -364,7 +377,7 @@ examples/sample-velociraptor/  a synthetic Velociraptor collection for the sampl
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -400,7 +413,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
 multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `stack` · `gui --packages`. The
-evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. A Velociraptor collection: `journal`.
+evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. A Velociraptor collection: `journal`. VPN logs: `vpn`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
 run `--mode offline` (default) or `--mode local`, and refuse cloud. `gui` binds `127.0.0.1:8420` by default.
@@ -432,7 +445,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **835 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **942 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

@@ -149,6 +149,16 @@ def case_rare_items(case: Case, kind: str | None = None, host: str | None = None
     return r
 
 
+def case_vpn(case: Case) -> dict:
+    """VPN logins and the Windows logons that came from the addresses they were given, which of them may be how the intrusion began, and rejected logins per outside address."""
+    from .vpn import sentence
+    v = case.campaign.get("vpn")
+    if not v:
+        return {"count": 0, "present": False, "items": [], "starts": [], "failed": [], "notes": [
+            "No VPN log was given (afa case --packages <packages> --vpn <logs>), so whether the intrusion began at the VPN is not known. That is not a clean result."], "limits": []}
+    return {**v, "present": True, "items": [{**r, "text": sentence(r)} for r in v["items"]]}
+
+
 def case_live_memory(case: Case) -> dict:
     """What the live memory tier found on every host: code outside any program file, unusual mapped files and handles to LSASS, and where the same program looks the same."""
     from .livemem import live_memory
@@ -572,6 +582,7 @@ _CASE_REGISTRY = {
         "kind": {"type": "string", "description": "service, driver, task, autorun or process (omit for all)"},
         "host": {"type": "string", "description": "limit to one host (optional)"}}),
     "case_live_memory": (case_live_memory, {}),
+    "case_vpn": (case_vpn, {}),
     "case_shared_indicators": (case_shared_indicators, {
         "kind": {"type": "string", "description": "c2, hash or account (omit for all)"}}),
     "case_find_indicator": (case_find_indicator, {

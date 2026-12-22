@@ -330,7 +330,7 @@ const NAV_GROUPS=[
 const CAMP_NAV=[
   ["Campaign",[["c_overview","Overview"],["c_path","Attack path"],["c_graph","Network graph"],["c_leads","Leads & attempts"],
     ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_attack","ATT&CK rollup"],
-    ["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
+    ["c_vpn","VPN logins"],["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
   "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds","journal"];
@@ -832,6 +832,19 @@ const RENDER={
     }).join("");
     return `<p class="vhead">MITRE ATT&CK across the case — ${a.technique_count} techniques · ${a.tactics_covered} tactics</p>
       <div class="matrix">${cols}</div>`;
+  },
+  c_vpn(){
+    const v=CAMP.vpn;
+    if(!v) return `<p class="vhead">VPN logins behind the logons</p><div class="dnone">\u2014 No VPN log was given (afa gui --packages &lt;packages&gt; --vpn &lt;logs&gt;), so whether the intrusion began at the VPN is not known.</div>`;
+    const items=(v.items||[]).map(r=>`<div class="find"><div class="ft">${(r.why||[]).length?`<span class="tag susp">may be how it began</span> `:""}<b>${esc(r.user)}</b> from ${esc(r.public_ip||"an address not in the log")} \u2192 ${esc(r.assigned_ip)} \u2192 <b>${esc(r.host)}</b> as ${esc(r.account)}</div>
+      <div class="fr">VPN login ${esc(r.vpn_login)} (${esc(r.vendor)}), ${esc(r.logons)} logon(s), first ${esc(r.first)}. ${r.end_known==="logged"?`The session ended ${esc(r.vpn_end)}.`:`Its end: ${esc(r.end_known)}.`} ${r.outside?esc(r.outside)+" of the logons lie(s) up to five minutes outside the session.":""} ${r.note?`Note: ${esc(r.note)}.`:""} ${(r.why||[]).length?`Why: ${esc(r.why.join("; "))}.`:""}</div>
+      ${r.rejected?`<div class="fp">that address had ${esc(r.rejected)} rejected login(s) in the log</div>`:""}
+      ${(r.others||[]).slice(0,5).map(o=>`<div class="fp">the same outside address also logged in as ${esc(o.user)} at ${esc(o.start)} [${esc(o.source)}]</div>`).join("")}
+      <div class="fp">${esc(r.vpn_source)}</div><div class="fp">${esc(r.evidence)}</div></div>`).join("")||`<div class="dnone">\u2014 no Windows logon in this case came from an address while a VPN session held it</div>`;
+    const failed=(v.failed||[]).slice(0,20).map(f=>`<tr><td>${esc(f.public_ip||"not recorded")}</td><td>${esc(f.count)}</td><td>${esc(f.user_count)}</td><td>${esc(f.first)}</td><td>${esc(f.last)}</td><td>${esc(f.sources[0])}</td></tr>`).join("");
+    return `<p class="vhead">VPN logins behind the logons \u2014 ${esc(v.sessions)} session(s), ${esc(v.with_address)} with an inside address</p>${items}
+      ${failed?`<h2 class="sec">Rejected logins</h2><table><thead><tr><th>Outside address</th><th>Times</th><th>Users</th><th>First</th><th>Last</th><th>Source</th></tr></thead><tbody>${failed}</tbody></table>`:""}
+      <p class="subnote" style="margin-top:14px">${esc([...(v.notes||[]),...(v.limits||[])].join(" "))}</p>`;
   },
   c_clocks(){
     const k=CAMP.clock||{hosts:[],pairs:[]};

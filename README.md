@@ -319,6 +319,17 @@ python -m afa.cli memory --package examples/sample-case/db-02 --vol vol --regist
 
 It reads `malfind`, `ldrmodules` and `netscan`, hashes every file, and cites the file and row behind each statement. Executable private memory is ordinary in .NET, Java and browsers, so it is a lead. It becomes a finding only when the region starts like a program file and Sysmon recorded a thread started in that process from another one. A plugin you did not give is named, and never read as clean. The output does not say which host it came from, so AFA counts how many processes agree with the package and says that the match is your statement. `afa report` and `afa gui` take the same `--vol` beside `--package`.
 
+### The change journal: when files were renamed and deleted
+
+File times can be set by anyone. NTFS keeps its own record of every create, rename and delete, with a time Windows writes itself. Collect it with [Velociraptor](https://docs.velociraptor.app/)'s offline collector (`Windows.Forensics.Usn`, `Windows.NTFS.MFT`) and give AFA the collection:
+
+```bash
+python -m afa.cli journal --package examples/sample-case/db-02 --velociraptor examples/sample-velociraptor/Collection-DB-02.zip
+python -m afa.cli case    --packages examples/sample-case --velociraptor examples/sample-velociraptor      # each goes to the host it names
+```
+
+The encryption window then comes from the renames themselves. Deleted, renamed and new programs in places users can write are listed as facts, each with its row and journal number. The journal is short, so every answer says how far back it reaches. A collection from another host is refused. AFA does not run or ship Velociraptor. The [field guide](docs/field-guides/v2.12.md) says how to collect it and what it proves.
+
 ### Hunt without intel: what only one or two hosts have
 
 No indicator, no alert, only a list of machines. Most servers run the same services, drivers, scheduled tasks, autoruns and programs, so AFA counts each one across the fleet and shows what sits on only one or two hosts:
@@ -405,6 +416,7 @@ afa/ranking.py    which host to work on first, and why
 afa/coverage.py   how far back each log was read, and what happened to each source
 afa/livemem.py    what each running process had mapped (the live memory tier)
 afa/memory.py     an existing Volatility 3 run, read offline beside a package
+afa/journal.py    a Velociraptor collection's change journal and $MFT, read beside a package
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have
 afa/intel.py      parse + classify an analyst's intel / IOC list for the fleet sweep
 afa/sysmon.py     Sysmon resolvers (optional): injection, side-loading, C2, persistence
@@ -420,10 +432,10 @@ afa/egress.py     the air-gap guard (loopback allowed; remote opt-in + warned)
 afa/report.py     terminal output + a standalone HTML investigation report
 afa/cli.py        ask · repl · report · attack · brief · rootcause · verify · gui · tools
                   case · case-ask · case-repl · case-tools · sweep · stack · gui --packages
-                  intake · register-verify · memory
+                  intake · register-verify · memory · journal
 ```
 
-The tools are the substance. They're plain functions over the parsed evidence, 53 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `service_installs`, `explicit_credentials`, `logon_sessions`, `collection_coverage`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `sysmon_events`, `process_injection`, `image_loads`, `dns_queries`, `sysmon_network`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, `map_attack`, and (v2.8) `event_source`, `defender_detections`, `inbound_rdp`, `group_changes` (privileged groups recognized by well-known SID or RID first, since group names are localized), `dc_authentication` (RC4 service tickets and every failure with its status code's meaning), `directory_changes` (replication rights named from their GUIDs, Group Policy objects called out), `share_access` and `powershell_engine` (hidden or encoded launches decoded), and (v2.9) `amcache_entries`, `srum_usage` (bytes sent per program and account, with the period and the limits stated), `execution_evidence` (which programs ran and which were only present), `collection_sources` (what was denied, locked or off) and `privilege_escalation` (admin-group adds, DCSync, NTDS theft and Kerberoasting, each a finding or a lead with what it still needs), `attacker_toolkit`, `staging_exfiltration` and `encryption_activity`, and (v2.11) `memory_analysis` (an existing Volatility 3 run) and `live_memory` (what each running process had mapped). `logon_sessions` names each remote logon's account local or domain with its auth package; `collection_coverage` reports how far back the event log was read; the five Sysmon tools read `sysmon.json` when a host ran Sysmon and otherwise report `present: false` rather than a false all-clear. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The fifteen case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).
+The tools are the substance. They're plain functions over the parsed evidence, 54 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `service_installs`, `explicit_credentials`, `logon_sessions`, `collection_coverage`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `sysmon_events`, `process_injection`, `image_loads`, `dns_queries`, `sysmon_network`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, `map_attack`, and (v2.8) `event_source`, `defender_detections`, `inbound_rdp`, `group_changes` (privileged groups recognized by well-known SID or RID first, since group names are localized), `dc_authentication` (RC4 service tickets and every failure with its status code's meaning), `directory_changes` (replication rights named from their GUIDs, Group Policy objects called out), `share_access` and `powershell_engine` (hidden or encoded launches decoded), and (v2.9) `amcache_entries`, `srum_usage` (bytes sent per program and account, with the period and the limits stated), `execution_evidence` (which programs ran and which were only present), `collection_sources` (what was denied, locked or off) and `privilege_escalation` (admin-group adds, DCSync, NTDS theft and Kerberoasting, each a finding or a lead with what it still needs), `attacker_toolkit`, `staging_exfiltration` and `encryption_activity`, and (v2.11) `memory_analysis` (an existing Volatility 3 run) and `live_memory` (what each running process had mapped), and (v2.12) `file_journal` (deleted, renamed and new files from the change journal). `logon_sessions` names each remote logon's account local or domain with its auth package; `collection_coverage` reports how far back the event log was read; the five Sysmon tools read `sysmon.json` when a host ran Sysmon and otherwise report `present: false` rather than a false all-clear. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The fifteen case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).
 
 ## Extending it
 
@@ -448,7 +460,12 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 ## Roadmap
 
-Shipped in this release (v2.11), memory-resident signals:
+Shipped in this release (v2.12), file system journals:
+
+- **The change journal and `$MFT` through Velociraptor.** AFA reads a collection you ran: renames date the encryption window to the second, and deleted, renamed and new programs are listed with their row. Per host, in a whole case, in the sweep, the report and the console.
+- **A clean host reads as one.** On a clean Windows Server the ATT&CK rules used to map 13 techniques and name a root cause. What also fits everyday administration is now listed beside the matrix with the reason, and not counted. A program that only ran from a temporary folder is a possible compromise at most. The Windows workflow checks this on a real clean host.
+
+Shipped in v2.11, memory-resident signals:
 
 - **A live memory tier, off unless asked for.** Mapped program files, executable memory that no file explains, threads that start in it, and handles to LSASS, through Windows' own query calls. It never reads process memory. Leads, unless Sysmon recorded the very thread. It runs on a real Windows Server under PowerShell 5.1 in CI, over WinRM. The [field guide](docs/field-guides/v2.11.md) says what each signal proves.
 - **Memory analysis you already have.** `afa memory` reads the JSON of an existing Volatility 3 run (malfind, ldrmodules, netscan) beside a host's package, hashed and cited by file and row. The report and the console show it with `--vol`.
@@ -504,7 +521,6 @@ Shipped in v2.3:
 
 What's next (the build order is in [the build plan](docs/build-plan/plan.md)):
 
-- **File system journals (v2.12).** Live `$MFT` and `$UsnJrnl` capture through Velociraptor's offline collector, which reads the raw NTFS volume past Windows file locks.
 - **v3.0, beyond Windows.** ESXi (auth.log, shell.log, hostd.log, vobd.log, vpxa.log), Linux and the vCenter appliance through UAC collections, vCenter events, and VPN logs from SonicWall, Cisco ASA, FortiGate, GlobalProtect and NetScaler, joined to the Windows logons so the attack path can start at the VPN login.
 - **v3.1, the engagement.** Scoping intake and a first collection plan, plain-English collection runbooks for the customer's staff, tracked evidence requests, containment advice tied to findings, and a Word/PDF report written for both technical and non-technical readers.
 - **Engagement output (with v3.1).** An IOC block-list export for the SOC and a stakeholder timeline readout, generated from the same grounded results.

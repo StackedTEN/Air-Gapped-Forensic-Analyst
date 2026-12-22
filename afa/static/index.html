@@ -320,7 +320,7 @@ const isExternal = r => { const h=remoteHost(r).trim(); return h && !PRIVATE.tes
 
 let CASE=null, CAMP=null, MODE="host", HOSTVIEW="";
 const NAV_GROUPS=[
-  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware back half"],["memory","Memory"],["ask","Ask the analyst"]]],
+  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware back half"],["memory","Memory"],["journal","File system journal"],["ask","Ask the analyst"]]],
   ["Artifacts",[["processes","Processes"],["network","Network"],["persistence","Persistence"],["events","Events"],
     ["logons","Logons"],["accounts","Accounts"],["programs","Programs"],["execution","Execution evidence"],["prefetch","Prefetch"],["shimcache","Shimcache"],
     ["amcache","Amcache"],["srum","SRUM traffic"],
@@ -333,7 +333,7 @@ const CAMP_NAV=[
     ["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
-  "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds"];
+  "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds","journal"];
 
 function dur(s){
   s=Math.abs(+s||0);
@@ -631,6 +631,16 @@ const RENDER={
       ${(x.remotes||[]).map(r=>`<div class="find"><div class="ft"><b>${esc(r.tool)} \u201c${esc(r.name)}\u201d</b> ${esc([r.type,r.host,r.user].filter(Boolean).join(" \u00b7 "))}</div><div class="fr">${r.secrets_present.length?"A stored secret was present. Its value was not collected.":""}</div><div class="fp">${esc(r.source)}</div></div>`).join("")}${lim(x.limits)}
       <h2 class="sec">Encryption</h2>${rows(c.items)}${lim(c.limits)}
       <h2 class="sec">Tools</h2><p class="subnote">${esc(t.dual_use||"")}</p>${(t.items||[]).map(i=>`<div class="find"><div class="ft"><b>${esc(i.tool)}</b> <span class="tag ext">${esc(i.state)}</span> ${esc(i.path||i.file)}</div><div class="fr">${esc((i.notes||[]).join("; "))}</div><div class="fp">${esc(i.sha256||i.sha1||"")}</div></div>`).join("")||`<div class="dnone">\u2014 none found</div>`}`; },
+  journal(){
+    const j=CASE.journal||{}, f=j.file||{};
+    if(!j.present) return `<p class="vhead">File system journal</p><div class="dnone">\u2014 ${esc(j.note||"")}</div>`;
+    const rows=[].concat((j.deletions||[]).map(x=>({...x,what:"deleted"})),(j.renames||[]).map(x=>({...x,what:"renamed"})),(j.creations||[]).map(x=>({...x,what:"new"})),
+      (j.mft_rows||[]).map(x=>({...x,ts:"",what:(x.deleted?"deleted at an unknown time ($MFT record left)":"on disk ($MFT)")+", created "+(x.created||"at an unknown time")}))).map(x=>({...x,path:x.new_path?`${x.path} \u2192 ${x.new_path}`:x.path}));
+    const big=(j.appended||[]).filter(a=>a.count>=100&&a.extension!=="*");
+    return `<div class="callout"><span class="lab">How far it reaches</span><p>${esc(j.note)}</p></div>
+      ${big.length?`<h2 class="sec">Extensions that many documents got</h2>${big.map(a=>`<div class="find"><div class="ft"><b>.${esc(a.extension)}</b> ${esc((+a.count).toLocaleString("en-US"))} files in ${esc((+a.folders).toLocaleString("en-US"))} folders</div><div class="fr">${esc(a.first_modified)} to ${esc(a.last_modified)}</div>${(a.samples||[]).map(s=>`<div class="fp">${esc(s.ts)} ${esc(s.path)} \u2192 ${esc(s.new_name)} [${esc(s.source)}]</div>`).join("")}</div>`).join("")}`:""}
+      <p class="subnote" style="margin-top:14px">${esc((j.limits||[]).join(" "))} ${f.sha256?`SHA-256 of ${esc(f.file)}: ${esc(f.sha256)}`:""}</p>`
+      +table("Programs and archives in places users can write, and event logs",rows,[["ts","Time"],["what","What happened"],["path","Path"],["source","Source"]]); },
   memory(){
     const m=CASE.memory||{}, v=m.live||{}, k=m.image||{};
     const rows=(l)=>(l||[]).map(i=>`<div class="find"><div class="ft"><span class="tag ${i.level==="finding"?"susp":"ext"}">${esc(i.level)}</span> ${esc(i.statement)}</div><div class="fr">${esc(i.caveat||"")}${(i.needs||[]).length?" It still needs: "+esc(i.needs.join("; "))+".":""}</div>${[...(i.evidence||[]),...(i.support||[])].slice(0,8).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("");

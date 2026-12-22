@@ -18,7 +18,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import execution, exfil, livemem, memory, privesc, ransom, sysmon, timeutil, toolkit
+from . import execution, exfil, journal, livemem, memory, privesc, ransom, sysmon, timeutil, toolkit
 from .findings import LONG_SCRIPT
 from .loader import Evidence
 from .normalize import is_log_clear
@@ -1914,6 +1914,7 @@ _REGISTRY = {
     "encryption_activity": (ransom.encryption_activity, {}),
     "memory_analysis": (memory.memory_analysis, {}),
     "live_memory": (livemem.live_memory, {}),
+    "file_journal": (journal.file_journal, {}),
 }
 
 _REQUIRED = {"query_registry": ["pattern"], "find_indicator": ["value"], "event_source": ["record_id"]}

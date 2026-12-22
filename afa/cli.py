@@ -49,6 +49,14 @@ def _build(mode: str, model: str | None):
         raise typer.Exit(2)
 
 
+def _checked_collection(path, package) -> dict:
+    if not path:
+        return {}
+    ev, _ = load_package(package, verify=True)
+    _collection(path, ev)
+    return ev.journal
+
+
 def _volatility(paths) -> dict:
     """An existing Volatility 3 run given beside a package ({} when none was)."""
     from .memory import load
@@ -59,15 +67,27 @@ def _volatility(paths) -> dict:
         raise typer.Exit(1)
 
 
+def _collection(path, ev) -> None:
+    """A Velociraptor collection given beside a host's package."""
+    from .journal import attach, load
+    try:
+        attach(ev, load(path))
+    except (FileNotFoundError, ValueError) as exc:
+        typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
+
+
 def _evidence(evidence, events, registry, package=None, prefetch=None, shimcache=None,
-              mft=None, browser=None, wmi=None, vol=None):
+              mft=None, browser=None, wmi=None, vol=None, velociraptor=None):
     """Load evidence from a collection package, your own exports, or the bundled sample."""
     if package:
         ev, _ = load_package(package, verify=True)
         ev.memory = _volatility(vol)
+        if velociraptor:
+            _collection(velociraptor, ev)
         return ev
-    if vol:
-        typer.secho("\n  --vol goes with --package: the output is read beside a host's package\n", fg=typer.colors.RED)
+    if vol or velociraptor:
+        typer.secho("\n  --vol and --velociraptor go with --package: they are read beside a host's package\n", fg=typer.colors.RED)
         raise typer.Exit(1)
     return load_evidence(evidence, events_path=events, registry_path=registry,
                          prefetch_path=prefetch, shimcache_path=shimcache, mft_path=mft,
@@ -84,6 +104,8 @@ _SC = typer.Option(None, help="ingest shimcache/amcache export (.json/.csv)")
 _MFT = typer.Option(None, help="ingest file-system timeline / $MFT export (.json/.csv — e.g. MFTECmd)")
 _BR = typer.Option(None, help="ingest browser history export (.json/.csv — e.g. BrowsingHistoryView)")
 _WMI = typer.Option(None, help="ingest WMI subscription export (.json/.csv)")
+_VELO = typer.Option(None, "--velociraptor", help="with --package: a Velociraptor collection (.zip or folder) with Windows.Forensics.Usn and Windows.NTFS.MFT results")
+_VELOS = typer.Option(None, "--velociraptor", help="a Velociraptor collection, or a folder of them; each goes beside the host it names")
 _VOL = typer.Option(None, "--vol", help="with --package: Volatility 3 JSON output to read beside it, a file (repeatable) or a folder")
 _MODE = typer.Option("offline", help="offline | local | cloud")
 _MODEL = typer.Option(None, help="model name (local/cloud)")
@@ -123,10 +145,10 @@ def repl(mode: str = _MODE, model: str = _MODEL,
 def report(mode: str = _MODE, model: str = _MODEL,
            evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, package: Path = _PKG,
            prefetch: Path = _PF, shimcache: Path = _SC, mft: Path = _MFT, browser: Path = _BR, wmi: Path = _WMI,
-           vol: list[Path] = _VOL,
+           vol: list[Path] = _VOL, velociraptor: Path = _VELO,
            out: Path = typer.Option(Path("report.html"), help="HTML report output path")):
     """Run the standard case questions and write an HTML investigation report."""
-    ev = _evidence(evidence, events, registry, package, prefetch, shimcache, mft, browser, wmi, vol)
+    ev = _evidence(evidence, events, registry, package, prefetch, shimcache, mft, browser, wmi, vol, velociraptor)
     provider = _build(mode, model)
     answers = [provider.investigate(q, ev) for q in CASE_QUESTIONS]
     recon = build_reconstruction(ev)
@@ -151,6 +173,7 @@ def rootcause(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _RE
 def case(packages: str = typer.Option(..., "--packages",
                                       help="a set of collection packages: a directory of packages, "
                                            "a single package, or a glob"),
+         velociraptor: Path = _VELOS,
          out: Path = typer.Option(None, help="optional self-contained campaign HTML report")):
     """Correlate a SET of packages into one cross-host campaign (v2).
 
@@ -159,8 +182,12 @@ def case(packages: str = typer.Option(..., "--packages",
     host-tagged timeline, a campaign root cause, and an ATT&CK rollup. Fully local
     and deterministic — the evidence never leaves the host.
     """
-    from .correlate import correlate_case, render_case_terminal
-    campaign = correlate_case(packages)
+    from .correlate import open_case, render_case_terminal
+    try:
+        campaign = open_case(packages, velociraptor=velociraptor).campaign
+    except FileNotFoundError as exc:
+        typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
     if not campaign["hosts"] and not campaign["rejected"]:
         typer.secho(f"\n  no collection packages found at: {packages}\n", fg=typer.colors.RED)
         raise typer.Exit(1)
@@ -179,9 +206,13 @@ _CASE_PKGS = typer.Option(..., "--packages", help="the case: a directory of pack
 _CASE_MODE = typer.Option("offline", help="offline | local (cross-host questions never leave the host)")
 
 
-def _open_case_or_exit(packages: str):
+def _open_case_or_exit(packages: str, velociraptor=None):
     from .correlate import open_case
-    case = open_case(packages)
+    try:
+        case = open_case(packages, velociraptor=velociraptor)
+    except FileNotFoundError as exc:
+        typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
     if not case.campaign["hosts"]:
         typer.secho(f"\n  no verified collection packages found at: {packages}\n", fg=typer.colors.RED)
         raise typer.Exit(1)
@@ -206,10 +237,10 @@ def _case_answerer(mode: str, model: str | None):
 
 @app.command("case-ask")
 def case_ask(question: str = typer.Argument(..., help="a question about the whole case"),
-             packages: str = _CASE_PKGS, mode: str = _CASE_MODE, model: str = _MODEL):
+             packages: str = _CASE_PKGS, velociraptor: Path = _VELOS, mode: str = _CASE_MODE, model: str = _MODEL):
     """Ask one question across EVERY host in a case (grounded in the case tools)."""
     answer = _case_answerer(mode, model)
-    case = _open_case_or_exit(packages)
+    case = _open_case_or_exit(packages, velociraptor)
     render_terminal(answer(question, case))
 
 
@@ -338,20 +369,20 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
         packages: str = typer.Option(None, "--packages",
                                      help="open a CASE: a directory of packages, or a glob. Shows the "
                                           "campaign view and every host's own pages"),
-        vol: list[Path] = _VOL,
+        vol: list[Path] = _VOL, velociraptor: Path = _VELO,
         mode: str = _MODE, model: str = _MODEL,
         port: int = typer.Option(8420, help="local port"),
         host: str = typer.Option("127.0.0.1", help="bind address (localhost only by default)")):
     """Launch the local web GUI (runs on 127.0.0.1, no egress)."""
     from .gui import serve
     if packages:
-        _open_case_or_exit(packages)   # fail fast on an empty or unreadable case
-    if vol and (packages or not package):
-        typer.secho("\n  --vol goes with --package: the output is read beside one host's package\n", fg=typer.colors.RED)
+        _open_case_or_exit(packages, velociraptor)   # fail fast on an empty or unreadable case
+    if (vol and (packages or not package)) or (velociraptor and not (packages or package)):
+        typer.secho("\n  --vol goes with --package, and --velociraptor with --package or --packages: they are read beside a host's package\n", fg=typer.colors.RED)
         raise typer.Exit(1)
     src = {"dir": evidence, "events": events, "registry": registry, "package": package,
            "prefetch": prefetch, "shimcache": shimcache, "mft": mft, "browser": browser, "wmi": wmi,
-           "packages": packages, "memory": _volatility(vol), "mode": mode, "model": model}
+           "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "mode": mode, "model": model}
     what = f"case at {packages}" if packages else "one host"
     typer.echo(f"\n  Air-Gapped Forensic Analyst ({what}) — http://{host}:{port}\n  (Ctrl+C to stop)\n")
     serve(src, host=host, port=port)
@@ -400,6 +431,22 @@ def memory(package: Path = typer.Option(..., "--package", help="the host's colle
         typer.echo(f"  {len(rows)} file(s) recorded in {register}")
     render_terminal(_build("offline", None).investigate(question, ev))
     if not ev.memory["rows"]:
+        raise typer.Exit(1)
+
+
+@app.command()
+def journal(package: Path = typer.Option(..., "--package", help="the host's collection package (folder or .zip)"),
+            velociraptor: Path = typer.Option(..., "--velociraptor", help="a Velociraptor collection (.zip or folder), or one of its result files"),
+            register: Path = typer.Option(None, "--register", help="also record the collection in this evidence register"),
+            question: str = typer.Option("What does the change journal show?", "--ask", help="a question to answer with the collection loaded")):
+    """Read a Velociraptor collection's change journal ($UsnJrnl) and $MFT beside a host's package. AFA does not run Velociraptor."""
+    ev = _evidence(None, None, None, package, velociraptor=velociraptor)
+    if register and velociraptor.is_file():
+        from .register import intake as _intake
+        rows = _intake([velociraptor], register, note=f"Velociraptor collection, given as {ev.host}")
+        typer.echo(f"  {len(rows)} file(s) recorded in {register}")
+    render_terminal(_build("offline", None).investigate(question, ev))
+    if ev.journal.get("error"):
         raise typer.Exit(1)
 
 

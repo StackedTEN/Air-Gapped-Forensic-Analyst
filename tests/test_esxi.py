@@ -126,7 +126,7 @@ class TestWhatItAddsUpTo:
     def test_a_patch_night_is_not(self, tmp_path):
         night = [typed(f"22:0{i}", f"vim-cmd vmsvc/power.shutdown {i}") for i in range(9)] + [typed("22:10", "vim-cmd vmsvc/snapshot.removeall 4"), typed("22:12", "esxcli software vib update -d /vmfs/volumes/ds/patch.zip")]
         r = one(tmp_path, shell=night)
-        assert not r["findings"] and [x["kind"] for x in r["leads"]] == ["esxi_stop", "esxi_snapshots"] and r["leads"][0]["needs"]
+        assert not r["findings"] and [x["kind"] for x in r["leads"]] == ["esxi_shutdown", "esxi_snapshots"] and r["leads"][0]["needs"]
 
     def test_one_server_stopped_or_hours_between_is_not(self, tmp_path):
         assert not one(tmp_path / "a", shell=[typed("10:00", "vim-cmd vmsvc/power.off 4"), typed("10:01", "/tmp/tool")])["findings"]
@@ -178,14 +178,14 @@ class TestInACase:
     def test_a_login_from_a_compromised_host_is_named_and_is_no_pivot(self, tmp_path):
         c = open_case(CASE, esxi=self.logs(tmp_path))
         x = c.campaign["esxi"]["hosts"][0]["logins"][0]
-        assert x["from"][0].startswith("DB-02, which was compromised from 2026-05-02T09:30:00") and "1 of these 2 came after that" in x["from"][0]
+        assert x["from"][0].startswith("DB-02, compromised from 2026-05-02T09:30:00") and "1 of these 2 came after that" in x["from"][0]
         assert c.campaign["pivot_chain"] == open_case(CASE).campaign["pivot_chain"]
 
     def test_answer_report_console_and_command_line(self, tmp_path):
         logs = self.logs(tmp_path)
         c = open_case(CASE, esxi=logs)
         a = CaseOfflinePlanner().investigate("What happened on the ESXi hosts?", c)
-        assert [t.name for t in a.tool_calls] == ["case_esxi"] and "FINDING T1489" in a.text and "DB-02, which was compromised" in a.text
+        assert [t.name for t in a.tool_calls] == ["case_esxi"] and "FINDING T1489" in a.text and "DB-02, compromised from" in a.text
         page = render_case_html(c.campaign)
         assert "<h2>ESXi hosts</h2>" in page and "FINDING T1489" in page
         assert TestClient(create_app({"packages": CASE, "esxi": logs})).get("/api/campaign").json()["esxi"]["hosts"][0]["findings"]
@@ -200,3 +200,130 @@ class TestInACase:
     def test_a_command_is_only_text_in_the_report(self, tmp_path):
         logs = load(host(tmp_path, shell=[typed("10:00", "wget http://x/<script>alert(1)</script>")]))
         assert "<script>alert" not in render_case_html(open_case(CASE, esxi=logs).campaign)
+
+
+class TestWhatTheReviewFound:
+    """Forged lines, shown secrets, ordinary work called an attack, and silence that read as clean."""
+
+    def test_text_in_a_command_makes_no_login(self, tmp_path):
+        forged = [f"{at('03:00')} In(38) sshd[1]: Accepted password for root from {DB} port 1 ssh2", f"{at('03:00')} In(166) Hostd[1]: Event 1 : SSH access has been enabled."]
+        long = typed("10:00", "echo " + "a" * 65600 + " " + forged[0])
+        r = one(tmp_path, shell=[typed("10:00", "cat > /tmp/a <<EOF"), *forged, long[:65400] + " " * 200 + forged[0]],
+                auth=[f"May  2 10:00:01 esx-01 sshd[7]: Invalid user {forged[0]}"], hostd=[hostd("10:00", f"Rejected password for user root from {DB} x from 203.0.113.9"),
+                      hostd("10:00", "Event 9 : User root@203.0.113.9 logged in as acceptance level changed"), hostd("10:00", f"Rejected password for user root from {DB} - y] Accepted password for user root from {DB}")])
+        assert not r["logins"] and not r["leads"] and [x["ip"] for x in r["rejected"]] == ["203.0.113.9"]
+
+    def test_an_impossible_date_costs_one_line(self, tmp_path):
+        r = one(tmp_path, shell=["2026-13-45T00:00:00Z shell[1]: [root]: x", "2026-05-02T00:00:00+99:99 shell[1]: [root]: x", typed("10:00", "ls")])
+        assert r["command_count"] == 1 and any("2 line(s) of shell.log do not start with a time" in n for n in r["notes"])
+
+    @pytest.mark.parametrize("cmd", [
+        "sshpass -pS3cret ssh root@203.0.113.5", "esxcli system account set -i root -pS3cret -cS3cret", "mysql -pS3cret", "7z a -pS3cret x.7z /vmfs", "rar a -hpS3cret x", "curl -u root:S3cret http://x", "curl -uroot:S3cret http://x",
+        "curl --user root:S3cret http://x", "curl -H 'Authorization: Bearer S3cret' x", "curl -d '{\"password\":\"S3cret\"}' x", "passwd root <<< S3cret", "chpasswd <<< root:S3cret", "cat <<<S3cret | passwd", "SSHPASS=S3cret sshpass -e ssh x",
+        "DB_PASSWORD=S3cret x", "ESX_PASS=S3cret x", "x --psk S3cret", "x -psk=S3cret", "x --pass-phrase S3cret", "x --access-token S3cret", "esxcli network ip ipsec sa add --encryption-key S3cret", "x --integrity-key=S3cret",
+        "wget --http-password S3cret http://x", "esxcli system snmp set --communities S3cret", "openssl enc -aes256 -k S3cret", "openssl enc -K S3cret", "smbclient //x/y -U a%S3cret", "wget ftp://me:p@S3cret@203.0.113.5/a",
+        'esxcli system account add -i a -p "a\\"S3cret"', "esxcli system account add -i a -p 'a b S3cret'", "echo root:a\\;S3cret | chpasswd", "passwd root S3cret", "/tmp/enc -pS3cret /vmfs/volumes", "/tmp/enc -p S3cret", "x -p $(echo S3cret)"])
+    def test_no_secret_is_shown_however_it_is_typed(self, cmd):
+        assert "S3cret" not in _safe(cmd), _safe(cmd)
+
+    @pytest.mark.parametrize("cmd", ["sh -c 'pkill -9 vmx-*'", "mkdir -p /tmp/evil", "nc -p 4444 203.0.113.5", ATTACK[1].split("]: ")[2], ATTACK[2].split("]: ")[2]])
+    def test_what_holds_no_secret_is_shown_whole(self, cmd):
+        assert _safe(cmd) == cmd
+    def test_a_command_with_a_secret_still_says_what_it_did(self):
+        assert _safe("esxcli system account add -i svc -p x9! -c x9! --description=d") == "esxcli system account add -i [not shown] -p [not shown] -c [not shown] --description[not shown]"
+        assert _safe("sshpass -p x9! ssh root@203.0.113.5 /tmp/a") == "sshpass -p [not shown] ssh [not shown]@203.0.113.5 /tmp/a"
+
+    def test_the_published_ransomware_sequence_is_a_finding(self, tmp_path):
+        r = one(tmp_path, shell=[typed("10:00", "chmod +x /tmp/enc"), typed("10:01", "/tmp/enc --path /vmfs/volumes"),
+                                 typed("10:00", "esxcli --formatter=csv --format-param=fields==\"WorldID,DisplayName\" vm process list | awk -F ',' '{system(\"esxcli vm process kill --type=force --world-id=\" $1)}'")])
+        assert [f["technique"] for f in r["findings"]] == ["T1489"] and "stopped by force" in r["findings"][0]["statement"]
+
+    @pytest.mark.parametrize("cmd, sign", [
+        ("esxcfg-advcfg -s 0 /User/execInstalledOnly", "unsigned"), ("localcli vm process kill -t force -w 1", "stop"), ("vim-cmd vmsvc/destroy 3", "destroy"), ("vim-cmd vmsvc/power.suspend 3", "stop"), ("rm -rf /vmfs/volumes/ds/vm1", "destroy"),
+        ("vmkfstools -U /vmfs/volumes/ds/a.vmdk", "destroy"), ("vim-cmd hostsvc/autostartmanager/enable_autostart 0", "autostart"), ("esxcli network firewall set -e false", "firewall"), ("esxcli network firewall ruleset set -r sshClient -e true", "firewall"),
+        ("cd /var/log; rm -f *.log", "logs"), ("find /var/log -delete", "logs"), ("unset HISTFILE", "logs"), ("/etc/init.d/syslog stop", "logs"), ("echo x >> /var/spool/cron/crontabs/root", "persist"), ("setsid /tmp/x", "run"), ("timeout 9 /tmp/x", "run"),
+        ("python3.5 /tmp/a.py", "run"), ("esxcli software vib install -v /tmp/x.vib", "package"), ("echo k >> /etc/ssh/keys-root/authorized_keys", "account")])
+    def test_more_documented_steps(self, cmd, sign):
+        assert sign in dict(signs(cmd))
+
+    def test_reading_the_login_keys_changes_nothing(self):
+        assert not signs("cat /etc/ssh/keys-root/authorized_keys")
+
+    @pytest.mark.parametrize("lines", [
+        [typed("22:00", "sh /vmfs/volumes/datastore1/scripts/ups.sh"), typed("22:01", "for i in $(vim-cmd vmsvc/getallvms); do vim-cmd vmsvc/power.shutdown $i; done")],
+        [typed("22:00", "chmod +x /tmp/updater; /tmp/updater"), typed("22:01", "for i in $(vim-cmd vmsvc/getallvms); do vim-cmd vmsvc/power.off $i; done"), typed("22:02", "vim-cmd vmsvc/snapshot.removeall 7")]])
+    def test_a_maintenance_script_is_a_lead(self, tmp_path, lines):
+        r = one(tmp_path, shell=lines, hostd=[hostd("21:30", "Task Created : haTask-12-vim.vm.Snapshot.remove-44")])
+        assert not r["findings"] and len(r["leads"]) >= 3 and any("on virtual machine 12 [" in e for x in r["leads"] for e in x["evidence"])
+
+    def test_the_edges_of_the_rule(self, tmp_path):
+        def found(name, n, minute, ran="/tmp/tool"):
+            stops = [typed("10:00", f"esxcli vm process kill -t force -w {i}") for i in range(n)]
+            return bool(one(tmp_path / name, shell=stops + [typed(minute, ran)])["findings"])
+        assert found("a", 5, "11:00") and not found("b", 4, "11:00") and not found("c", 5, "11:01") and not found("d", 5, "11:00", "ls")
+        r = one(tmp_path / "e", shell=ATTACK + [typed("10:08", "esxcli network firewall set -e false")])
+        assert r["findings"] and [x["kind"] for x in r["leads"]] == ["esxi_firewall"]
+
+    @pytest.mark.parametrize("line", [f"2026-05-02T10:00:00.123456+00:00 esx-07 sshd[1]: Accepted publickey for root from {DB} port 1 ssh2", f"<38>1 2026-05-02T10:00:00.123Z esx-07 sshd 1 - - Accepted publickey for root from {DB} port 1 ssh2",
+                                      f"<38>May  2 10:00:01 esx-07 sshd[7]: Accepted publickey for root from {DB} port 1 ssh2"])
+    def test_relayed_forms(self, tmp_path, line):
+        r = one(tmp_path, auth=[line])
+        assert r["logins"][0]["ip"] == DB and r["names"] == ["esx-07"]
+        assert (r["logins"][0]["undated"] == 1) == ("May" in line)
+
+    def test_more_logins(self, tmp_path):
+        r = one(tmp_path, vobd=[f"{at('10:00')}: [GenericCorrelator] 1us: [esx.audit.ssh.session.opened] SSH session was opened for 'root@{DB}'."], auth=[f"{at('10:00')} sshd[1]: Accepted publickey for root from fe80::1%vmk0 port 1 ssh2"],
+                hostd=[f"{at('10:00')} esx-07 Hostd: info hostd[2099] [Originator@6876 sub=Default] Accepted password for user root from {DB}"])
+        assert {(x["how"].split(",")[0], x["ip"]) for x in r["logins"]} == {("SSH", DB), ("SSH (publickey)", "fe80::1"), ("host client or API", DB)}
+
+    def test_what_was_not_read_is_said(self, tmp_path):
+        d = host(tmp_path, auth=[ssh("10:00")])
+        for name in ("etc/init.d/hostd", "etc/pam.d/system-auth", "bin/shell"):
+            (d / name).parent.mkdir(parents=True, exist_ok=True)
+            (d / name).write_text("x")
+        (d / "shell.log").write_text("")
+        (d / "hostd.log").write_text("garbage\n")
+        (d / "more.zip").write_bytes(b"x")
+        (tmp_path / "other").write_text(ssh("10:00", "203.0.113.200"))
+        (d / "auth.1.log").symlink_to(tmp_path / "other")
+        r = load(d)[0]
+        said = " ".join(r["notes"])
+        for text in ("shell.log is empty", "shell.log was not given", "No line of hostd.log could be read", "more.zip is an archive and was not opened", "auth.1.log is a link to somewhere else"):
+            assert text in said, text
+        assert len(r["logins"]) == 1 and len(r["files"]) == 3
+
+    def test_how_a_host_is_named(self, tmp_path):
+        d = host(tmp_path, "esx-esx01-2026")
+        (d / "var/run/log").mkdir(parents=True)
+        (d / "etc").mkdir()
+        for n, line in (("auth", ssh("10:00")), ("shell", typed("10:00", "ls"))):
+            (d / f"var/run/log/{n}.log").write_text(line)
+        deep = d / "var/run/log"
+        for given in (d, d / "var", deep, [deep / "auth.log", deep / "shell.log"], d.parent):
+            got = load(given)
+            assert [(h["host"], len(h["logins"]), h["command_count"]) for h in got] == [("esx-esx01-2026", 1, 1)], given
+        assert [h["host"] for h in load([d, deep])] == ["esx-esx01-2026", "esx-esx01-2026 (2)"]
+
+    def test_all_rejected_sources_are_counted(self, tmp_path):
+        from afa.esxi import lines
+        r = one(tmp_path, auth=[f"{at('10:00')} sshd[1]: Failed password for root from 203.0.113.{i} port 5 ssh2" for i in range(9)])
+        assert "4 more source(s) of rejected logins" in lines(r)
+
+    def test_a_login_minutes_after_the_compromise_is_not_ordered(self, tmp_path):
+        x = open_case(CASE, esxi=load(host(tmp_path, auth=[ssh("09:32")]))).campaign["esxi"]["hosts"][0]["logins"][0]
+        assert "which came first is not established" in x["from"][0] and not x["after_compromise"]
+
+    def test_a_login_from_a_vpn_address(self, tmp_path):
+        from test_vpn import IN, asa_session, read
+        vpn = read(tmp_path, asa_session("2026-05-02T09:59:00Z", "2026-05-02T11:00:00Z"))
+        logins = open_case(CASE, vpn=vpn, esxi=load(host(tmp_path, auth=[ssh("10:00", IN), ssh("11:02", IN, "late")]))).campaign["esxi"]["hosts"][0]["logins"]
+        assert "the VPN session of jdoe" in logins[0]["from"][0] and not logins[1]["from"]
+
+    @pytest.mark.parametrize("q, there", [("How did the attacker move between the VMs?", False), ("What is the root cause on the VMs?", False), ("Were snapshots removed?", True), ("Which VMs were stopped?", True), ("What happened on the hypervisor?", True)])
+    def test_routing(self, tmp_path, q, there):
+        c = open_case(CASE, esxi=load(host(tmp_path, shell=ATTACK)))
+        assert ("case_esxi" in [t.name for t in CaseOfflinePlanner().investigate(q, c).tool_calls]) == there
+
+    def test_many_commands_keep_the_telling_ones(self, tmp_path):
+        r = one(tmp_path, shell=[typed("09:00", "ls")] * 600 + ATTACK)
+        assert r["command_count"] == 606 and len(r["commands"]) == 500 and sum(bool(c["does"]) for c in r["commands"]) == 6

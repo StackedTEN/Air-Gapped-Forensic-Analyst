@@ -857,6 +857,7 @@ const RENDER={
       const cmds=(h.commands||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.user)}</td><td>${esc(c.text)}</td><td>${esc(c.does)}</td><td>${esc(c.source)}</td></tr>`).join("");
       return `<h2 class="sec">${esc(h.host)}</h2>${act}
         ${logins?`<table><thead><tr><th>Login</th><th>User</th><th>How</th><th>From</th><th>Times</th><th>First</th><th>Source</th></tr></thead><tbody>${logins}</tbody></table>`:""}
+        ${(h.logins||[]).length>100||(h.rejected||[]).length>20?`<p class="subnote">${esc(Math.max(0,(h.logins||[]).length-100))} more accepted and ${esc(Math.max(0,(h.rejected||[]).length-20))} more rejected login source(s) are not listed.</p>`:""}
         ${cmds?`<table><thead><tr><th>Time</th><th>User</th><th>Command (${esc((h.commands||[]).length)} of ${esc(h.command_count)})</th><th>What it does</th><th>Source</th></tr></thead><tbody>${cmds}</tbody></table>`:""}
         <p class="subnote" style="margin-top:14px">${esc(Object.entries(h.reach||{}).map(([k,x])=>`${k}.log ${x[0]} to ${x[1]}`).join("; "))}. ${esc((h.notes||[]).join(" "))}</p>`;}).join("");
     return `<p class="vhead">ESXi hosts, from their own logs</p>${hosts}<p class="subnote" style="margin-top:14px">${esc((v.limits||[]).join(" "))}</p>`;

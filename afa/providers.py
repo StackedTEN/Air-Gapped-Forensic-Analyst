@@ -958,7 +958,8 @@ class CaseOfflinePlanner:
             return [("case_host_ranking", {})]
         if re.search(r"\bvpn", ql) or (re.search(r"anyconnect|globalprotect|fortigate|sonicwall|netscaler|netextender", ql) and re.search(r"log(ged|s|in|on)?\b|session|came in|come in|connect", ql)):
             return [("case_vpn", {})]
-        if re.search(r"\besxi?\b|hypervisor|vsphere|virtual machines?\b|\bvms\b", ql):
+        if re.search(r"\besxi?\b|hypervisor|vsphere|\bsnapshots? (?:were |was )?(?:removed|deleted)|remov\w+ (?:the )?snapshots", ql) or (
+                case.campaign.get("esxi") and re.search(r"virtual machines?\b|\bvms?\b", ql) and re.search(r"stopp|shut|power|snapshot|encrypt|datastore|kill", ql)):
             return [("case_esxi", {})]
         if _has(ql, _MEMORY):
             return [("case_live_memory", {})]

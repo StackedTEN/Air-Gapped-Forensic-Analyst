@@ -21,7 +21,7 @@ Known limits:
 - Windows' own desktop programs (explorer.exe, dwm.exe) show small executable regions as leads in the live memory tier.
 - VPN sessions and ESXi logins stand beside the attack path. They never move its entry.
 
-Next: v3.0 item 3 (Linux and the vCenter appliance through UAC collections), item 4 (vCenter events), then v3.1. The lab check still waits for the owner.
+Next, since the owner's decisions of 2026-12-22: v2.13 (reading process memory), v2.14 (our own journal collection), then v3.0 item 3 (Linux and the vCenter appliance through UAC collections), item 4 (vCenter events), then v3.1. The lab check still waits for the owner.
 
 ## 2026-12-22: v2.9 and v2.10 done, v2.11 begun, the lab check ready
 

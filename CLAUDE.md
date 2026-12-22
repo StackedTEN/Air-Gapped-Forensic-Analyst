@@ -291,7 +291,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 
 - **Off unless asked for** (`-LiveMemorySeconds`, 0 by default). The script is a file of its own: only its text travels with a run
   that did not ask, so that script blocks of an earlier run are recognized.
-- **No process's memory is ever read.** The only rights any handle asks for are 0x400 (query), 0x1000 (limited query) and 0x40 (thread
+- **No process's memory is read in this tier as released.** v2.13 in the build plan adds that, on the owner's decision, behind a switch of its own; until then: the only rights any handle asks for are 0x400 (query), 0x1000 (limited query) and 0x40 (thread
   query). Never add PROCESS_VM_READ, a read, write, allocate, duplicate, dump or suspend call, or a driver. A test lists the rights and the calls.
 - Anything that may be LSASS (its name, with a path in System32 or not read) is opened with 0x1000 only and never mapped.
 - The error code of a call is read in the very next statement: a PowerShell function call in between overwrites it.

@@ -32,7 +32,7 @@ Work top to bottom. Each release is one or more pull requests, and each merged p
 ### v2.11 Memory-resident signals
 
 1. A live, read-only tier through OS APIs: modules loaded per process, private executable regions, thread start addresses outside any module, and which processes hold handles to LSASS. Off unless the operator asks for it.
-2. Hard limits. The collector enumerates and never reads LSASS memory, never dumps a process, never injects and never loads a driver. It never tries to evade or disable an EDR; if one blocks a query, that is recorded and the collection moves on.
+2. Hard limits of this release (v2.13 changes the first one, on the owner's decision of 2026-12-22). The collector enumerates and never reads LSASS memory, never dumps a process, never injects and never loads a driver. It never tries to evade or disable an EDR; if one blocks a query, that is recorded and the collection moves on.
 3. JIT runtimes create private executable memory in normal use. Findings account for that and are labeled as leads unless independent evidence supports them.
 4. Ingest the JSON output of an existing Volatility 3 run (malfind, ldrmodules, netscan) as an optional offline source, hashed into custody.
 5. Full RAM acquisition is not built under this plan. It stays an explicit opt-in that waits for the owner's decision.
@@ -41,7 +41,26 @@ Work top to bottom. Each release is one or more pull requests, and each merged p
 
 Live `$MFT` and `$UsnJrnl` through Velociraptor's offline collector, plus parsing of its output. AFA ingests a collection the operator ran; it does not bundle or download the binary. Feed deletions, renames and the encryption window from v2.9.
 
+### v2.13 Reading process memory to prove injection
+
+The owner decided this on 2026-12-22: telling whether injection happened needs the memory itself, LSASS included. It is built before the rest of v3.0. AFA stays a forensic tool: it reads, and never writes to, starts a thread in, suspends or injects into another process.
+
+1. **Read what the live tier flags.** For regions, modules and thread starts that v2.11 lists: does the region start like a program file, and what does the code at the thread's start look like. Reads are small, bounded and counted.
+2. **Compare loaded code with its file.** For each mapped program file that is checked, compare the code in memory with the same file on disk, after relocations, import addresses and Windows' own documented patching are accounted for. This is what shows a hollowed process, an overwritten module and a hook.
+3. **LSASS, for tampering.** The same checks on LSASS: code that belongs to no file, modules that do not match their file, loaded security packages and who signed them. Only code pages and module headers are read. Its data pages, where credentials live, are never read, kept or written, because injection does not show there. This does not show that credentials were stolen: that comes from who opened LSASS (Sysmon 10, Security 4656 and 4663, open handles).
+4. **What is kept.** Addresses, sizes, hashes, the names of the checks that failed and short facts. No memory content goes into a package, a report or a log. No process dump is written.
+5. **Refusals stay refusals.** Where LSA protection, another protected process or an EDR refuses the read, that is recorded and never worked around. No driver.
+6. **Off unless asked for**, with its own switch beside `-LiveMemorySeconds`. The run records that it read process memory, since an EDR may report it.
+7. **Findings and leads.** Code compilers, EDR hooks, packers and hot patches change memory every day. A finding needs a check that none of those explains, with a clean-host test on the real Windows runner. Everything else is a lead.
+8. Tests use a stand-in for Windows and harmless programs of our own that change their own memory. No injection tool is written, downloaded or run.
+
+### v2.14 The change journal and `$MFT` in our own collector
+
+The owner decided on 2026-12-22 that AFA must not rely on Velociraptor. The collector reads the change journal itself through Windows' documented, read-only volume queries (`FSCTL_QUERY_USN_JOURNAL`, `FSCTL_READ_USN_JOURNAL`) and the `$MFT` records it needs, with the time budget, caps and stated reach the file scan has. The rows feed the rules of v2.12 unchanged. AFA's reader for a Velociraptor collection stays, as an optional extra source that nothing depends on. Volatility output is treated the same way.
+
 ### v3.0 Beyond Windows
+
+Items 1 and 2 are done.
 
 1. **VPN logs** from SonicWall, Cisco ASA, FortiGate, GlobalProtect and NetScaler. Join the address a VPN assigned to the source address in Windows 4624s, within the session's time, so the path can start at the VPN login.
 2. **ESXi**: auth.log, shell.log, hostd.log, vobd.log and vpxa.log.

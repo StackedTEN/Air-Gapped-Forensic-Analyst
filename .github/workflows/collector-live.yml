@@ -24,6 +24,8 @@ on:
       - "afa/ese.py"
       - "afa/execution.py"
       - "afa/livemem.py"
+      - "afa/tools.py"
+      - "afa/rootcause.py"
       - "tests/live_memory_functions.ps1"
       - "tests/lab/callback_thread.py"
       - "tests/collector_functions.ps1"

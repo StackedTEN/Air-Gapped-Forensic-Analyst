@@ -10,7 +10,8 @@ model can instead be handed the same structure to write the prose (see
 from __future__ import annotations
 
 from .loader import Evidence
-from .tools import (_remote_host, account_changes, analyze_command_intent, corroborated_c2,
+from .rootcause import _malicious_origin
+from .tools import (_remote_host, _telling, account_changes, analyze_command_intent, corroborated_c2,
                     detect_antiforensics, detect_lineage_anomalies, detect_lolbins,
                     detect_timestomping, filesystem_timeline, list_autoruns, map_attack,
                     scheduled_tasks, usb_history)
@@ -29,13 +30,13 @@ def build_brief(ev: Evidence) -> dict:
     lineage = detect_lineage_anomalies(ev)
     timestomp = detect_timestomping(ev)
     deleted = filesystem_timeline(ev).get("deleted_suspicious", [])
-    powershell = ([e for e in ev.events if e.get("process") == "powershell.exe"]
-                  or [p for p in ev.processes if (p.get("name") or "").lower() == "powershell.exe"])
+    powershell = sorted(t for t in [e.get("ts") or "" for e in ev.events if e.get("process") == "powershell.exe" and _telling(e.get("cmdline") or "", "powershell.exe")]
+                        + [p.get("created") or "" for p in ev.processes if (p.get("name") or "").lower() == "powershell.exe" and _telling(p.get("cmdline") or "", "powershell.exe")])
+    basis = (_malicious_origin(ev, attack) or ("", "", ""))[2]
 
     key_findings: list[str] = []
     if powershell:
-        ts = powershell[0].get("ts") or powershell[0].get("created", "")
-        key_findings.append(f"Initial execution via encoded PowerShell at {ts}.")
+        key_findings.append(f"PowerShell ran a command that was encoded, hidden or downloading, first at {powershell[0] or 'an unrecorded time'}.")
     if lolbins["count"]:
         key_findings.append(f"Living-off-the-land binary abuse: {', '.join(lolbins['binaries'])} "
                             f"({lolbins['count']} command(s)).")
@@ -50,13 +51,15 @@ def build_brief(ev: Evidence) -> dict:
         key_findings.append(f"{autoruns['suspicious_count']} suspicious persistence mechanism(s) "
                             "(Run key / service).")
     if tasks["count"]:
-        key_findings.append(f"{tasks['count']} scheduled task(s) created for persistence.")
+        key_findings.append(f"{tasks['count']} scheduled task(s) created"
+                            + (" (at least one is telling, see T1053.005)." if "T1053.005" in {t["id"] for t in attack["techniques"]} else ", with ordinary commands."))
     if accts["count"]:
         names = ", ".join((a.get("detail") or "").split(":")[-1].strip() for a in accts["items"])
         key_findings.append(f"Local account(s) created: {names}.")
     if c2:
         ips = sorted({_remote_host(x["endpoint"]) for x in c2})
-        key_findings.append(f"Outbound command-and-control to {', '.join(ips)}.")
+        key_findings.append(f"Connections to {', '.join(ips)} that fit command and control." if basis != "location" else
+                            f"A program in a temporary folder had a connection to {', '.join(ips)}. Updaters do this too.")
     if usb["count"]:
         key_findings.append("Removable USB storage attached — potential exfiltration vector.")
     if anti["count"]:
@@ -71,13 +74,21 @@ def build_brief(ev: Evidence) -> dict:
 
     # severity heuristic from breadth of activity
     tactics = attack["tactics_covered"]
-    if anti["count"] and tactics >= 5:
+    held = [w for t, w in (("Persistence", "persistence"), ("Command and Control", "traffic that fits command and control"),
+                           ("Exfiltration", "data leaving"), ("Impact", "damage")) if t in attack["tactics"]]
+    if not basis and not attack["technique_count"]:
+        severity = "None found"
+        assessment = "Nothing in what was collected points to an intrusion. That is not proof of a clean host: see the gaps."
+    elif basis != "evidence":
+        severity = "Moderate"
+        assessment = "Some records need a closer look. Nothing collected confirms a compromise."
+    elif anti["count"] and tactics >= 5:
         severity = "Critical"
-        assessment = ("A hands-on-keyboard intrusion with established persistence, active C2, and "
-                      "deliberate anti-forensics. Treat as a confirmed compromise.")
+        assessment = (f"An intrusion across {tactics} tactics{', with ' + ', '.join(held) if held else ''} and deliberate "
+                      "anti-forensics. Treat as a confirmed compromise.")
     elif tactics >= 3:
         severity = "High"
-        assessment = "Multi-stage intrusion with persistence and likely C2; confirmed malicious activity."
+        assessment = f"Malicious activity across {tactics} tactics{', with ' + ', '.join(held) if held else ''}."
     else:
         severity = "Moderate"
         assessment = "Suspicious activity warranting full investigation."
@@ -106,7 +117,7 @@ def render_brief(brief: dict) -> str:
     a = brief["attack"]
     lines += [
         "",
-        f"ATT&CK: {a['techniques']} techniques across {a['tactics']} tactics "
-        f"({', '.join(a['ids'])}).",
+        f"ATT&CK: {a['techniques']} techniques across {a['tactics']} tactics"
+        + (f" ({', '.join(a['ids'])})." if a["ids"] else "."),
     ]
     return "\n".join(lines)

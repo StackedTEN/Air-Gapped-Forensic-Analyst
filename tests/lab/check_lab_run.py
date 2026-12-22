@@ -80,7 +80,7 @@ def find_packages(folder) -> list[Path]:
 
 class LabRun:
     def __init__(self, activity: dict, folder):
-        self.act, self.r, self.alias = activity, Report(), {}
+        self.act, self.r, self.alias, self.used = activity, Report(), {}, set()
         # every name an action may use for a host -> that host's own computer name
         self.names, self.addresses = {}, {}
         for h in activity.get("hosts", []):
@@ -174,6 +174,12 @@ class LabRun:
             return None
         return start, end, dest["tolerance_seconds"] + run["tolerance_seconds"]
 
+    def _others(self, src: str, dst: str, w) -> list:
+        """The windows of the other actions that ran between the same two hosts."""
+        out = [self._window(a, dst) for a in self.act.get("actions") or []
+               if a.get("ok") and self.host(a.get("source")) == src and self.host(a.get("target")) == dst]
+        return [o for o in out if o and o[:2] != w[:2]]
+
     def _inside(self, e: dict, w) -> bool:
         before, after = timeutil.seconds_between(w[0], e.get("ts")), timeutil.seconds_between(e.get("ts"), w[1])
         return before is not None and after is not None and before <= w[2] and after <= w[2]
@@ -229,13 +235,20 @@ class LabRun:
         ips = self.addresses.get(src, set()) | {ip_of(i) for i in (self.view.get(src) or {}).get("ips", [])}
         ips |= {ip_of(i) for i in ((self.view.get(src) or {}).get("host_meta") or {}).get("ips") or []}
         hits = [e for e in near if ip_of(e.get("src_ip")) in ips - {""} or (short(e.get("src_host")) == src and src)]
+        # one record shows one action. Prefer a record inside the action's own start and end; one that
+        # is only within the clocks' slack may belong to the action before or after it
+        free = [e for e in hits if (dst, e.get("ts"), e.get("record_id")) not in self.used]
+        strict = [e for e in free if self._inside(e, (w[0], w[1], 0))]
+        loose = [e for e in free if not any(self._inside(e, (o[0], o[1], 0)) for o in self._others(src, dst, w))]
+        hits, spare = strict or loose, hits
         if hits:
             e = hits[0]
+            self.used.add((dst, e.get("ts"), e.get("record_id")))
             by = "address" if ip_of(e.get("src_ip")) in ips else "name"
             self.r.add(PASS, f"{what}: logon 4624 found by source {by}, inside the clock tolerance",
                        f"{e.get('ts')} record {e.get('record_id')}")
             # and the case itself must read that record as a logon between these two hosts
-            stamps = {h.get("ts") for h in hits}
+            stamps = {e.get("ts")}
             linked = any(short(x["source"]) == src and short(x["dest"]) == dst and x["ts"] in stamps
                          for x in self.case.campaign["directed_edges"])
             if src in self.view:
@@ -243,6 +256,8 @@ class LabRun:
                            + ("links the two hosts by it" if linked else "did not link the two hosts by it"))
             else:
                 self.r.add(NOT_SEEN, f"{what}: AFA cannot link the hosts, the source has no usable package")
+        elif spare:
+            self.r.add(NOT_SEEN, f"{what}: the only matching logon 4624 cannot be told apart from another action's")
         elif near and not any(ip_of(e.get("src_ip")) not in ("", "-") or e.get("src_host") for e in near):
             self.r.add(NOT_SEEN, f"{what}: a logon 4624 by the lab account is there, but it names no source")
         elif why := self._unread(dst, 4624, w[0]):

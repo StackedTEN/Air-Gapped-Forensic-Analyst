@@ -66,6 +66,7 @@ function Invoke-LabAction([string]$Kind, [string]$Source, [string]$Target, [scri
   $out = $null
   try { $out = & $Do; $a.ok = $true } catch { $a.error = "$($_.Exception.Message)".Trim() }
   $a.finished = Get-UtcNow
+  Start-Sleep -Seconds 3   # so that one action's logon cannot be read as the next one's
   [void]$actions.Add($a)
   Write-Host ("  {0,-15} {1} -> {2}  {3}" -f $Kind, $Source, $Target, $(if ($a.ok) { 'done' } else { "FAILED: $($a.error)" }))
   $out
@@ -94,8 +95,9 @@ $RemoveLab = {
     if (-not (Get-CimInstance Win32_Service -Filter "Name='$Name'")) { break }
     Start-Sleep -Seconds 1
   }
-  -not (Get-ScheduledTask -TaskName $Name -ErrorAction SilentlyContinue) -and
-    -not (Get-CimInstance Win32_Service -Filter "Name='$Name'")
+  # listed with Stop: a refused query must fail here, never read as "gone"
+  -not @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -eq $Name }) -and
+    -not (Get-CimInstance Win32_Service -Filter "Name='$Name'" -ErrorAction Stop)
 }
 $MakeTask = {
   param($Name, $Note)

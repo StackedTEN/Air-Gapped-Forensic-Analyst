@@ -392,14 +392,14 @@ async function openHost(name, view){
   show(view&&RENDER[view]&&!view.startsWith("c_")?view:"overview");
 }
 function hostTag(h){
-  if(h.host===CAMP.entry_host) return "entry";
+  if(h.host===CAMP.entry_host&&h.compromised) return "entry";
   if((CAMP.pivot_chain||[]).some(s=>s.kind==="pivot"&&s.to===h.host)) return "reached";
   if((CAMP.other_footholds||[]).includes(h.host)) return "foothold";
   return h.compromised?"compromised":"clean";
 }
 function renderCampaignMeta(){
   const c=CAMP, ok=c.custody.every(x=>x.ok)&&!c.rejected.length;
-  const rows=[["Case",c.case_id],["Hosts",c.host_count],["Entry",c.entry_host||"—"],["Confidence",c.confidence]];
+  const rows=[["Case",c.case_id],["Hosts",c.host_count],["Entry",(c.hosts.some(h=>h.compromised)&&c.entry_host)||"—"],["Confidence",c.confidence]];
   let html=rows.map(([k,v])=>`<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("");
   html+=`<div class="custody ${ok?"ok":"bad"}">${ok?"✓ every package verified":"✗ "+c.rejected.length+" package(s) rejected"}</div>`;
   if((c.clock||{}).corrected&&c.clock.corrected.length){
@@ -468,13 +468,13 @@ async function wireRare(){
   if(!s){ try{ const a=await fetch("/api/stack"); if(!a.ok) throw 0; s=window.__stack=await a.json(); }
     catch(e){ box.textContent="Could not load the comparison."; return; } }
   if(!box.isConnected) return;
-  const scope=s.kinds.map(k=>`<span class="chip">${esc(k.kind)}: ${k.distinct} different across ${esc(k.groups.map(g=>`${g.n} ${g.role}${g.n===1?"":"s"}${g.too_small?" (too few)":""}`).join(", "))}</span>`).join("");
+  const scope=s.kinds.map(k=>`<span class="chip">${esc(k.kind)}: ${k.distinct} different across ${esc(k.groups.map(g=>`${g.n} of ${g.of} ${g.role==="role not recorded"?"with no recorded role":g.role+(g.of===1?"":"s")}${g.too_small?" (too few)":""}`).join(", "))}</span>`).join("");
   const item=r=>`<div class="find"><div class="ft"><span class="tag ext">lead</span> ${esc(r.statement)}</div>
     ${r.evidence.map(e=>`<div class="fp">${esc(e.host)} ${esc(e.file)}: ${esc(e.runs)}</div>`+e.records.map(x=>`<div class="fp">${esc(x)}</div>`).join("")).join("")}
     <div class="fr">${r.same_file.length?`The same file is also a rare ${esc(r.same_file.join(" and "))} here. `:""}To settle it: ${esc(r.needs.join("; "))}.</div></div>`;
   box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>${s.notes.map(esc).join("<br>")}</p></div><div>${scope}</div>
-    <h2 class="sec">On one or two hosts</h2>${s.items.map(item).join("")||`<div class="dnone">\u2014 ${s.stacked?"nothing in what was compared":"too few hosts to compare"}</div>`}
-    ${s.own_role.length?`<h2 class="sec">Only on hosts too few to compare</h2><p class="subnote">This cannot be told from the host's role. Check it by hand.</p>${s.own_role.map(r=>`<div class="find"><div class="ft"><b>${esc(r.kind)} ${esc(r.name)}</b> on ${esc(r.hosts.join(", "))} (${esc(r.role)})</div><div class="fp">${esc(r.runs)}</div></div>`).join("")}`:""}
+    <h2 class="sec">Rare</h2>${s.items.map(item).join("")||`<div class="dnone">\u2014 ${esc(s.quiet)}</div>`}
+    ${s.apart.length?`<h2 class="sec">Not compared, listed apart</h2><p class="subnote">Only on hosts outside every count. Check them by hand.</p>${s.apart.map(r=>`<div class="find"><div class="ft"><b>${esc(r.kind)} ${esc(r.name)}</b></div><div class="fr">${esc(r.why)}</div><div class="fp">${esc(r.runs)}</div></div>`).join("")}`:""}
     <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
 }
 // ---- interactive campaign network graph (hosts + indicators, every edge grounded) ----
@@ -689,7 +689,7 @@ const RENDER={
       const tag=hostTag(h);
       const via=(c.pivot_chain||[]).find(s=>s.kind==="pivot"&&s.to===h.host);
       const how=via?`reached from ${esc(via.from)} at ${esc(via.ts)}${via.method?` by ${esc(via.method)}`:""}`:
-        (h.host===c.entry_host?`entry · attack began ${esc(c.entry_ts)}`:
+        (h.host===c.entry_host&&h.compromised?`entry · attack began ${esc(c.entry_ts)}`:
         (tag==="foothold"?"compromised, but no recorded logon reaches it":
         (h.compromised?"compromised":"no malicious execution found")));
       const clk=h.clock&&h.clock.applied_seconds?`<div class="hc-clock">⏱ ${esc(h.clock_text)}</div>`:"";

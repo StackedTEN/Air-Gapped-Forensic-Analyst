@@ -8,7 +8,8 @@ Newest entry first.
 - **Five hosts of one role at least; one of N, or two from eight hosts.** With fewer, one host is a fifth or more of the group and ordinary differences fill the list. The numbers are a judgment, kept as constants in `afa/stacking.py`.
 - **Roles come from the manifest's domain role only**: domain controller, server or workstation. What a server is for (web, SQL, backup) is not guessed, so such servers' own programs are listed as rare leads.
 - **What only a lone domain controller has is listed apart.** It cannot be told from the role, and leaving it out silently would hide an attacker on the domain controller.
-- **A list read only in part leaves the host out of the count.** Its rows could be real, but the missing ones would make other hosts' items look rare.
+- **A list read only in part leaves the host out of the count.** What only it has is listed apart with that reason.
+- **A changed folder no longer hides its zip.** A folder and a zip with the same manifest are one host. When the folder fails its hash check, the zip is tried and the folder is still named as rejected.
 - **The order is: a usual name running something else, then a file in a folder ordinary users can write to, then the rest.** It is an order to read in, not a score.
 
 ## 2026-12-22: the back half of a ransomware case

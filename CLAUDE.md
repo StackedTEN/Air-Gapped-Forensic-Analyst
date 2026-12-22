@@ -230,9 +230,11 @@ to survive another examiner checking it. These are invariants, each with a test:
   called rare, and the answer says that is not a clean result.
 - N counts only hosts of that role whose listing was read in full. A `partial`, refused or uncollected
   listing leaves the host out by name. An older package without a driver list is "not collected".
-- What only a role with too few hosts has goes in `own_role`, never in `items`: it cannot be told from the role, and it is never dropped silently.
+- What only uncounted hosts have (a role with too few hosts, an incomplete listing) goes in `apart` with
+  the reason, never in `items`, and is never dropped. An empty answer uses `quiet`, which says only what was compared.
 - `level()` only makes two rows equal; what is shown is always the row as collected. Any new rule there
-  can hide an outlier, so add one only for a part that differs on every ordinary machine.
+  can hide an outlier, so add one only for a part that differs on every ordinary machine. An address in a
+  command line is never leveled (it once was, as a "version").
 
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
@@ -376,7 +378,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **502 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **522 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

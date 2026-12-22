@@ -9,6 +9,6 @@ report.html
 .DS_Store
 .claude/
 # a lab run holds real host data (docs/lab-check.md)
-afa-lab-out/
-afa-lab-activity.json
+afa-lab-out*/
+afa-lab-activity*.json
 afa-collections/

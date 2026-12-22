@@ -91,6 +91,14 @@ class TestChecker:
         act["actions"] = [{**a, "started": "2026-05-02T10:30:07.04Z"}]
         assert not lines(act, CASE, FAIL)
 
+    def test_one_logon_never_proves_two_actions(self, act):
+        act["actions"] = [action("winrm-command", "WEB-01", "db-02.corp.example", "2026-05-02T10:30:06Z", "2026-05-02T10:30:07.03Z"),
+                          action("smb-list", "WEB-01", "db-02.corp.example", "2026-05-02T10:30:07.03Z", "2026-05-02T10:30:07.2Z")]
+        got = lines(act, CASE)
+        assert sum("logon 4624 found" in x for x in got) == 1 and any("smb-list: the only matching logon 4624 cannot be told" in x for x in got)
+        act["actions"].reverse()            # whichever comes first in the file, the record goes to the action it falls inside
+        assert any("winrm-command: logon 4624 found" in x for x in lines(act, CASE, PASS))
+
     def test_another_account_is_not_the_lab_logon(self, act):
         act["account"] = "someone.else@corp.example"
         assert len(lines(act, CASE, FAIL, "no matching logon")) == 3
@@ -187,11 +195,11 @@ class TestChecker:
 
 # Remoting and the network cmdlets as stand-ins: functions win over cmdlets of the same name.
 MOCK = r"""
-$env:COMPUTERNAME = 'LAB-A'; $global:calls = @()
+$env:COMPUTERNAME = 'LAB-A'; function global:Start-Sleep { }; $global:calls = @()
 function global:Get-NetIPAddress { [pscustomobject]@{ IPAddress = '192.0.2.10' } }
 function global:New-PSDrive { } ; function global:Remove-PSDrive { } ; function global:Get-ChildItem { 'x' }
 function global:Invoke-Command { param($ComputerName, $Credential, $ScriptBlock, $ArgumentList, $ErrorAction)
-  $what = switch -Regex ("$ScriptBlock") { 'whoami = ' { 'about'; break } 'not \(Get-Sched' { 'remove'; break } 'Register-Sched' { 'task'; break }
+  $what = switch -Regex ("$ScriptBlock") { 'whoami = ' { 'about'; break } 'listed with Stop' { 'remove'; break } 'Register-Sched' { 'task'; break }
                                            'New-Service' { 'service'; break } 'New-PSDrive' { 'smb'; break } 'using:to' { 'hop'; break } default { '?' } }
   $global:calls += "$what $ComputerName"
   if ($what -eq 'about') { return [pscustomobject]@{ computer = $ComputerName; whoami = 'x'; addresses = @('192.0.2.20') } }
@@ -235,6 +243,13 @@ class TestActivityScript:
             ("winrm-command", "LAB-B", "LAB-C", True), ("smb-list", "LAB-B", "LAB-C", True)]
         assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT[\d:.]+Z", a["started"]) for a in d["actions"])
         assert [h["computer"] for h in d["hosts"]] == ["LAB-A", "LAB-B", "LAB-C"] and all(c["removed"] for c in d["cleanup"])
+
+    def test_a_refused_task_query_is_never_read_as_gone(self):
+        code = SCRIPT.read_text()
+        block = code[code.index("$RemoveLab = {"):code.index("$MakeTask = {")]
+        r = pwsh("function Get-ScheduledTask { [CmdletBinding()] param($TaskName) Write-Error 'Access is denied' -ErrorAction $ErrorActionPreference }\n"
+                 f"function Get-CimInstance {{ [CmdletBinding()] param($Class, $Filter) }}\n{block}\ntry {{ & $RemoveLab X Y }} catch {{ 'refused' }}")
+        assert "refused" in r.stdout and "True" not in r.stdout
 
     def test_cleanup_only_touches_nothing_else(self, tmp_path):
         out = tmp_path / "a.json"

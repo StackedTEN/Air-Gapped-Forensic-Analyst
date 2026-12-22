@@ -59,22 +59,27 @@ def role_of(meta: dict | None) -> str:
 
 
 def level(text: str, host: str = "") -> str:
-    """A path or command with the parts that differ from machine to machine replaced by a mark."""
+    """A path or command with the parts that differ from machine to machine replaced by a mark.
+
+    Every rule here can hide an outlier, so each is as narrow as the difference it is for: a version
+    only as a folder of its own (an address in a command line stays), Windows only on drive C."""
     t = re.sub(r"\s+", " ", str(text or "").strip().lower().replace('"', ""))
     t = re.sub(r"^\\\?\?\\", "", t)
-    t = re.sub(r"%(?:systemroot|windir)%|\\systemroot(?=\\)|\b[a-z]:\\windows(?=\\|$)", "<windows>", t)
+    t = re.sub(r"%(?:systemroot|windir)%|\\systemroot(?=\\)|\bc:\\windows(?=\\|$)", "<windows>", t)
     t = re.sub(r"^system32\\", r"<windows>\\system32\\", t)
     t = t.replace("%programfiles%", "c:\\program files").replace("%programdata%", "c:\\programdata")
     t = re.sub(r"\\users\\(?!public\\|default\\|all users\\)[^\\]+\\", r"\\users\\<user>\\", t)
     t = re.sub(r"s-1-5-21(?:-\d+){3,4}", "<sid>", t)
     t = re.sub(r"\{?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?", "<guid>", t)
+    # c:\app\1.2.3\ or vendor_1.2.3_x64__id\, never \\10.0.0.5\share or -server 10.0.0.5
+    t = re.sub(r"(?<=[^\\]\\)\d+(?:\.\d+){2,}(?:-\d+)?(?=\\)|(?<=[a-z]_)\d+(?:\.\d+){2,}(?=_)", "<version>", t)
     if host:
         short = re.escape(host.split(".")[0].lower())
-        t = re.sub(rf"(?<![a-z0-9]){short}(?![a-z0-9])", "<host>", t)
-    return re.sub(r"(?<![\w.])\d+(?:\.\d+){2,}(?:-\d+)?(?![\w.])", "<version>", t)
+        t = re.sub(rf"(?<![a-z0-9<]){short}(?![a-z0-9>])", "<host>", t)
+    return t
 
 
-def _level_name(name: str, host: str) -> str:
+def _level_name(name: str, host: str = "") -> str:
     # a per-user service carries its logon session's number: CDPUserSvc_5a3bc
     return re.sub(r"_(?=[0-9a-f]*\d)[0-9a-f]{4,8}$", "_<session>", level(name, host))
 
@@ -85,8 +90,14 @@ def _image(text: str) -> str:
     return m.group(1) if m else text
 
 
+def _forms(name: str, what: str, host: str) -> list[tuple]:
+    n, w = _level_name(name), level(what)
+    image = _image(w)
+    return [(n, w), (n, image + level(w[len(image):], host) if len(w) > len(image) else w), (_level_name(name, host), level(what, host))]
+
+
 def _rows(kind: str, ev) -> tuple[list[tuple], int]:
-    """([(name, what it runs, name as shown, command as shown, row)], rows that name no file)."""
+    """([(name, what it runs, row)] as collected, rows that name no file)."""
     out, blank = [], 0
     for r in getattr(ev, KINDS[kind][0]) or []:
         if kind == "autorun":
@@ -98,9 +109,12 @@ def _rows(kind: str, ev) -> tuple[list[tuple], int]:
         else:
             name, what = r.get("name"), r.get("path")
         if not what and kind == "process":
-            blank += 1                  # Windows gives no path for its protected processes
-            continue
-        out.append((_level_name(name or "", ev.host), level(what, ev.host), str(name or ""), str(what or ""), r))
+            cmd = str(r.get("cmdline") or "")
+            what = _image(cmd.replace('"', "").strip()) if "\\" in cmd else ""
+            if not what:
+                blank += 1              # Windows gives no path for its protected processes
+                continue
+        out.append((str(name or ""), str(what or ""), r))
     return out, blank
 
 
@@ -124,94 +138,145 @@ def _origin(kind: str, ev, name: str) -> list[str]:
             and str(e.get(field) or "").lower().lstrip("\\") == name.lower().lstrip("\\")][:3]
 
 
+def _plural(role: str, n: int) -> str:
+    many = "hosts of unrecorded role" if role == "role not recorded" else f"{role}s"
+    return f"{n} {many if n != 1 else many.replace('hosts', 'host', 1) if role == 'role not recorded' else role}"
+
+
 def stack(evidence: dict, kind: str | None = None, host: str | None = None) -> dict:
     """What only one or two hosts of a role have. `evidence` is host -> Evidence."""
     from .sysmon import _user_writable
-    kinds = [kind] if kind else list(KINDS)
     if kind and kind not in KINDS:
         return {"error": f"unknown kind: {kind} (one of {', '.join(KINDS)})", "count": 0, "items": []}
     roles: dict[str, list[str]] = {}
     for h, ev in evidence.items():
         roles.setdefault(role_of(ev.host_meta), []).append(h)
-    items, own_role, summary = [], [], []
-    for k in kinds:
-        left_out = [{"host": h, "reason": why} for h, ev in evidence.items() if (why := _readable(k, ev))]
-        out_names = {x["host"] for x in left_out}
-        seen: dict[tuple, dict[str, tuple]] = {}
-        no_path = 0
+    role = {h: r for r, hs in roles.items() for h in hs}
+    items, apart, summary = [], [], []
+    for k in [kind] if kind else list(KINDS):
+        why = {h: _readable(k, ev) for h, ev in evidence.items()}
+        listed, blanks = {}, {}
         for h, ev in evidence.items():
-            rows, blank = _rows(k, ev)
-            no_path += blank
-            for name, what, shown, cmd, row in rows:
-                key = (what,) if k == "process" else (name, what)
-                seen.setdefault(key, {}).setdefault(h, (name, shown, cmd, row))
-        groups = []
-        for role, members in sorted(roles.items()):
-            on = [h for h in members if h not in out_names]
-            groups.append({"role": role, "n": len(on), "hosts": sorted(on), "too_small": len(on) < MIN_HOSTS})
-        by_name: dict[str, list[tuple]] = {}
+            listed[h], blanks[h] = _rows(k, ev)
+            if not why[h] and blanks[h] > len(listed[h]):
+                why[h] = "most rows have no path"
+        # a host's own name is leveled only where it must be: first the row as it stands, then its
+        # arguments, then all of it. The first form another host has too is the one compared.
+        forms: dict[tuple, set] = {}
+        for h, rows in listed.items():
+            for name, what, _ in rows:
+                for key in _forms(name, what, h):
+                    forms.setdefault(key, set()).add(h)
+        seen: dict[tuple, dict[str, tuple]] = {}
+        for h, rows in listed.items():
+            for name, what, row in rows:
+                mine = _forms(name, what, h)
+                key = next((x for x in mine if len(forms[x]) > 1), mine[-1])
+                seen.setdefault(key if k != "process" else ("", key[1]), {}).setdefault(h, (name, what, row))
+        groups, compared = [], set()
+        for r, members in sorted(roles.items()):
+            on = sorted(h for h in members if not why[h])
+            small = len(on) < MIN_HOSTS
+            compared |= set() if small else set(on)
+            groups.append({"role": r, "n": len(on), "of": len(members), "hosts": on, "too_small": small})
+
+        def aside(h: str) -> str:
+            """Why a host is not part of any count."""
+            return why[h] or f"too few of its role ({role[h]})"
+
+        def shown(h: str, found: dict) -> dict:
+            name, what, row = found[h]
+            return {"host": h, "file": KINDS[k][2], "name": name, "runs": what, "records": _origin(k, evidence[h], name),
+                    "started": str(row.get("created") or "") if k == "process" else ""}
+
         for key, found in seen.items():
-            by_name.setdefault(next(iter(found.values()))[0], []).append((key, found))
+            if not compared & set(found):
+                hosts = sorted(found)
+                name, what, _ = found[hosts[0]]
+                apart.append({"kind": k, "name": name, "runs": what, "hosts": hosts,
+                              "why": "; ".join(f"{h}: {aside(h)}" for h in hosts)})
         for g in groups:
+            if g["too_small"]:
+                continue
             on, n = set(g["hosts"]), g["n"]
             most = 1 if n < WIDE else 2
+            usual: dict[str, tuple] = {}            # a name -> (on how many hosts, what it runs there)
+            for key, found in seen.items():
+                here = on & set(found)
+                if len(here) * 2 > n:
+                    name = _level_name(found[min(here)][0], min(here))
+                    usual[name] = max(usual.get(name, (0, "", "")), (len(here), key[1], found[min(here)][1]))
             for key, found in seen.items():
                 here = sorted(on & set(found))
-                if not here:
+                if not here or len(here) > most:
                     continue
-                elsewhere = sorted(set(found) - on)
-                name, shown, cmd, _ = found[here[0]]
-                row = {"kind": k, "name": shown, "runs": cmd, "image": _image(key[-1]), "role": g["role"],
-                       "n": n, "count": len(here), "hosts": here, "also_on": elsewhere}
-                if g["too_small"]:
-                    if not elsewhere:
-                        own_role.append(row)
-                    continue
-                if len(here) > most:
-                    continue
-                usual = max(((len(on & set(f)), kk, f) for kk, f in by_name[name] if kk != key),
-                            key=lambda x: (x[0], x[1]), default=None)
-                differs = bool(name) and usual is not None and usual[0] * 2 > n
-                if differs:
-                    h0 = sorted(on & set(usual[2]))[0]
-                    row["usual"] = {"runs": usual[2][h0][2], "count": usual[0]}
-                row["writable"] = _user_writable(cmd)
-                row["evidence"] = [{"host": h, "file": KINDS[k][2], "name": found[h][1], "runs": found[h][2],
-                                    "records": _origin(k, evidence[h], found[h][1]),
-                                    "started": str(found[h][3].get("created") or "") if k == "process" else ""}
-                                   for h in here]
-                row["needs"] = _NEEDS[k] + _ALWAYS
-                row["statement"] = (f"{k} {shown or file_name(cmd)} is on {len(here)} of {n} {g['role']}s: {', '.join(here)}."
-                                    + (f" On {usual[0]} of them the same name runs {row['usual']['runs']}." if differs else "")
-                                    + (f" Also on {', '.join(elsewhere)}, outside this group." if elsewhere else ""))
-                items.append(row)
-        summary.append({"kind": k, "distinct": len(seen), "groups": groups, "left_out": left_out,
-                        "no_path": no_path})
+                name, what, _ = found[here[0]]
+                also = [{"host": h, "why": aside(h) if h not in compared else role[h]} for h in sorted(set(found) - on)]
+                u = usual.get(_level_name(name, here[0])) if name else None
+                items.append({
+                    "kind": k, "name": name, "runs": what, "image": _image(key[1]), "role": g["role"], "n": n,
+                    "count": len(here), "hosts": here, "also_on": also, "writable": _user_writable(what),
+                    "usual": {"runs": u[2], "count": u[0]} if u else None,
+                    "evidence": [shown(h, found) for h in here], "needs": _NEEDS[k] + _ALWAYS,
+                    "statement": f"{k} {name or file_name(what)} is on {len(here)} of {_plural(g['role'], n)}: {', '.join(here)}."
+                                 + (f" On {u[0]} of them the same name runs {u[2]}." if u else "")
+                                 + (" Also on " + ", ".join(f"{a['host']} ({a['why']})" for a in also) + ", outside this count." if also else "")})
+        summary.append({"kind": k, "distinct": len(seen), "groups": groups, "no_path": {h: n for h, n in blanks.items() if n},
+                        "left_out": [{"host": h, "reason": w} for h, w in why.items() if w]})
     # one file behind several rare items on the same host reads as one thing
+    files: dict[tuple, set] = {}
     for r in items:
-        r["same_file"] = sorted({o["kind"] for o in items if o is not r and o["image"] and o["image"] == r["image"]
-                                 and o["kind"] != r["kind"] and set(o["hosts"]) & set(r["hosts"])})
-    items.sort(key=lambda r: (0 if r.get("usual") else 1 if r["writable"] else 2, not r["same_file"], r["count"],
+        for h in r["hosts"]:
+            files.setdefault((r["image"], h), set()).add(r["kind"])
+    for r in items:
+        r["same_file"] = sorted(set().union(*(files[(r["image"], h)] for h in r["hosts"])) - {r["kind"]}) if r["image"] else []
+    items.sort(key=lambda r: (0 if r["usual"] else 1 if r["writable"] else 2, not r["same_file"], r["count"],
                               list(KINDS).index(r["kind"]), r["name"].lower(), r["runs"].lower()))
+    big = [(s["kind"], g) for s in summary for g in s["groups"] if not g["too_small"]]
     if host:
-        items = [r for r in items if host in r["hosts"]]
-        own_role = [r for r in own_role if host in r["hosts"]]
-    small = sorted({(g["role"], g["n"]) for s in summary for g in s["groups"] if g["too_small"]})
-    stacked = any(not g["too_small"] for s in summary for g in s["groups"])
-    notes = [NOTE]
-    if not stacked:
-        own_role = []
+        items = [r for r in items if host in r["hosts"] or any(a["host"] == host for a in r["also_on"])]
+        apart = [r for r in apart if host in r["hosts"]]
+    if not big:
+        apart = []
+    return {"count": len(items), "stacked": bool(big), "minimum_hosts": MIN_HOSTS, "host_count": len(evidence), "host": host or "",
+            "roles": {r: sorted(h) for r, h in sorted(roles.items())}, "kinds": summary, "items": items, "apart": apart,
+            "apart_count": len(apart), "quiet": "" if items else _quiet(big, summary, host),
+            "notes": _notes(big, summary, roles), "limits": LIMITS}
+
+
+def _quiet(big: list, summary: list, host: str | None) -> str:
+    """What an empty answer means, and no more than that."""
+    if not big:
+        return "Too few hosts to compare, so nothing is called rare. That is not a clean result."
+    if host:
+        off = [s["kind"] for s in summary if not any(host in g["hosts"] and not g["too_small"] for g in s["groups"])]
+        if len(off) == len(summary):
+            return f"{host} was not compared with other hosts, so this says nothing about it."
+        return f"Nothing on {host} is rare in what it was compared for." + (f" It was not compared for: {', '.join(off)}." if off else "")
+    one = sorted({g["n"] for _, g in big if g["n"] < WIDE})
+    return ("Nothing compared sits on only one host" + (" (or two, among eight hosts or more)" if any(g["n"] >= WIDE for _, g in big) else "")
+            + "." + (f" With {' or '.join(map(str, one))} hosts, something on two of them is not listed." if one else ""))
+
+
+def _notes(big: list, summary: list, roles: dict) -> list[str]:
+    if not big:
         notes = [f"The fleet is too small to stack: it takes at least {MIN_HOSTS} hosts of one role with the source read. "
                  "Nothing is called rare here, and that is not a clean result."]
-    elif small:
-        notes.append("Too few to compare among themselves: " + ", ".join(f"{r} ({n})" for r, n in small) +
-                     f" (it takes {MIN_HOSTS}). What only they have is listed apart, because it cannot be told from their role.")
+    else:
+        notes = [NOTE]
+        few = [_plural(r, len(h)) for r, h in sorted(roles.items()) if len(h) < MIN_HOSTS]
+        if few:
+            notes.append(f"Too few to compare among themselves: {', '.join(few)} (it takes {MIN_HOSTS}). What no compared host has "
+                         "is listed apart, because it cannot be told from their role.")
     for s in summary:
+        for g in s["groups"]:
+            if g["too_small"] and g["of"] >= MIN_HOSTS:
+                notes.append(f"{s['kind']}: only {g['n']} of {_plural(g['role'], g['of'])} have a complete listing, too few to compare.")
         if s["left_out"]:
             notes.append(f"{s['kind']}: left out of the count, listing not complete: "
                          + ", ".join(f"{x['host']} ({x['reason']})" for x in s["left_out"]) + ".")
         if s["no_path"]:
-            notes.append(f"{s['no_path']} running process rows had no path recorded and were not compared.")
-    return {"count": len(items), "stacked": stacked, "minimum_hosts": MIN_HOSTS, "host_count": len(evidence),
-            "roles": {r: sorted(h) for r, h in sorted(roles.items())}, "kinds": summary, "items": items,
-            "own_role": own_role, "own_role_count": len(own_role), "notes": notes, "limits": LIMITS}
+            most = sorted(s["no_path"].items(), key=lambda x: (-x[1], x[0]))
+            notes.append("Running processes with no path or command recorded were not compared: "
+                         + ", ".join(f"{h} ({n})" for h, n in most[:10]) + (f" and {len(most) - 10} more hosts" if len(most) > 10 else "") + ".")
+    return notes

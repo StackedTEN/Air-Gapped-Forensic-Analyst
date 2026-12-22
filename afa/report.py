@@ -931,9 +931,10 @@ def render_sweep_html(result: dict, case_id: str = "") -> str:
 # --------------------------------------------------------------------------
 def _stack_scope(result: dict) -> list[str]:
     """How many hosts each kind was compared across, per role."""
+    from .stacking import _plural
     out = []
     for s in result.get("kinds", []):
-        n = ", ".join(f"{g['n']} {g['role']}{'' if g['n'] == 1 else 's'}{' (too few)' if g['too_small'] else ''}"
+        n = ", ".join(f"{_plural(g['role'], g['n'])}{' (too few)' if g['too_small'] else ''}"
                       for g in s["groups"])
         out.append(f"{s['kind']}: {s['distinct']} different across {n}")
     return out
@@ -954,14 +955,19 @@ def render_stack_terminal(result: dict, case_id: str = "") -> str:
         if r["same_file"]:
             out.append(f"      the same file is also a rare {' and '.join(r['same_file'])} here")
         out.append(f"      check: {'; '.join(r['needs'])}")
-    if result["own_role"]:
-        out += ["", "ONLY ON HOSTS TOO FEW TO COMPARE (it cannot be told from their role)"]
-        out += [f"  {r['kind']} {r['name']}  {r['runs']}   {', '.join(r['hosts'])}" for r in result["own_role"]]
+    if result["quiet"]:
+        out.append(result["quiet"])
+    if result["apart"]:
+        out += ["", "NOT COMPARED, LISTED APART (only on hosts outside every count)"]
+        out += [f"  {r['kind']} {r['name']}  {r['runs']}   {r['why']}" for r in result["apart"]]
     return "\n".join(out + [""] + [f"  {n}" for n in result["notes"]])
 
 
 def render_stack_html(result: dict, case_id: str = "") -> str:
     import html as _html
+
+    from .stacking import _plural
+    also = lambda r: ", ".join(f"{a['host']} ({a['why']})" for a in r["also_on"])    # noqa: E731
     e = lambda s: _html.escape(str(s))              # noqa: E731
     rows = "".join(
         f'<tr><td class="t">{e(r["kind"])}</td><td><b>{e(r["name"])}</b>'
@@ -971,16 +977,14 @@ def render_stack_html(result: dict, case_id: str = "") -> str:
         + (f'<div class="origin"><b>same file</b> also a rare {e(" and ".join(r["same_file"]))} here</div>' if r["same_file"] else "")
         + f'</td><td class="s">{r["count"]} of {r["n"]} {e(r["role"])}s</td>'
         f'<td>{e(", ".join(r["hosts"]))}'
-        + (f'<br><span class="t">also {e(", ".join(r["also_on"]))}</span>' if r["also_on"] else "")
+        + (f'<br><span class="t">also {e(also(r))}</span>' if r["also_on"] else "")
         + f'</td><td>{e("; ".join(r["needs"]))}</td></tr>' for r in result.get("items", []))
     if result.get("error") or not rows:
-        why = result.get("error") or ("Nothing sits on only one or two hosts in what was compared." if result.get("stacked")
-                                      else "Too few hosts to compare.")
-        rows = f'<tr><td colspan="5">{e(why)}</td></tr>'
+        rows = f'<tr><td colspan="5">{e(result.get("error") or result["quiet"])}</td></tr>'
     own = "".join(f'<tr><td class="t">{e(r["kind"])}</td><td>{e(r["name"])}<div class="prov">{e(r["runs"])}</div></td>'
-                  f'<td>{e(", ".join(r["hosts"]))} ({e(r["role"])})</td></tr>' for r in result.get("own_role", []))
-    own = (f'<h2>Only on hosts too few to compare</h2><p class="corr-note">This cannot be told from the host\'s role. '
-           f'Check it by hand.</p><table><thead><tr><th>Kind</th><th>Item</th><th>Hosts</th></tr></thead><tbody>{own}</tbody></table>'
+                  f'<td>{e(r["why"])}</td></tr>' for r in result.get("apart", []))
+    own = (f'<h2>Not compared, listed apart</h2><p class="corr-note">Only on hosts outside every count. '
+           f'Check it by hand.</p><table><thead><tr><th>Kind</th><th>Item</th><th>Host and why it was not compared</th></tr></thead><tbody>{own}</tbody></table>'
            if own else "")
     tag = f" · case {e(case_id)}" if case_id else ""
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'

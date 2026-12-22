@@ -2,6 +2,16 @@
 
 Newest entry first.
 
+## 2026-12-22: the back half of a ransomware case
+
+- **The file scan has a time budget** (120 seconds by default) instead of a depth limit, because encryption shows only across many folders. A real server with 590,000 files did not finish in that time, and the package says so. v2.12's change journal is the full answer.
+- **Settings are kept by form, not cleaned of secrets.** The first version stripped what looked like a password and a review got several past it. Now a value is kept only when all of it is a host, a port, an account name or a type.
+- **MEGAsync's log is counted, not read.** Its format is not documented by its maker, and its lines can hold links with keys.
+- **One sign against rclone is a lead.** Companies run it from package folders and pack with a password every night. A false name, or two signs together, makes a finding.
+- **A note with an ordinary name** (readme, license) beside renamed files is a lead: a restore or a code checkout looks the same.
+- **Script blocks are read whole up to 4,000 characters.** Reading everything made Windows' own firewall module look obfuscated 44 times on a clean server; reading only the 400-character summary missed a download command further down.
+- **The host order is a list of places, not a score**, so nobody can read it as a probability.
+
 ## 2026-12-22: what counts as privilege escalation
 
 - **Findings and leads, not a score.** A finding is shown by the records themselves. A lead lists what would settle it. Only findings map to ATT&CK.

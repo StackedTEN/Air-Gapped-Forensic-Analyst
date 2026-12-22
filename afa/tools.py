@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from . import execution, exfil, privesc, ransom, sysmon, timeutil, toolkit
+from .findings import LONG_SCRIPT
 from .loader import Evidence
 from .normalize import is_log_clear
 from .sources import suffix as _source_suffix
@@ -500,7 +501,11 @@ def _command_records(ev: Evidence, include_scriptblocks: bool = True) -> list[di
                          "host": host, "ts": e.get("ts") or "", "source": f"event {eid}",
                          "parent": "services.exe", "event_id": eid})
         if include_scriptblocks and eid == 4104:
-            txt = (e.get("detail") or e.get("cmdline") or "")
+            # a command-sized block is read whole (`detail` is a 400-character summary). A
+            # library-sized one is not: on a clean server Windows' own modules, read whole,
+            # look obfuscated dozens of times over
+            full = e.get("cmdline") or ""
+            txt = full if 0 < len(full) <= LONG_SCRIPT else (e.get("detail") or full)
             if txt:
                 recs.append({"text": txt, "process": "powershell.exe", "host": host,
                              "ts": e.get("ts") or "", "source": "event 4104",

@@ -606,7 +606,7 @@ const RENDER={
     r=> r.scope==="local"?`<span class="tag susp">local account (T1078.003)</span>`:(r.scope==="domain"?`<span class="tag ext">domain account (T1078.002)</span>`:"")); },
   ransomware(){
     const b=CASE.back_half||{};
-    const lim=(l)=>(l||[]).length?`<p class="subnote">What this could not show: ${esc(l.join("; "))}.</p>`:"";
+    const lim=(l)=>(l||[]).length?`<p class="subnote">What this could not show: ${esc(l.map(x=>x.replace(/\.$/,"")).join("; "))}.</p>`:"";
     const rows=(l)=>(l||[]).map(i=>`<div class="find"><div class="ft"><b>${esc(i.ts)}</b> <span class="tag ${i.level==="finding"?"susp":"ext"}">${esc(i.level)}</span> ${esc(i.statement)}</div><div class="fr">${esc(i.caveat||"")}${(i.needs||[]).length?" It still needs: "+esc(i.needs.join("; "))+".":""}</div>${[...(i.evidence||[]),...(i.support||[])].slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}${(i.notes||[]).filter(n=>n&&n.text).slice(0,1).map(n=>`<div class="fp">${esc(n.name)}: ${esc(n.text)}</div>`).join("")}</div>`).join("")||`<div class="dnone">\u2014 nothing found in what was collected</div>`;
     const e=b.escalation||{}, x=b.exfil||{}, c=b.encryption||{}, t=b.toolkit||{};
     return `<p class="vhead">Ransomware back half \u2014 findings and leads, each with its record</p>
@@ -621,8 +621,7 @@ const RENDER={
     const blind=(x.blind_spots||[]).map(b=>`<li>${esc(b)}</li>`).join("");
     return `<div class="callout"><span class="lab">Ran or only present</span><p>${x.ran||0} of ${x.total||0} programs are shown to have run. The rest are only shown to have been on the host: Amcache and Shimcache record a file's presence, not that it ran.${(x.total||0)>rows.length?` The first ${rows.length} are listed; ask about a program by name for any other.`:""}</p></div>
       ${blind?`<h2 class="sec">What could not answer on this host</h2><ul class="list">${blind}</ul>`:""}`
-      +table("Execution evidence",rows,[["program","Program"],["statement","What the evidence shows"],["sources","Sources"],["first","First seen by"],["path","Path"]],
-        r=> r.statement==="ran"?`<span class="tag ext">ran</span>`:""); },
+      +table("Execution evidence",rows,[["program","Program"],["statement","What the evidence shows"],["sources","Sources"],["first","First record"],["path","Path"]]); },
   amcache(){
     const x=CASE.execution||{}, rows=CASE.artifacts.amcache||[];
     const note=x.amcache_note?`<div class="callout"><span class="lab">Not a clean result</span><p>${esc(x.amcache_note)}</p></div>`:
@@ -694,7 +693,7 @@ const RENDER={
         <span><b class="l-off">· · ·</b> other logon, off the path</span>
         <span><b class="l-shared">– –</b> shared indicator</span></div>
       ${notes?`<h2 class="sec">What to know</h2><ul class="list">${notes}</ul>`:""}
-      ${(c.host_ranking&&c.host_ranking.items||[]).length?`<h2 class="sec">Which host first</h2><p class="subnote">${esc(c.host_ranking.note)}</p>`+c.host_ranking.items.map(r=>`<div class="find"><div class="ft"><b>${esc(r.rank)}. ${esc(r.host)}</b> \u00b7 ${esc(r.why)}${r.unread.length?` <span class="tag susp">not all read: ${esc(r.unread.join(", "))}</span>`:""}</div>${r.reasons.filter(x=>x.kind!=="nothing").slice(0,5).map(x=>`<div class="fr">${esc(x.ts)} ${esc(x.text)}</div><div class="fp">${esc(x.evidence)}</div>`).join("")}</div>`).join(""):""}
+      ${(c.host_ranking&&c.host_ranking.items||[]).length?`<h2 class="sec">Which host first</h2><p class="subnote">${esc(c.host_ranking.note)}</p>`+c.host_ranking.items.map(r=>`<div class="find"><div class="ft"><b>${esc(r.rank)}. ${esc(r.host)}</b> \u00b7 ${esc(r.why)}${r.unread.length?` <span class="tag susp">not all read: ${esc(r.unread.join(", "))}</span>`:""}</div>${r.reasons.filter(x=>x.kind!=="nothing").slice(0,5).map(x=>`<div class="fr">${esc(x.ts)} ${esc(x.text)}</div>${x.evidence&&x.evidence!==x.text?`<div class="fp">${esc(x.evidence)}</div>`:""}`).join("")}</div>`).join(""):""}
       <h2 class="sec">Hosts</h2><div class="hgrid">${cards}</div>`;
   },
   c_path(){

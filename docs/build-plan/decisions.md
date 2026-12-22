@@ -2,6 +2,39 @@
 
 Newest entry first.
 
+## 2026-12-22: ESXi host logs
+
+- **One finding rule, everything else a lead.** Stopping servers, removing snapshots and enabling SSH are ordinary work. The rule needs many servers stopped, a foreign program started, and one more sign, in one hour.
+- **An ESXi login never becomes a pivot.** There is no package for that host and its clock was not measured. It is shown beside the path with the case host it came from.
+- **Commands that may hold a password are shown by their known words only.** Looking for the secret itself failed in two reviews.
+- **vpxa.log is read for its period only.** Its tasks also appear in hostd.log, and no published line form for the rest was found.
+- **Hosts are split by the names in the lines** when one file holds several, so that no conclusion joins two hosts.
+
+## 2026-12-22: VPN logs
+
+- **The operator states the zone and the year when the lines do not.** They are never taken from the file's date or from other evidence.
+- **A VPN logon that fits the start is a lead.** It does not change the entry host, the root cause or any confidence, because the VPN's clock was not measured and an address does not show who sat there.
+- **No sample VPN log for the sample case.** It would need a new logon in the sample packages, and their counts are quoted in many places. The tests hold the examples.
+
+## 2026-12-22: file system journals
+
+- **What a journal shows is a fact, not a finding.** Installers create, rename and delete programs all day.
+- **A journal adds to the disk's evidence and never takes from it**, because it overwrites its own oldest records.
+- **A collection that names another host is refused.**
+
+## 2026-12-22: a clean host
+
+- **What also fits everyday administration is shown and not counted**, with the reason. A mapped technique needs something in the record that says more.
+- **One function gives the verdict** (`rootcause.verdict()`), so the summary, the brief, the notes and the host order cannot disagree.
+- **A program that only ran from a temporary folder is a possible compromise at most.**
+- **A USB stick no longer maps to exfiltration.** It shows a device was attached, not that anything was copied.
+
+## 2026-12-22: the live memory tier
+
+- **It is its own script file**, so that only a run that asks for it carries that code.
+- **No right to read memory is ever requested**, and LSASS is never mapped. What that costs is said in the output.
+- **Everything is a lead** unless Sysmon recorded the very thread.
+
 ## 2026-12-22: v2.11 begins with the Volatility reader
 
 - **Item 4 came before items 1 to 3.** The live memory tier needs new Windows calls in the collector and several rounds on the Windows runner. The reader needs neither and was finished in the time left.

@@ -159,6 +159,15 @@ def case_vpn(case: Case) -> dict:
     return {**v, "present": True, "items": [{**r, "text": sentence(r)} for r in v["items"]]}
 
 
+def case_esxi(case: Case) -> dict:
+    """ESXi hosts from their own logs: logins and where they came from, typed commands, virtual machines stopped, snapshots removed, SSH and firewall changes."""
+    v = case.campaign.get("esxi")
+    if not v:
+        return {"count": 0, "present": False, "hosts": [], "limits": [
+            "No ESXi log was given (afa case --packages <packages> --esxi <logs>), so nothing is known about the ESXi hosts. That is not a clean result."]}
+    return {**v, "present": True}
+
+
 def case_live_memory(case: Case) -> dict:
     """What the live memory tier found on every host: code outside any program file, unusual mapped files and handles to LSASS, and where the same program looks the same."""
     from .livemem import live_memory
@@ -583,6 +592,7 @@ _CASE_REGISTRY = {
         "host": {"type": "string", "description": "limit to one host (optional)"}}),
     "case_live_memory": (case_live_memory, {}),
     "case_vpn": (case_vpn, {}),
+    "case_esxi": (case_esxi, {}),
     "case_shared_indicators": (case_shared_indicators, {
         "kind": {"type": "string", "description": "c2, hash or account (omit for all)"}}),
     "case_find_indicator": (case_find_indicator, {

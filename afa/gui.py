@@ -151,7 +151,7 @@ def create_app(source: dict | None = None):
     @lru_cache(maxsize=1)
     def _case():
         from .correlate import open_case
-        return open_case(source["packages"], velociraptor=source.get("velociraptor"), vpn=source.get("vpn"))
+        return open_case(source["packages"], velociraptor=source.get("velociraptor"), vpn=source.get("vpn"), esxi=source.get("esxi"))
 
     @lru_cache(maxsize=1)
     def _campaign_payload():

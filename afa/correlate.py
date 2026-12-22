@@ -898,9 +898,10 @@ class Case:
         return ""
 
 
-def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = None) -> Case:
+def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = None, esxi: list | None = None) -> Case:
     """Load + verify a case and keep each host's evidence for case-level questions. `velociraptor` is a
-    collection or a folder of them; each goes beside the host it names itself. `vpn` is what vpn.load() read."""
+    collection or a folder of them; each goes beside the host it names itself. `vpn` is what vpn.load() read, `esxi` what
+    esxi.load() read."""
     journals = []
     if velociraptor:
         from .journal import collections
@@ -916,6 +917,10 @@ def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = N
     if vpn:
         from .vpn import join, relate
         campaign["vpn"] = relate(vpn, campaign, join(vpn, [(h["host"], h["package"], h["_events"]) for h in hosts]))
+    if esxi:
+        from copy import deepcopy
+        from .esxi import relate as place, summary
+        campaign["esxi"] = summary(place(deepcopy(esxi), campaign, vpn))
     return Case(campaign=campaign,
                 evidence={h["host"]: h["_ev"] for h in hosts},
                 packages={h["host"]: h["package"] for h in hosts})
@@ -985,6 +990,13 @@ def render_case_terminal(campaign: dict) -> str:
             lines.append("  No Windows logon in this case came from an address while a VPN session in these logs held it.")
         lines += [f"  ! {n}" for n in v["notes"] + v["limits"]]
         lines.append("")
+    if campaign.get("esxi"):
+        from .esxi import lines as said
+        lines.append("ESXi hosts, from their own logs:")
+        for h in campaign["esxi"]["hosts"]:
+            head, *rest = said(h)
+            lines += [f"  {head}"] + [f"    {x}" for x in rest]
+        lines += [f"  ! {n}" for n in campaign["esxi"]["limits"]] + [""]
     ranking = campaign.get("host_ranking") or {}
     if ranking.get("items"):
         lines.append("Work order (by the most serious thing each host's records show; not a score):")

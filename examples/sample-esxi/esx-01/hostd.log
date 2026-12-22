@@ -1,0 +1,5 @@
+2026-05-02T10:02:50.900Z In(166) Hostd[2099542]: [Originator@6876 sub=Default opID=51b2] Accepted password for user root from 192.0.2.12 - session=52f0e556-0000-0000-0000-000000000001
+2026-05-02T10:03:11.150Z In(166) Hostd[2099542]: [Originator@6876 sub=Vimsvc.ha-eventmgr opID=51b7] Event 129 : SSH access has been enabled.
+2026-05-02T10:05:21.330Z In(166) Hostd[2099542]: [Originator@6876 sub=Vimsvc.TaskManager opID=vim-cmd-1] Task Created : haTask-1-vim.VirtualMachine.removeAllSnapshots-122
+2026-05-02T10:06:03.018Z In(166) Hostd[2099542]: [Originator@6876 sub=Vimsvc.TaskManager opID=vim-cmd-2] Task Created : haTask-1-vim.VirtualMachine.powerOff-131
+2026-05-02T10:06:04.522Z In(166) Hostd[2099542]: [Originator@6876 sub=Vimsvc.TaskManager opID=vim-cmd-3] Task Created : haTask-2-vim.VirtualMachine.powerOff-133

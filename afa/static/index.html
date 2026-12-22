@@ -330,7 +330,7 @@ const NAV_GROUPS=[
 const CAMP_NAV=[
   ["Campaign",[["c_overview","Overview"],["c_path","Attack path"],["c_graph","Network graph"],["c_leads","Leads & attempts"],
     ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_attack","ATT&CK rollup"],
-    ["c_vpn","VPN logins"],["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
+    ["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
   "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds","journal"];
@@ -845,6 +845,22 @@ const RENDER={
     return `<p class="vhead">VPN logins behind the logons \u2014 ${esc(v.sessions)} session(s), ${esc(v.with_address)} with an inside address</p>${items}
       ${failed?`<h2 class="sec">Rejected logins</h2><table><thead><tr><th>Outside address</th><th>Times</th><th>Users</th><th>First</th><th>Last</th><th>Source</th></tr></thead><tbody>${failed}</tbody></table>`:""}
       <p class="subnote" style="margin-top:14px">${esc([...(v.notes||[]),...(v.limits||[])].join(" "))}</p>`;
+  },
+  c_esxi(){
+    const v=CAMP.esxi;
+    if(!v) return `<p class="vhead">ESXi hosts</p><div class="dnone">\u2014 No ESXi log was given (afa gui --packages &lt;packages&gt; --esxi &lt;logs&gt;), so nothing is known about the ESXi hosts.</div>`;
+    const hosts=(v.hosts||[]).map(h=>{
+      const act=[...(h.findings||[]),...(h.leads||[])].map(x=>`<div class="find"><div class="ft"><span class="tag ${x.level==="finding"?"ext":"susp"}">${esc(x.level)}${x.technique?" "+esc(x.technique):""}</span> ${esc(x.statement)}</div>
+        <div class="fr">${esc(x.ts||"no usable time")}. ${esc(x.caveat||"")} ${(x.needs||[]).length?`Needs: ${esc(x.needs.join(", "))}.`:""}</div>${(x.evidence||[]).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")||`<div class="dnone">\u2014 none of the acts AFA looks for is in these logs</div>`;
+      const row=(x,ok)=>`<tr><td>${ok?"accepted":"rejected"}</td><td>${esc(ok?x.user:x.user_count+" user(s)")}</td><td>${esc(x.how)}</td><td>${esc(x.ip||"not recorded")}${(x.from||[]).length?`<br>${esc(x.from.join("; "))}`:""}</td><td>${esc(x.count)}</td><td>${esc(x.first)}</td><td>${esc(x.source)}</td></tr>`;
+      const logins=[...(h.logins||[]).slice(0,100).map(x=>row(x,true)),...(h.rejected||[]).slice(0,20).map(x=>row(x,false))].join("");
+      const cmds=(h.commands||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.user)}</td><td>${esc(c.text)}</td><td>${esc(c.does)}</td><td>${esc(c.source)}</td></tr>`).join("");
+      return `<h2 class="sec">${esc(h.host)}</h2>${act}
+        ${logins?`<table><thead><tr><th>Login</th><th>User</th><th>How</th><th>From</th><th>Times</th><th>First</th><th>Source</th></tr></thead><tbody>${logins}</tbody></table>`:""}
+        ${(h.logins||[]).length>100||(h.rejected||[]).length>20?`<p class="subnote">${esc(Math.max(0,(h.logins||[]).length-100))} more accepted and ${esc(Math.max(0,(h.rejected||[]).length-20))} more rejected login source(s) are not listed.</p>`:""}
+        ${cmds?`<table><thead><tr><th>Time</th><th>User</th><th>Command (${esc((h.commands||[]).length)} of ${esc(h.command_count)})</th><th>What it does</th><th>Source</th></tr></thead><tbody>${cmds}</tbody></table>`:""}
+        <p class="subnote" style="margin-top:14px">${esc(Object.entries(h.reach||{}).map(([k,x])=>`${k}.log ${x[0]} to ${x[1]}`).join("; "))}. ${esc((h.notes||[]).join(" "))}</p>`;}).join("");
+    return `<p class="vhead">ESXi hosts, from their own logs</p>${hosts}<p class="subnote" style="margin-top:14px">${esc((v.limits||[]).join(" "))}</p>`;
   },
   c_clocks(){
     const k=CAMP.clock||{hosts:[],pairs:[]};

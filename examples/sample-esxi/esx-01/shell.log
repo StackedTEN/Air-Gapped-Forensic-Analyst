@@ -1,0 +1,8 @@
+2026-04-28T07:58:31.500Z In(14) shell[1048005]: [root]: esxcli system version get
+2026-05-02T10:03:53.110Z In(14) shell[1053659]: Interactive shell session started
+2026-05-02T10:04:06.310Z In(14) shell[1053659]: [root]: vim-cmd vmsvc/getallvms
+2026-05-02T10:04:41.870Z In(14) shell[1053659]: [root]: esxcli system settings kernel set -s execInstalledOnly -v FALSE
+2026-05-02T10:05:20.004Z In(14) shell[1053659]: [root]: for i in $(vim-cmd vmsvc/getallvms | awk '{print $1}'); do vim-cmd vmsvc/snapshot.removeall $i; done
+2026-05-02T10:06:02.660Z In(14) shell[1053659]: [root]: for i in $(vim-cmd vmsvc/getallvms | awk '{print $1}'); do vim-cmd vmsvc/power.off $i; done
+2026-05-02T10:07:13.090Z In(14) shell[1053659]: [root]: chmod +x /vmfs/volumes/datastore1/update.bin
+2026-05-02T10:07:19.415Z In(14) shell[1053659]: [root]: nohup /vmfs/volumes/datastore1/update.bin /vmfs/volumes/datastore1 &

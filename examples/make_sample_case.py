@@ -529,6 +529,34 @@ def _scan(**kw):
     return base
 
 
+def live_memory(host: str) -> dict:
+    """The live memory tier as collector 2.11 writes it: what is mapped, never what memory holds."""
+    def proc(pid, name, path, created, regions=(), odd=(), threads=8):
+        return {"pid": pid, "name": name, "path": path, "created": at(host, created), "complete": True, "module_count": 3, "modules_unnamed": 0,
+                "exec_regions": len(regions), "exec_bytes": sum(r["size"] for r in regions), "exec_writable": sum("write" in r["protect"] for r in regions),
+                "regions": list(regions), "threads_read": threads, "threads_refused": 0, "threads_not_reached": 0, "threads_unmapped": 0, "odd_threads": list(odd)}
+
+    def region(base, size, protect="execute/read/write"):
+        return {"base": base, "size": size, "type": "private", "protect": protect, "allocated_as": "execute/read/write"}
+    w = "C:\\Windows\\System32\\"
+    return {"asked_seconds": 120, "seconds": 6.4, "complete": True, "read_at": at(host, "2026-05-02T10:29:40Z"), "processes_listed": 5, "processes_read": 3,
+            "not_read": [{"pid": 612, "name": "lsass.exe", "path": w + "lsass.exe", "state": "skipped", "detail": "LSASS: its memory map and threads are never read"},
+                         {"pid": 540, "name": "csrss.exe", "path": w + "csrss.exe", "state": "denied", "detail": "Access is denied (error 5)"}],
+            "processes": [proc(700, "explorer.exe", "C:\\Windows\\explorer.exe", "2026-05-02T08:00:00Z"),
+                          proc(2104, "powershell.exe", w + "WindowsPowerShell\\v1.0\\powershell.exe", "2026-05-02T09:12:00Z",
+                               [region("0x7ff9a1200000", 393216, "execute/read"), region("0x7ff9a1300000", 65536)]),
+                          proc(3320, "svchost.exe", "C:\\Users\\Public\\svchost.exe", "2026-05-02T09:12:30Z", [region("0x1f0000", 262144)],
+                               [{"tid": 3388, "start": "0x1f0040", "region": "0x1f0000", "size": 262144, "type": "private",
+                                 "protect": "execute/read/write", "executable": True}], 3)],
+            "modules": [{"path": "C:\\Users\\Public\\svchost.exe", "on_disk": True, "pids": [3320]},
+                        {"path": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\clr.dll", "on_disk": True, "pids": [2104]},
+                        {"path": w + "ntdll.dll", "on_disk": True, "pids": [700, 2104, 3320]}],
+            "lsass": {"pid": 612, "state": "read", "detail": "48210 open handles on the host",
+                      "holders": [{"pid": 540, "count": 1, "access": ["0x1fffff"], "name": "csrss.exe", "path": w + "csrss.exe"},
+                                  {"pid": 3320, "count": 1, "access": ["0x1010"], "name": "svchost.exe", "path": "C:\\Users\\Public\\svchost.exe"}]},
+            "debug_privilege": True}
+
+
 def back_half(host: str) -> tuple[dict, dict, list, list]:
     """(json files, raw files, sources, profiles) that collector 2.9 adds for this host."""
     from synthetic_files import build_amcache, build_shimcache, build_srum
@@ -550,10 +578,13 @@ def back_half(host: str) -> tuple[dict, dict, list, list]:
             _src("srum", "C:\\Windows\\System32\\sru\\SRUDB.dat", method="volume read",
                  detail="the file was locked by another process, so its clusters were read from the volume while it was in use"),
             _src("shimcache", "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\AppCompatCache", method="registry value")]
+    if host == "WEB-01":        # the one host where the live memory tier was asked for
+        srcs += [_src("live memory", "running processes", "partial", 3, "3 of 5 processes, 6.4 s; no process's memory was read, only what is mapped in it; refused: csrss.exe (540)"),
+                 _src("LSASS handles", "system handle table", "read", 2, "48210 open handles on the host")]
     if host != "DB-02":
         def own(rows, key):     # this host's own clock wrote these times
             return [{**r, key: at(host, r[key])} for r in rows]
-        return ({"file_scan.json": _scan(), "transfer_tools.json": []},
+        return ({"file_scan.json": _scan(), "transfer_tools.json": [], "live_memory.json": live_memory(host)},
                 {"Amcache.hve": build_amcache(own(apps, "time")),
                  "SRUDB.dat": build_srum(own(quiet, "ts"), own([{"ts": q["ts"], "app": q["app"], "sid": q["sid"]} for q in quiet], "ts"), state=2)},
                 srcs, [])
@@ -613,7 +644,7 @@ def write_package(host: str, files: dict, dirname: str) -> None:
                           "path": {"Amcache.hve": "C:\\Windows\\appcompat\\Programs\\Amcache.hve",
                                    "SRUDB.dat": "C:\\Windows\\System32\\sru\\SRUDB.dat"}.get(name, "HKLM\\...\\AppCompatCache")})
     manifest = {
-        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.9.0",
+        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.11.0", "live_memory_sha256": "",
         "profile": "quick",
         "host": {"computer": host, "os": os_cap, "os_version": "10.0.20348",
                  "boot_time": at(host, "2026-05-01T22:00:00Z"), "current_user": "OPS\\ir-collector",

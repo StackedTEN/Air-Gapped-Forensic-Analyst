@@ -72,6 +72,31 @@ def render_attack_terminal(attack_map: dict) -> None:
     c.print()
 
 
+def render_memory_section(ev: Evidence) -> str:
+    """What was in memory: the live tier and an existing Volatility run, whichever was given ('' when neither was)."""
+    from .livemem import live_memory
+    from .memory import memory_analysis
+    esc = html.escape
+    parts = []
+    for title, given, r in (("At collection, from Windows itself", bool(ev.live_memory), live_memory(ev)),
+                            ("In the memory image, from Volatility 3", bool((ev.memory or {}).get("files")), memory_analysis(ev))):
+        if not given:
+            continue
+        rows = "".join(
+            f'<div class="tc"><span class="tn">{esc(i["level"])}</span><span class="ta">{esc(i["statement"])} {esc(i["caveat"])}'
+            + (f' It still needs: {esc("; ".join(i["needs"]))}.' if i["needs"] else "")
+            + f'<br>{"<br>".join(esc(x) for x in (i["evidence"] + i["support"])[:6])}</span></div>' for i in r["items"][:40])
+        more = f'<p class="sub">{len(r["items"]) - 40} more are not shown here; the console lists them all.</p>' if len(r["items"]) > 40 else ""
+        files = "".join(f'<div class="tc"><span class="tn">{esc(f["name"])}</span><span class="ta">{esc(f["error"] or f["plugin"])}</span>'
+                        f'<span class="tr">SHA-256 {esc(f["sha256"])}</span></div>' for f in r.get("files") or [])
+        text = " ".join(x for x in ((r.get("same_host") or {}).get("text", ""), r["quiet"], r["note"], "What this cannot show: " + " ".join(r["limits"])) if x)
+        parts.append(f'<p class="sub"><b>{title}.</b> {esc(text)}</p><div class="prov">{rows}{files}</div>{more}')
+    if not parts:
+        return ""
+    return ('<section class="attack-wrap"><div class="attack-head"><h2>Memory</h2><span class="attack-meta">'
+            'findings and leads; executable memory alone is never a finding</span></div>' + "".join(parts) + "</section>")
+
+
 def render_sources_section(ev: Evidence) -> str:
     """The report's last section: how the evidence was collected and where every cited
     record sits, so another examiner can reproduce each finding (v2.8)."""
@@ -83,10 +108,11 @@ def render_sources_section(ev: Evidence) -> str:
     stage = m.get("raw_logs_staging") or {}
     settings = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in (
         ("days", p.get("days")), ("max events", p.get("max_events")), ("raw logs", p.get("raw_logs")),
-        ("throttle limit", p.get("throttle_limit")), ("hash all", p.get("hash_all"))) if v not in (None, ""))
+        ("live memory seconds", p.get("live_memory_seconds")), ("throttle limit", p.get("throttle_limit")), ("hash all", p.get("hash_all"))) if v not in (None, ""))
     method_rows = [
         ("Collector", f"Invoke-AfaCollect.ps1 {m.get('collector_version') or '?'}"
                       + (f" · SHA-256 {m['collector_sha256']}" if m.get("collector_sha256") else "")),
+        *([("Live memory script", f"AfaLiveMemory.ps1 · SHA-256 {m['live_memory_sha256']}")] if m.get("live_memory_sha256") else []),
         ("Case / operator", f"{m.get('case_id') or '?'} · {m.get('operator') or '?'}"),
         ("Collected", f"{m.get('collection_method') or '?'} from {m.get('workstation') or '?'} as "
                       f"{m.get('account') or '?'}, {m.get('started_at') or '?'} to {m.get('finished_at') or '?'}"),
@@ -238,6 +264,7 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
             f'<div class="prov">{body}</div></section>'
         )
 
+    memory_html = render_memory_section(ev)
     sources_html = render_sources_section(ev)
 
     egress_badge = (
@@ -351,6 +378,7 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
   {brief_html}
   {matrix_html}
   {sysmon_html}
+  {memory_html}
   {''.join(blocks)}
   {sources_html}
   <footer>generated {now} &nbsp;·&nbsp; air-gapped-forensic-analyst</footer>

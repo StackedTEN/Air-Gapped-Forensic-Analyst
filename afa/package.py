@@ -112,6 +112,7 @@ def method_of(manifest: dict) -> dict:
     return {
         "collector_version": str(manifest.get("collector_version", "")),
         "collector_sha256": str(manifest.get("collector_sha256", "")),
+        "live_memory_sha256": str(manifest.get("live_memory_sha256", "") or ""),
         "operator": str(manifest.get("operator", "")),
         "case_id": str(manifest.get("case_id", "")),
         "profile": str(manifest.get("profile", "")),
@@ -156,6 +157,7 @@ def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]
             tasks=_load_json(root, "tasks.json"),
             collection_warnings=list(manifest.get("warnings", []) or []),
             file_scan=_load_obj(root, "file_scan.json"),
+            live_memory=_load_obj(root, "live_memory.json"),
             transfer_tools=_load_json(root, "transfer_tools.json"),
             coverage=_load_obj(root, "coverage.json"),
             collection=manifest.get("collection", {}) or {},

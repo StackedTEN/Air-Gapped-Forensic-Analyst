@@ -1428,7 +1428,7 @@ class TestCaseTools:
     def test_registry_specs_and_dispatch(self):
         names = set(case_tool_names())
         assert names == {"case_overview", "case_lateral_movement", "case_clocks", "case_shared_indicators",
-                         "case_host_ranking", "case_rare_items", "case_find_indicator", "case_timeline", "case_attack", "case_coverage",
+                         "case_host_ranking", "case_rare_items", "case_live_memory", "case_find_indicator", "case_timeline", "case_attack", "case_coverage",
                          "case_sysmon", "case_ioc_sweep", "case_auto_sweep", "case_host_findings",
                          "case_event_source"}
         assert {s["function"]["name"] for s in case_tool_specs()} == names
@@ -1996,7 +1996,7 @@ class TestCollector:
         assert "$SysmonChannel; Id=8" in text and "$SysmonChannel; Id=7" in text
         assert "$SysmonChannel; Id=10" in text and "$SysmonChannel; Id=25" in text
         assert "Sysmon=$true" in text
-        assert "$CollectorVersion = '2.10.0'" in text
+        assert "$CollectorVersion = '2.11.0'" in text
 
     def test_records_the_new_fields(self):
         text = self.PS.read_text(encoding="utf-8")
@@ -2863,7 +2863,7 @@ class TestRawLogsInThePackage:
     def test_the_report_documents_the_method_and_the_raw_logs(self, tmp_path):
         ev, _ = load_package(_pkg_with_raw(tmp_path))
         page = _render_html([], ev, map_attack(ev))
-        assert "Evidence sources and method" in page and "Invoke-AfaCollect.ps1 2.9.0" in page
+        assert "Evidence sources and method" in page and "Invoke-AfaCollect.ps1 2.11.0" in page
         assert "evtx/Security.evtx" in page and "matches the hash taken on the target" in page
 
 

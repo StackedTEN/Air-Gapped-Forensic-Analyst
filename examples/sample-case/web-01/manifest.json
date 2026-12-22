@@ -1,7 +1,8 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.9.0",
+  "collector_version": "2.11.0",
+  "live_memory_sha256": "",
   "profile": "quick",
   "host": {
     "computer": "WEB-01",
@@ -126,6 +127,24 @@
       "denied_items": 0,
       "method": "registry value",
       "detail": ""
+    },
+    {
+      "source": "live memory",
+      "location": "running processes",
+      "state": "partial",
+      "count": 3,
+      "denied_items": 0,
+      "method": "",
+      "detail": "3 of 5 processes, 6.4 s; no process's memory was read, only what is mapped in it; refused: csrss.exe (540)"
+    },
+    {
+      "source": "LSASS handles",
+      "location": "system handle table",
+      "state": "read",
+      "count": 2,
+      "denied_items": 0,
+      "method": "",
+      "detail": "48210 open handles on the host"
     }
   ],
   "raw_logs_staging": {
@@ -197,7 +216,7 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "9419B8A52CE87E64742126B1BF15EA55C4EEDECE42EF3387794353671CD91862",
+      "sha256": "C5290B4758E63872D840FCCC9527501356134D0331ECF4C3783078F799C0EE65",
       "count": 1
     },
     {
@@ -209,6 +228,11 @@
       "name": "transfer_tools.json",
       "sha256": "4F53CDA18C2BAA0C0354BB5F9A3ECBE5ED12AB4D8E11BA873C2F11161202B945",
       "count": 0
+    },
+    {
+      "name": "live_memory.json",
+      "sha256": "782A32151B9F9183FD6B7B07AA12ACB73FF73C8777903C75E9874C0F6210EE8F",
+      "count": 1
     },
     {
       "name": "raw/Amcache.hve",

@@ -264,6 +264,24 @@
       "denied_items": 0,
       "method": "registry value",
       "detail": ""
+    },
+    {
+      "source": "live memory",
+      "location": "running processes",
+      "state": "partial",
+      "count": 3,
+      "denied_items": 0,
+      "method": "",
+      "detail": "3 of 5 processes, 6.4 s; no process's memory was read, only what is mapped in it; refused: csrss.exe (540)"
+    },
+    {
+      "source": "LSASS handles",
+      "location": "system handle table",
+      "state": "read",
+      "count": 2,
+      "denied_items": 0,
+      "method": "",
+      "detail": "48210 open handles on the host"
     }
   ]
 }

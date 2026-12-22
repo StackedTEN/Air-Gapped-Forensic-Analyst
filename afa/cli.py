@@ -108,7 +108,7 @@ _VELO = typer.Option(None, "--velociraptor", help="with --package: a Velocirapto
 _VELOS = typer.Option(None, "--velociraptor", help="a Velociraptor collection, or a folder of them; each goes beside the host it names")
 _VPN = typer.Option(None, "--vpn", help="VPN logs of the case: a file (repeatable) or a folder. Cisco ASA, FortiGate, GlobalProtect, SonicWall, NetScaler")
 _VPN_ZONE = typer.Option("", "--vpn-zone", help="the zone of VPN lines that give none, e.g. -06:00 or America/Chicago")
-_VPN_YEAR = typer.Option(None, "--vpn-year", help="the year of VPN lines that give none: the year of each file's first line")
+_VPN_YEAR = typer.Option("", "--vpn-year", help="the year of VPN lines that give none: the year of each file's first line, e.g. 2026, or 2026,vpn-2027*=2027 for files of different years")
 _VOL = typer.Option(None, "--vol", help="with --package: Volatility 3 JSON output to read beside it, a file (repeatable) or a folder")
 _MODE = typer.Option("offline", help="offline | local | cloud")
 _MODEL = typer.Option(None, help="model name (local/cloud)")
@@ -176,7 +176,7 @@ def rootcause(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _RE
 def case(packages: str = typer.Option(..., "--packages",
                                       help="a set of collection packages: a directory of packages, "
                                            "a single package, or a glob"),
-         velociraptor: Path = _VELOS, vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: int = _VPN_YEAR,
+         velociraptor: Path = _VELOS, vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR,
          out: Path = typer.Option(None, help="optional self-contained campaign HTML report")):
     """Correlate a SET of packages into one cross-host campaign (v2).
 
@@ -209,7 +209,7 @@ _CASE_PKGS = typer.Option(..., "--packages", help="the case: a directory of pack
 _CASE_MODE = typer.Option("offline", help="offline | local (cross-host questions never leave the host)")
 
 
-def _vpn_logs(paths, zone: str = "", year: int | None = None) -> dict | None:
+def _vpn_logs(paths, zone: str = "", year: str = "") -> dict | None:
     """VPN logs given beside a case (None when none were)."""
     if not paths:
         if zone or year:
@@ -255,7 +255,7 @@ def _case_answerer(mode: str, model: str | None):
 
 @app.command("case-ask")
 def case_ask(question: str = typer.Argument(..., help="a question about the whole case"),
-             packages: str = _CASE_PKGS, velociraptor: Path = _VELOS, vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: int = _VPN_YEAR,
+             packages: str = _CASE_PKGS, velociraptor: Path = _VELOS, vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR,
              mode: str = _CASE_MODE, model: str = _MODEL):
     """Ask one question across EVERY host in a case (grounded in the case tools)."""
     answer = _case_answerer(mode, model)
@@ -389,7 +389,7 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
                                      help="open a CASE: a directory of packages, or a glob. Shows the "
                                           "campaign view and every host's own pages"),
         vol: list[Path] = _VOL, velociraptor: Path = _VELO,
-        vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: int = _VPN_YEAR,
+        vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR,
         mode: str = _MODE, model: str = _MODEL,
         port: int = typer.Option(8420, help="local port"),
         host: str = typer.Option("127.0.0.1", help="bind address (localhost only by default)")):
@@ -475,7 +475,7 @@ def journal(package: Path = typer.Option(..., "--package", help="the host's coll
 
 
 @app.command()
-def vpn(logs: list[Path] = typer.Argument(..., help="VPN log files or folders"), vpn_zone: str = _VPN_ZONE, vpn_year: int = _VPN_YEAR,
+def vpn(logs: list[Path] = typer.Argument(..., help="VPN log files or folders"), vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR,
         user: str = typer.Option("", "--user", help="only sessions of this user or outside address")):
     """List the logins, addresses and rejected logins in VPN logs. Use `case --vpn` to join them to Windows logons."""
     v = _vpn_logs(logs, vpn_zone, vpn_year)

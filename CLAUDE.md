@@ -265,12 +265,13 @@ to survive another examiner checking it. These are invariants, each with a test:
 
 - Each parser follows the vendor's documented form, named at the top of the file. Only named messages are read; a new one needs its source there.
 - A time without a zone or a year is **not a time**: the line is shown as written and joined to nothing until the operator gives `--vpn-zone` or
-  `--vpn-year` (the year of each file's first line). A zone in the line always wins. NetScaler's day and month order comes from the file, or is said to be assumed.
-- A join needs a 4624 from the inside address while a session held it. Each logon goes to **one** session, the latest holder. Five minutes outside is shown and counted as that.
-- An end goes to the session its duration points at. When two open sessions fit, both are marked and neither is ended. An unended session is followed for a day at most.
+  `--vpn-year` (the year of each file's first line, or `2026,vpn-2027*=2027`; how each file was dated is said). A zone in the line always wins. NetScaler's day and month order comes from the file, or is said to be assumed.
+- A join needs a 4624 from the inside address while a session held it. Each logon goes to **one** session, the latest holder
+  on that device. When two VPN devices had given out the same address, both are named as one of two. Five minutes outside a session is shown and counted as that.
+- An end goes to the session its duration points at, and to none when it fits none. Without a duration, when two open sessions fit, both are marked and neither is ended. An unended session is followed for a day at most.
 - A VPN logon is a **lead** to the start: it never adds a pivot and never changes the root cause, the entry host or any confidence. One after the activity it would explain is never a start.
 - "An account of the same name" is all the names show; VPN and Windows domains are written differently. Starts are listed first and never cut.
-- User names are typed by whoever knocks: the device's own address is the one the message puts last (ASA) or first (key=value), and every regex is bounded.
+- User names are typed by whoever knocks. The first mark in a line decides its vendor (`_MARK`), so a typed name cannot pass for another device's line. The device's own address is the one the message puts last (ASA) or first (key=value), and every regex is bounded.
 
 ### The live memory tier (`collector/AfaLiveMemory.ps1`, `afa/livemem.py`)
 
@@ -444,7 +445,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **921 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **942 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

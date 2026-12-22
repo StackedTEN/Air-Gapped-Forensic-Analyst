@@ -322,7 +322,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 - **Off unless asked for** (`-ProcessMemorySeconds`, which needs `-LiveMemorySeconds`). The source row, the manifest and the report say that memory was read.
 - **It only reads.** Rights: 0x410 (query and read), 0x1000, and 0x40 for threads. Never add a call that writes, allocates, protects, suspends, starts, duplicates,
   dumps or loads a driver. A test lists the rights and the calls. All reads go through `Read-Memory`, so all of them are counted.
-- **LSASS and LsaIso are never opened for reading.** Plan v2.13 item 3 would read LSASS's code pages; the scheduled task's own instructions forbid any LSASS read, and they win until the owner changes them.
+- **LSASS and LsaIso are never opened for reading.** Plan v2.13 item 3 would read LSASS's code pages; the owner confirmed that on 2026-12-22, so change this rule with that build. Its data pages are never read, and LSASS is never dumped, not even in a test.
 - **No memory content is kept**: addresses, sizes, hashes and the name of each check. `Read-Memory` asks Windows about every page first: a guard page is never read,
   because reading would use it up. A value read as an address is kept only when it is one.
 - Changed code is found by asking Windows which code pages are no longer shared with the file, then comparing those with the file on disk after relocations and the

@@ -163,7 +163,8 @@ class TestFiles:
         assert good["findings"] and any("could not be read to its end" in n for n in good["notes"]) and any("could not be read" in n for n in broken["notes"])
 
     @pytest.mark.parametrize("log, text", [("shell", "[root]: " + "vmx " * 15000), ("shell", "[root]: " + "ssh -" * 12000), ("shell", "[root]: " + "echo " * 12000 + "passwd"), ("shell", "[root]: " + "-p " * 20000),
-                                           ("shell", "[root]: " + "esxcli vm process " * 3500), ("shell", "[root]: " + "chmod " * 10000), ("hostd", "[Originator@" + "a" * 60000), ("auth", "Failed password for " + " from 1" * 9000)])
+                                           ("shell", "[root]: " + "esxcli vm process " * 3500), ("shell", "[root]: " + "chmod " * 10000), ("hostd", "[Originator@" + "a" * 60000), ("auth", "Failed password for " + " from 1" * 9000),
+                                           *[("shell", "[root]: " + x * (60000 // len(x))) for x in ("curl ", "curl -u", "grep ", "vmx |", "set execInstalledOnly ", "rm ", "cp /a ", "ssh ", "getallvms ", "sed -i ", "echo x|", "-p a ", "kill ", "for a in ", "a@b.")]])
     def test_no_line_can_stall_it(self, tmp_path, log, text):
         proc = {"shell": "shell", "hostd": "hostd", "auth": "sshd"}[log]
         d, start = host(tmp_path, **{log: [f"{at('10:00')} {proc}[1]: {text}"] * 5}), time.perf_counter()
@@ -288,7 +289,7 @@ class TestWhatTheReviewFound:
         (d / "auth.1.log").symlink_to(tmp_path / "other")
         r = load(d)[0]
         said = " ".join(r["notes"])
-        for text in ("shell.log is empty", "shell.log was not given", "No line of hostd.log could be read", "more.zip is an archive and was not opened", "auth.1.log is a link to somewhere else"):
+        for text in ("shell.log is empty", "shell.log was not given", "No line of hostd.log could be read", "more.zip is an archive and was not read", "auth.1.log is a link to somewhere else"):
             assert text in said, text
         assert len(r["logins"]) == 1 and len(r["files"]) == 3
 
@@ -327,3 +328,88 @@ class TestWhatTheReviewFound:
     def test_many_commands_keep_the_telling_ones(self, tmp_path):
         r = one(tmp_path, shell=[typed("09:00", "ls")] * 600 + ATTACK)
         assert r["command_count"] == 606 and len(r["commands"]) == 500 and sum(bool(c["does"]) for c in r["commands"]) == 6
+
+
+class TestTheSecondReview:
+    BEFORE = [typed("10:00", "chmod +x /tmp/updater"), typed("10:01", "for i in $(vim-cmd vmsvc/getallvms); do vim-cmd vmsvc/power.off $i; done")]
+
+    @pytest.mark.parametrize("lines", [
+        BEFORE + [typed("10:02", "esxcli software vib list | awk -F ' ' '{print $1}'")], BEFORE + [typed("10:02", "esxcli software vib list; tail -f /var/log/esxupdate.log")],
+        BEFORE + [typed("10:02", "rm /tmp/patch.zip; tail /var/log/hostd.log")], BEFORE + [typed("10:02", "esxcli system syslog config set --loghost=tcp://192.0.2.9:514")],
+        [typed("10:00", "./tool.sh"), typed("10:01", "esxcli vm process list | grep -A3 web01; esxcli vm process kill -t force -w 123")],
+        [typed("10:00", "./tool.sh"), typed("10:01", "esxcli vm process list | grep web01 | awk '{print $1}' | xargs esxcli vm process kill -t force -w")],
+        [typed("10:00", "./tool.sh")] + [typed(f"10:0{i}", "esxcli vm process kill -t force -w 123") for i in range(1, 8)],
+        [typed("10:00", "./tool.sh")] + [typed(f"10:0{i}", f"esxcli vm process kill --type=soft -w {i}") for i in range(1, 8)],
+        [typed(t, f"esxcli vm process kill -t force -w {i}") for i, t in enumerate(("09:05", "09:10", "10:00", "10:50", "10:55"))] + [typed("10:58", "./tool.sh")]])
+    def test_these_are_no_finding(self, tmp_path, lines):
+        assert not one(tmp_path, shell=lines)["findings"]
+
+    def test_the_start_of_the_program_is_never_lost(self, tmp_path):
+        r = one(tmp_path, shell=[typed("10:00", "pkill -9 vmx-*")] + [typed(f"10:0{i}", f"chmod +x /tmp/ok{i}") for i in range(1, 9)] + [typed("10:09", "/tmp/ENCRYPTOR /vmfs/volumes")])
+        assert any("ENCRYPTOR" in e for e in r["findings"][0]["evidence"]) and any("4 record(s)" in x["statement"] for x in r["leads"])
+
+    @pytest.mark.parametrize("proc", ["sshd-session", "sshd-auth"])
+    def test_newer_openssh_names(self, tmp_path, proc):
+        assert one(tmp_path, auth=[ssh("10:00").replace("sshd", proc)])["logins"]
+
+    def test_a_log_from_an_unknown_program_is_not_quiet(self, tmp_path):
+        assert any("No line of auth.log is from the program that writes this log" in n for n in one(tmp_path, auth=[ssh("10:00").replace("sshd", "dropbear")])["notes"])
+
+    @pytest.mark.parametrize("cmd", ["esxcli -s 203.0.113.5 -u root -p 9S3cret vm process list", "/tmp/enc -p 9S3cret /vmfs", "x -p9S3cret", "curl -ku root:S3cret https://x", "curl -sSu root:S3cret https://x",
+                                     "esxcli iscsi adapter auth chap set -A vmhba64 -N n -S S3cret", "/usr/lib/vmware/likewise/bin/domainjoin-cli join corp.example admin S3cret", "ldapsearch -w S3cret", "x --pw S3cret", "export PW=S3cret",
+                                     "curl -b 'session=S3cret' x", "wget 'https://x.example/a?se=1&sig=S3cret'", "vim-cmd vimsvc/license --set=S3cret", "echo '/S3cret' | passwd --stdin root", "echo '$S3cret' | passwd --stdin root",
+                                     "esxcli system account set -i root -p 'my /S3cret' -c 'my /S3cret'"])
+    def test_more_secrets(self, cmd):
+        assert "S3cret" not in _safe(cmd), _safe(cmd)
+        assert "admin" not in _safe("echo admin | passwd --stdin root")
+
+    def test_what_is_shown_and_what_is_cut(self):
+        for cmd in ("find /vmfs/volumes -name '*.vmdk' -print", "cp -p evil.sh b"):
+            assert _safe(cmd) == cmd
+        assert "evil.example" in _safe("wget ftp://u:p@evil.example/a") and _safe("ls " + "a" * 900).endswith("[cut]")
+
+    def test_padding_hides_nothing(self, tmp_path):
+        r = one(tmp_path, shell=[typed("10:00", "echo " + "a" * 9000 + "; esxcli vm process kill -t force -w 1; /tmp/x"), typed("10:00", "b" * 70000)])
+        assert {x["kind"] for x in r["leads"]} == {"esxi_stop", "esxi_run"} and any("Only their start was read" in n for n in r["notes"])
+
+    @pytest.mark.parametrize("cmd", ["ssh -l root 192.0.2.5", "esxcli network firewall ruleset list | grep enabled", "ls 2>/dev/null; cat /var/spool/cron/crontabs/root", "cp /etc/rc.local.d/local.sh /tmp/bak",
+                                     "cp /etc/ssh/keys-root/authorized_keys /vmfs/volumes/ds/", "cat x >/dev/null; ls /etc/ssh/keys-root/authorized_keys", "cat a.vmx | grep kill", "echo $HISTFILE",
+                                     "esxcli system settings kernel set -s execInstalledOnly -v TRUE; echo 0"])
+    def test_more_ordinary_commands(self, cmd):
+        assert not signs(cmd)
+
+    def test_hosts_are_never_merged(self, tmp_path):
+        stop, run = [typed("10:00", "pkill -9 vmx-*")], [typed("10:01", "/tmp/x")]
+        host(tmp_path, "esx-01", shell=stop)
+        host(tmp_path, "esx-02", shell=run)
+        (tmp_path / "esxi" / "auth.log").write_text(ssh("10:00"))
+        assert [h["host"] for h in load(tmp_path / "esxi")] == ["esx-01", "esx-02", "esxi"]
+        flat = tmp_path / "flat"
+        flat.mkdir()
+        (flat / "esx-01_shell.log").write_text(stop[0])
+        (flat / "esx-02_shell.log").write_text(run[0])
+        got = load(flat)
+        assert [h["host"] for h in got] == ["esx-01", "esx-02"] and not any(h["findings"] for h in got)
+        both = tmp_path / "server"
+        both.mkdir()
+        (both / "shell.log").write_text("\n".join(x.replace(" In(14)", f" In(14) esx-0{i}") for i, x in enumerate(stop + run, 1)))
+        got = load(both)
+        assert [h["host"] for h in got] == ["esx-01", "esx-02"] and not any(h["findings"] for h in got) and "name 2 hosts" in got[0]["notes"][0] and got[1]["reach"]["shell"][0] == at("10:01")
+
+    def test_the_real_source_of_a_rejected_login(self, tmp_path):
+        r = one(tmp_path, auth=[f"{at('10:00')} sshd[1]: Failed password for invalid user x from 203.0.113.9 port 1 ssh2: y from {DB} port 5 ssh2", f"{at('10:00')} sshd[1]: Failed publickey for root from {DB} port 5 ssh2: RSA SHA256:abc",
+                                f"{at('10:00')} sshd[1]: Failed password for invalid user {'x' * 900} from {DB} port 5 ssh2"])
+        assert [(x["ip"], x["count"]) for x in r["rejected"]] == [(DB, 3)]
+
+    def test_names_of_logs(self, tmp_path):
+        d = host(tmp_path, shell=[typed("10:00", "ls")])
+        for i, n in enumerate(("shell.log.old", "shell.log-20260502", "shell.log.txt")):
+            (d / n).write_text(typed("09:00", f"ls {i}"))
+        for n in ("hostd.log.bz2", "shell (1).log", "hostd.log.FRAG-00000"):
+            (d / n).write_text("x")
+        (d / "auth.log").symlink_to("/nowhere/auth.log")
+        r = load(d)[0]
+        assert r["command_count"] == 4 and all(any(n in x and "was not read" in x for x in r["notes"]) for n in ("hostd.log.bz2", "shell (1).log", "FRAG-00000", "auth.log is a link"))
+
+    def test_vobd_behind_a_relay_without_a_number(self, tmp_path):
+        assert one(tmp_path, vobd=[f"<14>{at('10:00')} esx01 vobd: [GenericCorrelator] 87us: [esx.audit.ssh.enabled] SSH access has been enabled."])["leads"]

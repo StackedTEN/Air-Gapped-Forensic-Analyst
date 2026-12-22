@@ -292,6 +292,17 @@ to survive another examiner checking it. These are invariants, each with a test:
 - A login from a case host is shown beside the attack path and is **never a pivot**: the ESXi host has no package and its clock was not measured. Within five minutes the order is not established.
 - What was left out (missing or empty logs, links, archives inside, lines without a time) is named. A log whose lines could not be read is never quiet.
 
+### Linux hosts from UAC (`afa/linux.py`, `afa linux`, `case --linux`)
+
+- AFA reads a UAC archive or its unpacked folder. It never runs UAC and unpacks nothing to disk. What was read before an archive breaks off is kept, and the break is said.
+- **Leads and facts only, no technique**, and a login is never a pivot. The entry, the path and all confidence stay as they are.
+- `_show()` prints known words, options, paths and addresses of **every** command, cron line, unit line and forced key command. Never print the raw text, and never add a word to `_KNOWN` that could be a password. The names of rejected logins are not kept.
+- A name in an sshd line, a folder in a sudo line and an option in a key line are typed by someone else. The address is the last one in the line; a sudo field that is there twice settles nothing; key options are parsed as quoted text before the key is.
+- A syslog time without a year counts only with `--linux-year`; its zone comes from the host's own `/etc/timezone` or `--linux-zone`. The hour that a clock change repeats is said.
+- `auth.log` and `btmp` record the same rejected login: take the larger count, never the sum.
+- A new pattern in `_DOES` needs its everyday twin in `test_everyday_commands_are_quiet`. Case matters there (`curl -F` sends, `curl -f` does not). Long commands are read in overlapping pieces, because padding hid them.
+- What is in the collection and not read (journal, audit log, sudoers) is named, and so is every cap that was reached.
+
 ### The live memory tier (`collector/AfaLiveMemory.ps1`, `afa/livemem.py`)
 
 - **Off unless asked for** (`-LiveMemorySeconds`, 0 by default). The script is a file of its own: only its text travels with a run
@@ -385,7 +396,7 @@ afa/register.py   the evidence register: files the customer sends, hashed into a
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (19 tools) for grounded questions across every host,
+afa/case_tools.py the case-level tool belt (20 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
 afa/livemem.py    the live memory tier read back: mapped files, unexplained code, LSASS handles; leads
@@ -395,6 +406,7 @@ afa/memory.py     an existing Volatility 3 run (malfind, ldrmodules, netscan), r
 afa/journal.py    the change journal our collector saved (or a Velociraptor collection's, with $MFT): renames, deletions, paths, reach
 afa/vpn.py        VPN logs of five vendors: sessions, inside addresses, rejected logins, the 4624s behind them; leads
 afa/esxi.py       ESXi host logs: logins, commands (secrets left out), servers stopped; one finding rule, leads
+afa/linux.py      Linux hosts from UAC collections: logins, commands, cron, units, keys, accounts; leads only
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have, as leads
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
 afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
@@ -417,7 +429,7 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -454,7 +466,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
 multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `stack` · `gui --packages`. The
-evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. The change journal (the package's own, or a Velociraptor collection): `journal`. VPN logs: `vpn`. ESXi host logs: `esxi`.
+evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. The change journal (the package's own, or a Velociraptor collection): `journal`. VPN logs: `vpn`. ESXi host logs: `esxi`. Linux hosts: `linux`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
 run `--mode offline` (default) or `--mode local`, and refuse cloud. `gui` binds `127.0.0.1:8420` by default.
@@ -486,7 +498,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1288 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1403 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

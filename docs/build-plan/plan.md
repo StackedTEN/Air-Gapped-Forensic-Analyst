@@ -64,7 +64,7 @@ The owner decided on 2026-12-22 that AFA must not rely on Velociraptor. The coll
 
 ### v3.0 Beyond Windows
 
-Items 1 and 2 are done.
+Items 1 and 2 are done. Of item 3, Linux hosts are read; the vCenter appliance is next.
 
 1. **VPN logs** from SonicWall, Cisco ASA, FortiGate, GlobalProtect and NetScaler. Join the address a VPN assigned to the source address in Windows 4624s, within the session's time, so the path can start at the VPN login.
 2. **ESXi**: auth.log, shell.log, hostd.log, vobd.log and vpxa.log.

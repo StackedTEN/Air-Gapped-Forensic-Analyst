@@ -899,10 +899,10 @@ class Case:
         return ""
 
 
-def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = None, esxi: list | None = None) -> Case:
+def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = None, esxi: list | None = None, linux: list | None = None) -> Case:
     """Load + verify a case and keep each host's evidence for case-level questions. `velociraptor` is a
     collection or a folder of them; each goes beside the host it names itself. `vpn` is what vpn.load() read, `esxi` what
-    esxi.load() read."""
+    esxi.load() read, and `linux` what linux.load() read."""
     journals = []
     if velociraptor:
         from .journal import collections
@@ -922,6 +922,10 @@ def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = N
         from copy import deepcopy
         from .esxi import relate as place, summary
         campaign["esxi"] = summary(place(deepcopy(esxi), campaign, vpn))
+    if linux:
+        from copy import deepcopy
+        from . import linux as lx
+        campaign["linux"] = lx.summary(lx.relate(deepcopy(linux), campaign, vpn))
     return Case(campaign=campaign,
                 evidence={h["host"]: h["_ev"] for h in hosts},
                 packages={h["host"]: h["package"] for h in hosts})
@@ -998,6 +1002,13 @@ def render_case_terminal(campaign: dict) -> str:
             head, *rest = said(h)
             lines += [f"  {head}"] + [f"    {x}" for x in rest]
         lines += [f"  ! {n}" for n in campaign["esxi"]["limits"]] + [""]
+    if campaign.get("linux"):
+        from .linux import lines as told
+        lines.append("Linux hosts, from their UAC collections:")
+        for h in campaign["linux"]["hosts"]:
+            head, *rest = told(h)
+            lines += [f"  {head}"] + [f"    {x}" for x in rest]
+        lines += [f"  ! {n}" for n in campaign["linux"]["limits"]] + [""]
     ranking = campaign.get("host_ranking") or {}
     if ranking.get("items"):
         lines.append("Work order (by the most serious thing each host's records show; not a score):")

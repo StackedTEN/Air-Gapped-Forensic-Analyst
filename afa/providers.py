@@ -991,6 +991,8 @@ class CaseOfflinePlanner:
         if re.search(r"\besxi?\b|hypervisor|vsphere|\bsnapshots? (?:were |was )?(?:removed|deleted)|remov\w+ (?:the )?snapshots", ql) or (
                 case.campaign.get("esxi") and re.search(r"virtual machines?\b|\bvms?\b", ql) and re.search(r"stopp|shut|power|snapshot|encrypt|datastore|kill", ql)):
             return [("case_esxi", {})]
+        if re.search(r"\blinux\b|\buac (?:collection|archive)", ql) or (case.campaign.get("linux") and re.search(r"\bsudo\b|\bcron(?:tab|jobs?)?\b|\bsystemd\b|\bbash\b|\bauthorized.keys\b", ql)):
+            return [("case_linux", {})]
         if _asks_changed(ql) and any(e.process_memory for e in case.evidence.values()):
             return [("case_process_memory", {})]
         if _has(ql, _MEMORY):
@@ -1122,8 +1124,9 @@ class CaseOfflinePlanner:
                     parts.append("Rejected VPN logins, most first: " + "; ".join(f"{f['public_ip'] or 'address not recorded'}: {f['count']} for {f['user_count']} user(s), "
                                  f"{f['first'] or 'no usable time'} to {f['last'] or 'no usable time'} [{f['sources'][0]}]" for f in r["failed"][:5]) + ".")
                 parts += r["notes"] + r["limits"]
-            elif c.name == "case_esxi":
-                from .esxi import lines as said
+            elif c.name in ("case_esxi", "case_linux"):
+                from . import esxi, linux
+                said = (esxi if c.name == "case_esxi" else linux).lines
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]

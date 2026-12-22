@@ -1429,7 +1429,7 @@ class TestCaseTools:
     def test_registry_specs_and_dispatch(self):
         names = set(case_tool_names())
         assert names == {"case_overview", "case_lateral_movement", "case_clocks", "case_shared_indicators",
-                         "case_host_ranking", "case_rare_items", "case_live_memory", "case_process_memory", "case_vpn", "case_esxi", "case_find_indicator", "case_timeline", "case_attack", "case_coverage",
+                         "case_host_ranking", "case_rare_items", "case_live_memory", "case_process_memory", "case_vpn", "case_esxi", "case_linux", "case_find_indicator", "case_timeline", "case_attack", "case_coverage",
                          "case_sysmon", "case_ioc_sweep", "case_auto_sweep", "case_host_findings",
                          "case_event_source"}
         assert {s["function"]["name"] for s in case_tool_specs()} == names

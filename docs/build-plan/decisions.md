@@ -2,6 +2,16 @@
 
 Newest entry first.
 
+## 2026-12-22: Linux hosts from UAC
+
+- **Everything is a lead, and nothing maps to a technique.** The files can be changed by root, their clock was not measured, and an administrator downloads scripts, adds keys and clears a history too. A finding would need a second source, such as the audit log or the journal, which are not read yet.
+- **A login never becomes a pivot**, as with ESXi hosts. It stands beside the attack path with the case host it came from.
+- **Commands are always shown by their known words, options, paths and addresses.** The ESXi reader does this only for commands that may hold a secret. On Linux any program can take one, and a review got eight of them past the narrower rule.
+- **The names of rejected logins are left out.** People type passwords into the name field.
+- **The host's own zone file dates its log lines**, because it is evidence from that host. The year is still the operator's to give.
+- **Rejected logins are counted once**, though `auth.log` and `btmp` both record them.
+- **The live response folder of UAC is not read yet.** Its file names were not all found in the published documentation. The copied system files are the stronger evidence.
+
 ## 2026-12-22: the change journal in our own collector
 
 - **The collector saves raw records and the analyzer decodes them.** Decoding on the host would be slow in PowerShell, and another examiner can check the raw file with another tool.

@@ -78,9 +78,10 @@ def _may_hold(command: str) -> bool:
     return bool(_MAY_HOLD.search(command) or any(_DASH_P.search(part) and not _ORDINARY_P.match(part) for part in re.split(r"[;&|]", command)))
 
 
-def _safe(command: str) -> str:
-    """A command as it can be shown, at most 400 characters. The rest stays in the customer's log."""
-    if not _may_hold(command):
+def _safe(command: str, known: set[str] = _KNOWN, always: bool = False) -> str:
+    """A command as it can be shown, at most 400 characters. The rest stays in the customer's log. With `always`, every
+    command is shown as its known words, options, paths and addresses only (afa/linux.py: any program can take a secret there)."""
+    if not always and not _may_hold(command):
         return command if len(command) <= 400 else command[:400] + " [cut]"
     out, after, quote, said = [], False, "", False                 # after: the last word takes a secret. quote: still inside its quotes. said: inside what echo passes on
     pipes = bool(re.search(r"(?i)\b(?:ch)?passwd\b|openssl|<<<", command))
@@ -103,8 +104,10 @@ def _safe(command: str) -> str:
             address = re.search(r"(?:^|@)((?:\d{1,3}\.){3}\d{1,3}|(?<=@)[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,6})(?=[:/]|$)(?!.*@)", core)
             name = re.match(r"([A-Za-z_]\w{0,40}=)", core)
             said = pipes and core.lower() in ("echo", "printf")
-            if glue or core.lower() in _KNOWN or re.fullmatch(r"[<>&\d]{0,3}/[\w./*-]{1,200}|(?:vmsvc|hostsvc)/[\w./]{1,80}|\$\w{1,20}", core):
+            if glue or core.lower() in known or re.fullmatch(r"[<>&\d]{0,3}/[\w./*-]{1,200}|(?:vmsvc|hostsvc)/[\w./]{1,80}|\$\w{1,20}", core):
                 shown = w
+            elif always and (url := re.match(r"(\w{2,8}://)(?:[^/@]{0,300}@)?([\w.-]{1,255}(?::\d{1,5})?)(?=[/?#]|$)(.*)", core)):
+                shown = url[1] + url[2] + ("/[not shown]" if len(url[3]) > 1 else url[3])
             elif name:
                 shown = name[1] + "[not shown]"
             elif address:

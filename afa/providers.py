@@ -803,6 +803,8 @@ _DUMP_Q = re.compile(r"\blsass\b.{0,60}\b(?:dump\w*|read|opened|stolen|protected
 
 
 # what a reboot erases: hidden processes, loaded drivers, programs without a file, open pipes and sessions
+_TARGETS = re.compile(r"\b(?:hosts?|machines?|computers?|servers?|systems?)\b.{0,40}\b(?:collect|check|triage|look at|investigate|examine)\b.{0,20}\bnext\b|\bnext\b.{0,20}\b(?:hosts?|machines?|servers?)\b.{0,30}\b(?:collect|check|triage)|"
+                      r"\b(?:hosts?|machines?|computers?|servers?|systems?)\b.{0,40}\b(?:without a package|(?:not|never|n't)(?: yet)?(?: been)? collected|have no package|has no package|missing from (?:the|this) case)|\bcollect(?:ion)? targets?\b|\bwhat (?:should|do) (?:i|we) collect next")
 _VOLATILE = re.compile(r"\bhidden (?:process|thread|driver)|\brootkits?\b|\bloaded drivers?\b|\bdrivers? (?:is|are|was|were) loaded\b|\breboot\b.{0,40}\b(?:erase|lose|lost|gone|destroy)|\b(?:erase|lose|lost|gone)\b.{0,40}\breboot|\bvolatile\b"
                        r"|\brunning\b.{0,40}\b(?:without|no longer has|deleted)\b.{0,20}\b(?:file|disk)|\bnamed pipes?\b.{0,20}\bopen|\bopen (?:named )?pipes?\b|\budp (?:ports?|endpoints?)\b|\b(?:arp|neighbou?rs?) (?:table|cache|list)\b|\bopen (?:shared )?files? on (?:the|a|this) shares?")
 
@@ -834,6 +836,19 @@ def _say_hunt(r: dict) -> str:
     if r["count"] > 12:
         out.append(f"Not shown here: {r['count'] - 12} more lead(s), later in reading order.")
     return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What each host could show: " + " ".join(x["text"] for x in r["reach"])] + ["What this cannot show: " + " ".join(r["limits"])])
+
+
+def _say_targets(r: dict) -> str:
+    out = [f"{n}. {t['target']}{' (' + ', '.join(t['addresses']) + ')' if t['addresses'] and not t['is_address'] else ''}: {t['why']}. {t['records'][0]['text']} [{t['records'][0]['evidence']}, {t['records'][0]['package']}]" + (f" {t['count'] - 1} more record(s) name it." if t["count"] > 1 else "") for n, t in enumerate(r["items"][:15], 1)]
+    if out:
+        out.insert(0, f"{r['count']} machine(s) are named in the records and have no package. Collect them in this order:")
+    if r["count"] > 15:
+        out.append(f"Not shown here: {r['count'] - 15} more, later in the order.")
+    if r["outside"]:
+        out.append("Addresses outside the network, not targets: " + ", ".join(o["address"] for o in r["outside"][:10]) + (" and more." if len(r["outside"]) > 10 else "."))
+    if r["unusable"]:
+        out.append(f"{len(r['unusable'])} written name(s) are no valid machine name and were left out of the list.")
+    return " ".join(out + [x for x in (r["quiet"], r["note"]) if x] + ["What this cannot show: " + " ".join(r["limits"])])
 
 
 def _say_volatile(r: dict) -> str:
@@ -1035,6 +1050,8 @@ class CaseOfflinePlanner:
             kinds = [k for k in ("service", "driver", "task", "autorun", "process") if k in ql]
             args = {"kind": kinds[0]} if len(kinds) == 1 else {}
             return [("case_rare_items", {**args, **({"host": host} if host else {})})]
+        if _TARGETS.search(ql):
+            return [("case_targets", {})]
         if _has(ql, _SWEEP):
             return [("case_auto_sweep", {})]
         if _has(ql, ("which host first", "host first", "work on first", "look at first", "rank", "priorit", "work order", "start with", "most serious", "worst")):
@@ -1189,6 +1206,8 @@ class CaseOfflinePlanner:
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]
+            elif c.name == "case_targets":
+                parts.append(_say_targets(r))
             elif c.name == "case_hunt":
                 parts.append(_say_hunt(r))
             elif c.name == "case_lsass":

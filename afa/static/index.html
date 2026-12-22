@@ -329,7 +329,7 @@ const NAV_GROUPS=[
 ];
 const CAMP_NAV=[
   ["Campaign",[["c_overview","Overview"],["c_path","Attack path"],["c_graph","Network graph"],["c_leads","Leads & attempts"],
-    ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_hunt","Hunt without intel"],["c_attack","ATT&CK rollup"],
+    ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_hunt","Hunt without intel"],["c_targets","Hosts to collect"],["c_attack","ATT&CK rollup"],
     ["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
@@ -452,6 +452,7 @@ function show(id){
   if(id==="c_graph") wireGraph();
   if(id==="c_rare") wireRare();
   if(id==="c_hunt") wireHunt();
+  if(id==="c_targets") wireTargets();
   const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
   try{ history.replaceState(null,"","#"+addr); }catch(e){}
   window.scrollTo(0,0);
@@ -478,6 +479,20 @@ async function wireHunt(){
   if(!s){ try{ const a=await fetch("/api/hunt"); if(!a.ok) throw 0; s=window.__hunt=await a.json(); }
     catch(e){ box.textContent="Could not load the hunt."; return; } }
   if(box.isConnected) box.innerHTML=huntHtml(s);
+}
+async function wireTargets(){
+  const box=$("#targets"); let s=window.__targets;
+  if(!s){ try{ const a=await fetch("/api/targets"); if(!a.ok) throw 0; s=window.__targets=await a.json(); }
+    catch(e){ box.textContent="Could not load the list."; return; } }
+  if(!box.isConnected) return;
+  const rec=x=>`<div class="fp">${esc(x.text)} ${esc(x.evidence)}</div>`;
+  const item=(t,n)=>`<div class="find"><div class="ft"><b>${n+1}. ${esc(t.target)}</b> ${t.is_address?"no name known":esc(t.addresses.join(", "))}</div>
+    <div class="fr">${esc(t.why[0].toUpperCase()+t.why.slice(1))}. ${t.count} record(s), named by ${esc(t.named_by.join(", "))}.</div>${t.records.slice(0,4).map(rec).join("")}</div>`;
+  box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>Machines the records name that have no package. Places to look, not compromised hosts. ${s.notes.map(esc).join("<br>")}</p></div>
+    ${s.items.slice(0,300).map(item).join("")||`<div class="dnone">\u2014 ${esc(s.quiet)}</div>`}${s.items.length>300?`<p>${s.items.length-300} more: afa targets writes them all.</p>`:""}
+    ${s.outside.length?`<h2 class="sec">Outside the network, so not targets</h2><ul class="list">${s.outside.slice(0,100).map(o=>`<li>${esc(o.address)}${o.names.length?` (called itself ${esc(o.names.join(", "))})`:""}: ${o.count} record(s)</li>`).join("")}</ul>${s.outside.length>100?`<p>${s.outside.length-100} more are not shown.</p>`:""}`:""}
+    ${s.unusable.length?`<h2 class="sec">Written names that are no valid machine name, left out</h2><ul class="list">${s.unusable.slice(0,100).map(u=>`<li>${esc(u.written)}: ${u.count} record(s)</li>`).join("")}</ul>`:""}
+    <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
 }
 async function wireRare(){
   const box=$("#rare"); let s=window.__stack;
@@ -815,6 +830,7 @@ const RENDER={
     return `<p class="vhead">Attack path — walked forward in time from the entry host</p>${rows}`;
   },
   c_hunt(){ return `<p class="vhead">Hunt without intel \u2014 what stands out by its timing, its numbers or its command</p><div id="hunt">Comparing the hosts\u2026</div>`; },
+  c_targets(){ return `<p class="vhead">Hosts to collect \u2014 machines the records name that have no package</p><div id="targets">Reading the records\u2026</div>`; },
   c_rare(){ return `<p class="vhead">Rare items \u2014 what only one or two hosts of a kind have</p><div id="rare">Comparing the hosts\u2026</div>`; },
   c_graph(){
     return `<p class="vhead">Network graph — hosts and the indicators that connect them</p>

@@ -94,6 +94,8 @@ The owner requires both (2026-12-22): the product must find injected code, hidde
 
 The owner decided on 2026-12-22: a sweep must work out by itself which hosts to check. Today `afa sweep` only searches the packages the operator chose to collect. Built after v2.15 and before v2.17.
 
+Items 1 and 2 were built on 2026-12-22, and what item 6 says of the lists. **Next to build:** items 3 to 5, 7 and 8.
+
 The sweep runs in rounds inside a scope the operator sets once. Each round it checks hosts for the case's indicators, collects the hosts that hit and the hosts the evidence names, analyzes them, and starts the next round with what they show. It stops when a round adds no host.
 
 1. **Targets from the evidence (`afa targets`).** Every machine that a case's records name and that has no package becomes a target: the source of a logon (4624, 4625) or of share access (5140, 5145), the target of explicit credentials (4648), a Remote Desktop destination (the RDP client log), a server that an account on the attack path asked a ticket for (4769), and an address in an admin-port session (`network.json`, Sysmon 3). Logons from machines outside the case are no longer dropped: they become targets, never pivots. Each target carries the record that names it. Targets are read in a fixed order, never a score: machines reached from a compromised host after its compromise or by an account the attack path reused, then machines that reached a compromised host, then the rest. An address becomes a host name only where a record says so; otherwise it stays an address. The list is written as `targets.txt` (one host per line, as `-ComputerName (Get-Content targets.txt)` takes it) and as `targets.json` with each reason.

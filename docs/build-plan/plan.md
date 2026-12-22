@@ -60,6 +60,32 @@ The owner decided this on 2026-12-22: telling whether injection happened needs t
 
 The owner decided on 2026-12-22 that AFA must not rely on Velociraptor. The collector reads the change journal itself through Windows' documented, read-only volume queries (`FSCTL_QUERY_USN_JOURNAL`, `FSCTL_READ_USN_JOURNAL`) and the `$MFT` records it needs, with the time budget, caps and stated reach the file scan has. The rows feed the rules of v2.12 unchanged. AFA's reader for a Velociraptor collection stays, as an optional extra source that nothing depends on. Volatility output is treated the same way.
 
+### v2.15 Was LSASS dumped, and what a reboot would erase
+
+The owner requires both (2026-12-22): the product must find injected code, hidden modules and other traces that vanish at a reboot, and must be able to tell whether LSASS was dumped. Built after the LSASS check of v2.13 item 3 and v2.14, and before the rest of v3.0. Each event, registry value and format is checked against its vendor's page first and cited in the code.
+
+**Part A. Was LSASS dumped?** One answer per host, in a tool, the report and the console, from every source together:
+
+1. **Who opened it.** Sysmon 10 (in place), and Security 4656 and 4663 for `lsass.exe`, which are not collected today. State whether the audit setting that writes them was on.
+2. **What was blocked or reported.** Defender's attack surface reduction rule for LSASS (1121 blocked, 1122 audited), beside the detections already read.
+3. **How it was done.** The commands already recognized, plus Windows' own crash reporting turned on LSASS: `SilentProcessExit`, `LocalDumps`, and error reports that name it.
+4. **The dump file.** Find minidump files by their own header, whatever their name or extension, in the places the file scan covers. Say whether the dump is of LSASS from its list of modules. Read the header, the stream directory and the module list only, never the memory in it. Record path, size, times and hash. **The dump itself is never copied into a package**, because it holds the customer's credentials. Report it for the customer to secure.
+5. **A dump that was deleted or renamed.** From the change journal of v2.14 and Sysmon 11, 23 and 26.
+6. **How well LSASS was protected.** `RunAsPPL`, Credential Guard, WDigest's `UseLogonCredential`, code integrity events for LSASS, and security packages (4610, 4614, 4622). These say what was possible, not what happened.
+7. **The answer is one of four, never a bare no.** *Dumped*: a dump of LSASS exists or existed, or the records show one being made. *Memory was read*: something opened LSASS with the right to read and is not one of the known readers. *Signs only*: leads, with what each needs. *Not visible*: which logs and settings were missing on this host, and what would have shown it. A dump kept only in memory or sent straight out, on a host that logs none of this, cannot be shown afterwards, and the answer says so.
+8. **Calibrate Sysmon 10.** Today every read handle to LSASS maps to T1003.001. Antivirus and Windows itself open it all day. Known readers count as ordinary only by name, folder and signature together, with a clean-host test.
+9. **Accounts at risk.** When LSASS was dumped or read, list the accounts with a session on that host at that time, so they can be reset. Later use of them elsewhere in the case is shown beside it.
+
+**Part B. What a reboot would erase.** Beyond the injected code, replaced programs and loaded modules of v2.11 and v2.13:
+
+1. **Disagreeing lists.** Ask Windows for processes, threads, loaded modules and drivers in more than one way and compare. What one list has and another lacks is a lead: a hidden process, a module taken off its list, a driver without a file. Processes that started or ended between two lists are told apart.
+2. **Programs still running whose file is gone** or was replaced after the start.
+3. **Volatile state not collected today**: UDP endpoints, named pipes, the address table of the local network, open file-share sessions and files, interactive and remote sessions. TCP connections and the DNS cache are in place.
+4. **Memory first.** These are read before anything slow, in the order they disappear, and the package records that order.
+5. **What this cannot see is said on every answer.** A rootkit in Windows' kernel can lie to every list a program asks for, and what already ended is gone. Both need a full memory image. A field guide page says how to take one without AFA (a virtual machine's snapshot first), and AFA reads more of an existing Volatility run: processes and connections that ended, hidden processes, unlinked modules, drivers and kernel hooks.
+
+**Done means** what section 3 says, and: harmless twins for each rule (an administrator's Task Manager dump of another process, an antivirus reading LSASS, a crash dump of an ordinary program), a clean Windows runner where no answer says dumped, and a dump of one of our own harmless test programs that is found and named as not LSASS. LSASS is never dumped, on any machine, to test this: its case uses a file made up by the test writer, with an LSASS module list and no memory.
+
 ### v3.0 Beyond Windows
 
 Items 1 and 2 are done.

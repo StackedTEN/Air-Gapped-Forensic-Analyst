@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import coverage as _coverage
+from . import kerberos as _kerberos
 from . import timeutil
 from .clock import clock_info, corrected_evidence, describe
 from .lateral import TECHNIQUES as LATERAL_TECHNIQUES
@@ -610,7 +611,7 @@ def _clock_section(hosts: list[dict], pairs: list[dict]) -> tuple[dict, list[str
 
 def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict],
                         ignored: list[dict], shared: dict[str, list[dict]],
-                        leads: list[dict] | None = None) -> dict:
+                        leads: list[dict] | None = None, tickets: list[dict] | None = None) -> dict:
     leads = leads or []
     by_name = {h["host"]: h for h in hosts}
     entry, entry_ts = _find_entry(hosts, pivots)
@@ -643,6 +644,7 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
                           "method": e.get("method", ""), "techniques": e.get("techniques", []),
                           "corroboration": e.get("corroboration", []),
                           "source_side": e.get("source_side"),
+                          "kerberos": e.get("kerberos") or {},
                           "order_uncertain": e.get("order_uncertain", False)})
 
     # compromised hosts the path never reaches: a second entry, or an unrecorded route
@@ -730,6 +732,12 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
                          f"{' (' + lead['spn'] + ')' if lead.get('spn') else ''}, after it was "
                          f"compromised. {lead['reason'][0].upper() + lead['reason'][1:]}. This is a "
                          f"lead, not a pivot.")
+    beyond = _kerberos.tickets_beyond(tickets or [], path, reached)
+    for t in beyond:
+        notes.append(f"{t['account']} asked {t['dc']} for a Kerberos ticket to {t['service']} from {t['source']} at "
+                     f"{t['ts']}{' (' + str(t['count']) + ' times)' if t['count'] > 1 else ''}, after {t['source']} was "
+                     f"compromised. {t['reason'][0].upper() + t['reason'][1:]}. A ticket shows what was asked for, "
+                     f"not that it was used: a lead, not a pivot.")
     quiet = [lead for lead in leads if not lead["source_compromised"]]
     if quiet:
         notes.append(f"{len(quiet)} other explicit-credential use(s) between case hosts happened before "
@@ -741,7 +749,7 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
 
     return {"entry_host": entry, "entry_ts": entry_ts, "root_cause": root_cause,
             "confidence": confidence, "pivot_chain": chain, "off_path": off_path, "path": path,
-            "other_footholds": other_footholds, "notes": notes}
+            "other_footholds": other_footholds, "notes": notes, "tickets_beyond": beyond}
 
 
 # --------------------------------------------------------------------------
@@ -780,7 +788,7 @@ def _build_campaign(hosts: list[dict], rejected: list[dict]) -> dict:
     pivots, failed, ignored = _logon_edges(hosts)
     lateral = corroborate(hosts, pivots, failed)
     timeline = _timeline(hosts)
-    rc = _campaign_rootcause(hosts, pivots, failed, ignored, shared, lateral["leads"])
+    rc = _campaign_rootcause(hosts, pivots, failed, ignored, shared, lateral["leads"], lateral["tickets"])
     attack = _attack_rollup(hosts, rc["path"])
     clock, clock_notes = _clock_section(hosts, lateral["pairs"])
     coverage, coverage_notes = _coverage_section(hosts)
@@ -816,6 +824,8 @@ def _build_campaign(hosts: list[dict], rejected: list[dict]) -> dict:
         "failed_logons": failed,            # attempts, never pivots
         "ignored_logons": ignored,          # built-in / computer accounts
         "unconfirmed_lateral": lateral["leads"],   # 4648 with no matching logon: leads, never pivots
+        # a reused account's Kerberos tickets for servers with no logon in the case: leads
+        "tickets_beyond": rc["tickets_beyond"],
         "other_footholds": rc["other_footholds"],
         "undirected_edges": undirected,
         "shared_indicators": shared,

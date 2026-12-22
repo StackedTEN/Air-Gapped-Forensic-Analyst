@@ -151,7 +151,7 @@ to survive another examiner checking it. These are invariants, each with a test:
   `read`, `absent` (not on the host) or `unknown` (not collected), and a quiet result on an absent or
   unknown log is said to be exactly that, never a clean result. Privileged groups are recognized by
   well-known SID or domain RID first (group names are localized), then by name. Verdicts such as
-  Kerberoasting or DCSync are NOT asserted by these tools; they belong to rules with evidence (v2.9).
+  Kerberoasting or DCSync are NOT asserted by these tools; they belong to the rules in `afa/privesc.py`.
 - The evidence register (`afa intake`, `afa register-verify`) is a hash chain: each entry carries the
   SHA-256 of the entry before it and of its own canonical JSON. It only reads evidence.
 
@@ -179,6 +179,27 @@ to survive another examiner checking it. These are invariants, each with a test:
 - A sweep hit names the real file (`raw/Amcache.hve`), never a `.json` that is not in the package.
 - Fixtures come from `examples/synthetic_files.py`. The live workflow runs the readers on the runner's
   real files, so a mistake shared by a writer and its reader is caught there.
+
+### Privilege escalation and Kerberos (`afa/privesc.py`, `afa/kerberos.py`)
+
+- Every item is a **finding** (the records show the thing itself) or a **lead** (they also fit ordinary
+  use), and a lead lists what it `needs`. ATT&CK techniques come from findings only.
+- RC4 tickets alone are never Kerberoasting. A finding needs `ROAST_SERVICES` service accounts inside
+  `ROAST_WINDOW` from one account and address, plus a sign RC4 was asked for: most of those services
+  were given AES tickets **before** the burst, or the same account's command within `TOOL_NEAR`.
+- DCSync needs Get-Changes-All from an account that is not a computer account. Another computer account
+  and Entra Connect's sync account are leads. The source is the logon that opened that very session.
+- An admin-group add is a **lead** unless the member was created within `NEW_ACCOUNT` before it: a
+  finding maps to ATT&CK, and any mapped technique makes a host a confirmed compromise. Domain Admins
+  joining a local Administrators group (a domain join) is not an item at all.
+- Script blocks are read from `cmdline` (the whole text), never from `detail` (a 400-character summary).
+- `evidence` dates a finding; `support` (an ordinary ticket, the logon behind it) is shown and never dates it.
+- `limits` names every log that was not read and what the rule cannot see (requests by computer
+  accounts are counted, not kept; roasting with AES).
+- A 4768/4769 **corroborates a pivot and never creates one**. The match needs the same account, the
+  source host's address, the destination's computer account and a time within one ticket lifetime
+  before the logon. An NTLM or local-account hop expects no ticket, and none seen is said as "not
+  seen", never as doubt about the logon. Tickets for servers with no logon are leads (`tickets_beyond`).
 
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
@@ -218,6 +239,8 @@ afa/sysmon.py     Sysmon resolvers (optional, read ONLY when a host ran Sysmon):
                   (9), NTFS ADS (15), masquerade (1) — the image-load / in-memory telemetry
                   built-in auditing cannot record; each grounded, each silent without Sysmon
 afa/execution.py  Amcache, SRUM and Shimcache from the copied files: rows, tools, what each proves
+afa/privesc.py    admin-group adds, DCSync, NTDS theft, Kerberoasting: findings and leads
+afa/kerberos.py   a domain controller's tickets behind each hop; tickets beyond the path as leads
 afa/regf.py       registry hive reader (with transaction logs), standard library only
 afa/ese.py        ESE database reader (SRUDB.dat), standard library only
 afa/sources.py    each event's record in its original log (raw .evtx + SHA-256 + reproduce command)
@@ -246,7 +269,7 @@ examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (tests/test_execution.py: execution evidence and source states)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
 .github/workflows/collector-live.yml  runs the collector on a Windows PS 5.1 runner, then validates it
@@ -310,7 +333,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **333 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **384 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

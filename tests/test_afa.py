@@ -1399,7 +1399,8 @@ class TestCaseFindIndicator:
     def test_ip_matches_whole_address_only(self):
         assert case_find_indicator(self.case, "192.0.2.1")["host_count"] == 0   # not 192.0.2.11
         hosts = {b["host"] for b in case_find_indicator(self.case, "192.0.2.11")["by_host"]}
-        assert hosts == {"WEB-01", "DB-02"}   # WEB-01's own address + DB-02's logon from it
+        # WEB-01's own address, DB-02's logon from it, DC-01's ticket requests from it
+        assert hosts == {"WEB-01", "DB-02", "DC-01"}
 
     def test_absent_indicator_is_clean(self):
         r = case_find_indicator(self.case, "evil-not-here.test")
@@ -1449,7 +1450,8 @@ class TestCaseTools:
         assert r["count"] == 7 and {i["host"] for i in r["items"]} == {"DB-02"}
         r = case_dispatch("case_timeline", {"around": "2026-05-02T09:50:00Z", "minutes": 2}, self.case)
         # both ends of the WinRM pivot: DB-02's 4648 a second before DC-01's 4624
-        assert [(i["host"], i["event_id"]) for i in r["items"]][:2] == [("DB-02", 4648), ("DC-01", 4624)]
+        ends = [(i["host"], i["event_id"]) for i in r["items"] if i["event_id"] in (4648, 4624)]
+        assert ends == [("DB-02", 4648), ("DC-01", 4624)]
 
 
 class TestCaseOfflinePlanner:

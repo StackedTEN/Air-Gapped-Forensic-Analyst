@@ -93,7 +93,11 @@ class OfflinePlanner:
         if any(w in ql for w in ("kerberoast", "kerberos", "service ticket", "tgt", "4768", "4769", "4771",
                                  "4776", "ntlm validation", "pre auth", "preauth", "rc4", "password spray",
                                  "domain controller auth")):
-            return [("dc_authentication", {})]
+            return ([("privilege_escalation", {})] if "roast" in ql else []) + [("dc_authentication", {})]
+        if any(w in ql for w in ("privilege escalation", "escalate", "ntds", "domain database")):
+            return [("privilege_escalation", {})]
+        if any(w in ql for w in ("dcsync", "dc sync")):
+            return [("privilege_escalation", {}), ("directory_changes", {})]
         if any(w in ql for w in ("dcsync", "dc sync", "replication right", "4662", "5136", "group policy",
                                  "gpo", "directory change", "ad object", "active directory change")):
             return [("directory_changes", {})]
@@ -663,6 +667,22 @@ def _say_execution(r: dict) -> str:
     return (head + (". ".join(out) + ". " if out else "") + tail).strip()
 
 
+def _say_privesc(r: dict) -> str:
+    out = []
+    for i in r["findings"][:8]:
+        out.append(f"Finding, {i['ts']}: {i['statement']}. {i['caveat']} Evidence: {i['evidence'][0]}."
+                   + (f" Also relied on: {i['support'][0]}." if i["support"] else ""))
+    for i in r["leads"][:6]:
+        out.append(f"Lead only, {i['ts']}: {i['statement']}. {i['caveat']} It still needs: {'; '.join(i['needs'])}. "
+                   f"Evidence: {i['evidence'][0]}.")
+    if not out:
+        out.append("No admin-group add, DCSync, NTDS copy or Kerberoasting was found"
+                   + (", but not everything that would show it could be checked." if r["limits"] else "."))
+    if r["limits"]:
+        out.append("Limits: " + "; ".join(r["limits"]) + ".")
+    return " ".join(out)
+
+
 def _say_sources(r: dict) -> str:
     if not r["recorded"]:
         return f"Collection sources: {r['note']}."
@@ -684,6 +704,7 @@ _V28_COMPOSE = {"event_source": _say_event_source, "defender_detections": _say_d
                 "dc_authentication": _say_dc_auth, "directory_changes": _say_directory,
                 "share_access": _say_shares, "powershell_engine": _say_ps_engine,
                 "amcache_entries": _say_amcache, "srum_usage": _say_srum,
+                "privilege_escalation": _say_privesc,
                 "execution_evidence": _say_execution, "collection_sources": _say_sources}
 
 
@@ -832,7 +853,9 @@ class CaseOfflinePlanner:
                         f"{s['from']} -> {s['to']} at {s['ts']} ({s.get('logon_type','?')} logon as "
                         f"{s.get('account','?')}; {s['evidence']})"
                         + (f" by {s['method']}" if s.get("method") else ", protocol not recorded")
-                        + (" [" + "; ".join(x["text"] for x in s.get("corroboration", [])[:3]) + "]"
+                        + (" [" + "; ".join(x["text"] for x in (
+                            s.get("corroboration", [])[:3]
+                            + [k for k in s.get("corroboration", [])[3:] if k["kind"] == "kerberos"])) + "]"
                            if s.get("corroboration") else "")
                         for s in hops)
                     when = f" ({r['entry_ts']})" if r["entry_ts"] else ""
@@ -853,6 +876,14 @@ class CaseOfflinePlanner:
                                      f"{x['source']} -> {x['dest']} at {x['ts']} as {x['account']}"
                                      f"{' (' + x['spn'] + ')' if x.get('spn') else ''}: {x['reason']}"
                                      for x in r["leads"]) + ".")
+                odd = [s for s in hops if (s.get("kerberos") or {}).get("state") == "not seen"]
+                if odd:
+                    parts.append("Kerberos check: " + "; ".join(
+                        f"{s['from']} -> {s['to']}: {s['kerberos']['text']}" for s in odd) + ".")
+                if r.get("tickets_beyond"):
+                    parts.append("Kerberos tickets asked for beyond the path (leads, not logons): " + "; ".join(
+                        f"{t['account']} from {t['source']} to {t['service']} at {t['ts']}: {t['reason']}"
+                        for t in r["tickets_beyond"][:10]) + ".")
                 if r["other_footholds"]:
                     parts.append(f"Compromised but not reached by any logon from another case host: "
                                  f"{', '.join(r['other_footholds'])}.")

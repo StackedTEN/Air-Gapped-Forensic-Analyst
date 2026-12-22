@@ -124,7 +124,7 @@ def split_endpoint(endpoint: str) -> tuple[str, int | None]:
     if ":" not in e:
         return norm_ip(e), None
     ip, port = e.rsplit(":", 1)
-    return norm_ip(ip), (int(port) if port.isdigit() else None)
+    return norm_ip(ip), (int(port) if port.isascii() and port.isdigit() else None)
 
 
 def is_local_address(ip: str) -> bool:

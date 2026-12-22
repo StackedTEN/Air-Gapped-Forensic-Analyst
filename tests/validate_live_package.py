@@ -192,6 +192,13 @@ def validate(pkg: Path, args) -> None:
     check("a timing lead with nothing beside it comes last", alone == list(range(len(hunt["items"]) - len(alone), len(hunt["items"]))) or hunt["count"] > len(hunt["items"]))
     check("steady connections on a clean host belong to Windows or the runner's own agent", all(any(x in i["path"].lower() for x in ("\\windows\\", "runner", "waagent", "windowsazure", "guestagent", "windows defender", "provisioner")) for i in hunt["items"] if i["kind"] == TIMING), str([i["statement"] for i in hunt["items"] if i["kind"] == TIMING])[:900])
     check("the hunt says that no peers were compared", "No other host was compared" in hunt["note"])
+    # v2.16: which hosts to collect next. A real host lists many listening ports, which name nobody
+    from afa.correlate import open_case
+    from afa.targets import _address, _valid, find_targets
+    aim = find_targets(open_case([str(pkg)]))
+    print(f"   targets: {[(t['target'], t['tier'], t['count'], t['records'][0]['text']) for t in aim['items'][:15]]}; outside {[o['address'] for o in aim['outside'][:10]]}; unusable {[u['written'] for u in aim['unusable'][:10]]}; {aim['note'][:500]}")
+    check("every target is a machine name or an address, and none is this host", all((_address(t["target"]) or _valid(t["target"])) and t["target"].split(".")[0] != ev.host.lower() for t in aim["items"]))
+    check("nothing the runner wrote is taken for a machine name that cannot be one", not aim["unusable"], str(aim["unusable"])[:400])
     # v2.15: what a reboot erases, read before anything slow
     from afa.volatile import DRIVER, volatile_state
     v = volatile_state(ev)

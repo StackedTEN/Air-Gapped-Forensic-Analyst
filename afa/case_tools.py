@@ -213,6 +213,12 @@ def case_hunt(case: Case, host: str | None = None) -> dict:
     return {**r, "items": [{**i, "package": case.packages.get(i["host"], "")} for i in r["items"]]}
 
 
+def case_targets(case: Case) -> dict:
+    """Which hosts to collect next: every machine the case's records name that has no package, in a fixed order, each with the record that names it. Places to look, never pivots."""
+    from .targets import find_targets
+    return find_targets(case)
+
+
 def case_volatile(case: Case) -> dict:
     """What a reboot would erase, on every host: hidden processes, drivers that stand out, programs running without their file, and where the same shows on several hosts."""
     from .volatile import volatile_state
@@ -464,10 +470,8 @@ def gather_case_indicators(case: Case) -> list[dict]:
     return [bag[k] for k in order]
 
 
-def case_ioc_sweep(case: Case, iocs=None, intel_path=None, from_analysis: bool = False) -> dict:
-    """Sweep indicators across every host: where each hits (grounded), which are clean, and the
-    corroboration behind each. With `from_analysis`, seed from what the analysis surfaced
-    (`gather_case_indicators`); analyst intel from `iocs`/`intel_path` is merged on top."""
+def seed_indicators(case: Case, iocs, from_analysis: bool, intel_path=None) -> list[dict]:
+    """What a sweep looks for: the analysis's own indicators, with the analyst's intel merged on top."""
     seed = gather_case_indicators(case) if from_analysis else []
     by_value = {s["value"].lower(): s for s in seed}
     for a in _resolve_iocs(iocs, intel_path):
@@ -483,6 +487,14 @@ def case_ioc_sweep(case: Case, iocs=None, intel_path=None, from_analysis: bool =
             s = {"value": v, "type": a.get("type") or _classify_ioc(v), "origins": [origin]}
             by_value[v.lower()] = s
             seed.append(s)
+    return seed
+
+
+def case_ioc_sweep(case: Case, iocs=None, intel_path=None, from_analysis: bool = False) -> dict:
+    """Sweep indicators across every host: where each hits (grounded), which are clean, and the
+    corroboration behind each. With `from_analysis`, seed from what the analysis surfaced
+    (`gather_case_indicators`); analyst intel from `iocs`/`intel_path` is merged on top."""
+    seed = seed_indicators(case, iocs, from_analysis, intel_path)
     if not seed:
         return {"error": "no IOCs provided (use from_analysis=True, or pass iocs=[...] / intel_path=...)",
                 "ioc_count": 0, "hits": 0, "clean": 0, "results": []}
@@ -687,6 +699,7 @@ _CASE_REGISTRY = {
     "case_volatile": (case_volatile, {}),
     "case_hunt": (case_hunt, {
         "host": {"type": "string", "description": "limit to one host (optional)"}}),
+    "case_targets": (case_targets, {}),
     "case_vpn": (case_vpn, {}),
     "case_esxi": (case_esxi, {}),
     "case_linux": (case_linux, {}),

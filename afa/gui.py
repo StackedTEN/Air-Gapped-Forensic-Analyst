@@ -180,6 +180,11 @@ def create_app(source: dict | None = None):
         from .case_tools import case_hunt
         return case_hunt(_case())
 
+    @lru_cache(maxsize=1)
+    def _targets_payload():
+        from .case_tools import case_targets
+        return case_targets(_case())
+
     @lru_cache(maxsize=64)
     def _host_view(name: str):
         case = _case()
@@ -235,6 +240,11 @@ def create_app(source: dict | None = None):
     def hunt():
         _need_case()
         return _hunt_payload()
+
+    @app.get("/api/targets")
+    def targets():
+        _need_case()
+        return _targets_payload()
 
     @app.get("/api/host/{name}")
     def host(name: str):

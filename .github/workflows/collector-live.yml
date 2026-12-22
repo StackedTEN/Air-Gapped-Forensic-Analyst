@@ -29,6 +29,7 @@ on:
       - "afa/lsass.py"
       - "afa/volatile.py"
       - "afa/hunting.py"
+      - "afa/targets.py"
       - "tests/lab/own_dump.py"
       - "afa/journal.py"
       - "afa/tools.py"

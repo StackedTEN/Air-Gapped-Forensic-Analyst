@@ -121,6 +121,40 @@ def render_hunt_section(r: dict | None, whose: str = "against its own history") 
             f'<div class="prov">{rows}</div>{more}<p class="sub">{esc(r["quiet"])} {esc(r["note"])}</p><p class="sub">What each host could show: {esc(" ".join(x["text"] for x in r["reach"]))}</p><p class="sub">What this cannot show: {esc(" ".join(r["limits"]))}</p></section>')
 
 
+def render_targets_section(r: dict | None) -> str:
+    """Machines the records name that have no package: what to collect next, and why ('' when nothing was asked)."""
+    if not r:
+        return ""
+    esc = html.escape
+    rows = "".join(f'<div class="tc"><span class="tn">{n}. {esc(t["target"])}</span><span class="ta">{esc(t["why"][0].upper() + t["why"][1:])}. {esc(t["records"][0]["text"])}<br>{"<br>".join(esc(x["evidence"]) for x in t["records"][:3])}</span>'
+                   f'<span class="tr">{esc(", ".join(t["addresses"]) if not t["is_address"] else "no name known")} · {t["count"]} record(s)</span></div>' for n, t in enumerate(r["items"][:60], 1))
+    more = f'<p class="sub">{r["count"] - 60} more are not shown here; afa targets writes them all.</p>' if r["count"] > 60 else ""
+    away = f'<p class="sub">Outside the network, so not targets: {esc(", ".join(o["address"] for o in r["outside"][:40]))}{" and more" if len(r["outside"]) > 40 else ""}</p>' if r["outside"] else ""
+    bad = f'<p class="sub">Written names that are no valid machine name, left out: {esc(", ".join(u["written"] for u in r["unusable"][:20]))}{" and more" if len(r["unusable"]) > 20 else ""}</p>' if r["unusable"] else ""
+    return (f'<section class="attack-wrap"><div class="attack-head"><h2>Hosts to collect next</h2><span class="attack-meta">{r["count"]} named in the records, without a package</span></div>'
+            f'<div class="prov">{rows}</div>{more}<p class="sub">{esc(r["quiet"])} {esc(r["note"])}</p>{away}{bad}<p class="sub">What this cannot show: {esc(" ".join(r["limits"]))}</p></section>')
+
+
+def render_targets_terminal(r: dict, top: int = 25) -> str:
+    """Plain text (printed literally by the CLI, never through Rich markup)."""
+    out = [f"HOSTS TO COLLECT NEXT  ·  {r['count']} named in the records of {len(r['hosts'])} host(s), without a package", ""]
+    tier = 0
+    for n, t in enumerate(r["items"][:top], 1):
+        if t["tier"] != tier:
+            tier = t["tier"]
+            out += ([""] if n > 1 else []) + [t["why"][0].upper() + t["why"][1:] + ":"]
+        out.append(f"  {n}. {t['target']}" + (f" ({', '.join(t['addresses'])})" if t["addresses"] and not t["is_address"] else "") + f"  ·  {t['count']} record(s), named by {', '.join(t['named_by'])}")
+        out += [f"       {x['text']}  {x['evidence']}" for x in t["records"][:2]]
+    if r["count"] > top:
+        out.append(f"  {r['count'] - top} more, later in the order (--top, or --out for all of them)")
+    if r["outside"]:
+        out += ["", "OUTSIDE THE NETWORK, SO NOT TARGETS"] + [f"  {o['address']}" + (f" (called itself {', '.join(o['names'])})" if o["names"] else "") + f"  ·  {o['count']} record(s)" for o in r["outside"][:top]]
+        out += [f"  and {len(r['outside']) - top} more"] if len(r["outside"]) > top else []
+    if r["unusable"]:
+        out += ["", "WRITTEN NAMES THAT ARE NO VALID MACHINE NAME, LEFT OUT"] + [f"  {u['written']}  ·  {u['count']} record(s)" for u in r["unusable"][:top]]
+    return "\n".join(out + [""] + [x for x in [r["quiet"]] if x] + [f"  {n}" for n in r["notes"]] + ["", "WHAT THIS CANNOT SHOW"] + [f"  {x}" for x in r["limits"]])
+
+
 def render_lsass_section(ev: Evidence) -> str:
     """Was LSASS dumped: the answer, its evidence, what was missing and the accounts to reset. '' for exports that are no package."""
     from .lsass import UNSEEN, lsass_dump
@@ -691,7 +725,7 @@ def render_case_html(campaign: dict) -> str:
             + (f'<br>Not everything could be read here: {esc(", ".join(r["unread"]))}' if r["unread"] else "")
             + "</span></div>" for r in ranking["items"])
         rank_html = f'<h2>Which host first</h2><p class="sub">{esc(ranking["note"])}</p>{rows}'
-    vpn_html = _vpn_html(campaign.get("vpn")) + _esxi_html(campaign.get("esxi")) + _esxi_html(campaign.get("linux"), "Linux hosts") + render_hunt_section(campaign.get("hunt"), "across hosts of one role and against their own history")
+    vpn_html = _vpn_html(campaign.get("vpn")) + _esxi_html(campaign.get("esxi")) + _esxi_html(campaign.get("linux"), "Linux hosts") + render_targets_section(campaign.get("targets")) + render_hunt_section(campaign.get("hunt"), "across hosts of one role and against their own history")
     clocks_html = (f'<h2>Host clocks</h2><p class="sub">Each host\'s clock offset, measured by the '
                    f'collector against one reference at collection and subtracted from every time that '
                    f'host recorded before hosts are compared. The logons recorded at both ends check '

@@ -205,9 +205,9 @@ def case(packages: str = typer.Option(..., "--packages",
         typer.secho(f"  {len(campaign['rejected'])} package(s) rejected for custody failure "
                     "(excluded from the campaign).", fg=typer.colors.RED)
     if out:
-        from .case_tools import case_hunt
+        from .case_tools import case_hunt, case_targets
         from .report import render_case_html
-        out.write_text(render_case_html({**campaign, "hunt": case_hunt(whole)}), encoding="utf-8")
+        out.write_text(render_case_html({**campaign, "hunt": case_hunt(whole), "targets": case_targets(whole)}), encoding="utf-8")
         typer.echo(f"  wrote campaign report -> {out}")
 
 
@@ -321,7 +321,7 @@ def case_tools_cmd():
 
 @app.command()
 def sweep(packages: str = _CASE_PKGS,
-          iocs: Path = typer.Option(None, "--iocs", help="an intel list file (one IOC per line) to merge in"),
+          iocs: Path = typer.Option(None, "--iocs", exists=True, dir_okay=False, help="an intel list file (one IOC per line) to merge in"),
           ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to sweep (repeatable), merged in"),
           from_analysis: bool = typer.Option(
               True, "--from-analysis/--manual-only",
@@ -350,6 +350,30 @@ def sweep(packages: str = _CASE_PKGS,
     if out:
         out.write_text(render_sweep_html(result, case.campaign.get("case_id", "")), encoding="utf-8")
         typer.echo(f"  wrote IOC sweep report -> {out}")
+
+
+@app.command()
+def targets(packages: str = _CASE_PKGS,
+            iocs: Path = typer.Option(None, "--iocs", exists=True, dir_okay=False, help="an intel list file (one IOC per line) to add to indicators.txt"),
+            ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to add to indicators.txt (repeatable)"),
+            top: int = typer.Option(25, help="how many targets to print"),
+            out: Path = typer.Option(None, help="a folder for targets.txt, targets.json and indicators.txt")):
+    """Which hosts to collect next: every machine the case's records name that has no package, each with
+    the record that names it. Contacts nothing. With --out, also writes the list for the collector's
+    -ComputerName and the case's indicators for the sweep."""
+    from .case_tools import case_targets, seed_indicators
+    from .intel import parse_intel
+    from .report import render_targets_terminal
+    from .targets import write_files
+    case = _open_case_or_exit(packages)
+    result = case_targets(case)
+    typer.echo("\n" + render_targets_terminal(result, top) + "\n")
+    if out:
+        seed = seed_indicators(case, (parse_intel(str(iocs)) if iocs else []) + (parse_intel(list(ioc)) if ioc else []), True)
+        left = write_files(out, result, seed)
+        typer.echo(f"  wrote targets.txt, targets.json and indicators.txt ({len(seed) - len(left)} indicators) -> {out}")
+        if left:
+            typer.echo(f"  {len(left)} indicator(s) do not fit on one line of a list and are only in targets.json")
 
 
 @app.command()

@@ -236,6 +236,20 @@ to survive another examiner checking it. These are invariants, each with a test:
   can hide an outlier, so add one only for a part that differs on every ordinary machine. An address in a
   command line is never leveled (it once was, as a "version").
 
+### The live memory tier (`collector/AfaLiveMemory.ps1`, `afa/livemem.py`)
+
+- **Off unless asked for** (`-LiveMemorySeconds`, 0 by default). The script is a file of its own: only its text travels with a run
+  that did not ask, so that script blocks of an earlier run are recognized.
+- **No process's memory is ever read.** The only rights any handle asks for are 0x400 (query), 0x1000 (limited query) and 0x40 (thread
+  query). Never add PROCESS_VM_READ, a read, write, allocate, duplicate, dump or suspend call, or a driver. A test lists the rights and the calls.
+- Anything that may be LSASS (its name, with a path in System32 or not read) is opened with 0x1000 only and never mapped.
+- The error code of a call is read in the very next statement: a PowerShell function call in between overwrites it.
+- Everything is a **lead**. A finding (T1055) needs Sysmon 8 for that very thread: same process number and name, after the process
+  started, and a start in the same region. The thread number alone counts only when Sysmon gave no address, because numbers are given out again.
+- An engine that compiles code (`ENGINES`) counts only from a program folder. Such processes are listed as **not judged**, never as clean.
+- A handle to LSASS shows the ability to reach its memory, never that it was used. The usual holders are known by name **and** folder.
+- Refused, late and partly read processes, freed thread starts and unlisted threads go into the note, and the quiet sentence says what it covers.
+
 ### An existing Volatility 3 run (`afa/memory.py`, `afa memory`)
 
 - AFA never takes a memory image and never runs Volatility. It reads JSON or JSONL output the operator gives, hashed first.
@@ -248,7 +262,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
 - Timestamps are compared as instants (`timeutil.key/parse`), never as strings: real collections mix `…Z`, 7-digit fractions and local `-05:00` offsets. Don't reintroduce a string comparison of times anywhere that orders events.
-- A case subtracts each host's measured offset (manifest `clock`) from every time that host recorded, in **whole seconds** (`timeutil.shift`): the sub-second digits stay as written because the timestomp check reads them, and the remainder goes into the stated tolerance. Events keep the original stamp in `ts_host`.
+- A case subtracts each host's measured offset (manifest `clock`) from every time that host recorded, Sysmon's included, in **whole seconds** (`timeutil.shift`): the sub-second digits stay as written because the timestomp check reads them, and the remainder goes into the stated tolerance. Events keep the original stamp in `ts_host`.
 - A host without a measurement is used as recorded, and the case names it. Never estimate and apply an offset from evidence; the logon pairs only check the correction.
 - A pivot whose time and its source's compromise sit inside the clocks' combined tolerance stays on the path with `order_uncertain`, and a note says the order is not established.
 - Root-cause evidence that the first malicious process came from another machine (`root_cause_lateral`: PSEXESVC.exe, wsmprovhost.exe, WmiPrvSE.exe parents) never stops the entry walk-back.
@@ -264,6 +278,7 @@ Pipeline: **COLLECT → PACKAGE → ANALYZE**.
 ```
 collector/Invoke-AfaCollect.ps1   read-only live triage collector (Windows, PowerShell)
                                   → writes a collection package (artifacts + manifest)
+collector/AfaLiveMemory.ps1       the live memory tier: queries only, off unless asked for
 
 afa/package.py    load a collection package + verify chain-of-custody (SHA-256) before analysis
 afa/loader.py     Evidence dataclass; load bundled/own evidence into the schema the tools expect
@@ -297,9 +312,10 @@ afa/register.py   the evidence register: files the customer sends, hashed into a
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (15 tools) for grounded questions across every host,
+afa/case_tools.py the case-level tool belt (16 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
+afa/livemem.py    the live memory tier read back: mapped files, unexplained code, LSASS handles; leads
 afa/memory.py     an existing Volatility 3 run (malfind, ldrmodules, netscan), read offline
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have, as leads
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
@@ -321,9 +337,10 @@ examples/sample-fleet/     eight quiet hosts with one planted outlier, for stack
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
+tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
 tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
 .github/workflows/collector-live.yml  runs the collector on a Windows PS 5.1 runner, then validates it
 ```
@@ -334,7 +351,7 @@ A **collection package** = normalized artifact JSON files (`events.json`, `regis
 `processes.json`, `network.json`, `users.json`, `services.json`, `drivers.json` (collector 2.10+), `programs.json`, plus
 `prefetch/shimcache/filesystem/browser/wmi/tasks.json`, a `sysmon.json` when the host ran Sysmon
 (collector 2.4+), and a `coverage.json`, and with collector 2.9+ `file_scan.json`, `transfer_tools.json` and a `raw/`
-folder of copied files) plus a
+folder of copied files, and a `live_memory.json` when that tier was asked for) plus a
 `manifest.json` carrying chain-of-custody (case id, operator, host, collector version, time),
 the host's measured `clock` offset (collector 2.2+), the host's domain membership and the
 `collection` record of who collected from where (collector 2.3+), and a SHA-256 per file.
@@ -388,7 +405,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **538 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **585 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

@@ -49,11 +49,13 @@ TIME_FIELDS: dict[str, tuple[str, ...]] = {
     "registry": ("last_write",),
     "amcache": ("recorded",),
     "srum": ("ts", "first", "last"),
+    "sysmon": ("ts",),
 }
 
 
 # the file scan and the transfer tools' rows nest their times, so they are found by name
-_NESTED_TIMES = {"created", "modified", "first_created", "last_created", "first_modified", "last_modified"}
+_NESTED_TIMES = {"created", "modified", "first_created", "last_created", "first_modified", "last_modified",
+                 "read_at"}
 
 
 def _shift_nested(value, n: int):
@@ -124,7 +126,7 @@ def corrected_evidence(ev, info: dict):
                 new["ts_host"] = row["ts"]
             rows.append(new)
         changes[attr] = rows
-    for attr in ("file_scan", "transfer_tools"):
+    for attr in ("file_scan", "transfer_tools", "live_memory"):
         changes[attr] = _shift_nested(getattr(ev, attr), n)
     return dataclasses.replace(ev, **changes)
 

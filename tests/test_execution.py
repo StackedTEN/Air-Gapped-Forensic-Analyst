@@ -337,7 +337,7 @@ class TestSourceStates:
         case = open_case(tmp_path)
         assert any(n.startswith("DB-02: amcache") and "not a clean result" in n for n in case.campaign["notes"])
         assert {(u["host"], u["source"]) for u in case_coverage(case)["unread_sources"]} == {
-            ("DB-02", "amcache"), ("DB-02", "srum")}
+            ("DB-02", "amcache"), ("DB-02", "srum"), ("WEB-01", "live memory")}
         a = CaseOfflinePlanner().investigate("What was the collection coverage?", case)
         assert "DB-02: amcache" in a.text
 

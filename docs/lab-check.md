@@ -53,7 +53,7 @@ It runs `hostname` and `whoami` on each host over WinRM, lists the `ADMIN$` shar
 
 ## 4. Run the collector
 
-Straight away, in the same window. `LAB-A` is in the list on purpose: its clock and its side of the logons count too.
+Straight away, in the same window. Keep `AfaLiveMemory.ps1` beside the collector: the two files travel together. To try the live memory tier as well, add `-LiveMemorySeconds 120`. `LAB-A` is in the list on purpose: its clock and its side of the logons count too.
 
 ```powershell
 .\collector\Invoke-AfaCollect.ps1 -ComputerName LAB-A,LAB-B,LAB-C -Credential $cred -CaseId AFA-LAB -Days 1 -OutputPath .\afa-lab-out

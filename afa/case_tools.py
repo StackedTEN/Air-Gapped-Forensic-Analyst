@@ -27,7 +27,7 @@ from .rootcause import build_reconstruction, phase_when
 # the artifact lists on Evidence that an indicator search covers
 ARTIFACTS = ("events", "processes", "network", "registry", "services", "drivers", "programs",
              "prefetch", "shimcache", "filesystem", "browser", "wmi", "users",
-             "sysmon", "tasks", "amcache", "srum", "file_scan", "transfer_tools")
+             "sysmon", "tasks", "amcache", "srum", "file_scan", "transfer_tools", "live_memory")
 
 # per artifact: where its timestamp lives, and the fields worth quoting in an answer
 _WHEN = {"events": ("ts",), "processes": ("created",), "programs": ("first_run",),
@@ -54,6 +54,7 @@ _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "srum": ("kind", "path", "account", "bytes_sent"),
          "file_scan": ("path", "name", "size", "sha256", "sample"),
          "transfer_tools": ("tool", "kind", "path", "remotes"),
+         "live_memory": ("path", "mapped_in"),
          "tasks": ("task_name", "name", "path", "command", "action", "execute", "arguments", "author")}
 
 # file-system times ($STANDARD_INFORMATION, and the Shimcache copy of it) can be
@@ -147,6 +148,26 @@ def case_rare_items(case: Case, kind: str | None = None, host: str | None = None
     return r
 
 
+def case_live_memory(case: Case) -> dict:
+    """What the live memory tier found on every host: code outside any program file, unusual mapped files and handles to LSASS, and where the same program looks the same."""
+    from .livemem import live_memory
+    results = {h: live_memory(ev) for h, ev in case.evidence.items()}
+    same: dict[tuple, set] = {}
+    for h, r in results.items():
+        for i in r["items"]:
+            if i["path"]:           # the whole path: a namesake elsewhere is not the same program
+                same.setdefault((i["kind"], i["path"].lower()), set()).add(h)
+    items = [{"host": h, "package": case.packages.get(h, ""), **i,
+              "also_on": sorted(same.get((i["kind"], i["path"].lower()), set()) - {h})}
+             for h, r in results.items() for i in r["items"]]
+    items.sort(key=lambda i: (i["level"] != "finding", not i["threads"], len(i["also_on"])))      # stable: each host's own order holds
+    return {"count": len(items), "items": items, "read_on": sorted(h for h, r in results.items() if r["present"]),
+            "engines": [{"host": h, **e} for h, r in results.items() for e in r["engines"]],
+            "not_read_on": sorted(h for h, r in results.items() if not r["present"]),
+            "notes": [f"{h}: {r['quiet']} {r['note']}".replace("  ", " ") for h, r in results.items() if r["present"]]
+                     + [f"{h}: {r['note']}" for h, r in results.items() if not r["present"]]}
+
+
 def case_clocks(case: Case) -> dict:
     """Each host's clock offset at collection, how its times were corrected, and what the logon pairs show."""
     clock = case.campaign.get("clock") or {}
@@ -178,7 +199,12 @@ def _file_of(art: str, ev) -> str:
 
 def rows_of(art: str, ev) -> list[dict]:
     """An artifact's rows. The file scan is one object: its named files, archives and repeated
-    files are the rows an indicator can match."""
+    files are the rows an indicator can match. Live memory gives its mapped files, with the processes."""
+    if art == "live_memory":
+        live = ev.live_memory or {}
+        names = {p.get("pid"): p.get("name") for p in live.get("processes") or []}
+        return [{"path": m.get("path"), "mapped_in": ", ".join(f"{names.get(i, 'process')} ({i})" for i in (m.get("pids") or [])[:20])}
+                for m in live.get("modules") or []]
     if art == "file_scan":
         scan = ev.file_scan or {}
         return [r for k in ("named", "archives", "repeated_files") for r in scan.get(k) or []]
@@ -537,6 +563,7 @@ _CASE_REGISTRY = {
     "case_rare_items": (case_rare_items, {
         "kind": {"type": "string", "description": "service, driver, task, autorun or process (omit for all)"},
         "host": {"type": "string", "description": "limit to one host (optional)"}}),
+    "case_live_memory": (case_live_memory, {}),
     "case_shared_indicators": (case_shared_indicators, {
         "kind": {"type": "string", "description": "c2, hash or account (omit for all)"}}),
     "case_find_indicator": (case_find_indicator, {

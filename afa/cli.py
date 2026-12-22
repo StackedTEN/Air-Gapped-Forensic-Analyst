@@ -49,12 +49,26 @@ def _build(mode: str, model: str | None):
         raise typer.Exit(2)
 
 
+def _volatility(paths) -> dict:
+    """An existing Volatility 3 run given beside a package ({} when none was)."""
+    from .memory import load
+    try:
+        return load(paths) if paths else {}
+    except FileNotFoundError as exc:
+        typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
+
+
 def _evidence(evidence, events, registry, package=None, prefetch=None, shimcache=None,
-              mft=None, browser=None, wmi=None):
+              mft=None, browser=None, wmi=None, vol=None):
     """Load evidence from a collection package, your own exports, or the bundled sample."""
     if package:
         ev, _ = load_package(package, verify=True)
+        ev.memory = _volatility(vol)
         return ev
+    if vol:
+        typer.secho("\n  --vol goes with --package: the output is read beside a host's package\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
     return load_evidence(evidence, events_path=events, registry_path=registry,
                          prefetch_path=prefetch, shimcache_path=shimcache, mft_path=mft,
                          browser_path=browser, wmi_path=wmi)
@@ -70,6 +84,7 @@ _SC = typer.Option(None, help="ingest shimcache/amcache export (.json/.csv)")
 _MFT = typer.Option(None, help="ingest file-system timeline / $MFT export (.json/.csv — e.g. MFTECmd)")
 _BR = typer.Option(None, help="ingest browser history export (.json/.csv — e.g. BrowsingHistoryView)")
 _WMI = typer.Option(None, help="ingest WMI subscription export (.json/.csv)")
+_VOL = typer.Option(None, "--vol", help="with --package: Volatility 3 JSON output to read beside it, a file (repeatable) or a folder")
 _MODE = typer.Option("offline", help="offline | local | cloud")
 _MODEL = typer.Option(None, help="model name (local/cloud)")
 
@@ -108,9 +123,10 @@ def repl(mode: str = _MODE, model: str = _MODEL,
 def report(mode: str = _MODE, model: str = _MODEL,
            evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, package: Path = _PKG,
            prefetch: Path = _PF, shimcache: Path = _SC, mft: Path = _MFT, browser: Path = _BR, wmi: Path = _WMI,
+           vol: list[Path] = _VOL,
            out: Path = typer.Option(Path("report.html"), help="HTML report output path")):
     """Run the standard case questions and write an HTML investigation report."""
-    ev = _evidence(evidence, events, registry, package, prefetch, shimcache, mft, browser, wmi)
+    ev = _evidence(evidence, events, registry, package, prefetch, shimcache, mft, browser, wmi, vol)
     provider = _build(mode, model)
     answers = [provider.investigate(q, ev) for q in CASE_QUESTIONS]
     recon = build_reconstruction(ev)
@@ -322,6 +338,7 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
         packages: str = typer.Option(None, "--packages",
                                      help="open a CASE: a directory of packages, or a glob. Shows the "
                                           "campaign view and every host's own pages"),
+        vol: list[Path] = _VOL,
         mode: str = _MODE, model: str = _MODEL,
         port: int = typer.Option(8420, help="local port"),
         host: str = typer.Option("127.0.0.1", help="bind address (localhost only by default)")):
@@ -329,9 +346,12 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
     from .gui import serve
     if packages:
         _open_case_or_exit(packages)   # fail fast on an empty or unreadable case
+    if vol and (packages or not package):
+        typer.secho("\n  --vol goes with --package: the output is read beside one host's package\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
     src = {"dir": evidence, "events": events, "registry": registry, "package": package,
            "prefetch": prefetch, "shimcache": shimcache, "mft": mft, "browser": browser, "wmi": wmi,
-           "packages": packages, "mode": mode, "model": model}
+           "packages": packages, "memory": _volatility(vol), "mode": mode, "model": model}
     what = f"case at {packages}" if packages else "one host"
     typer.echo(f"\n  Air-Gapped Forensic Analyst ({what}) — http://{host}:{port}\n  (Ctrl+C to stop)\n")
     serve(src, host=host, port=port)

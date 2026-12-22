@@ -320,7 +320,7 @@ const isExternal = r => { const h=remoteHost(r).trim(); return h && !PRIVATE.tes
 
 let CASE=null, CAMP=null, MODE="host", HOSTVIEW="";
 const NAV_GROUPS=[
-  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware back half"],["ask","Ask the analyst"]]],
+  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware back half"],["memory","Memory"],["ask","Ask the analyst"]]],
   ["Artifacts",[["processes","Processes"],["network","Network"],["persistence","Persistence"],["events","Events"],
     ["logons","Logons"],["accounts","Accounts"],["programs","Programs"],["execution","Execution evidence"],["prefetch","Prefetch"],["shimcache","Shimcache"],
     ["amcache","Amcache"],["srum","SRUM traffic"],
@@ -631,6 +631,20 @@ const RENDER={
       ${(x.remotes||[]).map(r=>`<div class="find"><div class="ft"><b>${esc(r.tool)} \u201c${esc(r.name)}\u201d</b> ${esc([r.type,r.host,r.user].filter(Boolean).join(" \u00b7 "))}</div><div class="fr">${r.secrets_present.length?"A stored secret was present. Its value was not collected.":""}</div><div class="fp">${esc(r.source)}</div></div>`).join("")}${lim(x.limits)}
       <h2 class="sec">Encryption</h2>${rows(c.items)}${lim(c.limits)}
       <h2 class="sec">Tools</h2><p class="subnote">${esc(t.dual_use||"")}</p>${(t.items||[]).map(i=>`<div class="find"><div class="ft"><b>${esc(i.tool)}</b> <span class="tag ext">${esc(i.state)}</span> ${esc(i.path||i.file)}</div><div class="fr">${esc((i.notes||[]).join("; "))}</div><div class="fp">${esc(i.sha256||i.sha1||"")}</div></div>`).join("")||`<div class="dnone">\u2014 none found</div>`}`; },
+  memory(){
+    const m=CASE.memory||{}, v=m.live||{}, k=m.image||{};
+    const rows=(l)=>(l||[]).map(i=>`<div class="find"><div class="ft"><span class="tag ${i.level==="finding"?"susp":"ext"}">${esc(i.level)}</span> ${esc(i.statement)}</div><div class="fr">${esc(i.caveat||"")}${(i.needs||[]).length?" It still needs: "+esc(i.needs.join("; "))+".":""}</div>${[...(i.evidence||[]),...(i.support||[])].slice(0,8).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("");
+    const lim=(l)=>(l||[]).length?`<p class="subnote" style="margin-top:14px">What this cannot show: ${esc(l.join(" "))}</p>`:"";
+    const live=v.present?`<div class="callout"><span class="lab">How it was read</span><p>${esc(v.note)} ${esc(v.quiet)}</p></div>${rows(v.items)}
+      ${(v.engines||[]).length?`<h3 class="sec">Not judged: programs with an engine that compiles code</h3><p class="subnote">Such memory is usual in them. A program that does not belong on this list is worth a look.</p><table><thead><tr><th>Process</th><th>Engine</th><th>Regions</th></tr></thead><tbody>${v.engines.map(e=>`<tr><td>${esc(e.process)}</td><td>${esc(e.engine)}</td><td>${esc(e.regions)}</td></tr>`).join("")}</tbody></table>`:""}
+      ${(v.holders||[]).length?`<h3 class="sec">Who held a handle to LSASS</h3><table><thead><tr><th>Process</th><th>Path</th><th>Access</th><th></th></tr></thead><tbody>${v.holders.map(h=>`<tr><td>${esc(h.process)} (${esc(h.pid)})</td><td>${esc(h.path)}</td><td>${esc(h.access.join(", "))}</td><td>${h.can_read?(h.usual?`<span class="tag ok">usual</span>`:`<span class="tag ext">${esc(h.rights)}</span>`):""}</td></tr>`).join("")}</tbody></table>`:""}${lim(v.limits)}`
+      :`<div class="dnone">\u2014 ${esc(v.note||"")}</div>`;
+    const image=k.present?`<div class="callout"><span class="lab">Which host</span><p>${esc((k.same_host||{}).text||"")} ${esc(k.note)} ${esc(k.quiet)}</p></div>${rows(k.items)}
+      ${(k.connections||[]).length?`<h3 class="sec">Connections to outside addresses</h3><table><thead><tr><th>Created</th><th>Process</th><th>Remote</th><th>State</th><th>Source</th></tr></thead><tbody>${k.connections.map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.process)} (${esc(c.pid)})</td><td>${esc(c.remote)}</td><td>${esc(c.state)}</td><td>${esc(c.source)}</td></tr>`).join("")}</tbody></table>`:""}
+      ${(k.files||[]).map(f=>`<div class="fp">${esc(f.name)} SHA-256 ${esc(f.sha256)} ${esc(f.error)}</div>`).join("")}${lim(k.limits)}`
+      :`<div class="dnone">\u2014 No Volatility output was given (afa gui --package &lt;package&gt; --vol &lt;files&gt;).</div>`;
+    return `<p class="vhead">Memory \u2014 findings and leads; executable memory alone is never a finding</p>
+      <h2 class="sec">At collection, from Windows itself</h2>${live}<h2 class="sec">In a memory image, from Volatility 3</h2>${image}`; },
   execution(){
     const x=CASE.execution||{}, rows=CASE.artifacts.execution||[];
     const blind=(x.blind_spots||[]).map(b=>`<li>${esc(b)}</li>`).join("");

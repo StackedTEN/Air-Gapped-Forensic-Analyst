@@ -23,6 +23,9 @@ on:
       - "afa/regf.py"
       - "afa/ese.py"
       - "afa/execution.py"
+      - "afa/livemem.py"
+      - "tests/live_memory_functions.ps1"
+      - "tests/lab/callback_thread.py"
       - "tests/collector_functions.ps1"
       - "tests/validate_live_package.py"
       - ".github/workflows/collector-live.yml"
@@ -52,6 +55,10 @@ jobs:
       - name: Collector function unit tests (Windows PowerShell 5.1)
         shell: powershell
         run: .\tests\collector_functions.ps1 -Collector .\collector\Invoke-AfaCollect.ps1
+
+      - name: Live memory function unit tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\tests\live_memory_functions.ps1
 
       - name: Turn on the auditing the collector reads
         shell: powershell
@@ -95,8 +102,15 @@ jobs:
           # bring WinRM up on the runner so the remote code path and Measure-ClockOffset run
           Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
           Set-Item WSMan:\localhost\Client\TrustedHosts -Value 'localhost' -Force
+          # the live memory tier is asked for on this run only; a harmless program with a thread
+          # that starts in memory no file explains (Python's own callback support) runs beside it
+          "Defender real-time protection: $((Get-MpComputerStatus -ErrorAction SilentlyContinue).RealTimeProtectionEnabled)"
+          $py = Start-Process -FilePath (Get-Command python).Source -ArgumentList 'tests\lab\callback_thread.py' -PassThru -NoNewWindow
+          "$($py.Id)" | Set-Content -Path odd-thread-pid.txt -Encoding ascii
+          Start-Sleep -Seconds 3
           powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 `
-            -ComputerName localhost -Operator CI -CaseId CI-LIVE-WINRM -Days 1 -ThrottleLimit 2 -OutputPath .\out-winrm
+            -ComputerName localhost -Operator CI -CaseId CI-LIVE-WINRM -Days 1 -ThrottleLimit 2 -OutputPath .\out-winrm -LiveMemorySeconds 180
+          Stop-Process -Id $py.Id -Force -ErrorAction SilentlyContinue
           # the raw logs were staged on the "remote" host and must be gone after the copy
           $left = @(Get-ChildItem -Path "$env:SystemRoot\Temp" -Directory -Filter 'AFA-*' -ErrorAction SilentlyContinue)
           if ($left.Count) { Write-Error "staging folder(s) left behind: $($left.FullName -join ', ')"; exit 1 }
@@ -129,7 +143,8 @@ jobs:
       - name: The analyzer checks the WinRM package (fan-out + measured clock)
         shell: pwsh
         run: |
-          python tests/validate_live_package.py .\out-winrm --expect-winrm `
+          python tests/validate_live_package.py .\out-winrm --expect-winrm --expect-live-memory `
+            --expect-odd-thread (Get-Content odd-thread-pid.txt) `
             --expect-task AFA-LiveCheck --expect-service AFALiveCheckSvc
 
       - name: Full analyzer test suite on Windows

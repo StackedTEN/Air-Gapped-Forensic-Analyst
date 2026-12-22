@@ -18,7 +18,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import execution, exfil, memory, privesc, ransom, sysmon, timeutil, toolkit
+from . import execution, exfil, livemem, memory, privesc, ransom, sysmon, timeutil, toolkit
 from .findings import LONG_SCRIPT
 from .loader import Evidence
 from .normalize import is_log_clear
@@ -1175,7 +1175,7 @@ ATTACK_RULES = [
     {"id": "T1055", "name": "Process Injection",
      "tactics": ["Defense Evasion", "Privilege Escalation"],
      "match": lambda ev: _intent_ev(ev, "T1055") + _lolbin_ev(ev, "T1055") + sysmon.injection_ev(ev)
-                         + memory.injection_ev(ev)},
+                         + memory.injection_ev(ev) + livemem.injection_ev(ev)},
     {"id": "T1490", "name": "Inhibit System Recovery",
      "tactics": ["Impact"], "match": lambda ev: _antiforensic_ev(ev, "T1490")},
     {"id": "T1070", "name": "Indicator Removal",
@@ -1651,6 +1651,7 @@ _REGISTRY = {
     "staging_exfiltration": (exfil.staging_exfiltration, {}),
     "encryption_activity": (ransom.encryption_activity, {}),
     "memory_analysis": (memory.memory_analysis, {}),
+    "live_memory": (livemem.live_memory, {}),
 }
 
 _REQUIRED = {"query_registry": ["pattern"], "find_indicator": ["value"], "event_source": ["record_id"]}

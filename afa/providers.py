@@ -41,6 +41,11 @@ IP_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 FILE_RE = re.compile(r"\b[\w.-]+\.(?:exe|dll|ps1|bat|dit)\b", re.I)
 
 
+# questions about what is in a host's memory, for one host and for a case
+_MEMORY = ("live memory", "memory analysis", "memory tier", "memory resident", "memory-resident", "executable memory", "private memory",
+           "handle to lsass", "handles to lsass", "loaded modules", "mapped file")
+
+
 class OfflinePlanner:
     name = "offline-planner"
 
@@ -73,9 +78,11 @@ class OfflinePlanner:
         if any(w in ql for w in ("denied", "locked source", "locked file", "could not be read", "not collected",
                                  "sources were", "each source", "which sources", "refused")):
             return [("collection_sources", {})]
-        if any(w in ql for w in ("volatility", "malfind", "ldrmodules", "netscan")) or (
-                (getattr(ev, "memory", None) or {}).get("files") and "memory" in ql):
+        if any(w in ql for w in ("volatility", "malfind", "ldrmodules", "netscan")):
             return [("memory_analysis", {})]
+        given = ([("memory_analysis", {})] if ev.memory.get("files") else []) + ([("live_memory", {})] if ev.live_memory else [])
+        if any(w in ql for w in _MEMORY) or (given and re.search(r"\bmemory\b", ql)):
+            return given or [("live_memory", {})]
         prog = fm.group(0) if fm else ""
         if any(w in ql for w in ("srum", "bytes sent", "bytes per program", "traffic per program", "how much data",
                                  "sent by each program", "network usage")):
@@ -737,6 +744,28 @@ def _say_memory(r: dict) -> str:
     return " ".join(out + ["What this cannot show: " + " ".join(r["limits"])])
 
 
+def _say_live_memory(r: dict) -> str:
+    if not r["present"]:
+        return r["note"]
+    out = []
+    for i in r["items"][:12]:
+        out.append(("Finding" if i["level"] == "finding" else "Lead only") + f"{' on ' + i['host'] if i.get('host') else ''}: {i['statement']} "
+                   f"Evidence: {'; '.join(i['evidence'][:3])}." + (f" Also relied on: {'; '.join(i['support'][:3])}." if i["support"] else "")
+                   + (f" {i['caveat']}" if i["caveat"] else "")
+                   + (f" The same program shows the same on {', '.join(i['also_on'])}." if i.get("also_on") else "")
+                   + (f" It still needs: {'; '.join(i['needs'])}." if i["needs"] else ""))
+    rest = r["items"][12:]
+    if rest:
+        more = sum(i["level"] == "finding" for i in rest)
+        out.append(f"Not shown here: {more} more finding(s) and {len(rest) - more} more lead(s).")
+    if r["engines"]:
+        out.append("Executable memory in programs with an engine that compiles code, where it is usual, so it was not judged (a program that does not "
+                   "belong on this list is worth a look): "
+                   + "; ".join(f"{e['process']}{' on ' + e['host'] if e.get('host') else ''} ({e['engine']})" for e in r["engines"][:15])
+                   + (f"; and {len(r['engines']) - 15} more" if len(r["engines"]) > 15 else "") + ".")
+    return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What this cannot show: " + " ".join(r["limits"])])
+
+
 def _say_exfil(r: dict) -> str:
     out = _say_items(r)
     if not out:
@@ -796,7 +825,7 @@ _V28_COMPOSE = {"event_source": _say_event_source, "defender_detections": _say_d
                 "amcache_entries": _say_amcache, "srum_usage": _say_srum,
                 "privilege_escalation": _say_privesc, "attacker_toolkit": _say_toolkit,
                 "staging_exfiltration": _say_exfil, "encryption_activity": _say_encryption,
-                "execution_evidence": _say_execution, "memory_analysis": _say_memory, "collection_sources": _say_sources}
+                "execution_evidence": _say_execution, "memory_analysis": _say_memory, "live_memory": _say_live_memory, "collection_sources": _say_sources}
 
 
 # --------------------------------------------------------------------------
@@ -900,6 +929,8 @@ class CaseOfflinePlanner:
             return [("case_auto_sweep", {})]
         if _has(ql, ("which host first", "host first", "work on first", "look at first", "rank", "priorit", "work order", "start with", "most serious", "worst")):
             return [("case_host_ranking", {})]
+        if _has(ql, _MEMORY):
+            return [("case_live_memory", {})]
         if _has(ql, _CLOCK):
             return [("case_clocks", {})]
         if _has(ql, _COVERAGE):
@@ -1011,6 +1042,12 @@ class CaseOfflinePlanner:
                         f"{i['kind']} {i['name'] or i['runs']} ({i['why']})" for i in r["apart"][:10])
                         + (f"; and {len(r['apart']) - 10} more" if len(r["apart"]) > 10 else "") + ".")
                 parts += r["notes"]
+            elif c.name == "case_live_memory":
+                if r["read_on"]:
+                    from .livemem import LIMITS
+                    parts.append(_say_live_memory({"present": True, "items": r["items"], "engines": r["engines"], "quiet": "", "note": " ".join(r["notes"]), "limits": LIMITS}))
+                else:
+                    parts += r["notes"]
             elif c.name == "case_clocks":
                 parts += [h["text"] for h in r["hosts"]]
                 odd = [p for p in r["pairs"] if p.get("finding")]

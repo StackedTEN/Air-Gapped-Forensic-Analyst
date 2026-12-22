@@ -20,7 +20,9 @@ from pathlib import Path
 from .brief import build_brief, render_brief
 from .execution import amcache_entries, execution_evidence, srum_usage
 from .exfil import staging_exfiltration
+from .livemem import live_memory
 from .loader import load_evidence
+from .memory import memory_analysis
 from .package import load_package, verify_package
 from .privesc import privilege_escalation
 from .ransom import encryption_activity
@@ -105,6 +107,7 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
         "sources": collection_sources(ev),
         "back_half": {"escalation": privilege_escalation(ev), "exfil": staging_exfiltration(ev),
                       "encryption": encryption_activity(ev), "toolkit": attacker_toolkit(ev)},
+        "memory": {"live": live_memory(ev), "image": memory_analysis(ev)},
         "execution": {"blind_spots": ran["blind_spots"], "total": ran["count"], "ran": ran["ran_count"],
                       "amcache_total": len(ev.amcache), "amcache_note": amcache_entries(ev)["note"],
                       "srum": {k: srum[k] for k in ("covers", "limits", "note", "ran_count")}},
@@ -124,6 +127,7 @@ def create_app(source: dict | None = None):
     def _evidence():
         if source.get("package"):
             ev, manifest = load_package(source["package"])
+            ev.memory = source.get("memory") or {}
             custody = verify_package(source["package"])
             return ev, manifest, {"ok": custody["ok"], "files": custody["files"]}
         ev = load_evidence(source.get("dir"), events_path=source.get("events"),

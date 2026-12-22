@@ -57,7 +57,7 @@ def validate(pkg: Path, args) -> None:
           "" if custody["ok"] else str([f["name"] for f in custody["files"] if not f["ok"]]))
     ev, manifest = load_package(pkg)
 
-    check("collector version is 2.10.x", str(manifest.get("collector_version", "")).startswith("2.10."),
+    check("collector version is 2.11.x", str(manifest.get("collector_version", "")).startswith("2.11."),
           manifest.get("collector_version", ""))
     # v2.8: the method is recorded (the collector's own hash and the settings it ran with)
     check("manifest records the collector's SHA-256 and its settings",
@@ -113,6 +113,39 @@ def validate(pkg: Path, args) -> None:
             "event log", "file scan", "transfer tool settings", "amcache", "srum", "shimcache", "WMI subscriptions", "local users", "run keys"}
     check("every source records its state", want <= names, str(sorted(want - names)))
     check("the manifest carries the same source states", (manifest.get("sources") or []) == states)
+    # v2.11: the live memory tier, off unless asked for
+    live = next((r for r in states if r.get("source") == "live memory"), {})
+    if args.expect_live_memory:
+        from afa.livemem import live_memory
+        m, r = ev.live_memory, live_memory(ev)
+        print(f"   live memory: {({k: v for k, v in m.items() if not isinstance(v, (list, dict))})}")
+        print(f"   not read: {[(x['name'], x['pid'], x['state'], x['detail']) for x in m.get('not_read', [])]}")
+        print(f"   lsass: {m.get('lsass')}")
+        for i in r["items"]:
+            print(f"   {i['level']}: {i['statement']}\n      {i['evidence'][0]}")
+        print(f"   engines: {[(e['process'], e['engine'], e['regions']) for e in r['engines']]}")
+        check("the live memory tier ran", live.get("state") in ("read", "partial") and m.get("processes_read", 0) > 20, str(live)[:300])
+        check("it finished inside its budget", m.get("complete") is True, f"{m.get('seconds')} s of {m.get('asked_seconds')}")
+        check("every process read has ntdll.dll mapped", all(any(p["pid"] in x["pids"] for x in m["modules"] if x["path"].lower().endswith("\\ntdll.dll"))
+                                                             for p in m["processes"]))
+        check("mapped files carry drive letters and are on disk", sum(x["path"][1:3] == ":\\" and x["on_disk"] is True for x in m["modules"]) > 0.95 * len(m["modules"]),
+              f"{len(m['modules'])} files; not: {[x['path'] for x in m['modules'] if x['on_disk'] is not True][:8]}")
+        check("threads were read, nearly all of them starting in a program file", sum(p["threads_read"] for p in m["processes"]) > 100
+              and sum(len(p["odd_threads"]) for p in m["processes"]) < 20)
+        check("refusals say access was denied", all(x["state"] in ("denied", "gone", "skipped") for x in m["not_read"]))
+        check("LSASS was not mapped", any(x["name"].lower() == "lsass.exe" and x["state"] == "skipped" for x in m["not_read"])
+              and not any(p["name"].lower() == "lsass.exe" for p in m["processes"]))
+        check("the handle table names who holds LSASS", m["lsass"]["state"] == "read" and any(h["name"].lower() == "csrss.exe" for h in m["lsass"]["holders"]))
+        check("the manifest names the script that ran", len(str(manifest.get("live_memory_sha256", ""))) == 64)
+        check("on this clean host nothing is a finding, and only Windows and Defender can reach LSASS's memory",
+              not [i for i in r["items"] if i["level"] == "finding"] and not [h for h in r["holders"] if h["can_read"] and not h["usual"]])
+        check("the threads of every process read were listed", all(p["threads_listed"] is not None for p in m["processes"]))
+        if args.expect_odd_thread:
+            mine = [i for i in r["items"] if i["pid"] == args.expect_odd_thread]
+            check("a harmless program with a thread outside every program file is a lead, not a finding",
+                  bool(mine) and mine[0]["threads"] >= 1 and mine[0]["level"] == "lead", str(mine)[:600])
+    else:
+        check("the live memory tier did not run unasked", live.get("state") == "skipped" and not ev.live_memory and "live_memory.json" not in listed)
     known = {"read", "partial", "off", "absent", "denied", "locked", "failed", "skipped"}
     check("source states are the documented ones", all(r.get("state") in known for r in states))
     check("nothing on this clean, elevated host was refused",
@@ -232,6 +265,8 @@ def main() -> int:
     ap.add_argument("folder")
     ap.add_argument("--expect-winrm", action="store_true")
     ap.add_argument("--expect-sysmon", action="store_true")
+    ap.add_argument("--expect-live-memory", action="store_true")
+    ap.add_argument("--expect-odd-thread", type=int, default=0, metavar="PID")
     ap.add_argument("--expect-task", default="")
     ap.add_argument("--expect-service", default="")
     args = ap.parse_args()

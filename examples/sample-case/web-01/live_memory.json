@@ -1,0 +1,167 @@
+{
+  "asked_seconds": 120,
+  "seconds": 6.4,
+  "complete": true,
+  "read_at": "2026-05-02T11:29:47Z",
+  "processes_listed": 5,
+  "processes_read": 3,
+  "not_read": [
+    {
+      "pid": 612,
+      "name": "lsass.exe",
+      "path": "C:\\Windows\\System32\\lsass.exe",
+      "state": "skipped",
+      "detail": "LSASS: its memory map and threads are never read"
+    },
+    {
+      "pid": 540,
+      "name": "csrss.exe",
+      "path": "C:\\Windows\\System32\\csrss.exe",
+      "state": "denied",
+      "detail": "Access is denied (error 5)"
+    }
+  ],
+  "processes": [
+    {
+      "pid": 700,
+      "name": "explorer.exe",
+      "path": "C:\\Windows\\explorer.exe",
+      "created": "2026-05-02T09:00:07Z",
+      "complete": true,
+      "module_count": 3,
+      "modules_unnamed": 0,
+      "exec_regions": 0,
+      "exec_bytes": 0,
+      "exec_writable": 0,
+      "regions": [],
+      "threads_listed": 8,
+      "threads_read": 8,
+      "threads_refused": 0,
+      "threads_not_reached": 0,
+      "threads_unmapped": 0,
+      "odd_threads": []
+    },
+    {
+      "pid": 2104,
+      "name": "powershell.exe",
+      "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "created": "2026-05-02T10:12:07Z",
+      "complete": true,
+      "module_count": 3,
+      "modules_unnamed": 0,
+      "exec_regions": 2,
+      "exec_bytes": 458752,
+      "exec_writable": 1,
+      "regions": [
+        {
+          "base": "0x7ff9a1200000",
+          "size": 393216,
+          "type": "private",
+          "protect": "execute/read",
+          "allocated_as": "execute/read/write"
+        },
+        {
+          "base": "0x7ff9a1300000",
+          "size": 65536,
+          "type": "private",
+          "protect": "execute/read/write",
+          "allocated_as": "execute/read/write"
+        }
+      ],
+      "threads_listed": 8,
+      "threads_read": 8,
+      "threads_refused": 0,
+      "threads_not_reached": 0,
+      "threads_unmapped": 0,
+      "odd_threads": []
+    },
+    {
+      "pid": 3320,
+      "name": "svchost.exe",
+      "path": "C:\\Users\\Public\\svchost.exe",
+      "created": "2026-05-02T10:12:37Z",
+      "complete": true,
+      "module_count": 3,
+      "modules_unnamed": 0,
+      "exec_regions": 1,
+      "exec_bytes": 262144,
+      "exec_writable": 1,
+      "regions": [
+        {
+          "base": "0x1f0000",
+          "size": 262144,
+          "type": "private",
+          "protect": "execute/read/write",
+          "allocated_as": "execute/read/write"
+        }
+      ],
+      "threads_listed": 3,
+      "threads_read": 3,
+      "threads_refused": 0,
+      "threads_not_reached": 0,
+      "threads_unmapped": 0,
+      "odd_threads": [
+        {
+          "tid": 3388,
+          "start": "0x1f0040",
+          "region": "0x1f0000",
+          "size": 262144,
+          "type": "private",
+          "protect": "execute/read/write",
+          "executable": true
+        }
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "path": "C:\\Users\\Public\\svchost.exe",
+      "on_disk": true,
+      "pids": [
+        3320
+      ]
+    },
+    {
+      "path": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\clr.dll",
+      "on_disk": true,
+      "pids": [
+        2104
+      ]
+    },
+    {
+      "path": "C:\\Windows\\System32\\ntdll.dll",
+      "on_disk": true,
+      "pids": [
+        700,
+        2104,
+        3320
+      ]
+    }
+  ],
+  "lsass": {
+    "pid": 612,
+    "state": "read",
+    "detail": "48210 open handles on the host",
+    "holders": [
+      {
+        "pid": 540,
+        "count": 1,
+        "access": [
+          "0x1fffff"
+        ],
+        "name": "csrss.exe",
+        "path": "C:\\Windows\\System32\\csrss.exe"
+      },
+      {
+        "pid": 3320,
+        "count": 1,
+        "access": [
+          "0x1010"
+        ],
+        "name": "svchost.exe",
+        "path": "C:\\Users\\Public\\svchost.exe"
+      }
+    ]
+  },
+  "debug_privilege": true
+}

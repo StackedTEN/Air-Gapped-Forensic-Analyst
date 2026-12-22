@@ -120,9 +120,9 @@ def validate(pkg: Path, args) -> None:
           "; ".join(f"{r.get('source')} {r.get('location')}: {r.get('detail')}" for r in states
                     if r.get("state") in ("denied", "failed"))[:500])
     # v2.10: the driver list, and whether real paths level to one form for stacking
-    from afa.stacking import _rows, stack
+    from afa.stacking import _rows, level, stack
     rows, _ = _rows("driver", ev)
-    odd = [r[3] for r in rows if not r[1].startswith("<windows>")]
+    odd = [r[1] for r in rows if not level(r[1]).startswith("<windows>")]
     check("the drivers were listed and their paths level to the Windows folder", len(rows) > 50 and len(odd) <= len(rows) // 10,
           f"{len(rows)} drivers; other forms: {odd[:8]}")
     alone = stack({ev.host: ev})

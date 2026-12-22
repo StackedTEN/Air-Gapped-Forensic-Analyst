@@ -2,6 +2,25 @@
 
 Newest entry first.
 
+## 2026-12-22, fourth run: LSASS read and answered, what a reboot erases, hunting, the first part of the sweep
+
+- **LSASS's code compared with its files** (v2.13 item 3, pull request 38): code pages and file headers only, never its data. On the Windows runner all 92 loaded files matched. `-NoLsassRead` leaves it out.
+- **v2.15, was LSASS dumped, and what a reboot erases** (pull requests 39 and 40): one of four answers per host with what was missing and the accounts to reset, and the lists that are gone after a reboot, read first and compared with each other.
+- **v2.18, hunting without a model** (pull request 41): steady connections, large transfers, one account on many hosts, failed logons and one-off commands, as leads. It was started before the plan put v2.16 and v2.17 ahead of it, so it came out of order (`decisions.md`).
+- **v2.16 items 1 and 2, which hosts to collect next** (this pull request): `afa targets` lists every machine the records name that has no package, with the record, and writes the lists for the collector and the sweep.
+- **Fixed on the way:** a name lookup with an outside answer counted as command and control, which every browser does. The Windows runner showed it once its Sysmon logged lookups. The live memory tier called a program that ended while it was read "failed". That failed one check on main after pull request 39.
+- **Tests:** 1709 pass on Python 3.13, with PowerShell. Fresh reviewers went over every part, the hunting twice. Their points were fixed.
+
+Known limits:
+
+- The LSASS check ran with Defender's real-time protection off and never beside an EDR. No real dump of LSASS was used in any test, only a program that dumps itself.
+- Hunting's thresholds were chosen on made-up hosts and one clean Windows machine. SRUM has no network table on that machine, so its rules have only seen made-up data.
+- A target's name can be made up by the machine that connected. The list has to be read before it is used, until the scope of v2.16 item 4 exists.
+
+Next, in the plan's order: the rest of v2.16 (the light check of each host, the scope, the loop, and the DHCP and DNS server logs), v2.17, then the vCenter appliance and events (v3.0) and v3.1. The lab check still waits for the owner.
+
+For whoever builds v2.16 item 7: Microsoft documents the [DHCP audit log](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/dd183591(v=ws.10)) as `ID,Date,Time,Description,IP Address,Host Name,MAC Address` (10 new lease, 11 renewed, 12 released), and does not say whether its times are local. The [DNS debug log](https://docs.nxlog.com/agent/v6.10/xm/msdns.html) writes dates in the server's own format, and names as `(3)www(7)example(3)com(0)` or with dots. Both need the server's time zone and date order from the collector before a line can be joined to anything.
+
 ## 2026-12-22, third run: v2.13 and v2.14 done, Linux hosts read
 
 - **v2.13, reading process memory** (pull request 30): with its own switch, the collector compares the code of every loaded program file with the file on disk and looks at what unexplained executable memory starts like. Read-only, no contents kept. On the Windows runner: 118 processes in 31 seconds, a harmless program that changes its own memory is found, and nothing else on the clean host stands out. The packages set up for LSASS are always listed with their signers.

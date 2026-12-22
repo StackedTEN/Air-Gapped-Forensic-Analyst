@@ -96,7 +96,7 @@ def _drive(path: str) -> str:
 
 def _count(v) -> int:
     try:
-        return max(0, int(v or 0))
+        return min(max(0, int(v or 0)), 1 << 62)
     except (TypeError, ValueError, OverflowError):
         return 0
 
@@ -127,9 +127,13 @@ def _order(i: dict) -> tuple:
 def _from(ev, event_id: int, sysmon: bool) -> str:
     """Records of this event are complete back to here; older ones are kept once per combination, so their rhythm is lost."""
     for r in _coverage.event_rows(ev):
-        if r["event_id"] == event_id and ("sysmon" in r["log"].lower()) == sysmon and r["capped"]:
+        if r["event_id"] == event_id and ("sysmon" in str(r["log"]).lower()) == sysmon and r["capped"]:
             return r["complete_back_to"]
     return ""
+
+
+def _rows(rows) -> list[dict]:
+    return [r for r in rows or [] if isinstance(r, dict)]
 
 
 def _whole(rows: list[dict], since: str) -> list[dict]:
@@ -140,11 +144,11 @@ def _streams(ev) -> dict:
     """(program, where to) -> the connections (Sysmon 3) and name lookups (22), in full only."""
     from .sysmon import _external
     out: dict = {}
-    for r in _whole([r for r in ev.sysmon if r.get("event_id") == 3], _from(ev, 3, True)):
+    for r in _whole([r for r in _rows(ev.sysmon) if r.get("event_id") == 3], _from(ev, 3, True)):
         if _external(str(r.get("dest_ip") or "")) and str(r.get("initiated") or "true").lower() != "false":
             out.setdefault((str(r.get("image") or ""), f"{r.get('dest_ip')}:{r.get('dest_port')}", 3), []).append(r)
     domain = str((ev.host_meta or {}).get("domain") or "").lower()
-    for r in _whole([r for r in ev.sysmon if r.get("event_id") == 22], _from(ev, 22, True)):
+    for r in _whole([r for r in _rows(ev.sysmon) if r.get("event_id") == 22], _from(ev, 22, True)):
         name = str(r.get("query_name") or "").lower().rstrip(".")
         if "." in name and not name.endswith((".local", ".arpa")) and not (domain and (name == domain or name.endswith("." + domain))):
             out.setdefault((str(r.get("image") or ""), name, 22), []).append(r)
@@ -153,18 +157,24 @@ def _streams(ev) -> dict:
 
 def _sent(ev) -> tuple[dict, list[str]]:
     """({program path: {hour: bytes}}, every hour SRUM's network table covers)."""
+    kept = ev.__dict__.get("_hunt_sent")            # asked for by several rules, and a month of it is long
+    if kept and kept[0] is ev.srum and kept[1] == len(ev.srum):
+        return kept[2]
     out: dict = {}
-    hours = set()
-    for r in ev.srum:
+    hours, known = set(), {}
+    for r in _rows(ev.srum):
         if r.get("kind") != "network" or not r.get("ts"):
             continue
-        t = timeutil.parse(r["ts"])
-        if t is None:
+        ts = str(r["ts"])
+        if ts not in known:
+            known[ts] = t.strftime("%Y-%m-%dT%H:00Z") if (t := timeutil.parse(ts)) else ""
+        h = known[ts]
+        if not h:
             continue
-        h = t.strftime("%Y-%m-%dT%H:00Z")
         hours.add(h)
         by = out.setdefault(str(r.get("path") or r.get("program") or ""), {})
         by[h] = by.get(h, 0) + _count(r.get("bytes_sent"))
+    ev.__dict__["_hunt_sent"] = (ev.srum, len(ev.srum), (out, sorted(hours)))
     return out, sorted(hours)
 
 
@@ -177,23 +187,24 @@ def _commands(ev) -> list[dict]:
 
     def add(eid, ts, text, image, line):
         out.append({"ts": ts, "text": text, "image": image, "line": line, "id": eid, "whole": not since[eid] or timeutil.key(ts) >= timeutil.key(since[eid])})
-    for r in ev.sysmon:
+    for r in _rows(ev.sysmon):
         if r.get("event_id") == 1 and r.get("command_line"):
             ts, text = str(r.get("ts") or ""), str(r["command_line"])
             add(1, ts, text, str(r.get("image") or ""), f"{ts} {ev.host} sysmon 1: {text[:300]}")
             if t := timeutil.parse(ts):
-                twins.setdefault(" ".join(text.lower().split()), []).append(t.timestamp())
+                twins.setdefault(" ".join(text.lower().split()), []).append((t.timestamp(), len(out) - 1))
     for times in twins.values():
         times.sort()
-    for e in ev.events:
+    for e in _rows(ev.events):
         if e.get("event_id") not in (4688, 7045) or not e.get("cmdline"):
             continue
         ts, text = str(e.get("ts") or ""), str(e["cmdline"])
         times, t = twins.get(" ".join(text.lower().split()), []) if e["event_id"] == 4688 else [], timeutil.parse(ts)
         if times and t:
-            n = bisect_left(times, t.timestamp() - PAIR)
-            if n < len(times) and times[n] <= t.timestamp() + PAIR:
-                times.pop(n)
+            n = bisect_left(times, (t.timestamp() - PAIR, -1))
+            if n < len(times) and times[n][0] <= t.timestamp() + PAIR:
+                twin = out[times.pop(n)[1]]
+                twin["whole"] = twin["whole"] or not since[4688] or timeutil.key(ts) >= timeutil.key(since[4688])
                 continue
         add(e["event_id"], ts, text, program(text), cite(e, ev.host))
     return out
@@ -226,7 +237,7 @@ def _state(ev, event_id: int) -> str:
     if since := _from(ev, event_id, False):
         return f"kept in full only back to {since}"
     rows = _coverage.event_rows(ev)
-    mine = [r for r in rows if r["event_id"] == event_id and "sysmon" not in r["log"].lower()]
+    mine = [r for r in rows if r["event_id"] == event_id and "sysmon" not in str(r["log"]).lower()]
     if any(r["error"] for r in mine):
         return "not read"
     return "not collected" if rows and not mine or not rows and not ev.events else ""
@@ -249,7 +260,7 @@ def _beat(times: list) -> tuple[int, float, float] | None:
 
 
 def _timing(ev) -> list[dict]:
-    items, streams, whole, seen = [], _streams(ev), {}, set()
+    items, streams, whole, alone = [], _streams(ev), {}, set()
     for (image, to, eid), rows in streams.items():
         whole.setdefault((image, eid), []).append((to, rows))
 
@@ -267,9 +278,10 @@ def _timing(ev) -> list[dict]:
         return True
     for (image, to, eid), rows in streams.items():
         if judge(image, to, eid, rows):
-            seen.add((image, eid))
+            alone.add((image, to, eid))
     for (image, eid), parts in whole.items():       # one that takes its addresses in turn is even only when they are read together
-        if len(parts) > 1 and (image, eid) not in seen:
+        parts = [(to, rows) for to, rows in parts if (image, to, eid) not in alone]
+        if len(parts) > 1:
             names = sorted(to for to, _ in parts)
             judge(image, f"{len(names)} outside {'addresses' if eid == 3 else 'names'} in turn ({', '.join(names[:4])}{' and more' if len(names) > 4 else ''})", eid, [r for _, rows in parts for r in rows])
     return items
@@ -314,18 +326,37 @@ def _bytes_own(ev) -> list[dict]:
         items.append(_lead(BYTES, ev.host, hour, f"{path} sent {_size(most)} in the hour of {hour}. In its other hours it usually sends {_size(usual)}.",
                            [f"{hour} {ev.host} SRUM: {_size(most)} sent; {len(hours)} hours covered, {hours[0]} to {hours[-1]}"],
                            "Backups, updates and copies between servers look the same." + (f" It sent about as much at the same hour on {len(same)} other day(s), as a planned job does." if same else f" It sent about as much in {len(big)} other hour(s)." if big else ""),
-                           _signs(path), path=path, value=_size(most), own=f"usually {_size(usual)} an hour", peers="", again=len(same)))
+                           _signs(path), path=path, size=most, value=_size(most), own=f"usually {_size(usual)} an hour", peers="", again=len(same)))
     return items
+
+
+def _source(e: dict, own: set) -> str:
+    """The address a logon came from, or '' when it came from the host itself: 127.0.0.1 is another machine on every host."""
+    src = str(e.get("src_ip") or "").strip("- ").lower()
+    if src and (src in own or src.removeprefix("::ffff:").startswith("127.") or src == "::1"):
+        return ""
+    return src or str(e.get("src_host") or "").strip("- ").lower()
+
+
+def _own(ev) -> set:
+    from .correlate import _host_ips
+    try:
+        return {str(x).lower() for x in _host_ips(ev)}
+    except (AttributeError, TypeError):
+        return set()
 
 
 def _failed_from(evidence: dict) -> dict:
     """source address -> its failed logons on every host: (time, host, record). All of them: past the cap the count is a minimum."""
     by: dict = {}
     for h, ev in evidence.items():
-        for e in ev.events:
-            src = str(e.get("src_ip") or "").strip("- ") or str(e.get("src_host") or "").strip("- ")
-            if e.get("event_id") == 4625 and src and timeutil.parse(e.get("ts")):
-                by.setdefault(src.lower(), []).append((e["ts"], h, e))
+        own = _own(ev)
+        for e in _rows(ev.events):
+            if e.get("event_id") != 4625 or not timeutil.parse(e.get("ts")) or not (e.get("src_ip") or e.get("src_host")):
+                continue
+            src = _source(e, own) or f"{h} itself"
+            if src != "-":
+                by.setdefault(src, []).append((e["ts"], h, e))
     return by
 
 
@@ -354,8 +385,10 @@ def _failed(evidence: dict, roles: dict | None = None) -> list[dict]:
         others, hit = [len(w) for s, w in worst.items() if s != src], {(roles or {}).get(h) for h in hosts}
         peers = [top[h] for h in evidence if roles and h not in hosts and roles[h] in hit and not _state(evidence[h], 4625)]
         hours = len({timeutil.parse(t).strftime("%Y-%m-%dT%H") for t, _, _ in rows})
+        if fast and len(names) >= MIN_NAMES and len(names) > len(some):
+            said += f" In all it failed for {len(names)} different accounts, {len(rows)} times."
         items.append(_lead(FAILED, hosts[0] if len(hosts) == 1 else "", shown[0][0], said, [cite(e, h) for _, h, e in shown[:3]],
-                           ("A service with an old password fails like this all day." if len(some) < MIN_NAMES else "A terminal server or a gateway that many people use can look like this.") + (f" It happened in {hours} different hours." if hours > 2 else ""), [], path="",
+                           ("A service with an old password fails like this all day." if len(names) < MIN_NAMES else "A terminal server or a gateway that many people use can look like this.") + (f" It happened in {hours} different hours." if hours > 2 else ""), [], path="",
                            value=f"{len(hour)} in an hour, {len(names)} account(s)", own=f"other addresses: usually {median(others):.0f} at most in an hour" if others else "no other address failed here",
                            peers=f"{len(peers)} other hosts of the role: usually {median(peers):.0f} at most from one address" if len(peers) >= MIN_HOSTS - 1 else "", source=src, hosts=hosts))
     return items
@@ -399,7 +432,7 @@ def reach(ev) -> dict:
     """What this host could show at all: the hours SRUM covers, and how far back each kind of record goes."""
     from .sysmon import present
     _, hours = _sent(ev)
-    net = [r for r in ev.sysmon if r.get("event_id") in (3, 22)]
+    net = [r for r in _rows(ev.sysmon) if r.get("event_id") in (3, 22)]
     cmds = _commands(ev)
     said = []
     if not net:
@@ -416,26 +449,28 @@ def reach(ev) -> dict:
     for eid, what in ((4624, "logons"), (4625, "failed logons")):
         if back := _from(ev, eid, False):
             said.append(f"{what} complete only back to {back}")
-    return {"host": ev.host, "connections": len(net), "hours": len(hours), "commands": len(cmds), "blind": not net and not hours, "collected": bool(ev.coverage), "text": f"{ev.host}: " + "; ".join(said) + "."}
+    return {"host": ev.host, "connections": len(net), "hours": len(hours), "commands": len(cmds), "blind": not net and not hours,
+            "judged": sum(map(len, _streams(ev).values())) >= MIN_TIMES or len(hours) >= MIN_HOURS or len(cmds) >= MIN_COMMANDS and any(c["whole"] for c in cmds), "collected": bool(ev.coverage), "text": f"{ev.host}: " + "; ".join(said) + "."}
 
 
 def _finish(items: list[dict], reaches: list[dict], notes: list[str], compared: set | None = None, host: str = "", **more) -> dict:
     if host:            # before anything is cut, or what belongs to this host could be cut for another's
         items = [i for i in items if host in (i["host"], *i.get("hosts", ()))]
         reaches = [r for r in reaches if r["host"] == host]
+    items = _fold(items)
     items.sort(key=_order)
     kinds, kept = Counter(i["kind"] for i in items), Counter()
     shown = []
     for i in items:
         kept[i["kind"]] += 1
         if kept[i["kind"]] <= KEEP:
-            shown.append({k: v for k, v in i.items() if k != "text"})
+            shown.append({k: v for k, v in i.items() if k not in ("text", "size")})
     notes = [n for n in notes if n] + [f"{n - KEEP} more lead(s) of the kind '{k}', the last in reading order, are counted and not listed." for k, n in sorted(kinds.items()) if n > KEEP]
     blind = [r["host"] for r in reaches if r["blind"]]
     if blind:
         notes = [f"{', '.join(blind)}: neither Sysmon nor SRUM's network table is there, so nothing is said about when or how much its programs send. That is a gap, not a clean result."] + notes
     # a quiet sentence only for hosts that had enough to judge
-    seen = [r["host"] for r in reaches if r["connections"] >= MIN_TIMES or r["hours"] >= MIN_HOURS or r["commands"] >= MIN_COMMANDS or r["host"] in (compared or ())]
+    seen = [r["host"] for r in reaches if r["judged"] or r["host"] in (compared or ())]
     quiet = "" if items or not seen else (f"Nothing on {host} stood out in what was compared." if host else "Nothing stood out in what was compared.") + (f" That covers {', '.join(seen)} only." if len(seen) < len(reaches) else "")
     if not seen:
         notes = [("This host did not record" if len(reaches) == 1 else "No host recorded") + " enough to judge its timing, its transfers or its commands, so none of them is called unusual. That is not a clean result."] + notes
@@ -445,33 +480,42 @@ def _finish(items: list[dict], reaches: list[dict], notes: list[str], compared: 
 def hunt_host(ev) -> dict:
     """Hunting without an indicator on one host, against its own history: steady connections, unusual transfers, failed logons and commands seen once. Leads only."""
     once, said = _once(ev, _patterns(ev))
-    return _finish(_fold(_timing(ev) + _hourly(ev) + _bytes_own(ev) + _failed({ev.host: ev}) + once), [reach(ev)], [NO_PEERS, said])
+    return _finish(_timing(ev) + _hourly(ev) + _bytes_own(ev) + _failed({ev.host: ev}) + once, [reach(ev)], [NO_PEERS, said])
 
 
 def _fold(items: list[dict]) -> list[dict]:
-    """The same program doing the same on several hosts is one lead, unless it is far more on one of them. So are commands that differ only in their numbers."""
-    out, seen = [], {}
+    """The same program doing the same on several hosts is one lead, unless it is far more on one of them. So are commands that differ only in their numbers.
+
+    Two programs on one host are never one, although their folders level the same (one per user)."""
+    out, groups = [], {}
     for i in items:
         if i["kind"] not in (TIMING, HOURS, BYTES, COMMAND) or FAR_MORE in i["signs"]:
             out.append(i)
             continue
-        what = level(_drive(i["path"]), i["host"]) + (_numbers(i["text"], i["host"]) if i["kind"] == COMMAND else "")
-        key = (i["kind"], what, i.get("to", ""), tuple(i["signs"]))
-        if key in seen:
-            seen[key]["hosts"].append(i["host"])
-            seen[key]["evidence"].append(i["evidence"][0])
+        where = _drive(i["path"])
+        key = (i["kind"], level(where, i["host"]) + (_numbers(i["text"], i["host"]) if i["kind"] == COMMAND else ""), i.get("to", ""), tuple(i["signs"]))
+        n = 0
+        while i["kind"] != COMMAND and groups.get((*key, n), {}).get(i["host"], [where])[0] != where:
+            n += 1
+        groups.setdefault((*key, n), {}).setdefault(i["host"], [where]).append(i)
+    for (kind, *_), by in groups.items():
+        all_ = [i for mine in by.values() for i in mine[1:]]
+        i, hosts, n = max(all_, key=lambda x: x["size"]) if kind == BYTES else all_[0], sorted(by), len(all_)
+        i["hosts"] = hosts
+        out.append(i)
+        if n == 1:
+            continue
+        i["evidence"] = (i["evidence"] + [x["evidence"][0] for x in all_ if x is not i])[:20]
+        if kind == COMMAND:
+            if len({level(x["text"], x["host"]) for x in all_}) == 1:
+                i["statement"] += f" It is the same command on {len(hosts)} hosts: {', '.join(hosts)}."
+            else:
+                i["again"] = n - len(hosts)
+                i["statement"] += f" {n} commands like this one differ only in their numbers" + (f", on {len(hosts)} hosts: {', '.join(hosts)}." if len(hosts) > 1 else ".")
+        elif kind == BYTES:
+            i["statement"] += f" The same program does it on {len(hosts)} hosts: " + ", ".join(f"{x['host']} ({x['value']})" for x in sorted(all_, key=lambda x: (-x["size"], x["host"]))) + "."
         else:
-            seen[key] = i
-            i["hosts"] = [i["host"]]
-            out.append(i)
-    for i in seen.values():
-        n, i["hosts"] = len(i["hosts"]), sorted(set(i["hosts"]))
-        if i["kind"] == COMMAND and n > 1:
-            i["again"] = n - 1
-            i["statement"] += f" {n} commands like this one differ only in their numbers" + (f", on {len(i['hosts'])} hosts: {', '.join(i['hosts'])}." if len(i["hosts"]) > 1 else ".")
-            i["evidence"] = i["evidence"][:20]
-        elif len(i["hosts"]) > 1:
-            i["statement"] += f" The same program does it on {len(i['hosts'])} hosts: {', '.join(i['hosts'])}."
+            i["statement"] += f" The same program does it on {len(hosts)} hosts: {', '.join(hosts)}."
     return out
 
 
@@ -491,10 +535,13 @@ def _logons(evidence: dict) -> tuple[list[dict], str]:
     from .correlate import is_pivot_account
     by: dict = {}
     for h, ev in evidence.items():
-        for e in ev.events:
+        own = _own(ev)
+        for e in _rows(ev.events):
             if e.get("event_id") == 4624 and str(e.get("logon_type")) in ("3", "8", "9", "10") and is_pivot_account(str(e.get("user") or "")) and timeutil.parse(e.get("ts")):
-                src = str(e.get("src_ip") or "").strip("- ") or str(e.get("src_host") or "").strip("- ")
-                by.setdefault(bare(str(e["user"])).lower(), {}).setdefault(src.lower(), []).append((e["ts"], h, e))
+                src = _source(e, own)
+                if not src and str(e.get("src_ip") or "").strip("- "):
+                    continue                # from the host to itself
+                by.setdefault(bare(str(e["user"])).lower(), {}).setdefault(src, []).append((e["ts"], h, e))
     usual = {n: len({h for _, h, _ in _busiest([r for rows in from_.values() for r in rows], True)[0]}) for n, from_ in by.items()}
     items = []
     for name, from_ in by.items():
@@ -502,7 +549,6 @@ def _logons(evidence: dict) -> tuple[list[dict], str]:
         for src, rows in from_.items():
             wide = src and len({h for _, h, _ in _busiest(rows, True)[0]}) >= MIN_SPREAD
             many.append((src, rows)) if wide else rest.extend(rows)
-        others = [v for n, v in usual.items() if n != name]
         for src, rows in many + [("", rest)]:       # an account that goes on from each host it reaches comes from several addresses
             found = []
             while len(found) <= TIMES:
@@ -516,6 +562,7 @@ def _logons(evidence: dict) -> tuple[list[dict], str]:
                 gone = {id(r[2]) for r in near}
                 rows = [r for r in rows if id(r[2]) not in gone]
             all_day = len(found) > TIMES
+            others = [v for n, v in usual.items() if n != name] if found else []
             for hour, hosts, days in found[:1] if all_day else found:
                 day, first = hour[0][0].strftime("%Y-%m-%d"), {}
                 again = [d for d, n in days.items() if d != day and n >= len(hosts) / 2 + 1]
@@ -526,6 +573,28 @@ def _logons(evidence: dict) -> tuple[list[dict], str]:
                                    own="at many times of the day" if all_day else f"around that time on {len(again)} other day(s)", peers=f"other accounts: usually {median(others):.0f} at most" if others else "no other account logged on over the network", account=name, source=src, hosts=hosts, again=len(again) or int(all_day)))
     part = sorted(h for h, ev in evidence.items() if _from(ev, 4624, False))
     return items, f"Logons on {', '.join(part)} were not all kept, so an account may have been on more hosts within an hour than counted here." if part else ""
+
+
+def _odd_commands(role: str, pats: dict) -> list[dict]:
+    """Commands that only one or two of these hosts ran, by stacking's rule."""
+    if len(pats) < MIN_HOSTS:
+        return []
+    items, most = [], 1 if len(pats) < WIDE else 2
+    seen: dict = {}
+    places: dict = {}
+    for h, by in pats.items():
+        for p, rows in by.items():
+            seen.setdefault(p, {})[h] = rows
+            img = level(_drive(rows[0]["image"]), h)
+            places.setdefault(file_name(img), {}).setdefault(img, set()).add(h)
+    for p, found in seen.items():
+        if len(found) > most:
+            continue
+        for h, rows in found.items():
+            img = level(_drive(rows[0]["image"]), h)
+            usual = next((i for i, hs in places[file_name(img)].items() if i != img and "\\" in i and "\\" in img and len(hs) * 2 > len(pats)), "")
+            items.append(_command_lead(h, rows, f"that ran on {len(found)} of {_plural(role, len(pats))}", own=f"{len(rows)} time(s) here", peers=f"{len(found)} of {len(pats)}", name=USUAL_FOLDER + usual if usual else ""))
+    return items
 
 
 def hunt_fleet(evidence: dict, host: str = "") -> dict:
@@ -551,7 +620,9 @@ def hunt_fleet(evidence: dict, host: str = "") -> dict:
         peaks: dict = {}
         for h, by in net.items():
             for path, p in by.items():
-                peaks.setdefault(level(_drive(path), h), {})[h] = (path, *p)
+                mine = peaks.setdefault(level(_drive(path), h), {})
+                if h not in mine or (p[1], path) > (mine[h][2], mine[h][0]):        # one program per user folder: the one that sent more
+                    mine[h] = (path, *p)
         for found in peaks.values() if len(net) >= MIN_HOSTS else ():
             for h, (path, hour, most, _) in found.items():
                 others = [found[x][2] if x in found else 0 for x in net if x != h]
@@ -564,29 +635,16 @@ def hunt_fleet(evidence: dict, host: str = "") -> dict:
                         own[h][path]["signs"].append(FAR_MORE)
                         own[h][path]["statement"] += f" That is far more than its peers: {said}."
                 elif far:
-                    items.append(_lead(BYTES, h, hour, f"{path} sent {_size(most)} in the hour of {hour}; {said}.", [f"{hour} {h} SRUM: {_size(most)} sent"], "Backups, updates and copies between servers look the same.", _signs(path) + [FAR_MORE], path=path, value=_size(most), own="", peers=said))
+                    items.append(_lead(BYTES, h, hour, f"{path} sent {_size(most)} in the hour of {hour}; {said}.", [f"{hour} {h} SRUM: {_size(most)} sent"], "Backups, updates and copies between servers look the same.", _signs(path) + [FAR_MORE], path=path, size=most, value=_size(most), own="", peers=said))
         items += [i for by in own.values() for i in by.values()]
-        # commands: hosts that recorded command lines, in full
-        pats = {h: _patterns(evidence[h]) for h in hosts}
+        # commands and installed services, each among the hosts that recorded them in full: every server logs a service, few log commands
+        every = {h: _patterns(evidence[h]) for h in hosts}
+        pats = {h: {p: r for p, rows in by.items() if (r := [c for c in rows if c["id"] != 7045])} for h, by in every.items()}
+        services = {h: {p: r for p, rows in by.items() if (r := [c for c in rows if c["id"] == 7045])} for h, by in every.items()}
         why = {h: "no command lines recorded" if not pats[h] else "the log was too full to keep every command" if _from(evidence[h], 4688, False) or _from(evidence[h], 1, True) else "" for h in hosts}
         on = [h for h in hosts if not why[h]]
         compared |= (set(on) if len(on) >= MIN_HOSTS else set()) | (set(net) if len(net) >= MIN_HOSTS else set())
-        if len(on) >= MIN_HOSTS:
-            most = 1 if len(on) < WIDE else 2
-            seen: dict = {}
-            places: dict = {}
-            for h in on:
-                for p, rows in pats[h].items():
-                    seen.setdefault(p, {})[h] = rows
-                    img = level(_drive(rows[0]["image"]), h)
-                    places.setdefault(file_name(img), {}).setdefault(img, set()).add(h)
-            for p, found in seen.items():
-                if len(found) > most:
-                    continue
-                for h, rows in found.items():
-                    img = level(_drive(rows[0]["image"]), h)
-                    usual = next((i for i, hs in places[file_name(img)].items() if i != img and "\\" in i and "\\" in img and len(hs) * 2 > len(on)), "")
-                    items.append(_command_lead(h, rows, f"that ran on {len(found)} of {_plural(role, len(on))}", own=f"{len(rows)} time(s) here", peers=f"{len(found)} of {len(on)}", name=USUAL_FOLDER + usual if usual else ""))
+        items += _odd_commands(role, {h: pats[h] for h in on}) + _odd_commands(role, {h: services[h] for h in hosts if not _state(evidence[h], 7045)})
         for h in hosts if len(on) < MIN_HOSTS else [h for h in hosts if h not in on]:       # not compared: this host's own history is what is left
             once, said = _once(evidence[h], pats[h])
             items += once
@@ -614,4 +672,4 @@ def hunt_fleet(evidence: dict, host: str = "") -> dict:
         by, hours = _sent(ev)
         have = {i["path"] for i in items if i["kind"] == HOURS and i["host"] == h}
         items += [i for path, sent in by.items() if path not in have and (h, level(_drive(path), h)) in rare and (i := _hours_lead(h, path, sent, hours, [RARE]))]
-    return _finish(_fold(items), [reach(ev) for ev in evidence.values()], notes, compared, host, groups=groups, host_count=len(evidence))
+    return _finish(items, [reach(ev) for ev in evidence.values()], notes, compared, host, groups=groups, host_count=len(evidence))

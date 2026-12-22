@@ -377,3 +377,66 @@ class TestWhatTheReviewFound:
         assert "gap, not a clean result" in render_hunt_section(hunt_host(host(sysmon=[]))) and render_hunt_section(hunt_host(Evidence(host_name="H"))) == ""
         r = hunt_fleet({"A": host("A", srum=srum({h: 1000 for h in range(48)})), "B": host("B", events=[ran("a.exe")])}, "B")
         assert not r["quiet"] and "did not record enough" in r["note"]
+
+
+class TestTheSecondReview:
+    USUAL = [ran("C:\\Windows\\System32\\a.exe", n) for n in range(120)]
+
+    def test_a_service_install_does_not_make_a_host_a_peer_for_commands(self):
+        svc = {"event_id": 7045, "ts": iso(0), "channel": "System", "cmdline": "C:\\Windows\\System32\\s.exe", "detail": "s"}
+        fleet = {f"S{n}": host(f"S{n}", events=[svc] + ([ran(f"C:\\Windows\\System32\\{c}.exe") for c in "abcdefgh"] if n == 0 else [])) for n in range(6)}
+        r = hunt_fleet(fleet)
+        assert not r["items"] and not r["quiet"] and "S1 (no command lines recorded)" in r["note"]
+        fleet["S2"].events.append({**svc, "cmdline": "C:\\Windows\\System32\\odd.exe"})
+        assert ["1 of 6"] == [i["peers"] for i in hunt_fleet(fleet)["items"]]
+
+    def test_the_largest_transfer_leads_and_each_host_keeps_its_amount(self):
+        fleet = {f"S{n}": host(f"S{n}", srum=srum({**{h: 0 for h in range(48)}, 5: mib << 20})) for n, mib in enumerate((60, 921600, 70))}
+        i = hunt_fleet(fleet)["items"][0]
+        assert i["host"] == "S1" and "S1 (900.0 GiB), S2 (70.0 MiB), S0 (60.0 MiB)" in i["statement"]
+        one = hunt_fleet(fleet, "S0")["items"]
+        assert [(x["host"], x["value"]) for x in one] == [("S0", "60.0 MiB")]
+
+    def test_two_users_programs_on_one_host_stay_two(self):
+        al, bo = "C:\\Users\\al\\AppData\\r.exe", "C:\\Users\\bo\\AppData\\r.exe"
+        rows = lambda p, mib: srum({**{h: 0 for h in range(48)}, 5: mib << 20}, p)       # noqa: E731
+        r = hunt_host(host(srum=rows(al, 60) + rows(bo, 921600)))
+        assert {i["value"] for i in r["items"]} == {"60.0 MiB", "900.0 GiB"}
+        for order in (1, -1):
+            two = [srum({h: 900 << 30 for h in range(48)}, al), srum({h: 1000 for h in range(48)}, bo)][::order]
+            fleet = {f"S{n}": host(f"S{n}", srum=two[0] + two[1] if n == 2 else srum({h: 1000 for h in range(48)})) for n in range(6)}
+            assert [i["value"] for i in hunt_fleet(fleet)["items"] if i["kind"] == BYTES] == ["900.0 GiB"]
+
+    def test_the_same_command_on_two_hosts_is_not_moved_down(self):
+        fleet = {f"S{n}": host(f"S{n}", events=[ran("C:\\Windows\\System32\\a.exe")] + ([ran("C:\\Users\\Public\\e.exe go")] if n < 2 else [ran("C:\\ProgramData\\adm.exe go")] if n == 3 else [])) for n in range(8)}
+        first = hunt_fleet(fleet)["items"][0]
+        assert "same command on 2 hosts: S0, S1" in first["statement"] and "differ only" not in first["statement"]
+
+    @pytest.mark.parametrize("ip", ["127.0.0.1", "::1", "::ffff:127.0.0.1"])
+    def test_a_host_that_reaches_itself_is_not_one_address_everywhere(self, ip):
+        fleet = {f"S{n}": host(f"S{n}", events=failed([1, 2, 3, 4], ip) + [logon("svc", n, ip=ip)]) for n in range(6)}
+        assert not hunt_fleet(fleet)["items"]
+        assert "from h itself" in hunt_host(host(events=failed(range(30), ip)))["items"][0]["statement"].lower()
+
+    def test_a_steady_address_does_not_hide_the_ones_in_turn(self):
+        turn = [r for n in range(60) for r in net([300 * n + 40], EVIL, f"203.0.113.{100 + (n * 7919 % 101) % 20}")]
+        r = hunt_host(host(sysmon=net(range(0, 36000, 1800), EVIL) + turn))
+        assert len(r["items"]) == 2 and any("in turn" in i["to"] for i in r["items"])
+
+    def test_a_start_that_one_log_kept_in_full_counts(self):
+        cmd = "C:\\Users\\Public\\r.exe"
+        ev = host(events=self.USUAL + [ran(cmd, 300)], sysmon=[{"event_id": 1, "ts": iso(300), "image": cmd, "command_line": cmd}], coverage=capped(1, 5000, "Microsoft-Windows-Sysmon/Operational"))
+        assert kinds(hunt_host(ev)) == [COMMAND]
+
+    def test_nothing_judged_is_never_quiet(self):
+        r = hunt_host(host(sysmon=net(range(0, 5800, 290)), coverage=capped(3, 5900, "Microsoft-Windows-Sysmon/Operational")))
+        assert not r["items"] and not r["quiet"] and "did not record enough" in r["note"]
+
+    def test_a_spray_is_not_called_an_old_password(self):
+        spray = [e for n in range(300) for e in failed([5000 + 400 * n], user=f"u{n}")]
+        i = hunt_host(host(events=failed(range(0, 1200, 60), user="svc") + spray))["items"][0]
+        assert "301 different accounts" in i["statement"] and "old password" not in i["caveat"]
+
+    def test_odd_rows_and_big_numbers(self):
+        ev = host(srum=[None, 5] + srum({5: 10 ** 400, **{h: 1 for h in range(10, 60)}}), sysmon=[None, "x"], events=[None], coverage={"events": [{"log": None, "event_id": 3, "complete": False, "repeats_not_kept": 5}], "sources": []})
+        assert hunt_host(ev)["present"]

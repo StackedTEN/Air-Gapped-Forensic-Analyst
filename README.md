@@ -230,7 +230,7 @@ WEB-01 is a DMZ web server whose clock is set an hour wrong, the way a server wi
 
 ### Ask questions across the whole case
 
-The grounding contract holds across hosts. `case-ask` sends a question to nineteen deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
+The grounding contract holds across hosts. `case-ask` sends a question to twenty deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
 
 ```bash
 python -m afa.cli case-ask "Where else does A94A8FE5CCB19BA61C4C0873D391E987982FBBD3 appear?" --packages examples/sample-case
@@ -362,6 +362,17 @@ python -m afa.cli case --packages <packages> --vpn logs/ --vpn-zone -06:00 --vpn
 
 It reads Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. A logon that reached the entry host shortly before the first activity there, or that used an account which later moved between the hosts, is marked as a possible start, with the outside address, its rejected logins and its other sessions. It is a lead: it never changes the root cause or the attack path. A line without a zone or a year is shown as written and joined to nothing until you give them. SonicWall's log does not say which inside address a user got, and AFA says so. The [field guide](docs/field-guides/v3.0.md) lists the messages it reads and what they prove.
 
+### Linux hosts: what a UAC collection shows
+
+Run [UAC](https://github.com/tclahr/uac) on the host yourself and give AFA the archive, or a folder with several:
+
+```bash
+python -m afa.cli linux <uac-host-linux-time.tar.gz> --linux-year 2026
+python -m afa.cli case --packages <packages> --linux <folder of archives> --linux-year 2026
+```
+
+AFA reads logins and rejected logins (`auth.log` or `secure`, `wtmp`, `btmp`), shell histories and sudo commands, cron tables, systemd units and start files, keys and accounts. It lists what stands out: a shell connected to another machine, a download that is run at once, a stopped log, a changed key file, a login after many rejected ones. In a case it says which compromised Windows host a login came from. All of it is leads, because root can change these files and administrators do such things too. Older syslog lines have no year, so you give it. The zone comes from the host's own setting. Commands are shown without words that could be a secret. The [field guide](docs/field-guides/v3.0.md) has the details.
+
 ### ESXi hosts: what was typed before the servers went down
 
 When an intruder encrypts virtual machines from the ESXi host, the machines themselves record nothing. The host's own logs do. Give AFA a folder of logs per host, or its support bundle:
@@ -465,6 +476,7 @@ afa/memory.py     an existing Volatility 3 run, read offline beside a package
 afa/journal.py    a Velociraptor collection's change journal and $MFT, read beside a package
 afa/vpn.py        VPN logs, and the Windows logons that came from the addresses they gave out
 afa/esxi.py       ESXi host logs: logins, typed commands, servers stopped, and where the login came from
+afa/linux.py      Linux hosts from UAC collections: logins, commands, what runs by itself, keys and accounts
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have
 afa/intel.py      parse + classify an analyst's intel / IOC list for the fleet sweep
 afa/sysmon.py     Sysmon resolvers (optional): injection, side-loading, C2, persistence
@@ -483,7 +495,7 @@ afa/cli.py        ask · repl · report · attack · brief · rootcause · verif
                   intake · register-verify · memory · journal · vpn · esxi
 ```
 
-The tools are the substance. They're plain functions over the parsed evidence, 56 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `service_installs`, `explicit_credentials`, `logon_sessions`, `collection_coverage`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `sysmon_events`, `process_injection`, `image_loads`, `dns_queries`, `sysmon_network`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, `map_attack`, and (v2.8) `event_source`, `defender_detections`, `inbound_rdp`, `group_changes` (privileged groups recognized by well-known SID or RID first, since group names are localized), `dc_authentication` (RC4 service tickets and every failure with its status code's meaning), `directory_changes` (replication rights named from their GUIDs, Group Policy objects called out), `share_access` and `powershell_engine` (hidden or encoded launches decoded), and (v2.9) `amcache_entries`, `srum_usage` (bytes sent per program and account, with the period and the limits stated), `execution_evidence` (which programs ran and which were only present), `collection_sources` (what was denied, locked or off) and `privilege_escalation` (admin-group adds, DCSync, NTDS theft and Kerberoasting, each a finding or a lead with what it still needs), `attacker_toolkit`, `staging_exfiltration` and `encryption_activity`, and (v2.11) `memory_analysis` (an existing Volatility 3 run) and `live_memory` (what each running process had mapped), and (v2.13) `process_memory` (code that was put into a process or changed there) and `lsa_packages` (what Windows is told to load into LSASS, and who signed it), and (v2.12) `file_journal` (deleted, renamed and new files from the change journal). `logon_sessions` names each remote logon's account local or domain with its auth package; `collection_coverage` reports how far back the event log was read; the five Sysmon tools read `sysmon.json` when a host ran Sysmon and otherwise report `present: false` rather than a false all-clear. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The nineteen case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).
+The tools are the substance. They're plain functions over the parsed evidence, 56 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `service_installs`, `explicit_credentials`, `logon_sessions`, `collection_coverage`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `sysmon_events`, `process_injection`, `image_loads`, `dns_queries`, `sysmon_network`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, `map_attack`, and (v2.8) `event_source`, `defender_detections`, `inbound_rdp`, `group_changes` (privileged groups recognized by well-known SID or RID first, since group names are localized), `dc_authentication` (RC4 service tickets and every failure with its status code's meaning), `directory_changes` (replication rights named from their GUIDs, Group Policy objects called out), `share_access` and `powershell_engine` (hidden or encoded launches decoded), and (v2.9) `amcache_entries`, `srum_usage` (bytes sent per program and account, with the period and the limits stated), `execution_evidence` (which programs ran and which were only present), `collection_sources` (what was denied, locked or off) and `privilege_escalation` (admin-group adds, DCSync, NTDS theft and Kerberoasting, each a finding or a lead with what it still needs), `attacker_toolkit`, `staging_exfiltration` and `encryption_activity`, and (v2.11) `memory_analysis` (an existing Volatility 3 run) and `live_memory` (what each running process had mapped), and (v2.13) `process_memory` (code that was put into a process or changed there) and `lsa_packages` (what Windows is told to load into LSASS, and who signed it), and (v2.12) `file_journal` (deleted, renamed and new files from the change journal). `logon_sessions` names each remote logon's account local or domain with its auth package; `collection_coverage` reports how far back the event log was read; the five Sysmon tools read `sysmon.json` when a host ran Sysmon and otherwise report `present: false` rather than a false all-clear. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The twenty case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).
 
 ## Extending it
 
@@ -510,6 +522,7 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 On the way to v3.0, beyond Windows:
 
+- **Linux hosts from UAC collections.** Logins, rejected logins, commands that stand out, cron and systemd entries, new accounts and keys (`afa linux`, `case --linux`, `case_linux`, the console and the campaign report). Leads only.
 - **VPN logs.** Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. The address a VPN gave out is joined to the Windows logons from it, within the session's time (`afa vpn`, `case --vpn`, `case_vpn`, the console and the campaign report).
 - **ESXi host logs.** Logins, typed commands, servers stopped and snapshots removed, from auth.log, shell.log, hostd.log and vobd.log or a support bundle (`afa esxi`, `case --esxi`, `case_esxi`, the console and the campaign report).
 
@@ -584,7 +597,7 @@ Shipped in v2.3:
 
 What's next (the build order is in [the build plan](docs/build-plan/plan.md)):
 
-- **v3.0, beyond Windows.** Linux and the vCenter appliance through UAC collections, and vCenter events. VPN logs and ESXi host logs are done.
+- **v3.0, beyond Windows.** The vCenter appliance through UAC collections, and vCenter events. VPN logs, ESXi host logs and Linux hosts are done.
 - **v3.1, the engagement.** Scoping intake and a first collection plan, plain-English collection runbooks for the customer's staff, tracked evidence requests, containment advice tied to findings, and a Word/PDF report written for both technical and non-technical readers.
 - **Engagement output (with v3.1).** An IOC block-list export for the SOC and a stakeholder timeline readout, generated from the same grounded results.
 - **A fanned-out live run ([ready to run](docs/lab-check.md), not done).** The same collector against two or three real lab hosts over WinRM, producing genuine cross-host 4624s, to confirm the fields and clock offsets end to end in the field, not just in CI.

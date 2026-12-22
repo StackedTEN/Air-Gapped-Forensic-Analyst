@@ -90,7 +90,7 @@ The owner requires both (2026-12-22): the product must find injected code, hidde
 
 ### v3.0 Beyond Windows
 
-Items 1 and 2 are done.
+Items 1 and 2 are done. Of item 3, Linux hosts are read; the vCenter appliance is not.
 
 1. **VPN logs** from SonicWall, Cisco ASA, FortiGate, GlobalProtect and NetScaler. Join the address a VPN assigned to the source address in Windows 4624s, within the session's time, so the path can start at the VPN login.
 2. **ESXi**: auth.log, shell.log, hostd.log, vobd.log and vpxa.log.

@@ -169,6 +169,15 @@ def case_esxi(case: Case) -> dict:
     return {**v, "present": True}
 
 
+def case_linux(case: Case) -> dict:
+    """The Linux hosts of the case, from UAC collections: logins and where they came from, commands and scheduled entries that stand out, new accounts and keys. Leads only."""
+    v = case.campaign.get("linux")
+    if not v:
+        return {"count": 0, "present": False, "hosts": [], "limits": [
+            "No Linux collection was given (afa case --packages <packages> --linux <UAC archives>), so nothing is known about Linux hosts. That is not a clean result."]}
+    return {**v, "present": True}
+
+
 def _memory_tier(case: Case, read) -> dict:
     results = {h: read(ev) for h, ev in case.evidence.items()}
     same: dict[tuple, set] = {}
@@ -614,6 +623,7 @@ _CASE_REGISTRY = {
     "case_process_memory": (case_process_memory, {}),
     "case_vpn": (case_vpn, {}),
     "case_esxi": (case_esxi, {}),
+    "case_linux": (case_linux, {}),
     "case_shared_indicators": (case_shared_indicators, {
         "kind": {"type": "string", "description": "c2, hash or account (omit for all)"}}),
     "case_find_indicator": (case_find_indicator, {

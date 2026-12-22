@@ -699,8 +699,9 @@ def _ago(seconds: float) -> str:
 
 def sentence(r: dict) -> str:
     """One joined logon in one plain sentence."""
+    who = f"an account of the same name ({r['account']})" if r["same_name"] else r["account"]
     s = (f"{r['user']} logged in to the VPN ({r['vendor']}) at {r['vpn_login']} from {r['public_ip'] or 'an address that is not in the log'} and got {r['assigned_ip']}. From that address, "
-         f"{f"an account of the same name ({r['account']})" if r['same_name'] else r['account']} logged on to {r['host']} {r['logons']} time(s), first at {r['first']}")
+         f"{who} logged on to {r['host']} {r['logons']} time(s), first at {r['first']}")
     if r["outside"]:
         s += f", {'' if r['outside'] == r['logons'] else str(r['outside']) + ' of them '}within five minutes outside the session as logged"
     if r["note"]:

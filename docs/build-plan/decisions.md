@@ -2,6 +2,16 @@
 
 Newest entry first.
 
+## 2026-12-22: Linux hosts from UAC
+
+- **Everything is a lead, and nothing maps to a technique.** The files can be changed by root, their clock was not measured, and an administrator downloads scripts, adds keys and clears a history too. A finding would need a second source, such as the audit log or the journal, which are not read yet.
+- **A login never becomes a pivot**, as with ESXi hosts. It stands beside the attack path with the case host it came from.
+- **Commands are always shown by their known words, options, paths and addresses.** The ESXi reader does this only for commands that may hold a secret. On Linux any program can take one, and a review got eight of them past the narrower rule.
+- **The names of rejected logins are left out.** People type passwords into the name field.
+- **The host's own zone file dates its log lines**, because it is evidence from that host. The year is still the operator's to give.
+- **Rejected logins are counted once**, though `auth.log` and `btmp` both record them.
+- **The live response folder of UAC is not read yet.** Its file names were not all found in the published documentation. The copied system files are the stronger evidence.
+
 ## 2026-12-22: the change journal in our own collector
 
 - **The collector saves raw records and the analyzer decodes them.** Decoding on the host would be slow in PowerShell, and another examiner can check the raw file with another tool.
@@ -12,7 +22,7 @@ Newest entry first.
 
 ## 2026-12-22: reading process memory
 
-- **LSASS is not read.** The plan allows its code pages, the scheduled task's instructions forbid any read. A file in a repository cannot loosen the task's own rule, so the stricter one holds until the owner changes it. LsaIso, which keeps LSASS's secrets apart, is treated the same way.
+- **LSASS is not read.** The plan allows its code pages, the scheduled task's instructions forbid any read. A file in a repository cannot loosen the task's own rule, so the stricter one held for this build. The owner has since confirmed the check, and a run whose own instructions allow it builds it. LsaIso, which keeps LSASS's secrets apart, is treated the same way.
 - **Windows says which code pages changed.** The first write to a page of a loaded file gives the process its own copy, and Windows reports that. Only those pages are compared with the disk, plus the page where each file starts. That keeps the reads to about 37 MiB for 118 processes. Its price: content mapped under a file's name, unchanged where the file starts, can be missed. The output says so.
 - **Two finding rules.** Replaced code counts only in a file signed as part of Windows and only where a thread starts. The folder is not enough, because printer drivers live in System32 and protect themselves.
 - **A short jump into Program Files is a patch, not a lead**, unless it changes a function that reports to the antimalware scan or to event tracing. Security products do change those, and an analyst should still look.

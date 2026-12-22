@@ -2,6 +2,24 @@
 
 Newest entry first.
 
+## 2026-12-22, third run: v2.13 and v2.14 done, Linux hosts read
+
+- **v2.13, reading process memory** (pull request 30): with its own switch, the collector compares the code of every loaded program file with the file on disk and looks at what unexplained executable memory starts like. Read-only, no contents kept. On the Windows runner: 118 processes in 31 seconds, a harmless program that changes its own memory is found, and nothing else on the clean host stands out. The packages set up for LSASS are always listed with their signers.
+- **LSASS itself is not read yet.** This run was started with instructions that forbid any read of it, so it was left out. During the run the plan was updated: the owner confirmed the check of its code pages. A run whose own instructions allow it builds it.
+- **v2.14, the change journal in our own collector** (pull request 31): about 318,000 records on the Windows runner, loaded in 3 seconds, with paths put together for folders that were renamed or are gone. The encryption that the collector's unit tests imitate is found and dated from it. Velociraptor is optional now.
+- **v3.0 item 3, Linux hosts from UAC collections** (this pull request): logins, commands, cron and units, keys and accounts, as leads beside the attack path. The vCenter appliance part of the item is not done.
+- **Fixed on the way:** the VPN reader did not load on Python 3.10 and 3.11, which the project supports. Zone names such as `America/Chicago` did not work on Windows, which has no list of them: `tzdata` is now installed there. **Update an existing installation with `pip install -r requirements.txt`.**
+- **Tests:** 1427 pass on Python 3.13 and 3.10, with PowerShell. Fresh reviewers went over each part twice. The points that were defects were fixed, or their limit is stated.
+
+Known limits:
+
+- The process memory reader ran with Defender's real-time protection off, and never beside an EDR. No 32-bit process was on the runner, so that path has only seen made-up data.
+- Content mapped under a file's name can be missed when it is unchanged where the file starts. The output says so.
+- The journal reader reads the newest 128 MB of a drive, and not the `$MFT` records of deleted files.
+- The Linux reader has never seen a real UAC collection. It does not read the systemd journal, the audit log, `sudoers` or UAC's live response folder, and names them when they are there.
+
+Next, in the plan's order: LSASS's code pages (v2.13 item 3), then v2.15 (was LSASS dumped, and what a reboot would erase), then the vCenter appliance (rest of v3.0 item 3), item 4 (vCenter events) and v3.1. The lab check still waits for the owner.
+
 ## 2026-12-22, second run: v2.11 and v2.12 done, a clean host reads as one, v3.0 items 1 and 2 done
 
 - **v2.11, the live memory tier** (pull request 23): mapped program files, executable memory no file explains, threads that start in it and handles to LSASS, through Windows' own query calls. Off unless asked for. It never reads process memory. The Windows workflow ran it over WinRM: 118 of 132 processes in 2.1 seconds. The Volatility output is now in the console and the report too.

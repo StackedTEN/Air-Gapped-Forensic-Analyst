@@ -2675,7 +2675,7 @@ if ($ComputerName) {
     Write-Host ("collecting from {0} host(s), up to {1} at a time ..." -f $sessions.Count, $ThrottleLimit)
     $started = (Get-Date).ToUniversalTime().ToString('o')
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
-      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, [bool]$NoLsassRead
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead)
     Wait-Job -Job $job | Out-Null
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location

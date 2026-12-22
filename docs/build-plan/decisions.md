@@ -2,6 +2,16 @@
 
 Newest entry first.
 
+## 2026-12-22: LSASS's code
+
+- **A read is refused inside the one function that reads**, not by its callers. It lets through pages that can run and the first page of a loaded file. Windows is asked again after the read, and what stopped being code in between is wiped.
+- **LSASS's process block is a data page**, so its own program is found by its name among the loaded files. Import tables and jump slots in data are left alone too. The price: a hook that only changes a table of addresses does not show.
+- **A file's code page that can be written is not read in LSASS**, because it may hold data. Its protection alone is a lead.
+- **Executable memory of no file is read**, one page and 512 bytes at a thread start, though it could hold data too. That is where injected code is, and nothing of it is kept.
+- **LSASS is known by its number in the registry (`LsaPid`)** as well as by its path. A program file can be renamed while it runs, and by its path alone LSASS would then have been read like any other process.
+- **LSASS comes last, with 15 % of the time kept for it.** A security product may end the script over it, and the rest should be done by then. `-NoLsassRead` leaves it out.
+- **All files LSASS has loaded are listed with their signers.** That shows a package added without a registry entry.
+
 ## 2026-12-22: Linux hosts from UAC
 
 - **Everything is a lead, and nothing maps to a technique.** The files can be changed by root, their clock was not measured, and an administrator downloads scripts, adds keys and clears a history too. A finding would need a second source, such as the audit log or the journal, which are not read yet.

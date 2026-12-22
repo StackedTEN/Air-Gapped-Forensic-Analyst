@@ -209,7 +209,10 @@ def validate(pkg: Path, args) -> None:
             print(f"   LSASS changed: {p['changed']}; regions: {p['regions']}; starts: {p['thread_starts']}")
         if inside:
             check("LSASS's code was compared with its files", len(inside) == 1 and inside[0]["files_compared"] > 30 and inside[0]["files_compared"] == inside[0]["files_loaded"] and not inside[0]["error"])
-            check("nothing in the LSASS of a clean host stands out", not [i for i in r["items"] if i["pid"] == inside[0]["pid"]])
+            check("nothing in the LSASS of a clean host stands out", not inside[0]["changed"] and not inside[0]["regions_total"] and not inside[0]["thread_starts"] and not inside[0]["threads_unread"]
+                  and "In the code of LSASS that was compared, nothing was changed," in r["quiet"], r["quiet"])
+            check("the files LSASS has loaded are listed with who signed them", len(lsa["files_loaded"]) > 30 and all(x["signature"] == "Valid" and x["microsoft"] and x["signer"] for x in lsa["files_loaded"])
+                  and "Every file LSASS had loaded is signed" in lsa["quiet"], str([x for x in lsa["files_loaded"] if x["signature"] != "Valid"])[:900])
             check("the source row says what was read in LSASS", "in LSASS code and file headers only" in tier.get("detail", ""), tier.get("detail", ""))
         else:
             check("LSASS refused, and that is recorded", len(refused) == 1 and refused[0]["state"] == "denied" and "LSASS was not read" in tier.get("detail", ""), str(refused))

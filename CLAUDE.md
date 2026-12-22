@@ -323,7 +323,8 @@ to survive another examiner checking it. These are invariants, each with a test:
 - **It only reads.** Rights: 0x410 (query and read), 0x1000, and 0x40 for threads. Never add a call that writes, allocates, protects, suspends, starts, duplicates,
   dumps or loads a driver. A test lists the rights and the calls. All reads go through `Read-Memory`, so all of them are counted.
 - **In LSASS only code is read**: pages that can run, and the first page of each loaded file. Its data pages, where credentials live, are never read. `Test-CodePage` inside `Read-Memory` enforces it, so
-  no caller can ask for more; never add a read beside it. Its process block is a data page too, so its own program is found by name. No part of LSASS is hashed, a section that is code and data in one is left alone,
+  no caller can ask for more; never add a read beside it. It asks before and after the read and wipes what stopped being code in between. A file's page that can be written is not read either; executable memory of no file is (one page, 512 bytes at a thread start).
+  LSASS is known by the number in `Lsa\LsaPid` as well as by its path, because its file can be renamed. Its process block is a data page too, so its own program is found by name. No part of LSASS is hashed, a section that is code and data in one is left alone,
   and it comes last. LsaIso is never opened for reading. LSASS is never dumped, not even in a test. Executable memory no file explains is always a lead there.
 - **No memory content is kept**: addresses, sizes, hashes and the name of each check. `Read-Memory` asks Windows about every page first: a guard page is never read,
   because reading would use it up. A value read as an address is kept only when it is one.
@@ -500,7 +501,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1427 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1445 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

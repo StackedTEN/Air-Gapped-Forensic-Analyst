@@ -231,8 +231,11 @@ function Test-OnDisk([string]$path) {
   }
 }
 
+# The process number Windows itself keeps for LSASS, whatever its file is called; 0 when it does not say
+function Get-LsaPid { try { return [int](Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name LsaPid -ErrorAction Stop).LsaPid } catch { return 0 } }
+
 # $threadMap: process number -> its thread numbers, from one snapshot of the system
-function Read-LiveMemory($api, $known, [int]$seconds, $deviceMap, $threadMap, [string]$lsassPath) {
+function Read-LiveMemory($api, $known, [int]$seconds, $deviceMap, $threadMap, [string]$lsassPath, [int]$lsaPid = 0) {
   $clock = [System.Diagnostics.Stopwatch]::StartNew(); $limitMs = 1000.0 * $seconds
   $out = [ordered]@{ asked_seconds = $seconds; seconds = 0; complete = $true; read_at = (Get-Date).ToUniversalTime().ToString('o')
                      processes_listed = 0; processes_read = 0; not_read = @(); processes = @(); modules = @(); lsass = $null }
@@ -246,14 +249,16 @@ function Read-LiveMemory($api, $known, [int]$seconds, $deviceMap, $threadMap, [s
     if ($h -eq [IntPtr]::Zero) { continue }
     try { $paths[[int]$k.pid] = Get-ImagePath $api $h } finally { [void]$api::CloseHandle($h) }
   }
-  # Every process that may be LSASS is left alone: one of that name whose path was not read, or
-  # is in any System32 folder. Only a namesake known to run from elsewhere is read like the rest.
+  # Every process that may be LSASS is left alone: the one Windows names as LSASS ($lsaPid), and one
+  # of that name whose path was not read or is in any System32 folder, a renamed file included. Only
+  # a namesake from elsewhere is read like the rest, and only while the real one is known.
+  $known1 = $lsaPid -gt 0 -or @($paths.Values | Where-Object { $_ -ieq $lsassPath }).Count -gt 0
   foreach ($k in $list) {
-    if ("$($k.name)" -ine 'lsass.exe') { continue }
-    $where = "$($paths[[int]$k.pid])"
-    if ($where -and $where -ine $lsassPath -and $where -notlike '*\System32\lsass.exe') { continue }
+    $where = "$($paths[[int]$k.pid])"; $is = $lsaPid -gt 0 -and [int]$k.pid -eq $lsaPid
+    if (-not $is -and "$($k.name)" -ine 'lsass.exe' -and $where -notlike '*\System32\lsass*') { continue }
+    if (-not $is -and $known1 -and $where -and $where -notlike '*\System32\lsass*') { continue }
     $lsass[[int]$k.pid] = $where
-    if (-not $lsassPid -or $where -ieq $lsassPath) { $lsassPid = [int]$k.pid }
+    if ($is -or ($lsassPid -ne $lsaPid -or -not $lsaPid) -and (-not $lsassPid -or $where -ieq $lsassPath)) { $lsassPid = [int]$k.pid }
   }
   if ($lsassPid) { $out.lsass = Read-LsassHandles $api $lsassPid $clock $limitMs }
   else { $out.lsass = [ordered]@{ pid = 0; state = 'absent'; detail = 'no process runs from the LSASS path'; holders = @() } }
@@ -306,6 +311,6 @@ foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
   try { $threadMap[[int]$p.Id] = @(foreach ($t in $p.Threads) { [int]$t.Id }) } catch { } finally { $p.Dispose() }
 }
 $native = Get-NativeProcessApi
-$result = Read-LiveMemory $native $Known $Seconds (Get-DeviceMap $native) $threadMap (Join-Path $env:WINDIR 'System32\lsass.exe')
+$result = Read-LiveMemory $native $Known $Seconds (Get-DeviceMap $native) $threadMap (Join-Path $env:WINDIR 'System32\lsass.exe') (Get-LsaPid)
 $result.debug_privilege = $privilege
 $result

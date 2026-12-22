@@ -17,7 +17,7 @@ from afa.gui import create_app
 from afa.loader import Evidence
 from afa.lsa import lsa_packages
 from afa.package import load_package
-from afa.procmem import CODE, DATA, HIDDEN, IN_LSASS, OTHER, OWN, SHUT, START, process_memory
+from afa.procmem import CODE, DATA, HIDDEN, IN_LSASS, OTHER, SLEEPS, OWN, SHUT, START, process_memory
 from afa.providers import CaseOfflinePlanner, OfflinePlanner
 from afa.report import render_html
 from afa.tools import map_attack
@@ -45,6 +45,8 @@ class TestTheCollector:
         body = SCRIPT[SCRIPT.index("function Read-Memory("):SCRIPT.index("function Get-AddressOwner(")]
         assert body.index("$c.code_only -and -not (Test-CodePage $m $address $n)") < body.index("::ReadProcessMemory(")
         assert "code_only = [bool]$isLsass; withheld" in SCRIPT and SCRIPT.count("LsaIso holds credentials for LSASS: its memory is never read") == 1
+        # a cast without its own parentheses is passed on as the text "[bool]False", which counts as true
+        assert not re.search(r"[, ]\[bool\]\$NoLsassRead", COLLECTOR.replace("no_lsass_read = [bool]$NoLsassRead", ""))
         assert "[switch]$NoLsassRead" in COLLECTOR and "no_lsass_read = [bool]$NoLsassRead" in COLLECTOR
 
     def test_off_unless_asked_and_only_beside_the_live_tier(self):
@@ -273,7 +275,7 @@ class TestWhatItCannotSay:
 
 
 def inside(**kw):
-    return proc(pid=612, name="lsass.exe", path=W + "lsass.exe", code_only=True, regions_total=len(kw.get("regions", [])), regions_looked_at=len(kw.get("regions", [])), **kw)
+    return proc(pid=612, name="lsass.exe", path=W + "lsass.exe", code_only=True, listed_whole=True, regions_total=len(kw.get("regions", [])), regions_looked_at=len(kw.get("regions", [])), **kw)
 
 
 def held(name, signature="Valid", microsoft=True, folder=W):
@@ -283,12 +285,36 @@ def held(name, signature="Valid", microsoft=True, folder=W):
 class TestLsass:
     def test_a_clean_one_is_quiet_and_says_what_was_read(self):
         r = process_memory(host(proc(), inside(loaded_files=[held("lsasrv.dll")])))
-        assert not r["items"] and r["lsass_read"] and "In the code of LSASS that was read, nothing was changed" in r["quiet"] and "never its data" in r["note"]
-        assert any("never a data page" in x and "whether credentials were taken does not" in x for x in r["limits"]) and "LSASS was not read" not in r["note"] + " ".join(r["limits"])
+        assert not r["items"] and r["lsass_read"] and "In the code of LSASS that was compared, nothing was changed," in r["quiet"] and "never its data" in r["note"]
+        assert any("never a data page" in x and "hether credentials were taken does not show" in x for x in r["limits"]) and "LSASS was not read" not in r["note"] + " ".join(r["limits"])
 
     def test_in_part_is_never_said_as_all(self):
         r = process_memory(host({**inside(), "complete": False}))
         assert "Not all of it could be read" in r["quiet"] and "nothing was changed" not in r["quiet"]
+        for part in ({"threads_unread": 3}, {"files_compared": 8}, {"left_out": [{"path": "C:\\gone.dll", "why": "not found"}], "complete": False}):
+            r = process_memory(host({**inside(), **part}))
+            assert "nothing was changed" not in r["quiet"], part
+        assert "Not compared in LSASS: C:\\gone.dll (not found)" in r["note"]
+
+    def test_a_lead_shared_with_another_process_is_not_quiet_here(self):
+        hook = changed(runs=[run(into="C:\\ProgramData\\evil.dll")])
+        r = process_memory(host(proc(changed=[hook]), inside(changed=[dict(hook)])))
+        assert len(r["items"]) == 1 and "lsass.exe (612)" in r["items"][0]["statement"] and "LSASS" not in r["quiet"]
+
+    def test_a_security_products_patch_is_named_not_hidden(self):
+        r = process_memory(host(inside(changed=[changed(runs=[run(into="C:\\Program Files\\EDR\\h.dll")])])))
+        assert not r["items"] and r["patches"] and "apart from the patches named above" in r["quiet"]
+
+    def test_code_that_cannot_run_is_a_lead(self):
+        ev = host(inside(changed=[changed(odd_protection=[{"section": ".text", "protect": "read/write", "size": 8192}])]))
+        assert shown(ev) == [(SLEEPS, "lead", "")] and "LSASS" not in process_memory(ev)["quiet"]
+
+    def test_a_list_that_is_not_whole_supports_no_absence(self):
+        for part in ({"files_unnamed": 3}, {"listed_whole": False}, {"error": "it broke"}):
+            ev = host({**inside(loaded_files=[held("lsasrv.dll")]), **part})
+            ev.registry = [lsa("sso", microsoft=False)]
+            r = lsa_packages(ev)
+            assert "did not have" not in str(r["items"]) and "Every file" not in r["quiet"] and "not all of them" in r["note"], part
 
     def test_refused_is_not_clean(self):
         r = process_memory(host(proc(), not_read=[{"pid": 612, "name": "lsass.exe", "state": "denied"}]))

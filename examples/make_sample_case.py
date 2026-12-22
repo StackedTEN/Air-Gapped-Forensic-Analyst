@@ -580,7 +580,7 @@ def process_memory(host: str) -> dict:
                                [region("0x7ff9a1200000", 393216, "other", "execute/read"), region("0x7ff9a1300000", 65536, "other")], changed=[amsi]),
                           proc(3320, "svchost.exe", "C:\\Users\\Public\\svchost.exe", "2026-05-02T09:12:30Z", 41, [region("0x1f0000", 262144, "program file, first mark erased")],
                                [{"tid": 3388, "start": "0x1f0040", "state": "read", "looks": "code", "reads_process_block": True, "jumps_to": "", "jumps_to_file": ""}]),
-                          {**proc(612, "lsass.exe", w + "lsass.exe", "2026-05-02T08:00:00Z", 4), "code_only": True, "reads_withheld": 0,
+                          {**proc(612, "lsass.exe", w + "lsass.exe", "2026-05-02T08:00:00Z", 4), "code_only": True, "reads_withheld": 0, "listed_whole": True, "left_out": [],
                            "loaded_files": [{"path": w + f, "signature": "Valid", "signer": "CN=Microsoft Windows", "microsoft": True} for f in ("kerberos.dll", "lsass.exe", "lsasrv.dll", "ntdll.dll")]}],
             "files_not_compared": [], "totals": {"reads": 402, "reads_refused": 0, "reads_left_alone": 0, "bytes_read": 2424832, "code_pages_asked": 18400, "code_pages_compared": 9,
                                                  "pages_not_resident": 0, "files_on_disk": 236}}

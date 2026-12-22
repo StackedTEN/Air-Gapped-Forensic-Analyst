@@ -25,7 +25,7 @@ public static class FakeMemory {
   public static Dictionary<int, long> Threads = new Dictionary<int, long>();
   public static List<string> Asked = new List<string>();
   public static List<long[]> Reads = new List<long[]>();
-  public static int Opened = 0, Closed = 0; public static bool RefuseReads = false;
+  public static int Opened = 0, Closed = 0; public static bool RefuseReads = false; public static long FlipAt = 0;
   static Dictionary<long, int> open = new Dictionary<long, int>(); static long next = 0x100;
   [DllImport("kernel32.dll", EntryPoint = "SetLastError", SetLastError = true)] static extern void Native(uint e);
   static void Fail(int code) {
@@ -68,6 +68,7 @@ public static class FakeMemory {
       if (r == null || (r.Protect & 0x100) != 0 || (r.Protect & 0xFF) == 1) { Fail(299); return false; }
       long o = a + i - r.Base; b[i] = r.Data != null && o < r.Data.Length ? r.Data[o] : (byte)0;
     }
+    if (FlipAt != 0) At(Of(h), FlipAt).Protect = 4;
     got = size; return true;
   }
   static int Text(string s, byte[] b) { byte[] t = Encoding.Unicode.GetBytes(s); t.CopyTo(b, 0); return s.Length; }
@@ -322,7 +323,38 @@ Check 'in LSASS replaced code, a program in memory and a thread outside every fi
   if ($x.code_only -and $x.main.state -eq 'its own file' -and $c.longest -ge 990 -and $c.threads[0].tid -eq 1 -and @($x.thread_starts).Count -eq 1 -and $t.tid -eq 2 -and $t.reads_process_block -and
       @($x.regions | Where-Object { $_.starts_like -eq 'program file' -and -not $_.sha256 }).Count -eq 1 -and $x.reads_withheld -gt 0) { $true } else { Show $x }
 }
-Check 'a file whose code and data are one section is named, not read' { $c = @((Row 700).changed | Where-Object { $_.path -like '*both.dll' }); if (-not (Row 700).complete -and -not $c.Count -and (Row 700).files_in_part -ge 1) { $true } else { Show (Row 700) } }
+Check 'a file whose code and data are one section is named, not read' {
+  $b = $H + 0x100000; $x = @((Row 700).left_out)[0]
+  if (-not (Row 700).complete -and $x.path -like '*both.dll' -and $x.why -like '*code and data in one*' -and -not @([FakeMemory]::Reads | Where-Object { $_[1] -ge $b + 0x1000 -and $_[1] -lt $b + 0x6000 }).Count) { $true } else { Show (Row 700) }
+}
+Check 'LSASS is known by its number when its file was renamed, and then read under the same rule' {
+  $p = [FakeMemory]::Procs[700]; $p.Path = "$root\x\System32\lsass.exe.old"; $live.not_read[0].path = $p.Path; [FakeMemory]::Reads.Clear()
+  $s = Read-ProcessMemoryTier $api $live 600 $map $lsass $false 700; $n = [FakeMemory]::Reads.Count
+  $bad = @([FakeMemory]::Reads | Where-Object { $_[1] -eq 0x20010 -or $_[1] -ge $L + 0x3000 -and $_[1] -lt $L + 0x6000 }).Count
+  $off = Read-ProcessMemoryTier $api @{ processes = @(@{ pid = 700; name = 'lsass.exe'; path = $p.Path }); lsass = @{ pid = 0 } } 600 $map $lsass $true 700
+  $unsure = Read-ProcessMemoryTier $api @{ processes = @(@{ pid = 700; name = 'lsass.exe'; path = $p.Path }); lsass = @{ pid = 0 } } 600 $map $lsass $false 0
+  $p.Path = $lsass; $live.not_read[0].path = $lsass
+  if (@($s.processes)[0].code_only -and $n -gt 5 -and -not $bad -and @($off.not_read)[0].state -eq 'skipped' -and @($unsure.not_read)[0].state -eq 'skipped' -and [FakeMemory]::Reads.Count -eq $n) { $true } else { (Show $s) + (Show $off) + (Show $unsure) }
+}
+Check 'a page that stops being code while it is read is wiped and counted' {
+  $c = @{ api = $api; handle = $api::OpenProcess(0x410, $false, 700); info = (New-Object byte[] 48); stats = @{ left_alone = 0; reads = 0; bytes = 0; failed = 0 }; code_only = $true; withheld = 0 }
+  [FakeMemory]::FlipAt = $L + 0x1000; $got = Read-Memory $c ($L + 0x1000) 16; [FakeMemory]::FlipAt = 0; [void]$api::CloseHandle($c.handle)
+  foreach ($g in [FakeMemory]::Procs[700].Map) { if ($g.Base -eq $L + 0x1000) { $g.Protect = $X } }
+  if ($null -eq $got -and $c.withheld -eq 1 -and $c.stats.reads -eq 1) { $true } else { "$($c.withheld)" }
+}
+Check 'code in LSASS that cannot run, or can be written, is said and not read' {
+  $r = @(foreach ($how in $RW, $RWX) {
+    foreach ($g in [FakeMemory]::Procs[700].Map) { if ($g.Base -eq $L + 0x1000) { $g.Protect = $how } }; [FakeMemory]::Reads.Clear()
+    $s = Read-ProcessMemoryTier $api $live 600 $map $lsass; $o = @(@($s.processes)[0].changed | Where-Object { $_.path -like '*lib.dll' })[0]
+    @($o.odd_protection).Count -eq 1 -and -not @([FakeMemory]::Reads | Where-Object { $_[1] -ge $L + 0x1000 -and $_[1] -lt $L + 0x3000 }).Count -and -not @($s.processes)[0].complete
+  }); foreach ($g in [FakeMemory]::Procs[700].Map) { if ($g.Base -eq $L + 0x1000) { $g.Protect = $X } }
+  if ($r.Count -eq 2 -and $r[0] -and $r[1]) { $true } else { "$r" }
+}
+Check 'LSASS comes last, and a thread that could not be asked about leaves it in part' {
+  $p = New-Prog 701 'app.exe' $A; Add-Image $p 'app.exe' $A ([FakeMemory]::Load($app, $A)); [FakeMemory]::Reads.Clear(); $threadsOf[700] = @(1, 2, 3, 99)
+  $s = Read-ProcessMemoryTier $api $live 600 $map $lsass; $live.processes = @(); $threadsOf[700] = @(1, 2, 3)
+  if ([FakeMemory]::Reads[0][0] -eq 701 -and [FakeMemory]::Reads[[FakeMemory]::Reads.Count - 1][0] -eq 700 -and @($s.processes)[1].threads_unread -eq 1 -and -not @($s.processes)[1].complete) { $true } else { Show $s }
+}
 Check 'only the rights to ask and to read, for LSASS as well' {
   $rights = (@([FakeMemory]::Asked | ForEach-Object { ($_ -split ' ')[0] + ' ' + ($_ -split ' ')[2] } | Sort-Object -Unique) -join ','); if ($rights -eq 'process 0x1000,process 0x410,thread 0x40') { $true } else { $rights }
 }

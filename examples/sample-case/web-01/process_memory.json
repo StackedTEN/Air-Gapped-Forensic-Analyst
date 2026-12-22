@@ -201,6 +201,8 @@
       "threads_unread": 0,
       "code_only": true,
       "reads_withheld": 0,
+      "listed_whole": true,
+      "left_out": [],
       "loaded_files": [
         {
           "path": "C:\\Windows\\System32\\kerberos.dll",

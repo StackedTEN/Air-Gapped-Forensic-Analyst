@@ -406,7 +406,7 @@ Shipped in v2.3:
 - **More ways to move.** Scheduled tasks created from another host (4698 over RPC), DCOM (`mmc.exe`/`dllhost.exe`), and the source side of RDP (the TerminalServices-RDPClient log, with the 1029 user-name hash resolved against known accounts), each under the same both-ends rule.
 - **Local or domain account.** The logon's domain and authentication package are collected, and a reused account is named a local account (T1078.003) or a domain account (T1078.002) from its own domain field against the host's own name.
 
-What's next (in this order):
+What's next (the build order is in [the build plan](docs/build-plan/plan.md)):
 
 - **v2.9, the ransomware back half on Windows and Active Directory.** Rules on top of the v2.8 events: privilege escalation (a domain admin-group add, DCSync from a non-DC account, NTDS theft, Kerberoasting), the usual attacker toolkit by name, path and command line, data staging, exfiltration with numbers from host artifacts (SRUM bytes sent per program, rclone and MEGAsync configuration and logs, archive sizes), ransom notes and the encryption window, and a ranked host list with the reason for each rank. Execution evidence on servers leans on Amcache, Shimcache and 4688, because Prefetch is off by default on Windows Server.
 - **v3.0, beyond Windows.** ESXi (auth.log, shell.log, hostd.log, vobd.log, vpxa.log), Linux and the vCenter appliance through UAC collections, vCenter events, and VPN logs from SonicWall, Cisco ASA, FortiGate, GlobalProtect and NetScaler, joined to the Windows logons so the attack path can start at the VPN login.

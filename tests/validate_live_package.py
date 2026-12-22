@@ -109,7 +109,7 @@ def validate(pkg: Path, args) -> None:
         print(f"   source {r.get('source')} [{r.get('location')}]: {r.get('state')} count={r.get('count')} "
               f"{r.get('method') or ''} {r.get('detail') or ''}"[:400])
     names = {r.get("source") for r in states}
-    want = {"processes", "network connections", "services", "scheduled tasks", "prefetch", "file listing",
+    want = {"processes", "network connections", "services", "drivers", "scheduled tasks", "prefetch", "file listing",
             "event log", "file scan", "transfer tool settings", "amcache", "srum", "shimcache", "WMI subscriptions", "local users", "run keys"}
     check("every source records its state", want <= names, str(sorted(want - names)))
     check("the manifest carries the same source states", (manifest.get("sources") or []) == states)

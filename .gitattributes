@@ -5,3 +5,4 @@
 examples/sample-collection/*.json -text
 examples/sample-case/**/*.json -text
 examples/sample-case/**/raw/* -text
+examples/sample-fleet/**/*.json -text

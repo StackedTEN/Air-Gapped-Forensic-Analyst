@@ -329,7 +329,7 @@ const NAV_GROUPS=[
 ];
 const CAMP_NAV=[
   ["Campaign",[["c_overview","Overview"],["c_path","Attack path"],["c_graph","Network graph"],["c_leads","Leads & attempts"],
-    ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_attack","ATT&CK rollup"],
+    ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_attack","ATT&CK rollup"],
     ["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
@@ -450,6 +450,7 @@ function show(id){
   if(TABLE_VIEWS.includes(id)) wireFilter();
   if(id==="c_timeline") wireHostFilter();
   if(id==="c_graph") wireGraph();
+  if(id==="c_rare") wireRare();
   const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
   try{ history.replaceState(null,"","#"+addr); }catch(e){}
   window.scrollTo(0,0);
@@ -462,6 +463,20 @@ function wireHostFilter(){
   }));
 }
 
+async function wireRare(){
+  const box=$("#rare"); let s=window.__stack;
+  if(!s){ try{ const a=await fetch("/api/stack"); if(!a.ok) throw 0; s=window.__stack=await a.json(); }
+    catch(e){ box.textContent="Could not load the comparison."; return; } }
+  if(!box.isConnected) return;
+  const scope=s.kinds.map(k=>`<span class="chip">${esc(k.kind)}: ${k.distinct} different across ${esc(k.groups.map(g=>`${g.n} ${g.role}${g.n===1?"":"s"}${g.too_small?" (too few)":""}`).join(", "))}</span>`).join("");
+  const item=r=>`<div class="find"><div class="ft"><span class="tag ext">lead</span> ${esc(r.statement)}</div>
+    ${r.evidence.map(e=>`<div class="fp">${esc(e.host)} ${esc(e.file)}: ${esc(e.runs)}</div>`+e.records.map(x=>`<div class="fp">${esc(x)}</div>`).join("")).join("")}
+    <div class="fr">${r.same_file.length?`The same file is also a rare ${esc(r.same_file.join(" and "))} here. `:""}To settle it: ${esc(r.needs.join("; "))}.</div></div>`;
+  box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>${s.notes.map(esc).join("<br>")}</p></div><div>${scope}</div>
+    <h2 class="sec">On one or two hosts</h2>${s.items.map(item).join("")||`<div class="dnone">\u2014 ${s.stacked?"nothing in what was compared":"too few hosts to compare"}</div>`}
+    ${s.own_role.length?`<h2 class="sec">Only on hosts too few to compare</h2><p class="subnote">This cannot be told from the host's role. Check it by hand.</p>${s.own_role.map(r=>`<div class="find"><div class="ft"><b>${esc(r.kind)} ${esc(r.name)}</b> on ${esc(r.hosts.join(", "))} (${esc(r.role)})</div><div class="fp">${esc(r.runs)}</div></div>`).join("")}`:""}
+    <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
+}
 // ---- interactive campaign network graph (hosts + indicators, every edge grounded) ----
 const SVGNS="http://www.w3.org/2000/svg";
 const GTYPE_VAR={ipv4:"--ember",ipv6:"--ember",domain:"--teal",url:"--teal",email:"--teal",
@@ -720,6 +735,7 @@ const RENDER={
     }).join("");
     return `<p class="vhead">Attack path — walked forward in time from the entry host</p>${rows}`;
   },
+  c_rare(){ return `<p class="vhead">Rare items \u2014 what only one or two hosts of a kind have</p><div id="rare">Comparing the hosts\u2026</div>`; },
   c_graph(){
     return `<p class="vhead">Network graph — hosts and the indicators that connect them</p>
       <div class="glayout">

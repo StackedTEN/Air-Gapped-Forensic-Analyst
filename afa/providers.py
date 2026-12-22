@@ -799,6 +799,8 @@ _COVERAGE = ("coverage", "how far back", "reach back", "far enough", "complete b
 _SYSMON = ("sysmon", "inject", "injection", "remote thread", "hollow", "sideload", "side-load",
            "side load", "dll load", "image load", "unsigned dll", "unsigned module", "lsass access",
            "process access", "process tampering")
+_RARE = ("rare", "outlier", "stack", "least common", "uncommon", "unusual", "odd one out", "only on one", "only one host",
+         "one host has", "different from the other", "differs from the other")
 _SWEEP = ("sweep", "hunt", "hunt the fleet", "fleet", "everywhere else", "anywhere else",
           "where else do the indicators", "spread the indicators", "which hosts have the indicators",
           "run the indicators", "corroborat", "correlat")
@@ -863,6 +865,10 @@ class CaseOfflinePlanner:
         if ind:
             plan = [("case_find_indicator", {"value": ind})]
             return plan + [("case_lateral_movement", {})] if lateral else plan
+        if _has(ql, _RARE):
+            kinds = [k for k in ("service", "driver", "task", "autorun", "process") if k in ql]
+            args = {"kind": kinds[0]} if len(kinds) == 1 else {}
+            return [("case_rare_items", {**args, **({"host": host} if host else {})})]
         if _has(ql, _SWEEP):
             return [("case_auto_sweep", {})]
         if _has(ql, ("which host first", "host first", "work on first", "look at first", "rank", "priorit", "work order", "start with", "most serious", "worst")):
@@ -964,6 +970,20 @@ class CaseOfflinePlanner:
                     for x in h["reasons"][:3] if x["kind"] != "nothing")
                     + (f" Not everything could be read here ({', '.join(h['unread'])})." if h["unread"] else "")
                     for h in r["items"]] + [r["note"]]
+            elif c.name == "case_rare_items":
+                parts += [f"{i['statement']} It runs {i['runs']}."
+                          + (f" The same file is also its rare {' and '.join(i['same_file'])}." if i["same_file"] else "")
+                          + "".join(f" [{x}]" for e in i["evidence"] for x in e["records"][:1])
+                          + f" (from {', '.join(e['host'] + ' ' + e['file'] for e in i['evidence'])})" for i in r["items"][:15]]
+                if r["count"] > 15:
+                    parts.append(f"{r['count'] - 15} more are in the full list (afa stack).")
+                if r["stacked"] and not r["items"]:
+                    parts.append("Nothing sits on only one or two hosts in what was compared.")
+                if r["own_role"]:
+                    parts.append("Only on hosts too few to compare: " + "; ".join(
+                        f"{i['kind']} {i['name'] or i['runs']} on {', '.join(i['hosts'])} ({i['role']})" for i in r["own_role"][:10])
+                        + (f"; and {len(r['own_role']) - 10} more" if len(r["own_role"]) > 10 else "") + ".")
+                parts += r["notes"]
             elif c.name == "case_clocks":
                 parts += [h["text"] for h in r["hosts"]]
                 odd = [p for p in r["pairs"] if p.get("finding")]

@@ -16,6 +16,7 @@ from datetime import timedelta
 from typing import Any
 
 from . import coverage as _coverage
+from . import stacking as _stacking
 from . import sysmon as _sysmon
 from . import timeutil
 from .correlate import Case
@@ -24,7 +25,7 @@ from .intel import parse_intel
 from .rootcause import build_reconstruction, phase_when
 
 # the artifact lists on Evidence that an indicator search covers
-ARTIFACTS = ("events", "processes", "network", "registry", "services", "programs",
+ARTIFACTS = ("events", "processes", "network", "registry", "services", "drivers", "programs",
              "prefetch", "shimcache", "filesystem", "browser", "wmi", "users",
              "sysmon", "tasks", "amcache", "srum", "file_scan", "transfer_tools")
 
@@ -40,6 +41,7 @@ _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "network": ("process", "local", "remote", "state"),
          "registry": ("key", "value_name", "value_data"),
          "services": ("name", "path", "account"),
+         "drivers": ("name", "path", "state"),
          "programs": ("name", "path", "sha1"),
          "prefetch": ("name", "path", "run_count"),
          "shimcache": ("path", "sha1", "executed"),
@@ -131,6 +133,18 @@ def case_lateral_movement(case: Case) -> dict:
 def case_host_ranking(case: Case) -> dict:
     """Which host to work on first: every host in order, placed by the most serious thing its own records show, with each reason and its evidence. An order, not a score."""
     return case.campaign.get("host_ranking") or {"count": 0, "items": [], "note": "", "order": []}
+
+
+def case_rare_items(case: Case, kind: str | None = None, host: str | None = None) -> dict:
+    """Frequency stacking: services, drivers, tasks, autoruns and processes that only one or two hosts of a role have. Leads, never verdicts."""
+    name = case.resolve_host(host) if host else None
+    if host and not name:
+        return {"error": f"unknown host: {host}", "count": 0, "items": [], "hosts": sorted(case.evidence)}
+    r = _stacking.stack(case.evidence, kind, name)
+    for row in r["items"]:
+        for e in row["evidence"]:
+            e["package"] = case.packages.get(e["host"], "")
+    return r
 
 
 def case_clocks(case: Case) -> dict:
@@ -520,6 +534,9 @@ _CASE_REGISTRY = {
     "case_lateral_movement": (case_lateral_movement, {}),
     "case_clocks": (case_clocks, {}),
     "case_host_ranking": (case_host_ranking, {}),
+    "case_rare_items": (case_rare_items, {
+        "kind": {"type": "string", "description": "service, driver, task, autorun or process (omit for all)"},
+        "host": {"type": "string", "description": "limit to one host (optional)"}}),
     "case_shared_indicators": (case_shared_indicators, {
         "kind": {"type": "string", "description": "c2, hash or account (omit for all)"}}),
     "case_find_indicator": (case_find_indicator, {

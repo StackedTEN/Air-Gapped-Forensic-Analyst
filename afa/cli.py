@@ -256,6 +256,24 @@ def sweep(packages: str = _CASE_PKGS,
 
 
 @app.command()
+def stack(packages: str = _CASE_PKGS,
+          kind: str = typer.Option(None, help="service | driver | task | autorun | process (default: all)"),
+          host: str = typer.Option(None, help="only what this host has"),
+          out: Path = typer.Option(None, help="optional standalone HTML report")):
+    """Frequency stacking: what only one or two hosts of a role have. Leads to check, never verdicts."""
+    from .case_tools import case_rare_items
+    from .report import render_stack_html, render_stack_terminal
+    case = _open_case_or_exit(packages)
+    result = case_rare_items(case, kind=kind, host=host)
+    typer.echo("\n" + render_stack_terminal(result, case.campaign.get("case_id", "")) + "\n")
+    if result.get("error"):
+        raise typer.Exit(1)
+    if out:
+        out.write_text(render_stack_html(result, case.campaign.get("case_id", "")), encoding="utf-8")
+        typer.echo(f"  wrote stacking report -> {out}")
+
+
+@app.command()
 def attack(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, package: Path = _PKG,
            prefetch: Path = _PF, shimcache: Path = _SC, mft: Path = _MFT, browser: Path = _BR, wmi: Path = _WMI,
            out: Path = typer.Option(None, help="optional HTML report output path")):

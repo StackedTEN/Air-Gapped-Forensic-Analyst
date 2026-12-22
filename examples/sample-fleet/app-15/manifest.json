@@ -1,0 +1,143 @@
+{
+ "case_id": "HUNT-2026-007",
+ "operator": "T.Nelson",
+ "collector_version": "2.10.0",
+ "profile": "quick",
+ "host": {
+  "computer": "APP-15",
+  "os": "Windows Server 2022 Standard",
+  "os_version": "10.0.20348",
+  "boot_time": "2026-05-01T03:09:00Z",
+  "current_user": "OPS\\ir-collector",
+  "collected_at": "2026-05-09T14:00:00Z",
+  "domain": "corp.example",
+  "domain_joined": true,
+  "domain_role": 3,
+  "netbios_domain": "CORP",
+  "ips": [
+   "192.0.2.25"
+  ],
+  "profiles": []
+ },
+ "collected_at": "2026-05-09T14:00:00Z",
+ "clock": {
+  "method": "winrm-roundtrip",
+  "reference": "OPS-WS-04 (collector workstation)",
+  "samples": 5,
+  "measured_at": "2026-05-09T14:00:00Z",
+  "offset_seconds": 0.003,
+  "uncertainty_seconds": 0.012,
+  "time_source": "DC-11.corp.example",
+  "last_sync": ""
+ },
+ "collection": {
+  "method": "winrm",
+  "workstation": "OPS-WS-04",
+  "workstation_ips": [
+   "192.0.2.40"
+  ],
+  "account": "OPS\\ir-collector",
+  "started_at": "2026-05-09T14:00:00Z",
+  "finished_at": "2026-05-09T14:00:00Z",
+  "parameters": {
+   "profile": "quick",
+   "days": 7,
+   "max_events": 2000,
+   "raw_logs": false
+  }
+ },
+ "warnings": [],
+ "channel_counts": {},
+ "raw_logs": [],
+ "raw_files": [],
+ "sources": [
+  {
+   "source": "services",
+   "location": "Win32_Service",
+   "state": "read",
+   "count": 16,
+   "denied_items": 0,
+   "method": "",
+   "detail": ""
+  },
+  {
+   "source": "drivers",
+   "location": "Win32_SystemDriver",
+   "state": "read",
+   "count": 7,
+   "denied_items": 0,
+   "method": "",
+   "detail": ""
+  },
+  {
+   "source": "scheduled tasks",
+   "location": "Get-ScheduledTask",
+   "state": "read",
+   "count": 4,
+   "denied_items": 0,
+   "method": "",
+   "detail": ""
+  },
+  {
+   "source": "run keys",
+   "location": "HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
+   "state": "read",
+   "count": 2,
+   "denied_items": 0,
+   "method": "",
+   "detail": ""
+  },
+  {
+   "source": "processes",
+   "location": "Win32_Process",
+   "state": "read",
+   "count": 9,
+   "denied_items": 0,
+   "method": "",
+   "detail": ""
+  }
+ ],
+ "raw_logs_staging": {
+  "mode": "off",
+  "target_path": "",
+  "removed": null,
+  "note": "synthetic sample (examples/make_sample_fleet.py)"
+ },
+ "files": [
+  {
+   "name": "events.json",
+   "count": 1,
+   "sha256": "4678AE9636E886E6222285CB7D8081B4495A72E663DC71A1A5547A5D6AAD98CD"
+  },
+  {
+   "name": "services.json",
+   "count": 16,
+   "sha256": "D4259E1D5EF99DFB232953C9ECE1F21CFF8AB78DD35F6C5E03BCFFE9408ACF5C"
+  },
+  {
+   "name": "drivers.json",
+   "count": 7,
+   "sha256": "9AA3C370244AAFCA08A2EC6BED7A574631DA469CB949126C706F40671650FD3A"
+  },
+  {
+   "name": "tasks.json",
+   "count": 4,
+   "sha256": "49DAC70930B8CBB6074A095A0D10519312D73425A9107E8ACB2624E54B096516"
+  },
+  {
+   "name": "registry.json",
+   "count": 2,
+   "sha256": "ED88BF7C6A925CD6900D3E4E41C2FC1081C76DB48EF2290A76FB325F002BCB9A"
+  },
+  {
+   "name": "processes.json",
+   "count": 9,
+   "sha256": "E7B1F9495C6B6AB34666B1EC3AE9F3060F61695DCAF323A5A63E9AA1BD32344C"
+  },
+  {
+   "name": "coverage.json",
+   "count": 1,
+   "sha256": "E090ED6E8997F66F64FBEB4ECBD63C813D2463C9C41ECFB663D9258285BAD752"
+  }
+ ]
+}

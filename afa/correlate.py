@@ -99,6 +99,9 @@ def resolve_packages(spec) -> list[Path]:
             return [p]
         kids = []
         for child in sorted(p.iterdir()):
+            # the collector leaves a package as a folder and as a .zip of it: one host, read once
+            if child.suffix.lower() == ".zip" and (child.with_suffix("") / "manifest.json").exists():
+                continue
             if child.is_dir() and (child / "manifest.json").exists():
                 kids.append(child)
             elif child.is_file() and child.suffix.lower() == ".zip":

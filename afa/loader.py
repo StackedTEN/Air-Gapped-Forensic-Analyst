@@ -19,6 +19,7 @@ class Evidence:
     network: list[dict] = field(default_factory=list)
     users: list[dict] = field(default_factory=list)
     services: list[dict] = field(default_factory=list)
+    drivers: list[dict] = field(default_factory=list)       # kernel drivers registered (2.10+)
     programs: list[dict] = field(default_factory=list)
     # deeper forensic sources (each is one normalizer + one tool)
     prefetch: list[dict] = field(default_factory=list)      # execution: run counts + times

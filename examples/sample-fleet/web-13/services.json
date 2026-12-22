@@ -1,0 +1,146 @@
+[
+ {
+  "name": "Dhcp",
+  "display": "Dhcp",
+  "path": "C:\\Windows\\System32\\svchost.exe -k LocalServiceNetworkRestricted -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "Dnscache",
+  "display": "Dnscache",
+  "path": "C:\\Windows\\System32\\svchost.exe -k NetworkService -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "EventLog",
+  "display": "EventLog",
+  "path": "C:\\Windows\\System32\\svchost.exe -k LocalServiceNetworkRestricted -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "LanmanServer",
+  "display": "LanmanServer",
+  "path": "C:\\Windows\\System32\\svchost.exe -k netsvcs -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "LanmanWorkstation",
+  "display": "LanmanWorkstation",
+  "path": "C:\\Windows\\System32\\svchost.exe -k NetworkService -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "Schedule",
+  "display": "Schedule",
+  "path": "C:\\Windows\\System32\\svchost.exe -k netsvcs -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "W32Time",
+  "display": "W32Time",
+  "path": "C:\\Windows\\System32\\svchost.exe -k LocalService -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "WinRM",
+  "display": "WinRM",
+  "path": "C:\\Windows\\System32\\svchost.exe -k NetworkService -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "Winmgmt",
+  "display": "Winmgmt",
+  "path": "C:\\Windows\\System32\\svchost.exe -k netsvcs -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "wuauserv",
+  "display": "wuauserv",
+  "path": "C:\\Windows\\System32\\svchost.exe -k netsvcs -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "Spooler",
+  "display": "Spooler",
+  "path": "C:\\Windows\\System32\\spoolsv.exe",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "SamSs",
+  "display": "SamSs",
+  "path": "C:\\Windows\\System32\\lsass.exe",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "CDPUserSvc_3c522",
+  "display": "CDPUserSvc_3c522",
+  "path": "C:\\Windows\\System32\\svchost.exe -k UnistackSvcGroup -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "WinDefend",
+  "display": "WinDefend",
+  "path": "\"C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18.26030.9-0\\MsMpEng.exe\"",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "ExampleBackupAgent",
+  "display": "ExampleBackupAgent",
+  "path": "\"C:\\Program Files\\Example Backup\\agent.exe\" --node WEB-13 --port 9100",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ },
+ {
+  "name": "W3SVC",
+  "display": "W3SVC",
+  "path": "C:\\Windows\\System32\\svchost.exe -k iissvcs -p",
+  "start": "Auto",
+  "state": "Running",
+  "account": "LocalSystem",
+  "signature": ""
+ }
+]

@@ -223,6 +223,17 @@ to survive another examiner checking it. These are invariants, each with a test:
 - 4104 blocks up to `LONG_SCRIPT` characters are read whole; longer ones are libraries and only their start is read.
 - The collector skips a script block as its own only when the block's whole text is part of the running code.
 
+### Frequency stacking (`afa/stacking.py`, `case_rare_items`)
+
+- Rare is a **lead**: no technique, no effect on a host's verdict, the campaign or the host order. Every item carries what it `needs`.
+- Rare means one of N, or one or two from `WIDE` (8) hosts. Below `MIN_HOSTS` (5) of one role nothing is
+  called rare, and the answer says that is not a clean result.
+- N counts only hosts of that role whose listing was read in full. A `partial`, refused or uncollected
+  listing leaves the host out by name. An older package without a driver list is "not collected".
+- What only a role with too few hosts has goes in `own_role`, never in `items`: it cannot be told from the role, and it is never dropped silently.
+- `level()` only makes two rows equal; what is shown is always the row as collected. Any new rule there
+  can hide an outlier, so add one only for a part that differs on every ordinary machine.
+
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
 - Timestamps are compared as instants (`timeutil.key/parse`), never as strings: real collections mix `…Z`, 7-digit fractions and local `-05:00` offsets. Don't reintroduce a string comparison of times anywhere that orders events.
@@ -275,9 +286,10 @@ afa/register.py   the evidence register: files the customer sends, hashed into a
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (14 tools) for grounded questions across every host,
+afa/case_tools.py the case-level tool belt (15 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
+afa/stacking.py   frequency stacking: what only one or two hosts of a role have, as leads
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
 afa/providers.py  offline planner · case offline planner · local Ollama agent loop · gated cloud provider
 afa/egress.py     the air-gap guard (loopback allowed; remote refused unless AFA_ALLOW_EGRESS=1)
@@ -293,10 +305,12 @@ examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc
                            domain account svc_backup, web-01's clock 1h 00m 07s ahead, dc-01 a busy
                            DC with capped 4624 coverage, one blocked attempt at dc-01; web-01 and db-02
                            ran Sysmon, dc-01 did not), from make_sample_case.py
+examples/sample-fleet/     eight quiet hosts with one planted outlier, for stacking, from make_sample_fleet.py
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker)
+tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
 .github/workflows/collector-live.yml  runs the collector on a Windows PS 5.1 runner, then validates it
@@ -305,7 +319,7 @@ tests/validate_live_package.py the analyzer's check of a package from a real liv
 ### Data flow
 
 A **collection package** = normalized artifact JSON files (`events.json`, `registry.json`,
-`processes.json`, `network.json`, `users.json`, `services.json`, `programs.json`, plus
+`processes.json`, `network.json`, `users.json`, `services.json`, `drivers.json` (collector 2.10+), `programs.json`, plus
 `prefetch/shimcache/filesystem/browser/wmi/tasks.json`, a `sysmon.json` when the host ran Sysmon
 (collector 2.4+), and a `coverage.json`, and with collector 2.9+ `file_scan.json`, `transfer_tools.json` and a `raw/`
 folder of copied files) plus a
@@ -329,7 +343,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 ### CLI commands (`afa/cli.py`)
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
-multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `gui --packages`. The
+multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `stack` · `gui --packages`. The
 evidence register: `intake` · `register-verify`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
@@ -343,6 +357,7 @@ python -m afa.cli case      --packages examples/sample-case --out campaign.html
 python -m afa.cli case-ask  "Where else does 203.0.113.45 appear?" --packages examples/sample-case
 python -m afa.cli sweep     --packages examples/sample-case   # fleet sweep, seeded from the analysis's own IOCs
 python -m afa.cli sweep     --packages examples/sample-case --iocs examples/sample-iocs.txt  # + analyst intel
+python -m afa.cli stack     --packages examples/sample-fleet  # what only one or two hosts have
 python -m afa.cli gui       --packages examples/sample-case            # campaign view in the console
 ```
 

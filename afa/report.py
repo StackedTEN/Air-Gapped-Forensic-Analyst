@@ -924,3 +924,72 @@ def render_sweep_html(result: dict, case_id: str = "") -> str:
             'A clean result means the indicator was not present in what was collected, '
             "bounded by each host's collection coverage.</footer></div></body></html>")
     return head + body
+
+
+# --------------------------------------------------------------------------
+# frequency stacking (v2.10): terminal + standalone HTML
+# --------------------------------------------------------------------------
+def _stack_scope(result: dict) -> list[str]:
+    """How many hosts each kind was compared across, per role."""
+    out = []
+    for s in result.get("kinds", []):
+        n = ", ".join(f"{g['n']} {g['role']}{'' if g['n'] == 1 else 's'}{' (too few)' if g['too_small'] else ''}"
+                      for g in s["groups"])
+        out.append(f"{s['kind']}: {s['distinct']} different across {n}")
+    return out
+
+
+def render_stack_terminal(result: dict, case_id: str = "") -> str:
+    """Plain text (printed literally by the CLI, never through Rich markup)."""
+    if result.get("error"):
+        return f"Stacking: {result['error']}"
+    out = [f"FREQUENCY STACKING{('  ·  case ' + case_id) if case_id else ''}  ·  {result['host_count']} host(s)  ·  "
+           f"{result['count']} rare item(s), each a lead to check", ""]
+    out += [f"  {x}" for x in _stack_scope(result)] + [""]
+    for r in result["items"]:
+        out.append(f"LEAD  {r['statement']}")
+        for e in r["evidence"]:
+            out.append(f"      runs: {e['runs']}   ({e['host']} {e['file']})")
+            out += [f"      record: {x}" for x in e["records"]]
+        if r["same_file"]:
+            out.append(f"      the same file is also a rare {' and '.join(r['same_file'])} here")
+        out.append(f"      check: {'; '.join(r['needs'])}")
+    if result["own_role"]:
+        out += ["", "ONLY ON HOSTS TOO FEW TO COMPARE (it cannot be told from their role)"]
+        out += [f"  {r['kind']} {r['name']}  {r['runs']}   {', '.join(r['hosts'])}" for r in result["own_role"]]
+    return "\n".join(out + [""] + [f"  {n}" for n in result["notes"]])
+
+
+def render_stack_html(result: dict, case_id: str = "") -> str:
+    import html as _html
+    e = lambda s: _html.escape(str(s))              # noqa: E731
+    rows = "".join(
+        f'<tr><td class="t">{e(r["kind"])}</td><td><b>{e(r["name"])}</b>'
+        + "".join(f'<div class="prov"><span class="p1">{e(x["host"])} · {e(x["file"])}</span> {e(x["runs"])}</div>'
+                  + "".join(f'<div class="prov">{e(c)}</div>' for c in x["records"]) for x in r["evidence"])
+        + (f'<div class="origin"><b>usually</b> {e(r["usual"]["runs"])} on {r["usual"]["count"]}</div>' if r.get("usual") else "")
+        + (f'<div class="origin"><b>same file</b> also a rare {e(" and ".join(r["same_file"]))} here</div>' if r["same_file"] else "")
+        + f'</td><td class="s">{r["count"]} of {r["n"]} {e(r["role"])}s</td>'
+        f'<td>{e(", ".join(r["hosts"]))}'
+        + (f'<br><span class="t">also {e(", ".join(r["also_on"]))}</span>' if r["also_on"] else "")
+        + f'</td><td>{e("; ".join(r["needs"]))}</td></tr>' for r in result.get("items", []))
+    if result.get("error") or not rows:
+        why = result.get("error") or ("Nothing sits on only one or two hosts in what was compared." if result.get("stacked")
+                                      else "Too few hosts to compare.")
+        rows = f'<tr><td colspan="5">{e(why)}</td></tr>'
+    own = "".join(f'<tr><td class="t">{e(r["kind"])}</td><td>{e(r["name"])}<div class="prov">{e(r["runs"])}</div></td>'
+                  f'<td>{e(", ".join(r["hosts"]))} ({e(r["role"])})</td></tr>' for r in result.get("own_role", []))
+    own = (f'<h2>Only on hosts too few to compare</h2><p class="corr-note">This cannot be told from the host\'s role. '
+           f'Check it by hand.</p><table><thead><tr><th>Kind</th><th>Item</th><th>Hosts</th></tr></thead><tbody>{own}</tbody></table>'
+           if own else "")
+    tag = f" · case {e(case_id)}" if case_id else ""
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>Frequency stacking{tag}</title><style>{_SWEEP_CSS}</style></head><body><div class="wrap">'
+            f'<p class="eyebrow">Air-gapped · DFIR · fleet hunt</p><h1>Frequency stacking{tag}</h1>'
+            f'<p class="sub">{result.get("count", 0)} rare item(s) across {result.get("host_count", 0)} hosts. {e(" ".join(result.get("notes", [])))}</p>'
+            + "".join(f'<span class="pill">{e(x)}</span>' for x in _stack_scope(result))
+            + '<table><thead><tr><th>Kind</th><th>Item and evidence</th><th>How rare</th><th>Hosts</th><th>What would settle it</th></tr></thead>'
+            f'<tbody>{rows}</tbody></table>{own}<h2>What this cannot show</h2>'
+            + "".join(f'<p class="corr-note">{e(x)}</p>' for x in result.get("limits", []))
+            + '<footer>Every row is as collected, from a package whose files matched its manifest.</footer></div></body></html>')

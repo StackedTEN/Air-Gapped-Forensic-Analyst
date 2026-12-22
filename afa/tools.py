@@ -500,7 +500,8 @@ def _command_records(ev: Evidence, include_scriptblocks: bool = True) -> list[di
                          "host": host, "ts": e.get("ts") or "", "source": f"event {eid}",
                          "parent": "services.exe", "event_id": eid})
         if include_scriptblocks and eid == 4104:
-            txt = (e.get("detail") or e.get("cmdline") or "")
+            # the whole script block when there is one: `detail` is a 400-character summary
+            txt = (e.get("cmdline") or e.get("detail") or "")
             if txt:
                 recs.append({"text": txt, "process": "powershell.exe", "host": host,
                              "ts": e.get("ts") or "", "source": "event 4104",

@@ -185,9 +185,14 @@ to survive another examiner checking it. These are invariants, each with a test:
 - Every item is a **finding** (the records show the thing itself) or a **lead** (they also fit ordinary
   use), and a lead lists what it `needs`. ATT&CK techniques come from findings only.
 - RC4 tickets alone are never Kerberoasting. A finding needs `ROAST_SERVICES` service accounts inside
-  `ROAST_WINDOW` from one account and address, plus a sign RC4 was asked for (the same service given
-  AES at other times, or the command). DCSync needs Get-Changes-All from an account that is not a
-  computer account; Entra Connect's sync account is a lead. A shadow copy on a DC is a lead.
+  `ROAST_WINDOW` from one account and address, plus a sign RC4 was asked for: most of those services
+  were given AES tickets **before** the burst, or the same account's command within `TOOL_NEAR`.
+- DCSync needs Get-Changes-All from an account that is not a computer account. Another computer account
+  and Entra Connect's sync account are leads. The source is the logon that opened that very session.
+- An admin-group add is a **lead** unless the member was created within `NEW_ACCOUNT` before it: a
+  finding maps to ATT&CK, and any mapped technique makes a host a confirmed compromise. Domain Admins
+  joining a local Administrators group (a domain join) is not an item at all.
+- Script blocks are read from `cmdline` (the whole text), never from `detail` (a 400-character summary).
 - `evidence` dates a finding; `support` (an ordinary ticket, the logon behind it) is shown and never dates it.
 - `limits` names every log that was not read and what the rule cannot see (requests by computer
   accounts are counted, not kept; roasting with AES).
@@ -328,7 +333,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **369 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **384 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

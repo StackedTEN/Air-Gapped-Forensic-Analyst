@@ -57,7 +57,7 @@
     "client_process_id": "",
     "rpc_locality": "",
     "account_hash": "",
-    "record_id": 48314
+    "record_id": 48335
   },
   {
     "ts": "2026-05-02T09:50:01Z",
@@ -87,7 +87,7 @@
     "client_process_id": "",
     "rpc_locality": "",
     "account_hash": "",
-    "record_id": 48321
+    "record_id": 48342
   },
   {
     "ts": "2026-05-02T09:51:00Z",
@@ -117,7 +117,7 @@
     "client_process_id": "",
     "rpc_locality": "",
     "account_hash": "",
-    "record_id": 48328
+    "record_id": 48349
   },
   {
     "ts": "2026-05-02T09:55:00Z",
@@ -147,7 +147,7 @@
     "client_process_id": "",
     "rpc_locality": "",
     "account_hash": "",
-    "record_id": 48335
+    "record_id": 48356
   },
   {
     "ts": "2026-05-02T08:02:00Z",
@@ -182,6 +182,102 @@
     "record_id": 48244
   },
   {
+    "ts": "2026-05-02T08:03:00Z",
+    "event_id": 4769,
+    "channel": "Security",
+    "computer": "DC-01",
+    "user": "appsvc@CORP.EXAMPLE",
+    "process": "",
+    "parent_process": "",
+    "cmdline": "",
+    "dst_ip": "",
+    "detail": "A Kerberos service ticket was requested: appsvc@CORP.EXAMPLE for svc_web from 192.0.2.40, encryption 0x12, status 0x0",
+    "logon_type": "",
+    "src_ip": "192.0.2.40",
+    "src_host": "",
+    "subject_user": "",
+    "target_host": "",
+    "target_info": "svc_web",
+    "net_address": "",
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": "",
+    "status": "0x0",
+    "encryption_type": "0x12",
+    "record_id": 48251
+  },
+  {
+    "ts": "2026-05-02T08:04:00Z",
+    "event_id": 4769,
+    "channel": "Security",
+    "computer": "DC-01",
+    "user": "appsvc@CORP.EXAMPLE",
+    "process": "",
+    "parent_process": "",
+    "cmdline": "",
+    "dst_ip": "",
+    "detail": "A Kerberos service ticket was requested: appsvc@CORP.EXAMPLE for svc_report from 192.0.2.40, encryption 0x12, status 0x0",
+    "logon_type": "",
+    "src_ip": "192.0.2.40",
+    "src_host": "",
+    "subject_user": "",
+    "target_host": "",
+    "target_info": "svc_report",
+    "net_address": "",
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": "",
+    "status": "0x0",
+    "encryption_type": "0x12",
+    "record_id": 48258
+  },
+  {
+    "ts": "2026-05-02T08:05:00Z",
+    "event_id": 4769,
+    "channel": "Security",
+    "computer": "DC-01",
+    "user": "appsvc@CORP.EXAMPLE",
+    "process": "",
+    "parent_process": "",
+    "cmdline": "",
+    "dst_ip": "",
+    "detail": "A Kerberos service ticket was requested: appsvc@CORP.EXAMPLE for svc_scan from 192.0.2.40, encryption 0x12, status 0x0",
+    "logon_type": "",
+    "src_ip": "192.0.2.40",
+    "src_host": "",
+    "subject_user": "",
+    "target_host": "",
+    "target_info": "svc_scan",
+    "net_address": "",
+    "service_name": "",
+    "target_domain": "",
+    "auth_package": "",
+    "logon_process": "",
+    "logon_id": "",
+    "subject_logon_id": "",
+    "task_name": "",
+    "client_process_id": "",
+    "rpc_locality": "",
+    "account_hash": "",
+    "status": "0x0",
+    "encryption_type": "0x12",
+    "record_id": 48265
+  },
+  {
     "ts": "2026-05-02T09:22:04Z",
     "event_id": 4769,
     "channel": "Security",
@@ -211,7 +307,7 @@
     "account_hash": "",
     "status": "0x0",
     "encryption_type": "0x17",
-    "record_id": 48251
+    "record_id": 48272
   },
   {
     "ts": "2026-05-02T09:22:10Z",
@@ -243,7 +339,7 @@
     "account_hash": "",
     "status": "0x0",
     "encryption_type": "0x17",
-    "record_id": 48258
+    "record_id": 48279
   },
   {
     "ts": "2026-05-02T09:22:16Z",
@@ -275,7 +371,7 @@
     "account_hash": "",
     "status": "0x0",
     "encryption_type": "0x17",
-    "record_id": 48265
+    "record_id": 48286
   },
   {
     "ts": "2026-05-02T09:22:22Z",
@@ -307,7 +403,7 @@
     "account_hash": "",
     "status": "0x0",
     "encryption_type": "0x17",
-    "record_id": 48272
+    "record_id": 48293
   },
   {
     "ts": "2026-05-02T09:22:28Z",
@@ -339,7 +435,7 @@
     "account_hash": "",
     "status": "0x0",
     "encryption_type": "0x17",
-    "record_id": 48279
+    "record_id": 48300
   },
   {
     "ts": "2026-05-02T09:22:34Z",
@@ -371,7 +467,7 @@
     "account_hash": "",
     "status": "0x0",
     "encryption_type": "0x17",
-    "record_id": 48286
+    "record_id": 48307
   },
   {
     "ts": "2026-05-02T09:48:10Z",
@@ -403,7 +499,7 @@
     "account_hash": "",
     "status": "0x0",
     "encryption_type": "0x12",
-    "record_id": 48293
+    "record_id": 48314
   },
   {
     "ts": "2026-05-02T09:48:30Z",
@@ -435,7 +531,7 @@
     "account_hash": "",
     "status": "0x0",
     "encryption_type": "0x12",
-    "record_id": 48300
+    "record_id": 48321
   },
   {
     "ts": "2026-05-02T09:49:59Z",
@@ -467,7 +563,7 @@
     "account_hash": "",
     "status": "0x0",
     "encryption_type": "0x12",
-    "record_id": 48307
+    "record_id": 48328
   },
   {
     "ts": "2026-05-02T09:56:00Z",
@@ -498,7 +594,7 @@
     "rpc_locality": "",
     "account_hash": "",
     "properties": "TargetSid=S-1-5-21-1004336348-1177238915-682003330-512",
-    "record_id": 48342
+    "record_id": 48363
   },
   {
     "ts": "2026-05-02T09:57:30Z",
@@ -529,6 +625,6 @@
     "rpc_locality": "",
     "account_hash": "",
     "properties": "{1131f6aa-9c07-11d1-f79f-00c04fc2dcd2} {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2}",
-    "record_id": 48349
+    "record_id": 48370
   }
 ]

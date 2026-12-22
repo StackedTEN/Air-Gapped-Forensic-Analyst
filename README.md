@@ -187,7 +187,7 @@ Notes:
   - svc_backup asked DC-01 for a Kerberos ticket to fs-03$ from DB-02 at 2026-05-02T09:48:30Z, after DB-02 was compromised. FS-03 is not in this case: a host to collect. A ticket shows what was asked for, not that it was used: a lead, not a pivot.
 
 ATT&CK rollup: 29 techniques across 8 tactics
-Unified timeline: 32 events across 3 hosts
+Unified timeline: 35 events across 3 hosts
 ```
 
 The two pivots use the **domain** account `CORP\svc_backup`, named a domain account (T1078.002) from its account-domain field against each host's own name; a reused local account would be named T1078.003 the same way. DC-01 is a domain controller, so its logon log is busy: the window reached full coverage only back to 06:10, well before the 09:50 pivot, and the case says so rather than implying the earlier log is empty. The three new movement methods not in this sample (a scheduled task created from another host over RPC, DCOM via `mmc.exe`/`dllhost.exe`, and the RDP source side from the client log) are each exercised in the test suite.

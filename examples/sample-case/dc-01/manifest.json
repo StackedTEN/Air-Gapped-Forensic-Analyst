@@ -61,8 +61,8 @@
   "files": [
     {
       "name": "events.json",
-      "sha256": "283D28A7993097AEA7E815A36FE945EA43FD47A95AB1FD5A9575380A5EC215ED",
-      "count": 17
+      "sha256": "CDF923F41F677E2E553C2E736CBB49DEAA8B0A4099350B14E8AB364346605D28",
+      "count": 20
     },
     {
       "name": "registry.json",
@@ -111,7 +111,7 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "F9572552AAAE0095BAEDC0E33BA082880D8C88D48E5275CB0D20E04A89A52E5C",
+      "sha256": "86F5C7D118FCC0BD98EB1727A7450DAD5AF32A2EC3613FF299ACA8D02C7A79EA",
       "count": 1
     }
   ]

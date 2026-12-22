@@ -357,8 +357,9 @@ def dc01():
            parent_process="wsmprovhost.exe", cmdline=DROPPER),
         _e("2026-05-02T09:55:00Z", 4720, host, f"A user account was created: {ACCOUNT}2", user=f"{ACCOUNT}2"),
         # v2.9, what only a domain controller records. Kerberoasting from web-01: one account,
-        # RC4 tickets for six service accounts in under a minute, one of which gets AES in normal use
-        _ticket("2026-05-02T08:02:00Z", host, 4769, "appsvc", "OPS-APP-07", "svc_sql", enc="0x12"),
+        # RC4 tickets for six service accounts in under a minute, four of which get AES in normal use
+        *[_ticket(f"2026-05-02T08:0{2 + i}:00Z", host, 4769, "appsvc", "OPS-APP-07", svc, enc="0x12")
+          for i, svc in enumerate(("svc_sql", "svc_web", "svc_report", "svc_scan"))],
         *[_ticket(f"2026-05-02T09:22:{4 + 6 * i:02d}Z", host, 4769, "jdoe", "WEB-01", svc, enc="0x17")
           for i, svc in enumerate(("svc_sql", "svc_web", "svc_report", "svc_scan", "svc_print", ACCOUNT))],
         # the tickets behind db-02 -> dc-01, and one for a file server nobody has collected

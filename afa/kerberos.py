@@ -16,6 +16,7 @@ from . import timeutil
 
 TICKET_LIFETIME = 36000     # s: 10 hours, the default lifetime of a ticket in a domain
 AFTER = 5                   # s: a ticket is written just before the logon; allow for rounding
+SKEW = 300                  # s: Kerberos itself refuses clocks further apart than this by default
 
 
 def _bare(a: str) -> str:
@@ -29,12 +30,13 @@ def tickets(hosts: list[dict], res) -> list[dict]:
         for e in h["_ev"].events:
             if e.get("event_id") not in (4768, 4769) or str(e.get("channel") or "Security").lower() != "security":
                 continue
-            if (e.get("status") or "0x0").lower() != "0x0":
+            if str(e.get("status") or "0x0").lower() != "0x0":
                 continue
             acct, svc = _bare(e.get("user")), _bare(e.get("target_info"))
             if not acct or acct.endswith("$"):
                 continue
             ip = e.get("src_ip") or ""
+            ip = "" if ip in ("::1", "127.0.0.1", "::ffff:127.0.0.1") else ip
             ref = f" [{e['source']}]" if e.get("source") else ""
             out.append({"dc": h["host"], "package": h["package"], "event_id": e["event_id"], "ts": e.get("ts", ""),
                         "account": acct, "service": svc, "src_ip": ip,
@@ -45,7 +47,15 @@ def tickets(hosts: list[dict], res) -> list[dict]:
     return out
 
 
+def _clocks_known(by: dict, a: str, b: str) -> bool:
+    return a == b or all((by.get(x, {}).get("clock") or {}).get("measured") for x in (a, b))
+
+
 def _tolerance(by: dict, a: str, b: str) -> float:
+    if a == b:
+        return AFTER                    # one machine, one clock
+    if not _clocks_known(by, a, b):
+        return SKEW
     return AFTER + sum(float((by.get(x, {}).get("clock") or {}).get("tolerance_seconds") or 0) for x in (a, b))
 
 
@@ -94,6 +104,8 @@ def corroborate_hop(edge: dict, all_tickets: list[dict], by: dict) -> tuple[dict
     tgt = _nearest([t for t in mine if t["event_id"] == 4768 and t["dc"] == hit["dc"]], hit["ts"], AFTER)
     text = (f"{hit['dc']} issued {edge['account']} a Kerberos ticket for {edge['dest']}, asked for from "
             f"{edge['source']}{' (' + hit['src_ip'] + ')' if hit['src_ip'] else ''}, {_when(hit['seconds_before'])}")
+    if not _clocks_known(by, hit["dc"], edge["dest"]):
+        text += "; at least one of the two clocks was not measured, so the gap can be clock difference"
     evidence = hit["evidence"]
     if tgt:
         text += f"; the account's own ticket was issued there at {tgt['ts']}"

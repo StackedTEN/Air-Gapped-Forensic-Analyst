@@ -19,11 +19,15 @@ from pathlib import Path
 
 from .brief import build_brief, render_brief
 from .execution import amcache_entries, execution_evidence, srum_usage
+from .exfil import staging_exfiltration
 from .loader import load_evidence
 from .package import load_package, verify_package
+from .privesc import privilege_escalation
+from .ransom import encryption_activity
 from .rootcause import build_reconstruction
 from .sysmon import present as sysmon_present
 from .sysmon import sysmon_events, sysmon_findings
+from .toolkit import attacker_toolkit
 from .tools import (analyze_command_intent, browser_history, collection_coverage, collection_sources,
                     detect_antiforensics, detect_lineage_anomalies, detect_lolbins,
                     detect_timestomping, explicit_credentials, filesystem_timeline, list_autoruns,
@@ -99,6 +103,8 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
         },
         "coverage": collection_coverage(ev),
         "sources": collection_sources(ev),
+        "back_half": {"escalation": privilege_escalation(ev), "exfil": staging_exfiltration(ev),
+                      "encryption": encryption_activity(ev), "toolkit": attacker_toolkit(ev)},
         "execution": {"blind_spots": ran["blind_spots"], "total": ran["count"], "ran": ran["ran_count"],
                       "amcache_total": len(ev.amcache), "amcache_note": amcache_entries(ev)["note"],
                       "srum": {k: srum[k] for k in ("covers", "limits", "note", "ran_count")}},

@@ -163,7 +163,7 @@ $EventTargets = @(
   @{ Log='System'; Id=7040; Key=@('param1') },
   @{ Log='System'; Id=104; All=$true },
   @{ Log='Microsoft-Windows-PowerShell/Operational'; Id=4104; Key=@('ScriptBlockText')
-     Note="script blocks logged by the collector's own PowerShell process are left out" },
+     Note="script blocks of the collector itself are left out: its own process, and earlier runs of exactly this code" },
   # the SOURCE side of Remote Desktop: written by the RDP client (mstsc) on the machine
   # it connects from. On by default.
   @{ Log='Microsoft-Windows-TerminalServices-RDPClient/Operational'; Id=1024; KeyIdx=@(0,1) },
@@ -228,6 +228,7 @@ $CollectCore = {
   # $ExportRawLogs, not $RawLogs: PowerShell names are case-insensitive, and $rawLogs below is the list
   param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames)
 
+  $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)"   # this code, to recognize its own script blocks
   $warnings = New-Object System.Collections.ArrayList
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
              ).IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)
@@ -1164,7 +1165,13 @@ $CollectCore = {
     }
     if ($null -ne $target.ComputerAccountIdx -and
         ((Get-Prop $evt ([int]$target.ComputerAccountIdx)) -replace '@.*$', '').EndsWith('$')) { return 'computer' }
-    if ([int]$target.Id -eq 4104 -and $evt.ProcessId -eq $PID) { return 'self' }
+    if ([int]$target.Id -eq 4104) {
+      if ($evt.ProcessId -eq $PID) { return 'self' }
+      # an earlier run of this same collector: only a block whose whole text is, character
+      # for character, part of the code now running. Nothing else can pass as the collector.
+      $block = Get-Prop $evt 2
+      if ($block.Length -ge 40 -and "$SelfText".Contains($block)) { return 'self' }
+    }
     if ("$($target.Log)" -eq 'Windows PowerShell' -and $evt.ProcessId -eq $PID) { return 'self' }
     # Sysmon: set aside the collector's own process activity (its DLL loads, network and
     # file touches), the same way 4104 skips this process's own script blocks.

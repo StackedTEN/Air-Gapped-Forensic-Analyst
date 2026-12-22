@@ -241,5 +241,43 @@
   "process_command_line": true,
   "script_block_logging": true,
   "sysmon_present": false,
-  "sysmon_events_collected": 0
+  "sysmon_events_collected": 0,
+  "sources": [
+    {
+      "source": "prefetch",
+      "location": "C:\\Windows\\Prefetch",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "",
+      "detail": "EnablePrefetcher=3; SysMain service Running (Auto)"
+    },
+    {
+      "source": "file scan",
+      "location": "D:\\, C:\\Users, C:\\ProgramData",
+      "state": "read",
+      "count": 84211,
+      "denied_items": 0,
+      "method": "",
+      "detail": ""
+    },
+    {
+      "source": "amcache",
+      "location": "C:\\Windows\\appcompat\\Programs\\Amcache.hve",
+      "state": "denied",
+      "count": 0,
+      "denied_items": 0,
+      "method": "",
+      "detail": "Access to the path is denied."
+    },
+    {
+      "source": "srum",
+      "location": "C:\\Windows\\System32\\sru\\SRUDB.dat",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "file read",
+      "detail": ""
+    }
+  ]
 }

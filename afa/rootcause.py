@@ -15,7 +15,8 @@ import re
 from . import timeutil
 from .loader import Evidence
 from . import coverage as _coverage
-from .tools import (SUSPICIOUS_PATHS, TACTIC_ORDER, _is_suspicious_path,
+from . import exfil as _exfil
+from .tools import (_is_external, SUSPICIOUS_PATHS, TACTIC_ORDER, _is_suspicious_path,
                     _remote_host, account_changes, analyze_command_intent,
                     browser_history, corroborated_c2, detect_antiforensics,
                     detect_lolbins, detect_timestomping,
@@ -219,6 +220,11 @@ def extract_iocs(ev: Evidence) -> dict:
     for i in analyze_command_intent(ev)["items"]:
         if "download_cradle" in i.get("intent", []):
             download_urls.update(_URL_RE.findall((i.get("command") or "") + " " + (i.get("decoded") or "")))
+    # a transfer that stands as a finding names where the data went and the tool that sent it
+    for i in _exfil.staging_exfiltration(ev)["findings"]:
+        site = next((s for s in _exfil.remotes(ev) if s["name"].lower() == i.get("remote")), None)
+        if site and _is_external(site["host"]) and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", site["host"]) and site["host"] not in ips:
+            ips = sorted([*ips, site["host"]])
     return {"external_ips": ips, "file_hashes": sorted(hashes),
             "suspicious_paths": sorted(paths), "accounts": sorted(accounts),
             "persistence": persistence, "c2": c2,

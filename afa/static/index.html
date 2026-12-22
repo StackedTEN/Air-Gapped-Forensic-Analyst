@@ -320,7 +320,7 @@ const isExternal = r => { const h=remoteHost(r).trim(); return h && !PRIVATE.tes
 
 let CASE=null, CAMP=null, MODE="host", HOSTVIEW="";
 const NAV_GROUPS=[
-  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ask","Ask the analyst"]]],
+  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware back half"],["ask","Ask the analyst"]]],
   ["Artifacts",[["processes","Processes"],["network","Network"],["persistence","Persistence"],["events","Events"],
     ["logons","Logons"],["accounts","Accounts"],["programs","Programs"],["execution","Execution evidence"],["prefetch","Prefetch"],["shimcache","Shimcache"],
     ["amcache","Amcache"],["srum","SRUM traffic"],
@@ -604,6 +604,18 @@ const RENDER={
   logons(){ return table("Remote logons to this host (4624 type 3/10)",CASE.artifacts.logons,
     [["ts","Time"],["account","Account"],["domain","Domain"],["logon_type","Type"],["auth_package","Auth"],["src_host","From"],["src_ip","Source IP"]],
     r=> r.scope==="local"?`<span class="tag susp">local account (T1078.003)</span>`:(r.scope==="domain"?`<span class="tag ext">domain account (T1078.002)</span>`:"")); },
+  ransomware(){
+    const b=CASE.back_half||{};
+    const lim=(l)=>(l||[]).length?`<p class="subnote">What this could not show: ${esc(l.join("; "))}.</p>`:"";
+    const rows=(l)=>(l||[]).map(i=>`<div class="find"><div class="ft"><b>${esc(i.ts)}</b> <span class="tag ${i.level==="finding"?"susp":"ext"}">${esc(i.level)}</span> ${esc(i.statement)}</div><div class="fr">${esc(i.caveat||"")}${(i.needs||[]).length?" It still needs: "+esc(i.needs.join("; "))+".":""}</div>${[...(i.evidence||[]),...(i.support||[])].slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}${(i.notes||[]).filter(n=>n&&n.text).slice(0,1).map(n=>`<div class="fp">${esc(n.name)}: ${esc(n.text)}</div>`).join("")}</div>`).join("")||`<div class="dnone">\u2014 nothing found in what was collected</div>`;
+    const e=b.escalation||{}, x=b.exfil||{}, c=b.encryption||{}, t=b.toolkit||{};
+    return `<p class="vhead">Ransomware back half \u2014 findings and leads, each with its record</p>
+      <h2 class="sec">Privilege escalation</h2>${rows(e.items)}${lim(e.limits)}
+      <h2 class="sec">Staging and exfiltration</h2>${rows(x.items)}
+      ${(x.sent||[]).map(u=>`<div class="find"><div class="ft"><b>${esc(u.program)}</b> sent ${esc((+u.bytes_sent).toLocaleString("en-US"))} bytes as ${esc(u.account)}</div><div class="fr">${esc(u.first)} to ${esc(u.last)}. ${esc(x.srum_limits)}</div></div>`).join("")}
+      ${(x.remotes||[]).map(r=>`<div class="find"><div class="ft"><b>${esc(r.tool)} \u201c${esc(r.name)}\u201d</b> ${esc([r.type,r.host,r.user].filter(Boolean).join(" \u00b7 "))}</div><div class="fr">${r.secrets_present.length?"A stored secret was present. Its value was not collected.":""}</div><div class="fp">${esc(r.source)}</div></div>`).join("")}${lim(x.limits)}
+      <h2 class="sec">Encryption</h2>${rows(c.items)}${lim(c.limits)}
+      <h2 class="sec">Tools</h2><p class="subnote">${esc(t.dual_use||"")}</p>${(t.items||[]).map(i=>`<div class="find"><div class="ft"><b>${esc(i.tool)}</b> <span class="tag ext">${esc(i.state)}</span> ${esc(i.path||i.file)}</div><div class="fr">${esc((i.notes||[]).join("; "))}</div><div class="fp">${esc(i.sha256||i.sha1||"")}</div></div>`).join("")||`<div class="dnone">\u2014 none found</div>`}`; },
   execution(){
     const x=CASE.execution||{}, rows=CASE.artifacts.execution||[];
     const blind=(x.blind_spots||[]).map(b=>`<li>${esc(b)}</li>`).join("");
@@ -682,6 +694,7 @@ const RENDER={
         <span><b class="l-off">· · ·</b> other logon, off the path</span>
         <span><b class="l-shared">– –</b> shared indicator</span></div>
       ${notes?`<h2 class="sec">What to know</h2><ul class="list">${notes}</ul>`:""}
+      ${(c.host_ranking&&c.host_ranking.items||[]).length?`<h2 class="sec">Which host first</h2><p class="subnote">${esc(c.host_ranking.note)}</p>`+c.host_ranking.items.map(r=>`<div class="find"><div class="ft"><b>${esc(r.rank)}. ${esc(r.host)}</b> \u00b7 ${esc(r.why)}${r.unread.length?` <span class="tag susp">not all read: ${esc(r.unread.join(", "))}</span>`:""}</div>${r.reasons.filter(x=>x.kind!=="nothing").slice(0,5).map(x=>`<div class="fr">${esc(x.ts)} ${esc(x.text)}</div><div class="fp">${esc(x.evidence)}</div>`).join("")}</div>`).join(""):""}
       <h2 class="sec">Hosts</h2><div class="hgrid">${cards}</div>`;
   },
   c_path(){

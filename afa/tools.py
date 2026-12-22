@@ -18,7 +18,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import execution, privesc, sysmon, timeutil
+from . import execution, exfil, privesc, ransom, sysmon, timeutil, toolkit
 from .loader import Evidence
 from .normalize import is_log_clear
 from .sources import suffix as _source_suffix
@@ -132,9 +132,9 @@ def find_indicator(ev: Evidence, value: str) -> dict:
     v = value.lower()
     reg_hits = [r for r in ev.registry if v in " ".join(str(x) for x in r.values()).lower()]
     evt_hits = [x for x in ev.events if v in " ".join(str(x) for x in x.values()).lower()]
-    from .case_tools import ARTIFACTS, _file_of   # one list of what "every artifact" means
+    from .case_tools import ARTIFACTS, _file_of, rows_of   # one list of what "every artifact" means
     others = [{"artifact": _file_of(art, ev), **r} for art in ARTIFACTS if art not in ("events", "registry")
-              for r in getattr(ev, art, None) or []
+              for r in rows_of(art, ev)
               if isinstance(r, dict) and v in " ".join(str(x) for x in r.values()).lower()]
     return {"indicator": value, "registry_hits": len(reg_hits), "event_hits": len(evt_hits),
             "other_hits": len(others), "registry": reg_hits, "events": evt_hits, "others": others[:200],
@@ -500,8 +500,7 @@ def _command_records(ev: Evidence, include_scriptblocks: bool = True) -> list[di
                          "host": host, "ts": e.get("ts") or "", "source": f"event {eid}",
                          "parent": "services.exe", "event_id": eid})
         if include_scriptblocks and eid == 4104:
-            # the whole script block when there is one: `detail` is a 400-character summary
-            txt = (e.get("cmdline") or e.get("detail") or "")
+            txt = (e.get("detail") or e.get("cmdline") or "")
             if txt:
                 recs.append({"text": txt, "process": "powershell.exe", "host": host,
                              "ts": e.get("ts") or "", "source": "event 4104",
@@ -1149,6 +1148,12 @@ ATTACK_RULES = [
      "tactics": ["Credential Access"], "match": lambda ev: privesc.evidence_for(ev, "T1003.006")},
     {"id": "T1003.003", "name": "OS Credential Dumping: NTDS",
      "tactics": ["Credential Access"], "match": lambda ev: privesc.evidence_for(ev, "T1003.003")},
+    {"id": "T1560.001", "name": "Archive Collected Data: Archive via Utility",
+     "tactics": ["Collection"], "match": lambda ev: exfil.evidence_for(ev, "T1560.001")},
+    {"id": "T1567.002", "name": "Exfiltration Over Web Service: Exfiltration to Cloud Storage",
+     "tactics": ["Exfiltration"], "match": lambda ev: exfil.evidence_for(ev, "T1567.002")},
+    {"id": "T1486", "name": "Data Encrypted for Impact",
+     "tactics": ["Impact"], "match": lambda ev: ransom.evidence_for(ev, "T1486")},
     {"id": "T1558.003", "name": "Steal or Forge Kerberos Tickets: Kerberoasting",
      "tactics": ["Credential Access"], "match": lambda ev: privesc.evidence_for(ev, "T1558.003")},
     {"id": "T1003", "name": "OS Credential Dumping",
@@ -1631,6 +1636,10 @@ _REGISTRY = {
         "program": {"type": "string", "description": "program name or path to filter on"}}),
     "collection_sources": (collection_sources, {}),
     "privilege_escalation": (privesc.privilege_escalation, {}),
+    "attacker_toolkit": (toolkit.attacker_toolkit, {
+        "tool": {"type": "string", "description": "one tool, e.g. rclone (optional)"}}),
+    "staging_exfiltration": (exfil.staging_exfiltration, {}),
+    "encryption_activity": (ransom.encryption_activity, {}),
 }
 
 _REQUIRED = {"query_registry": ["pattern"], "find_indicator": ["value"], "event_source": ["record_id"]}

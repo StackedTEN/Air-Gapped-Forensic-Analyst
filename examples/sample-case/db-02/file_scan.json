@@ -1,0 +1,113 @@
+{
+  "complete": true,
+  "seconds": 41.7,
+  "budget_seconds": 120,
+  "roots": [
+    "D:\\",
+    "C:\\Users",
+    "C:\\ProgramData"
+  ],
+  "skipped": [
+    "C:\\Windows"
+  ],
+  "files": 84211,
+  "folders": 9120,
+  "folders_left": 0,
+  "folders_denied": 0,
+  "folders_failed": 0,
+  "first_error": "",
+  "archives": [
+    {
+      "path": "D:\\Backup\\old\\db-2025.zip",
+      "name": "db-2025.zip",
+      "size": 734003200,
+      "created": "2025-12-31T22:00:00Z",
+      "modified": "2025-12-31T22:14:00Z"
+    },
+    {
+      "path": "C:\\ProgramData\\sync\\f.7z.003",
+      "name": "f.7z.003",
+      "size": 2147483648,
+      "created": "2026-05-02T09:53:10Z",
+      "modified": "2026-05-02T09:53:58Z"
+    },
+    {
+      "path": "C:\\ProgramData\\sync\\f.7z.004",
+      "name": "f.7z.004",
+      "size": 2130706432,
+      "created": "2026-05-02T09:54:10Z",
+      "modified": "2026-05-02T09:54:58Z"
+    }
+  ],
+  "archive_count": 3,
+  "named": [
+    {
+      "path": "C:\\Program Files\\7-Zip\\7z.exe",
+      "name": "7z.exe",
+      "size": 560640,
+      "created": "2026-01-12T10:00:00Z",
+      "modified": "2025-11-01T00:00:00Z",
+      "sha1": "2BA5C84E15873251C1B6B52BA7E3316434E144A0",
+      "sha256": "E0FC9EE7E4BC539AC75BFEFDF8B3CAA44143B174B430962499E647A3672DFCC1"
+    }
+  ],
+  "appended_extensions": [
+    {
+      "extension": "k7sample",
+      "count": 3204,
+      "bytes": 18730000000,
+      "folders": 412,
+      "first_modified": "2026-05-02T10:20:04Z",
+      "last_modified": "2026-05-02T10:24:31Z",
+      "samples": [
+        "D:\\Finance\\2026\\budget.xlsx.k7sample",
+        "D:\\HR\\contracts.docx.k7sample"
+      ],
+      "minutes": [
+        {
+          "minute": "2026-05-02T10:20Z",
+          "count": 212
+        },
+        {
+          "minute": "2026-05-02T10:21Z",
+          "count": 940
+        },
+        {
+          "minute": "2026-05-02T10:22Z",
+          "count": 1033
+        },
+        {
+          "minute": "2026-05-02T10:23Z",
+          "count": 871
+        },
+        {
+          "minute": "2026-05-02T10:24Z",
+          "count": 148
+        }
+      ]
+    }
+  ],
+  "repeated_files": [
+    {
+      "name": "HOW_TO_RESTORE_FILES.txt",
+      "size": 214,
+      "folders": 412,
+      "first_created": "2026-05-02T10:20:05Z",
+      "last_created": "2026-05-02T10:24:33Z",
+      "sample": "D:\\Finance\\HOW_TO_RESTORE_FILES.txt",
+      "sha256": "EDB465624291E4053C6C5EA4B7EB320DEC773E10A57D26B95DCF0564F8E310F8",
+      "text": "SYNTHETIC SAMPLE NOTE. This text stands in for a ransom note in the AFA sample case. No real group wrote it."
+    },
+    {
+      "name": "LICENSE.txt",
+      "size": 1071,
+      "folders": 41,
+      "first_created": "2025-11-04T08:00:00Z",
+      "last_created": "2026-03-02T11:20:00Z",
+      "sample": "C:\\Program Files\\App\\lib\\LICENSE.txt",
+      "sha256": "",
+      "text": ""
+    }
+  ],
+  "extensions": []
+}

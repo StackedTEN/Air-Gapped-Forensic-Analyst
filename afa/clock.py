@@ -52,6 +52,27 @@ TIME_FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 
+# the file scan and the transfer tools' rows nest their times, so they are found by name
+_NESTED_TIMES = {"created", "modified", "first_created", "last_created", "first_modified", "last_modified"}
+
+
+def _shift_nested(value, n: int):
+    """A copy of a nested structure with every named time moved by n seconds."""
+    if isinstance(value, list):
+        return [_shift_nested(v, n) for v in value]
+    if not isinstance(value, dict):
+        return value
+    out = {}
+    for k, v in value.items():
+        if k in _NESTED_TIMES and isinstance(v, str) and v:
+            out[k] = shift(v, n)
+        elif k == "minute" and isinstance(v, str) and len(v) == 17:
+            out[k] = shift(v[:-1] + ":00Z", n)      # a one-minute bin; it no longer starts on a full minute
+        else:
+            out[k] = _shift_nested(v, n)
+    return out
+
+
 def _num(v) -> float | None:
     try:
         return None if v is None or v == "" else float(v)
@@ -103,6 +124,8 @@ def corrected_evidence(ev, info: dict):
                 new["ts_host"] = row["ts"]
             rows.append(new)
         changes[attr] = rows
+    for attr in ("file_scan", "transfer_tools"):
+        changes[attr] = _shift_nested(getattr(ev, attr), n)
     return dataclasses.replace(ev, **changes)
 
 

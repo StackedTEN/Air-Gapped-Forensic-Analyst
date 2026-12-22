@@ -419,6 +419,15 @@ Check 'v2.9 a file copy: read, absent' {
   $r
 }
 
+Check 'v2.9 an earlier run of this exact code is skipped, anything else is read' {
+  $t = @($EventTargets | Where-Object { $_.Id -eq 4104 })[0]
+  $SelfText = 'function One { 1 }; function Two { "the collector itself, line two" }; more code follows here'
+  function Blk([string]$text) { New-MockEvent 4104 ([ordered]@{ MessageNumber = '1'; MessageTotal = '1'; ScriptBlockText = $text }) -ProcessId 9 }
+  ((Get-SkipReason $t (Blk 'function Two { "the collector itself, line two" }')) -eq 'self') -and
+  ((Get-SkipReason $t (Blk 'function Two { "the collector itself, line two" } ; iex $x')) -eq '') -and
+  ((Get-SkipReason $t (Blk 'more code')) -eq '')
+}
+
 foreach ($x in @('bak', 'lnk', 'gz')) { $OrdinarySecond[$x] = $true }
 
 Check 'v2.9 file scan: appended extensions, notes, archives, tools, and a time budget' {

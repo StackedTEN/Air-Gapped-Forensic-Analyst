@@ -4,3 +4,4 @@
 # binary so the bytes are stored and restored exactly.
 examples/sample-collection/*.json -text
 examples/sample-case/**/*.json -text
+examples/sample-case/**/raw/* -text

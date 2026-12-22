@@ -1,7 +1,7 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.8.0",
+  "collector_version": "2.9.0",
   "profile": "quick",
   "host": {
     "computer": "DB-02",
@@ -18,6 +18,12 @@
     "netbios_domain": "CORP",
     "ips": [
       "192.0.2.12"
+    ],
+    "profiles": [
+      {
+        "sid": "S-1-5-21-1004336348-1177238915-682003330-1612",
+        "path": "C:\\Users\\svc_backup"
+      }
     ]
   },
   "collected_at": "2026-05-02T10:30:00Z",
@@ -52,6 +58,103 @@
   "warnings": [],
   "channel_counts": {},
   "raw_logs": [],
+  "raw_files": [
+    {
+      "name": "raw/Amcache.hve",
+      "sha256": "8917E1979684A7341B8DEFCB0652C1D541A556F8BF9B41F966A6D6B1B968BEED",
+      "source_sha256": "8917E1979684A7341B8DEFCB0652C1D541A556F8BF9B41F966A6D6B1B968BEED",
+      "size": 8192,
+      "match": true,
+      "error": "",
+      "exported_at": "2026-05-02T10:30:20Z",
+      "note": "synthetic (examples/synthetic_files.py)",
+      "source": "amcache",
+      "method": "file read",
+      "path": "C:\\Windows\\appcompat\\Programs\\Amcache.hve"
+    },
+    {
+      "name": "raw/SRUDB.dat",
+      "sha256": "2BF8253AB87E078C9041916F9A4E142438F95E99D3B1981B16ED5660A3A0A24D",
+      "source_sha256": "2BF8253AB87E078C9041916F9A4E142438F95E99D3B1981B16ED5660A3A0A24D",
+      "size": 57344,
+      "match": true,
+      "error": "",
+      "exported_at": "2026-05-02T10:30:20Z",
+      "note": "synthetic (examples/synthetic_files.py)",
+      "source": "srum",
+      "method": "file read",
+      "path": "C:\\Windows\\System32\\sru\\SRUDB.dat"
+    },
+    {
+      "name": "raw/AppCompatCache.bin",
+      "sha256": "3334D9867336671AA188DB7DAF7CCDB4B09C41969154FC29760B12DC9033488F",
+      "source_sha256": "3334D9867336671AA188DB7DAF7CCDB4B09C41969154FC29760B12DC9033488F",
+      "size": 224,
+      "match": true,
+      "error": "",
+      "exported_at": "2026-05-02T10:30:20Z",
+      "note": "synthetic (examples/synthetic_files.py)",
+      "source": "shimcache",
+      "method": "file read",
+      "path": "HKLM\\...\\AppCompatCache"
+    }
+  ],
+  "sources": [
+    {
+      "source": "prefetch",
+      "location": "C:\\Windows\\Prefetch",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "",
+      "detail": "EnablePrefetcher=3; SysMain service Running (Auto)"
+    },
+    {
+      "source": "file scan",
+      "location": "D:\\, C:\\Users, C:\\ProgramData",
+      "state": "read",
+      "count": 84211,
+      "denied_items": 0,
+      "method": "",
+      "detail": ""
+    },
+    {
+      "source": "amcache",
+      "location": "C:\\Windows\\appcompat\\Programs\\Amcache.hve",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "file read",
+      "detail": ""
+    },
+    {
+      "source": "srum",
+      "location": "C:\\Windows\\System32\\sru\\SRUDB.dat",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "volume read",
+      "detail": "the file was locked by another process, so its clusters were read from the volume while it was in use"
+    },
+    {
+      "source": "shimcache",
+      "location": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\AppCompatCache",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "registry value",
+      "detail": ""
+    },
+    {
+      "source": "transfer tool settings",
+      "location": "rclone, WinSCP and MEGAsync folders of each profile",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "",
+      "detail": ""
+    }
+  ],
   "raw_logs_staging": {
     "mode": "off",
     "target_path": "",
@@ -61,8 +164,8 @@
   "files": [
     {
       "name": "events.json",
-      "sha256": "CE6EE56139B0A828B0D38A289F0DA77C33EE01B3A04CAE0ACCCC3D51C3F08E2F",
-      "count": 7
+      "sha256": "4FE65CADEB245065F7953BF00D478614E8213A05ABEEEFED1A25A2159AA8143B",
+      "count": 9
     },
     {
       "name": "registry.json",
@@ -106,8 +209,36 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "3EAC21DBF814C2605C333A201FABDD81D5C9EFB0EE5A72B32D69DF6D15D9A869",
+      "sha256": "1C2C0A856FBB0B6C3EF1F5F7177E2C1A7C67A9A3FE23867D50EA73D233302774",
       "count": 1
+    },
+    {
+      "name": "file_scan.json",
+      "sha256": "5F13D17A714E8449FF4B83981460EAE95166834B484C97D8CD5E0C2B93558D91",
+      "count": 1
+    },
+    {
+      "name": "transfer_tools.json",
+      "sha256": "169BD6AD93DDB1BFF3234523DD5664DDF63D28293F3AA92CCFDCB1C6E4879CBC",
+      "count": 1
+    },
+    {
+      "name": "raw/Amcache.hve",
+      "sha256": "8917E1979684A7341B8DEFCB0652C1D541A556F8BF9B41F966A6D6B1B968BEED",
+      "count": 0,
+      "raw": true
+    },
+    {
+      "name": "raw/SRUDB.dat",
+      "sha256": "2BF8253AB87E078C9041916F9A4E142438F95E99D3B1981B16ED5660A3A0A24D",
+      "count": 0,
+      "raw": true
+    },
+    {
+      "name": "raw/AppCompatCache.bin",
+      "sha256": "3334D9867336671AA188DB7DAF7CCDB4B09C41969154FC29760B12DC9033488F",
+      "count": 0,
+      "raw": true
     }
   ]
 }

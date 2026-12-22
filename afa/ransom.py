@@ -1,0 +1,102 @@
+"""Ransom notes and the encryption window, from file names and times (v2.9).
+
+An encryptor leaves two marks on a disk that a listing can show: many files that gained the
+same second extension (report.docx.xyz), and one small text file repeated folder after
+folder. Together they are a finding. Either one alone is a lead, because backup and
+developer tools also add extensions and repeat small files.
+
+The window is read from the files' last-modified times. Encryptors usually change them as
+they write, but can keep or set them, so the window says when these files were last written,
+not when the attacker acted. The change journal ($UsnJrnl) settles that.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from . import coverage as _cov
+from . import timeutil
+from .findings import item
+
+MASS_FILES = 100            # files with the same added extension
+MASS_FOLDERS = 5
+NOTE_FOLDERS = 5            # folders holding the same small text file
+NOTE_SLACK = 3600           # s: notes are written while encrypting, or just after
+GAP = 600                   # s: a pause longer than this ends a run of writing
+
+
+def _z(ts: str) -> str:
+    """A minute bin ('2026-05-02T03:10Z') as a full time."""
+    return ts[:-1] + ":00Z" if len(ts) == 17 and ts.endswith("Z") else ts
+
+
+def _window(a: dict) -> dict:
+    """The busiest unbroken run of writing, from the per-minute counts; the whole span without them."""
+    first, last = a.get("first_modified", ""), a.get("last_modified", "")
+    bins = sorted(((timeutil.parse(_z(m.get("minute", ""))), int(m.get("count") or 0)) for m in a.get("minutes") or []
+                   if timeutil.parse(_z(m.get("minute", "")))), key=lambda x: x[0])
+    if not bins:
+        return {"start": first, "end": last, "files": a.get("count", 0), "outside": 0}
+    runs, cur = [], [bins[0]]
+    for b in bins[1:]:
+        if (b[0] - cur[-1][0]).total_seconds() > GAP:
+            runs.append(cur)
+            cur = []
+        cur.append(b)
+    runs.append(cur)
+    best = max(runs, key=lambda r: (sum(c for _, c in r), -r[0][0].timestamp()))
+    n = sum(c for _, c in best)
+    # a minute bin is wider than the files in it: never state a time outside the real first and last
+    start, end = best[0][0], best[-1][0] + timedelta(seconds=59)
+    lo, hi = timeutil.parse(first), timeutil.parse(last)
+    start, end = max(start, lo) if lo else start, min(end, hi) if hi else end
+    return {"start": start.strftime("%Y-%m-%dT%H:%M:%SZ"), "end": end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "files": n, "outside": max(0, int(a.get("count") or 0) - n)}
+
+
+def encryption_activity(ev) -> dict:
+    """Signs of ransomware encryption on disk: files that gained the same extension, the note repeated beside them, and the window they were written in. States what file times can and cannot show."""
+    scan = ev.file_scan or {}
+    items, windows = [], []
+    repeated = [n for n in scan.get("repeated_files") or [] if int(n.get("folders") or 0) >= NOTE_FOLDERS]
+    for a in scan.get("appended_extensions") or []:
+        if int(a.get("count") or 0) < MASS_FILES or int(a.get("folders") or 0) < MASS_FOLDERS:
+            continue
+        w = _window(a)
+        notes = []
+        for n in repeated:                      # first written inside the window, or shortly after it
+            into = timeutil.seconds_between(n.get("first_created"), w["start"])
+            past = timeutil.seconds_between(n.get("first_created"), w["end"])
+            if into is not None and past is not None and into >= -NOTE_SLACK and past <= NOTE_SLACK:
+                notes.append(n)
+        notes.sort(key=lambda n: -int(n.get("folders") or 0))
+        text = (f"{int(a['count']):,} files in {int(a['folders']):,}{'+' if int(a['folders']) >= 5000 else ''} folders on {ev.host} "
+                f"gained the extension .{a['extension']}")
+        evidence = [f"{w['start']} {ev.host} file_scan.json: {s}" for s in (a.get("samples") or [])[:3]]
+        span = f"{w['files']:,} of them were last written between {w['start']} and {w['end']}"
+        kw = dict(extension=a["extension"], files=int(a["count"]), bytes=int(a.get("bytes") or 0), window=w,
+                  notes=[{"name": n["name"], "folders": n["folders"], "first_created": n.get("first_created", ""),
+                          "sha256": n.get("sha256", ""), "sample": n.get("sample", ""), "text": n.get("text", "")} for n in notes[:3]])
+        windows.append({"extension": a["extension"], **w})
+        if notes:
+            n = notes[0]
+            items.append(item("encryption", "T1486", "finding", w["start"],
+                              f"{text}, and the same file '{n['name']}' was left in {int(n['folders']):,} folders. {span[0].upper() + span[1:]}",
+                              evidence, support=[f"{n.get('first_created', '')} {ev.host} file_scan.json: {n.get('sample', '')}"],
+                              caveat="File times show when these files were last written. An encryptor can keep or change them.", **kw))
+        else:
+            items.append(item("encryption", "T1486", "lead", w["start"], f"{text}. {span[0].upper() + span[1:]}", evidence,
+                              caveat="Backup, sync and developer tools also add an extension to many files.",
+                              needs=["a note repeated beside them, or one of these files that no longer opens"], **kw))
+    state = _cov.source_state(ev, "file scan")
+    note = _cov.source_note(ev, "file scan", "The file scan")
+    if not note and not scan:
+        note = "The file scan holds nothing, so encryption on disk could not be looked for: not a clean result."
+    return {"count": len(items), "items": items, "findings": [i for i in items if i["level"] == "finding"],
+            "leads": [i for i in items if i["level"] == "lead"], "windows": windows, "state": state,
+            "scan": {k: scan.get(k) for k in ("files", "folders", "complete", "seconds", "folders_left", "folders_denied")} if scan else {},
+            "limits": [n for n in (note, "encryption that keeps file names unchanged would not show here") if n]}
+
+
+def evidence_for(ev, technique: str) -> list[str]:
+    return [line for i in encryption_activity(ev)["findings"] if i["technique"] == technique for line in i["evidence"]]

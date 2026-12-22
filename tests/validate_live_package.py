@@ -130,6 +130,12 @@ def validate(pkg: Path, args) -> None:
     check("Amcache.hve, SRUDB.dat and the shimcache value were collected",
           {"raw/Amcache.hve", "raw/SRUDB.dat", "raw/AppCompatCache.bin"} <= have, str(sorted(have)))
 
+    # the collector ran before on this machine (its tests, the local run): its own code is
+    # recognized by exact text and set aside
+    own = [e for e in ev.events if e.get("event_id") == 4104 and "function ConvertTo-AfaSysmonEvent" in (e.get("cmdline") or "")]
+    check("the collector's own script blocks are set aside", not own, f"{len(own)} left; "
+          f"{[r.get('self_skipped') for r in (ev.coverage or {}).get('events', []) if r.get('event_id') == 4104]} skipped")
+
     # v2.9: the file scan walked the real drives inside its budget
     scan = ev.file_scan
     print(f"   file scan: {({k: v for k, v in scan.items() if not isinstance(v, list)})}")

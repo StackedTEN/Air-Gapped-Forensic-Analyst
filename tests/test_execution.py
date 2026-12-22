@@ -49,9 +49,14 @@ def make_package(tmp_path, raw: dict, sources=None, base="db-02", profiles=True)
     """A sample-case package plus copied files, recorded the way the collector records them."""
     dst = tmp_path / base
     shutil.copytree(f"{CASE_DIR}/{base}", dst, dirs_exist_ok=True)
-    (dst / "raw").mkdir(exist_ok=True)
+    shutil.rmtree(dst / "raw", ignore_errors=True)          # the sample's own copied files and file scan
+    (dst / "raw").mkdir()
     m = json.loads((dst / "manifest.json").read_text())
-    m["raw_files"] = m.get("raw_files", [])
+    own = ("file_scan.json", "transfer_tools.json")
+    for name in own:
+        (dst / name).unlink(missing_ok=True)
+    m["files"] = [f for f in m["files"] if not f["name"].startswith("raw/") and f["name"] not in own]
+    m["raw_files"] = []
     for name, data in raw.items():
         (dst / "raw" / name).write_bytes(data)
         sha = hashlib.sha256(data).hexdigest().upper()

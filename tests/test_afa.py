@@ -1428,7 +1428,7 @@ class TestCaseTools:
     def test_registry_specs_and_dispatch(self):
         names = set(case_tool_names())
         assert names == {"case_overview", "case_lateral_movement", "case_clocks", "case_shared_indicators",
-                         "case_find_indicator", "case_timeline", "case_attack", "case_coverage",
+                         "case_host_ranking", "case_find_indicator", "case_timeline", "case_attack", "case_coverage",
                          "case_sysmon", "case_ioc_sweep", "case_auto_sweep", "case_host_findings",
                          "case_event_source"}
         assert {s["function"]["name"] for s in case_tool_specs()} == names
@@ -1447,7 +1447,7 @@ class TestCaseTools:
 
     def test_timeline_filters(self):
         r = case_dispatch("case_timeline", {"host": "DB-02"}, self.case)
-        assert r["count"] == 7 and {i["host"] for i in r["items"]} == {"DB-02"}
+        assert r["count"] == 9 and {i["host"] for i in r["items"]} == {"DB-02"}
         r = case_dispatch("case_timeline", {"around": "2026-05-02T09:50:00Z", "minutes": 2}, self.case)
         # both ends of the WinRM pivot: DB-02's 4648 a second before DC-01's 4624
         ends = [(i["host"], i["event_id"]) for i in r["items"] if i["event_id"] in (4648, 4624)]
@@ -2863,7 +2863,7 @@ class TestRawLogsInThePackage:
     def test_the_report_documents_the_method_and_the_raw_logs(self, tmp_path):
         ev, _ = load_package(_pkg_with_raw(tmp_path))
         page = _render_html([], ev, map_attack(ev))
-        assert "Evidence sources and method" in page and "Invoke-AfaCollect.ps1 2.8.0" in page
+        assert "Evidence sources and method" in page and "Invoke-AfaCollect.ps1 2.9.0" in page
         assert "evtx/Security.evtx" in page and "matches the hash taken on the target" in page
 
 

@@ -1,0 +1,36 @@
+{
+  "complete": true,
+  "seconds": 41.7,
+  "budget_seconds": 120,
+  "roots": [
+    "D:\\",
+    "C:\\Users",
+    "C:\\ProgramData"
+  ],
+  "skipped": [
+    "C:\\Windows"
+  ],
+  "files": 84211,
+  "folders": 9120,
+  "folders_left": 0,
+  "folders_denied": 0,
+  "folders_failed": 0,
+  "first_error": "",
+  "archives": [],
+  "archive_count": 0,
+  "named": [],
+  "appended_extensions": [],
+  "repeated_files": [
+    {
+      "name": "LICENSE.txt",
+      "size": 1071,
+      "folders": 41,
+      "first_created": "2025-11-04T08:00:00Z",
+      "last_created": "2026-03-02T11:20:00Z",
+      "sample": "C:\\Program Files\\App\\lib\\LICENSE.txt",
+      "sha256": "",
+      "text": ""
+    }
+  ],
+  "extensions": []
+}

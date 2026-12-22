@@ -94,6 +94,14 @@ class OfflinePlanner:
                                  "4776", "ntlm validation", "pre auth", "preauth", "rc4", "password spray",
                                  "domain controller auth")):
             return ([("privilege_escalation", {})] if "roast" in ql else []) + [("dc_authentication", {})]
+        if any(w in ql for w in ("encrypt", "ransom", "locked files")) and not any(w in ql for w in ("encryption type", "rc4")):
+            return [("encryption_activity", {})]
+        if any(w in ql for w in ("exfil", "staging", "staged", "data left", "data leave", "stolen data", "data theft",
+                                 "steal data", "rclone config", "upload")):
+            return [("staging_exfiltration", {}), ("srum_usage", {})]
+        if any(w in ql for w in ("toolkit", "attacker tool", "hacking tool", "what tools", "which tools", "dual use",
+                                 "adfind", "ip scanner", "anydesk", "megasync", "winscp", "7 zip", "winrar")):
+            return [("attacker_toolkit", {})]
         if any(w in ql for w in ("privilege escalation", "escalate", "ntds", "domain database")):
             return [("privilege_escalation", {})]
         if any(w in ql for w in ("dcsync", "dc sync")):
@@ -667,7 +675,7 @@ def _say_execution(r: dict) -> str:
     return (head + (". ".join(out) + ". " if out else "") + tail).strip()
 
 
-def _say_privesc(r: dict) -> str:
+def _say_items(r: dict) -> list[str]:
     out = []
     for i in r["findings"][:8]:
         out.append(f"Finding, {i['ts']}: {i['statement']}. {i['caveat']} Evidence: {i['evidence'][0]}."
@@ -675,11 +683,68 @@ def _say_privesc(r: dict) -> str:
     for i in r["leads"][:6]:
         out.append(f"Lead only, {i['ts']}: {i['statement']}. {i['caveat']} It still needs: {'; '.join(i['needs'])}. "
                    f"Evidence: {i['evidence'][0]}.")
+    return out
+
+
+def _say_privesc(r: dict) -> str:
+    out = _say_items(r)
     if not out:
         out.append("No admin-group add, DCSync, NTDS copy or Kerberoasting was found"
                    + (", but not everything that would show it could be checked." if r["limits"] else "."))
     if r["limits"]:
         out.append("Limits: " + "; ".join(r["limits"]) + ".")
+    return " ".join(out)
+
+
+def _say_toolkit(r: dict) -> str:
+    if not r["count"]:
+        return "None of the usual attacker tools was found by name, path or command line. " + r["note"]
+    out = []
+    for i in r["items"][:12]:
+        bits = [f"{i['tool']} ({i['path'] or i['file']}) was {'run' if i['ran'] else 'present, with nothing to show that it ran'}"]
+        if i["first"]:
+            bits.append(f"first seen {i['first']}")
+        if i["notes"]:
+            bits.append("; ".join(i["notes"]))
+        if i["sha1"] or i["sha256"]:
+            bits.append(f"SHA-256 {i['sha256']}" if i["sha256"] else f"SHA-1 {i['sha1']}")
+        out.append(", ".join(bits))
+    return ". ".join(out) + f". {r['dual_use']} {r['note']}".rstrip()
+
+
+def _say_exfil(r: dict) -> str:
+    out = _say_items(r)
+    if not out:
+        out.append("No transfer or archive command, and no large transfer by a known tool, is in what was collected.")
+    if r["archives"]:
+        out.append(f"{r['archive_count']} archive(s) of 10 MiB or more on disk; the largest: " + "; ".join(
+            f"{a['path']} ({size_text(a['size'])}, created {a['created']})" for a in r["archives"][:5]) + ".")
+    if r["remotes"]:
+        out.append("Transfer tools were pointed at: " + "; ".join(
+            f"{s['tool']} '{s['name']}'" + (f", {s['type']}" if s["type"] else "") + (f", {s['host']}" if s["host"] else "")
+            + (f", as {s['user']}" if s["user"] else "")
+            + (" (a stored secret was present; its value was not collected)" if s["secrets_present"] else "")
+            for s in r["remotes"][:10]) + ".")
+    for g in r["logs"][:4]:
+        if g["lines"]:
+            out.append(f"{g['tool']} log {g['path']}, last matching line: {g['lines'][-1]}")
+    if r["sent"]:
+        out.append("SRUM: " + "; ".join(f"{u['program']} sent {size_text(u['bytes_sent'])} as {u['account'] or 'an unknown account'}, "
+                                        f"{u['first']} to {u['last']}" for u in r["sent"][:5]) + f". {r['srum_limits']}")
+    out.append("Limits: " + "; ".join(x.rstrip(".") for x in r["limits"]) + ".")
+    return " ".join(out)
+
+
+def _say_encryption(r: dict) -> str:
+    out = _say_items(r)
+    if not out:
+        out.append("No group of files that gained the same extension was found"
+                   + (f" in {r['scan']['files']:,} files." if r["scan"].get("files") else "."))
+    for i in r["findings"][:2]:
+        for n in i["notes"][:1]:
+            if n["text"]:
+                out.append(f"The note {n['name']} (SHA-256 {n['sha256']}) begins: \"{' '.join(n['text'].split())[:300]}\"")
+    out.append("Limits: " + "; ".join(x.rstrip(".") for x in r["limits"]) + ".")
     return " ".join(out)
 
 
@@ -704,7 +769,8 @@ _V28_COMPOSE = {"event_source": _say_event_source, "defender_detections": _say_d
                 "dc_authentication": _say_dc_auth, "directory_changes": _say_directory,
                 "share_access": _say_shares, "powershell_engine": _say_ps_engine,
                 "amcache_entries": _say_amcache, "srum_usage": _say_srum,
-                "privilege_escalation": _say_privesc,
+                "privilege_escalation": _say_privesc, "attacker_toolkit": _say_toolkit,
+                "staging_exfiltration": _say_exfil, "encryption_activity": _say_encryption,
                 "execution_evidence": _say_execution, "collection_sources": _say_sources}
 
 
@@ -799,6 +865,8 @@ class CaseOfflinePlanner:
             return plan + [("case_lateral_movement", {})] if lateral else plan
         if _has(ql, _SWEEP):
             return [("case_auto_sweep", {})]
+        if _has(ql, ("which host first", "host first", "work on first", "look at first", "rank", "priorit", "work order", "start with", "most serious", "worst")):
+            return [("case_host_ranking", {})]
         if _has(ql, _CLOCK):
             return [("case_clocks", {})]
         if _has(ql, _COVERAGE):
@@ -890,6 +958,12 @@ class CaseOfflinePlanner:
                 if r["ignored_count"]:
                     parts.append(f"{r['ignored_count']} logon(s) by built-in or computer accounts were "
                                  f"set aside.")
+            elif c.name == "case_host_ranking":
+                parts += [f"{h['rank']}. {h['host']}: {h['why']}. " + "; ".join(
+                    x["text"] + (f" [{x['evidence']}]" if x["evidence"] and x["evidence"] != x["text"] else "")
+                    for x in h["reasons"][:3] if x["kind"] != "nothing")
+                    + (f" Not everything could be read here ({', '.join(h['unread'])})." if h["unread"] else "")
+                    for h in r["items"]] + [r["note"]]
             elif c.name == "case_clocks":
                 parts += [h["text"] for h in r["hosts"]]
                 odd = [p for p in r["pairs"] if p.get("finding")]

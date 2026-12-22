@@ -165,6 +165,7 @@ Attack path:
        · DC-01 started wsmprovhost.exe (PowerShell remoting) 1s after the logon
        · DC-01 ran svchost.exe under wsmprovhost.exe (PowerShell remoting) 1m 00s after the logon
        · a WinRM session DB-02 -> DC-01:5985 was open at collection (in both hosts' network.json)
+       · DC-01 issued svc_backup a Kerberos ticket for DC-01, asked for from DB-02 (192.0.2.12), 1s before the logon; the account's own ticket was issued there at 2026-05-02T09:48:10Z
        · the logon's account domain (CORP) is DC-01's own domain (corp.example), not its computer name, so 'svc_backup' is a domain account
 
 Source-side leads (explicit credentials with no matching logon; not pivots):
@@ -183,9 +184,10 @@ Host clocks:
 Notes:
   - DC-01: logon collection (4624/4625) is complete only back to 2026-05-02T06:10:00Z; before that only the first logon of each account, source and type was kept, so a single earlier logon from another host would be counted, not shown in full. Collect a longer window or raise the per-ID cap to reach further back.
   - WEB-01 used explicit credentials for svc_backup against DC-01 at 2026-05-02T09:35:10Z with PsExec (cifs/DC-01), after it was compromised. DC-01's Security log covers this time but records no logon (4624) or failed logon (4625) from WEB-01 near it: the attempt may have stopped before authentication (no logon event is written then), or logon auditing was off. This is a lead, not a pivot.
+  - svc_backup asked DC-01 for a Kerberos ticket to fs-03$ from DB-02 at 2026-05-02T09:48:30Z, after DB-02 was compromised. FS-03 is not in this case: a host to collect. A ticket shows what was asked for, not that it was used: a lead, not a pivot.
 
-ATT&CK rollup: 26 techniques across 8 tactics
-Unified timeline: 20 events across 3 hosts
+ATT&CK rollup: 29 techniques across 8 tactics
+Unified timeline: 32 events across 3 hosts
 ```
 
 The two pivots use the **domain** account `CORP\svc_backup`, named a domain account (T1078.002) from its account-domain field against each host's own name; a reused local account would be named T1078.003 the same way. DC-01 is a domain controller, so its logon log is busy: the window reached full coverage only back to 06:10, well before the 09:50 pivot, and the case says so rather than implying the earlier log is empty. The three new movement methods not in this sample (a scheduled task created from another host over RPC, DCOM via `mmc.exe`/`dllhost.exe`, and the RDP source side from the client log) are each exercised in the test suite.
@@ -222,18 +224,18 @@ python -m afa.cli case-repl --packages examples/sample-case --mode local --model
 ```
 
 ```
-╭─ What happened on DC-01? ────────────────────────────────────────────────────────────────────────────╮
-│ DC-01 on its own: Most likely root cause: PowerShell remoting (WinRM) from another host (lateral     │
-│ movement). The earliest malicious activity was svchost.exe at 2026-05-02T09:51:00Z, launched by      │
-│ wsmprovhost.exe. (confidence: high). Across the case, DC-01 was reached from DB-02 at                │
-│ 2026-05-02T09:50:00Z (Network logon as svc_backup). ATT&CK phases seen: Code execution               │
-│ (2026-05-02T09:51:00Z); Defense evasion (2026-05-02T09:51:00Z); Persistence established              │
-│ (2026-05-02T09:55:00Z); Command-and-control. IOCs: file_hashes:                                      │
-│ A94A8FE5CCB19BA61C4C0873D391E987982FBBD3; suspicious_paths: C:\Users\Public\svchost.exe; accounts:   │
-│ svc_backup2; c2: 203.0.113.45:443.                                                                   │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ What happened on DC-01? ──────────────────────────────────────────────────────────────────────────╮
+│ DC-01 on its own: Most likely root cause: PowerShell remoting (WinRM) from another host (lateral   │
+│ movement). The earliest malicious activity was svchost.exe at 2026-05-02T09:51:00Z, launched by    │
+│ wsmprovhost.exe. (confidence: high). Across the case, DC-01 was reached from DB-02 at              │
+│ 2026-05-02T09:50:00Z (Network logon as svc_backup). ATT&CK phases seen: Credential access          │
+│ (2026-05-02T09:22:04Z); Code execution (2026-05-02T09:51:00Z); Defense evasion                     │
+│ (2026-05-02T09:51:00Z); Persistence established (2026-05-02T09:55:00Z); Command-and-control. IOCs: │
+│ file_hashes: A94A8FE5CCB19BA61C4C0873D391E987982FBBD3; suspicious_paths:                           │
+│ C:\Users\Public\svchost.exe; accounts: svc_backup2; c2: 203.0.113.45:443.                          │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────╯
   provenance — every fact above came from these tool calls:
-   case_host_findings(host=DC-01) -> 4 result(s)
+   case_host_findings(host=DC-01) -> 5 result(s)
   provider: offline-planner   air-gapped (no egress)
 ```
 
@@ -353,7 +355,7 @@ afa/cli.py        ask · repl · report · attack · brief · rootcause · verif
                   intake · register-verify
 ```
 
-The tools are the substance. They're plain functions over the parsed evidence, 47 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `service_installs`, `explicit_credentials`, `logon_sessions`, `collection_coverage`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `sysmon_events`, `process_injection`, `image_loads`, `dns_queries`, `sysmon_network`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, `map_attack`, and (v2.8) `event_source`, `defender_detections`, `inbound_rdp`, `group_changes` (privileged groups recognized by well-known SID or RID first, since group names are localized), `dc_authentication` (RC4 service tickets and every failure with its status code's meaning), `directory_changes` (replication rights named from their GUIDs, Group Policy objects called out), `share_access` and `powershell_engine` (hidden or encoded launches decoded), and (v2.9) `amcache_entries`, `srum_usage` (bytes sent per program and account, with the period and the limits stated), `execution_evidence` (which programs ran and which were only present) and `collection_sources` (what was denied, locked or off). `logon_sessions` names each remote logon's account local or domain with its auth package; `collection_coverage` reports how far back the event log was read; the five Sysmon tools read `sysmon.json` when a host ran Sysmon and otherwise report `present: false` rather than a false all-clear. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The thirteen case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).
+The tools are the substance. They're plain functions over the parsed evidence, 48 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `service_installs`, `explicit_credentials`, `logon_sessions`, `collection_coverage`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `sysmon_events`, `process_injection`, `image_loads`, `dns_queries`, `sysmon_network`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, `map_attack`, and (v2.8) `event_source`, `defender_detections`, `inbound_rdp`, `group_changes` (privileged groups recognized by well-known SID or RID first, since group names are localized), `dc_authentication` (RC4 service tickets and every failure with its status code's meaning), `directory_changes` (replication rights named from their GUIDs, Group Policy objects called out), `share_access` and `powershell_engine` (hidden or encoded launches decoded), and (v2.9) `amcache_entries`, `srum_usage` (bytes sent per program and account, with the period and the limits stated), `execution_evidence` (which programs ran and which were only present) `collection_sources` (what was denied, locked or off) and `privilege_escalation` (admin-group adds, DCSync, NTDS theft and Kerberoasting, each a finding or a lead with what it still needs). `logon_sessions` names each remote logon's account local or domain with its auth package; `collection_coverage` reports how far back the event log was read; the five Sysmon tools read `sysmon.json` when a host ran Sysmon and otherwise report `present: false` rather than a false all-clear. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The thirteen case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).
 
 ## Extending it
 
@@ -382,6 +384,8 @@ In progress (v2.9), already on `main`:
 
 - **Program execution and traffic on servers.** Prefetch is off by default on Windows Server, so the collector now copies Amcache.hve and SRUDB.dat whole, takes the Shimcache value, and the analyzer reads all three with its own standard-library parsers. `execution_evidence` keeps "ran" and "only present" apart, and says "Prefetch is off" instead of "no execution". SRUM bytes come with the period they cover and the statement that they are a program's network total, not proof of what was taken.
 - **Locked and denied sources.** Every source ends in one stated condition (read, partial, off, absent, denied, locked, failed, skipped) in the manifest and coverage, and the collection continues. A file Windows keeps locked is read from the volume at the clusters the file system reports. A file whose access is refused is recorded as refused and never read another way. The one-page [field guide](docs/field-guides/v2.9.md) says what each artifact proves and how to check it by hand.
+- **Privilege escalation in Active Directory.** An add to an admin group (by well-known SID or RID), DCSync from an account that is not a domain controller, theft of the NTDS database, and Kerberoasting. Each is a finding or a lead, and a lead names what it still needs. RC4 tickets alone are only ever a lead.
+- **Kerberos on the attack path.** When a domain controller is in the case, its own record of the ticket (4769) confirms a Kerberos hop from a third machine. A reused account's tickets for servers nobody has collected are listed as leads. A ticket never creates a pivot.
 
 Shipped in v2.8:
 
@@ -413,7 +417,7 @@ Shipped in v2.3:
 
 What's next (the build order is in [the build plan](docs/build-plan/plan.md)):
 
-- **v2.9, the ransomware back half on Windows and Active Directory.** Rules on top of the v2.8 events: privilege escalation (a domain admin-group add, DCSync from a non-DC account, NTDS theft, Kerberoasting), the usual attacker toolkit by name, path and command line, data staging, exfiltration with numbers from host artifacts (SRUM bytes sent per program, rclone and MEGAsync configuration and logs, archive sizes), ransom notes and the encryption window, and a ranked host list with the reason for each rank.
+- **v2.9, the ransomware back half on Windows and Active Directory.** Still to come: the usual attacker toolkit by name, path and command line, data staging, exfiltration with numbers from host artifacts (SRUM bytes sent per program, rclone and MEGAsync configuration and logs, archive sizes), ransom notes and the encryption window, and a ranked host list with the reason for each rank.
 - **v3.0, beyond Windows.** ESXi (auth.log, shell.log, hostd.log, vobd.log, vpxa.log), Linux and the vCenter appliance through UAC collections, vCenter events, and VPN logs from SonicWall, Cisco ASA, FortiGate, GlobalProtect and NetScaler, joined to the Windows logons so the attack path can start at the VPN login.
 - **v3.1, the engagement.** Scoping intake and a first collection plan, plain-English collection runbooks for the customer's staff, tracked evidence requests, containment advice tied to findings, and a Word/PDF report written for both technical and non-technical readers.
 - **Frequency stacking / outlier hunt.** Across the whole fleet, surface the rare artifact: the service, driver, scheduled task, autorun or process that sits on only one or two of N hosts. This is how you find evil without intel, and it is the natural companion to the sweep.
@@ -421,7 +425,6 @@ What's next (the build order is in [the build plan](docs/build-plan/plan.md)):
 - **File system journals.** Live `$MFT` and `$UsnJrnl` capture through Velociraptor's offline collector, which reads the raw NTFS volume past Windows file locks.
 - **Engagement output.** An IOC block-list export for the SOC and a stakeholder timeline readout, generated from the same grounded results.
 - **A fanned-out live run.** The same collector against two or three real lab hosts over WinRM, producing genuine cross-host 4624s, to confirm the fields and clock offsets end to end in the field, not just in CI.
-- **Kerberos on the attack path.** v2.8 collects a domain controller's 4768 and 4769; the next step uses them to corroborate which service a reused account reached, alongside the 4624 on the member server.
 
 ## License
 

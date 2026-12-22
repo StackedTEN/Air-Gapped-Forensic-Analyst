@@ -18,7 +18,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import execution, sysmon, timeutil
+from . import execution, privesc, sysmon, timeutil
 from .loader import Evidence
 from .normalize import is_log_clear
 from .sources import suffix as _source_suffix
@@ -1140,6 +1140,16 @@ ATTACK_RULES = [
     {"id": "T1003.001", "name": "OS Credential Dumping: LSASS Memory",
      "tactics": ["Credential Access"],
      "match": lambda ev: _lineage_ev(ev, "T1003.001") + sysmon.lsass_ev(ev)},
+    # --- v2.9: privilege escalation in Active Directory (findings only, afa/privesc.py) ---
+    {"id": "T1098.007", "name": "Account Manipulation: Additional Local or Domain Groups",
+     "tactics": ["Persistence", "Privilege Escalation"],
+     "match": lambda ev: privesc.evidence_for(ev, "T1098.007")},
+    {"id": "T1003.006", "name": "OS Credential Dumping: DCSync",
+     "tactics": ["Credential Access"], "match": lambda ev: privesc.evidence_for(ev, "T1003.006")},
+    {"id": "T1003.003", "name": "OS Credential Dumping: NTDS",
+     "tactics": ["Credential Access"], "match": lambda ev: privesc.evidence_for(ev, "T1003.003")},
+    {"id": "T1558.003", "name": "Steal or Forge Kerberos Tickets: Kerberoasting",
+     "tactics": ["Credential Access"], "match": lambda ev: privesc.evidence_for(ev, "T1558.003")},
     {"id": "T1003", "name": "OS Credential Dumping",
      "tactics": ["Credential Access"], "match": lambda ev: _lolbin_ev(ev, "T1003")},
     {"id": "T1140", "name": "Deobfuscate/Decode Files or Information",
@@ -1619,6 +1629,7 @@ _REGISTRY = {
     "execution_evidence": (execution.execution_evidence, {
         "program": {"type": "string", "description": "program name or path to filter on"}}),
     "collection_sources": (collection_sources, {}),
+    "privilege_escalation": (privesc.privilege_escalation, {}),
 }
 
 _REQUIRED = {"query_registry": ["pattern"], "find_indicator": ["value"], "event_source": ["record_id"]}

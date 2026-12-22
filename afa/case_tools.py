@@ -118,6 +118,8 @@ def case_lateral_movement(case: Case) -> dict:
             "failed": c.get("failed_logons", []), "off_path": c.get("off_path_logons", []),
             # explicit credentials used from a compromised host with no matching logon
             "leads": [x for x in leads if x.get("source_compromised")],
+            # Kerberos tickets asked for from a compromised host, with no matching logon
+            "tickets_beyond": c.get("tickets_beyond", []),
             "other_leads_count": sum(1 for x in leads if not x.get("source_compromised")),
             "ignored_count": len(c.get("ignored_logons", [])),
             "other_footholds": c.get("other_footholds", [])}

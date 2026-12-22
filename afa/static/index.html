@@ -738,6 +738,7 @@ const RENDER={
     const sec=(t,sub,body)=>`<h2 class="sec">${esc(t)}</h2><p class="subnote">${esc(sub)}</p>${body||`<div class="dnone">— none</div>`}`;
     return `<p class="vhead">Leads and attempts — listed for review, never counted as pivots</p>
       ${sec("Leads","A compromised host used explicit credentials (4648) against another case host, but that host records no matching logon. Each lead says why, from the target's own log.",leads.map(lrow).join(""))}
+      ${sec("Kerberos tickets beyond the path","A reused account asked a domain controller for a ticket to a server where this case has no logon from there. A ticket shows what was asked for, not that it was used.",(c.tickets_beyond||[]).map(t=>`<div class="find"><div class="ft"><b>${esc(t.source)} \u2192 ${esc(t.service)}</b> \u00b7 ${esc(t.ts)} \u00b7 ${esc(t.account)}${t.count>1?" \u00b7 "+esc(t.count)+" requests":""}</div><div class="fr">${esc(t.reason)}</div><div class="fp">${esc(t.evidence)}</div></div>`).join(""))}
       ${sec("Failed logon attempts","A failed logon is an attempt, not a pivot.",(c.failed_logons||[]).map(e=>erow(e,"✗")).join(""))}
       ${sec("Logons off the attack path","Successful logons that happened before their source host showed attacker activity. They may be routine administration.",(c.off_path_logons||[]).map(e=>erow(e,"?")).join(""))}
       ${quiet?`<p class="subnote">${quiet} other explicit-credential use(s) between case hosts came from a host before it showed attacker activity.</p>`:""}

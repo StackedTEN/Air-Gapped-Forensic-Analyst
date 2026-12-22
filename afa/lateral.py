@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import re
 
-from . import timeutil
+from . import kerberos, timeutil
 from .normalize import image_name, is_log_clear
 from .tools import _remote_exec_label
 
@@ -90,7 +90,7 @@ PAIR_WINDOW = 7200      # s: on unmeasured clocks, the nearest 4648 within 2 h m
 
 # how a hop reads: what the source did, then what happened on the destination
 _READING_ORDER = {"explicit_credentials": 0, "rdp_client": 0, "logon_type": 1, "service": 2,
-                  "task": 2, "process": 3, "network": 4, "valid_account": 5}
+                  "task": 2, "process": 3, "network": 4, "kerberos": 5, "valid_account": 6}
 
 TECHNIQUES = {
     "T1021.001": ("Remote Services: Remote Desktop Protocol", ["Lateral Movement"]),
@@ -604,6 +604,7 @@ def corroborate(hosts: list[dict], pivots: list[dict], failed: list[dict]) -> di
     # every real account name seen in the case, to resolve an RDP user-name hash
     case_names = sorted({a for h in hosts for a in h.get("accounts", {})}
                         | {_bare(e["account"]) for e in pivots + failed if e.get("account")})
+    dc_tickets = kerberos.tickets(hosts, res)
     rdp_used: set = set()
     used: set = set()
     pairs = []
@@ -631,6 +632,11 @@ def corroborate(hosts: list[dict], pivots: list[dict], failed: list[dict]) -> di
         scope = (account_scope(e["account"], e.get("target_domain", ""),
                                by[e["dest"]].get("host_meta")) if e["dest"] in by else {})
         e["account_scope"] = scope
+        # a domain controller's own record of the ticket behind this logon (4769 / 4768)
+        if e["outcome"] == "success":
+            ticket, e["kerberos"] = kerberos.corroborate_hop(e, dc_tickets, by)
+            if ticket:
+                signals.append(ticket)
         if scope:
             signals.append({"kind": "valid_account", "side": "destination", "protocol": "",
                             "techniques": [scope["id"]], "tool": "", "ts": e["ts"],
@@ -654,7 +660,7 @@ def corroborate(hosts: list[dict], pivots: list[dict], failed: list[dict]) -> di
                                               by.get(c["dest"], {}).get("host_meta"))
         leads.append(lead)
     leads.sort(key=lambda x: timeutil.key(x["ts"]))
-    return {"leads": leads, "pairs": pairs}
+    return {"leads": leads, "pairs": pairs, "tickets": dc_tickets}
 
 
 def _match_rdp(conns: list[dict], pivot: dict, used: set) -> dict | None:

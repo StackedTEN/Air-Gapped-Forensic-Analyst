@@ -119,6 +119,14 @@ def _explicit(ts, host, by, account, target, spn, image, domain=DOMAIN):
               net_address=HOST_IP[target], process=image.split("\\")[-1], cmdline=image)
 
 
+def _ticket(ts, dc, eid, account, src_host, service, enc="0x12"):
+    """A Kerberos request on a domain controller: 4768 (the account's own ticket) or 4769 (one service)."""
+    what = "A Kerberos authentication ticket (TGT) was requested" if eid == 4768 else "A Kerberos service ticket was requested"
+    ip = HOST_IP.get(src_host, "192.0.2.40")
+    return _e(ts, eid, dc, f"{what}: {account}@CORP.EXAMPLE for {service} from {ip}, encryption {enc}, status 0x0",
+              user=f"{account}@CORP.EXAMPLE", target_info=service, src_ip=ip, status="0x0", encryption_type=enc)
+
+
 def _service(ts, host, eid, name, image, account="LocalSystem", installed_by=""):
     """A service install: 7045 in the System log, 4697 in the Security log."""
     label = "A new service was installed" if eid == 7045 else "A service was installed in the system"
@@ -348,6 +356,26 @@ def dc01():
         _e("2026-05-02T09:51:00Z", 4688, host, "dropper executed", process="svchost.exe",
            parent_process="wsmprovhost.exe", cmdline=DROPPER),
         _e("2026-05-02T09:55:00Z", 4720, host, f"A user account was created: {ACCOUNT}2", user=f"{ACCOUNT}2"),
+        # v2.9, what only a domain controller records. Kerberoasting from web-01: one account,
+        # RC4 tickets for six service accounts in under a minute, one of which gets AES in normal use
+        _ticket("2026-05-02T08:02:00Z", host, 4769, "appsvc", "OPS-APP-07", "svc_sql", enc="0x12"),
+        *[_ticket(f"2026-05-02T09:22:{4 + 6 * i:02d}Z", host, 4769, "jdoe", "WEB-01", svc, enc="0x17")
+          for i, svc in enumerate(("svc_sql", "svc_web", "svc_report", "svc_scan", "svc_print", ACCOUNT))],
+        # the tickets behind db-02 -> dc-01, and one for a file server nobody has collected
+        _ticket("2026-05-02T09:48:10Z", host, 4768, ACCOUNT, "DB-02", "krbtgt"),
+        _ticket("2026-05-02T09:48:30Z", host, 4769, ACCOUNT, "DB-02", "FS-03$"),
+        _ticket("2026-05-02T09:49:59Z", host, 4769, ACCOUNT, "DB-02", "DC-01$"),
+        # the new account goes into Domain Admins, then svc_backup replicates the directory
+        _e("2026-05-02T09:56:00Z", 4728, host,
+           f"A member was added to a security-enabled global group: CORP\\{ACCOUNT}2 -> Domain Admins",
+           user=f"CORP\\{ACCOUNT}2", target_info="Domain Admins", target_domain=DOMAIN, subject_user=ACCOUNT,
+           properties="TargetSid=S-1-5-21-1004336348-1177238915-682003330-512"),
+        _e("2026-05-02T09:57:30Z", 4662, host,
+           f"An operation was performed on an object: DC=corp,DC=example by {ACCOUNT} "
+           "(replication rights: DS-Replication-Get-Changes, DS-Replication-Get-Changes-All)",
+           user=ACCOUNT, subject_user=ACCOUNT, target_domain=DOMAIN, target_info="DC=corp,DC=example",
+           subject_logon_id="0x9a7f01",
+           properties="{1131f6aa-9c07-11d1-f79f-00c04fc2dcd2} {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2}"),
     ]
     processes = [
         {"pid": 6120, "ppid": 6000, "name": "svchost.exe", "path": DROPPER,

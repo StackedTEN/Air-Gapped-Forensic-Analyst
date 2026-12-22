@@ -92,7 +92,7 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
             "command_intent": analyze_command_intent(ev)["items"],
             "lineage": detect_lineage_anomalies(ev)["items"],
             "antiforensics": detect_antiforensics(ev)["items"],
-            "timestomp": detect_timestomping(ev)["items"],
+            "timestomp": detect_timestomping(ev),
             "service_installs": service_installs(ev)["items"],
             "explicit_credentials": explicit_credentials(ev)["items"],
             "logons": logon_sessions(ev)["items"],

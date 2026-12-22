@@ -330,7 +330,7 @@ class TestRootCause:
         assert evasion["ts"].startswith("2026-05-02")
         assert evasion["backdated"] == ["2009-07-14T01:14:24Z"]
         from afa.rootcause import render_rootcause
-        assert "timestomped value 2009-07-14T01:14:24Z set aside" in render_rootcause(self.recon)
+        assert "older file time 2009-07-14T01:14:24Z set aside" in render_rootcause(self.recon)
 
     def test_phase_without_any_time_follows_the_dated_ones(self):
         from afa.loader import Evidence

@@ -10,14 +10,14 @@ Newest entry first.
 - **v3.0 item 1, VPN logs** (pull request 26): Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall, joined to Windows logons by the inside address and the session's time.
 - **v3.0 item 2, ESXi host logs** (pull request 27): logins, typed commands, servers stopped and snapshots removed, from single logs, folders or support bundles, and which case host the login came from. `examples/sample-esxi` goes with the sample case.
 - **Timestomping calibrated** (this pull request): the tool called a creation time before the file's own record "impossible naturally". Installers, updates, archives and moves between drives all cause it. Those are now shown with the reason and not counted, and the times are compared as instants instead of as text.
-- **Tests:** 1190 pass on Python 3.13 with PowerShell. The Windows workflow passed for 23, 24 and 25. The VPN and ESXi parts change nothing it covers.
+- **Tests:** 1199 pass on Python 3.13 with PowerShell. The Windows workflow passed for 23, 24 and 25. The VPN and ESXi parts change nothing it covers.
 - Fresh reviewers went over every part, the VPN and ESXi parts more than once. All their points were fixed.
 
 Known limits:
 
 - The Velociraptor, VPN and ESXi readers were tested on made-up data in the documented or published forms, never on a real export. The Volatility reader has not seen a real run either.
 - The live memory tier has not run beside an EDR, and only with Defender's real-time protection off.
-- The timestomping rule counts a lone program file with both marks. A single driver or tool that keeps an old whole-second time can still be counted, and an attacker's own set of three or more files is listed as ordinary, with the reason.
+- The timestomping rule counts a lone program file with both marks. A single driver or tool that keeps an old whole-second time can still be counted, and an attacker's own set of four or more programs is listed as ordinary, with the reason.
 - Windows' own desktop programs (explorer.exe, dwm.exe) show small executable regions as leads in the live memory tier.
 - VPN sessions and ESXi logins stand beside the attack path. They never move its entry.
 

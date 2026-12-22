@@ -291,8 +291,8 @@ class OfflinePlanner:
                 else:
                     parts.append("Timestomping: no file with both marks of a rewritten time was found among those with $FILE_NAME times.")
                 if r["ordinary"]:
-                    parts.append(f"{len(r['ordinary'])} more file(s) carry older times than their record, which installers, updates and archives also cause: "
-                                 + "; ".join(i["path"] for i in r["ordinary"][:5]) + ".")
+                    parts.append(f"{len(r['ordinary'])} more file(s) have two sets of times that differ in a way that is also ordinary: "
+                                 + "; ".join(f"{i['path']} ({i['why']})" for i in r["ordinary"][:5]) + ".")
             elif c.name == "search_events":
                 items = r["items"][:6]
                 if items:

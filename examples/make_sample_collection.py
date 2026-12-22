@@ -157,7 +157,7 @@ FILESYSTEM = [
     {"path": "C:\\Windows\\System32\\drivers\\update.sys", "name": "update.sys",
      "created": "2009-07-14T01:14:24Z", "modified": "2009-07-14T01:14:24Z",
      "mft_modified": "2026-05-02T09:13:10Z",
-     "fn_created": "2026-05-02T09:13:00Z", "fn_modified": "2026-05-02T09:13:00Z",
+     "fn_created": "2026-05-02T09:13:00.4417263Z", "fn_modified": "2026-05-02T09:13:00.4417263Z",
      "fn_record_change": "2026-05-02T09:13:10Z",
      "size": 24576, "is_directory": False, "deleted": False},
     # Deleted second-stage dropper: the $MFT record is no longer in use (InUse=false)

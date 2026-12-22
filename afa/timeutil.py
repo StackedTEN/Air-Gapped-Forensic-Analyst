@@ -42,7 +42,10 @@ def parse(value) -> datetime | None:
     if value is None or value == "":
         return None
     m = _ISO_FULL.fullmatch(str(value).strip())
-    return _from_match(m) if m else None
+    try:
+        return _from_match(m) if m else None
+    except (ValueError, OverflowError):           # 13th month, or a zone that leads out of the calendar
+        return None
 
 
 def key(value) -> tuple:
@@ -55,7 +58,7 @@ def key(value) -> tuple:
 
 def find_all(text: str) -> list[tuple[str, datetime]]:
     """Every ISO-8601 timestamp inside a free-text string, as (text, UTC datetime)."""
-    return [(m.group(0), _from_match(m)) for m in _ISO_ANY.finditer(text or "")]
+    return [(m.group(0), d) for m in _ISO_ANY.finditer(text or "") if (d := parse(m.group(0))) is not None]
 
 
 def earliest(values) -> str:

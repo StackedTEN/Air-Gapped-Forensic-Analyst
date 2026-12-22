@@ -429,7 +429,7 @@ def phase_when(step: dict) -> str:
     else:
         when = "no time recorded"
     if step.get("backdated"):
-        when += f"; timestomped value {', '.join(step['backdated'])} set aside"
+        when += f"; older file time {', '.join(step['backdated'])} set aside"
     return when
 
 

@@ -59,6 +59,7 @@ _APPENDED = re.compile(rf"^(.+\.(?:{DOCUMENTS}))\.((?:.*\.)?([^.\s\\]{{2,40}}))$
 ANY = "*"                           # documents renamed to names that show no common extension
 MAX_LINE = 4 << 20                  # bytes: a longer row is not a row
 MAX_LIST = 256 << 20                # bytes: a result written as one JSON list is read at once
+_DUMP_NAME = re.compile(r"\.[mh]?dmp$|lsass(?!\.exe(?:\.mui)?$|srv)[^\\]{0,80}\.\w{1,8}$", re.I)       # a name that says memory dump, or a file named after LSASS
 KEEP = 2000                         # rows kept per list; the rest are counted
 MAX_FOLDERS, MAX_NAMES = 5000, 50000
 LIMITS = [
@@ -147,7 +148,7 @@ class _Journal:
         self.pending: dict[tuple, tuple] = {}
         self.ext: dict[str, dict] = {}
         self.made: dict[str, dict] = {}
-        self.lists: dict[str, dict[str, list]] = {"deletions": {}, "renames": {}, "creations": {}}
+        self.lists: dict[str, dict[str, list]] = {"deletions": {}, "renames": {}, "creations": {}, "dumps": {}}
         self.newest: dict[tuple, deque] = {}
         self.over = Counter()
         self.staging = 0
@@ -201,6 +202,11 @@ class _Journal:
         folder = (drive, parent) if isinstance(parent, (int, str)) else _parent(path).lower()
         low, ext = name.lower(), _suffix(name)
         wanted = ext in PROGRAMS or ext in ARCHIVES
+        dump = bool(_DUMP_NAME.search(name))
+        if dump and "FILE_DELETE" in why and "RENAME_OLD_NAME" not in why and (file, "x") not in self.seen:
+            self.keep(drive, "dumps", {"ts": ts, "path": path, "what": "deleted", "source": cite})
+        if dump and "FILE_CREATE" in why and (file, "c") not in self.seen:
+            self.keep(drive, "dumps", {"ts": ts, "path": path, "what": "created", "source": cite})
         if "FILE_DELETE" in why and "RENAME_OLD_NAME" not in why:
             if file[1] is None or (file, "x") not in self.seen:
                 self._once((file, "x"))
@@ -218,6 +224,8 @@ class _Journal:
         elif "RENAME_NEW_NAME" in why and file in self.pending:
             old, old_path = self.pending.pop(file)
             self.renamed += 1
+            if (dump or _DUMP_NAME.search(old)) and old.lower() != low:
+                self.keep(drive, "dumps", {"ts": ts, "path": old_path, "new_path": path, "what": "renamed", "source": cite})
             if _DOCUMENT.search(old):
                 self._document(old, old_path, name, path, ts, folder, cite)
             elif (_suffix(old) in PROGRAMS or wanted) and (_odd_place(path) or _odd_place(old_path)) and old.lower() != low:
@@ -760,7 +768,7 @@ def collections(path: str | Path) -> list[dict]:
 def file_journal(ev) -> dict:
     """What the file system's own change journal shows, and $MFT where a Velociraptor collection was given: how far back they reach, deleted, renamed and new programs in places users can write, and files that gained an extension."""
     g = getattr(ev, "journal", None) or {}
-    base = {"count": 0, "present": False, "deletions": [], "renames": [], "creations": [], "appended": [], "mft_rows": [], "drives": [], "file": {}, "limits": LIMITS}
+    base = {"count": 0, "present": False, "deletions": [], "renames": [], "creations": [], "dumps": [], "appended": [], "mft_rows": [], "drives": [], "file": {}, "limits": LIMITS}
     if g.get("own"):
         base["limits"] = [x for x in OWN_LIMITS if not (g.get("mft") and "$MFT" in x)]
     if not g:
@@ -806,5 +814,5 @@ def file_journal(ev) -> dict:
         notes.append("Too many to list, counted only: " + ", ".join(f"{v:,} more {k}" for k, v in more.items() if v) + ".")
     deletions, renames, creations = j.get("deletions") or [], j.get("renames") or [], j.get("creations") or []
     return {**base, "present": True, "count": len(deletions) + len(renames) + len(creations) + len(m.get("rows") or []), "file": file, "deletions": deletions,
-            "renames": renames, "creations": creations, "appended": j.get("appended_extensions") or [], "mft_rows": m.get("rows") or [], "drives": j.get("drives") or [],
+            "renames": renames, "creations": creations, "dumps": j.get("dumps") or [], "appended": j.get("appended_extensions") or [], "mft_rows": m.get("rows") or [], "drives": j.get("drives") or [],
             "totals": {"records": j.get("records", 0), "deleted": j.get("deleted", 0), "renamed": j.get("renamed", 0)}, "note": " ".join(notes)}

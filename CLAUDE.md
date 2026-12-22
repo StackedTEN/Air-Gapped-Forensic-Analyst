@@ -70,7 +70,7 @@ Security-event tools. The collector's own process activity is set aside by PID, 
 
 - Every technique `afa/sysmon.py` raises is backed by a concrete Sysmon event, same contract as
   `tools.py`: `remote_threads` (8) and cross-process `process_access` (10) → T1055; a handle into
-  lsass with PROCESS_VM_READ (0x10) → T1003.001; `process_tampering` (25) → T1055.012; an image
+  lsass with PROCESS_VM_READ (0x10) → T1003.001 when `lsass.judge()` calls it a finding; `process_tampering` (25) → T1055.012; an image
   (7) loaded from a user-writable path, or unsigned into a signed process, or a system DLL name
   from the wrong directory → T1574.002; an unsigned driver (6) → T1014; per-process network (3)
   and DNS (22) are flagged as C2 only when the process was seen launching from a user-writable
@@ -336,6 +336,15 @@ to survive another examiner checking it. These are invariants, each with a test:
 - What was not looked at is counted and said (regions, unreadable pages, files, processes that ended), and any damaged row takes the quiet sentence away. These findings are never dated.
 - `lsa_packages` (`afa/lsa.py`) reads the registry's lists and the files' signatures, always collected: what Windows is told to load. What LSASS **has** loaded comes only from `loaded_files`, when its memory was read, and is said apart.
 
+### Was LSASS dumped (`afa/lsass.py`, collector `Read-DumpHeader`, `Find-MemoryDumps`)
+
+- One of four answers, never a bare no: dumped, memory was read, signs only, not visible. `missing` names every source that was off, refused, capped or cleared. A new source needs its line there.
+- **The dump is never copied, and nothing of its memory is read**: the header, the directory, the module list, a hash. It is LSASS's only with `lsasrv.dll`, or `lsass.exe` in System32, in its list. LSASS is never dumped to test this; `tests/lab/own_dump.py` dumps itself.
+- `judge()` is the one place that says how a program that opened LSASS is taken, for Sysmon 10, 4656 and 4663 alike. **Ordinary needs name, folder and signature together.** An unknown signature is a lead, never a finding by itself. A handle open at collection is a lead.
+- A dump file and a program that opened LSASS belong together only by LSASS's name in the file name, or when that program is a finding and wrote the file itself; never when the file's own list names another program. The crash reporter and its folders make a lead.
+- File times never date it. The dump's own header does. The earliest record of a group comes first, because `evidence[0]` dates the technique.
+- "Used afterwards" counts from the dump, else from a finding, else from the leads, and says whether the domain agrees or only the name.
+
 ### An existing Volatility 3 run (`afa/memory.py`, `afa memory`)
 
 - AFA never takes a memory image and never runs Volatility. It reads JSON or JSONL output the operator gives, hashed first.
@@ -399,12 +408,13 @@ afa/register.py   the evidence register: files the customer sends, hashed into a
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (20 tools) for grounded questions across every host,
+afa/case_tools.py the case-level tool belt (21 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
 afa/livemem.py    the live memory tier read back: mapped files, unexplained code, LSASS handles; leads
 afa/procmem.py    what reading process memory showed: replaced programs, changed code, hidden programs; two finding rules
 afa/lsa.py        the packages Windows is told to load into LSASS, and who signed them
+afa/lsass.py      was LSASS dumped: one of four answers, what was missing, the accounts at risk
 afa/memory.py     an existing Volatility 3 run (malfind, ldrmodules, netscan), read offline
 afa/journal.py    the change journal our collector saved (or a Velociraptor collection's, with $MFT): renames, deletions, paths, reach
 afa/vpn.py        VPN logs of five vendors: sessions, inside addresses, rejected logins, the 4624s behind them; leads
@@ -432,7 +442,7 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -501,7 +511,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1445 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1515 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

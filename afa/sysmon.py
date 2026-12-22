@@ -135,15 +135,20 @@ def _remote_threads(ev: Evidence) -> list[dict]:
 
 
 def _proc_access(ev: Evidence) -> list[dict]:
-    """E10: a handle opened into another process. LSASS+read = cred dump; write/thread = injection."""
-    out = []
+    """E10: a handle opened into another process. LSASS + read: judged by who asked (afa/lsass.py);
+    write or thread rights: injection."""
+    from .lsass import _signed, judge
+    out, signed = [], _signed(ev)
     for r in _sm(ev, 10):
         src, tgt = r.get("source_image", ""), r.get("target_image", "")
         if _base(src) == _base(tgt):   # a process opening itself is not cross-process
             continue
         access = _access_int(r.get("granted_access", ""))
         if _base(tgt) == _LSASS and (access & _VM_READ):
-            out.append({"technique": "T1003.001", "kind": "lsass_read",
+            level, why = judge(src, str(r.get("call_trace") or ""), signed)
+            if level == "ordinary":
+                continue
+            out.append({"technique": "T1003.001" if level == "finding" else "", "kind": "lsass_read", "level": level, "why": why,
                         "source_image": src, "target_image": tgt,
                         "granted_access": r.get("granted_access", ""),
                         "ts": r.get("ts", ""), "provenance": _prov(ev, r)})

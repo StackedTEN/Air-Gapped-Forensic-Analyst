@@ -98,6 +98,8 @@ class OfflinePlanner:
             return [("file_journal", {})]
         if _has(ql, _LSA):
             return [("lsa_packages", {})]
+        if _asks_dumped(ql):
+            return [("lsass_dump", {})]
         if _asks_changed(ql) and (ev.process_memory or not ev.sysmon):
             return [("process_memory", {})] + ([("process_injection", {})] if "hollow" in ql and ev.sysmon else [])
         given = ([("memory_analysis", {})] if ev.memory.get("files") else []) + ([("live_memory", {})] if ev.live_memory else []) + ([("process_memory", {})] if ev.process_memory and "live" not in ql else [])
@@ -792,6 +794,25 @@ def _say_live_memory(r: dict) -> str:
     return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What this cannot show: " + " ".join(r["limits"])])
 
 
+_DUMP_Q = re.compile(r"\blsass\b.{0,60}\b(?:dump\w*|read|opened|stolen|protected)\b|\b(?:dump\w*|read|open\w*|protected)\b.{0,60}\blsass\b|\bcredentials?\b.{0,30}\b(?:dump\w*|stolen|theft|harvest\w*)\b"
+                     r"|\b(?:dump\w*|stole|steal\w*)\b.{0,30}\b(?:credentials?|passwords?)\b|\baccounts?\b.{0,30}\bat risk\b|\bpasswords?\b.{0,30}\breset\b")
+
+
+def _asks_dumped(ql: str) -> bool:
+    return bool(_DUMP_Q.search(ql)) and "handle" not in ql and "access" not in ql
+
+
+def _say_lsass(r: dict) -> str:
+    out = [f"{r['answer'][0].upper()}{r['answer'][1:]}. {r['text']}"]
+    for i in r["items"][:12]:
+        out.append(f"{'Finding' if i['level'] == 'finding' else 'Lead only'}: {i['statement']} Evidence: {'; '.join(i['evidence'][:4])}. {i['caveat']}" + (f" It still needs: {'; '.join(i['needs'])}." if i["needs"] else ""))
+    if len(r["items"]) > 12:
+        out.append(f"Not shown here: {len(r['items']) - 12} more.")
+    if r["accounts_at_risk"]:
+        out.append(f"Accounts whose credentials LSASS may have held then, " + ("to reset" if r["reset"] else "to check, and to reset if the program that opened LSASS does not belong here") + f" ({len(r['accounts_at_risk'])}): " + "; ".join(f"{a['account']} ({', '.join(a['how'])})" for a in r["accounts_at_risk"][:20]) + ".")
+    return " ".join(out + [r["note"]] + (["How LSASS was protected: " + " ".join(r["protection"])] if r["protection"] else []) + ["What this cannot show: " + " ".join(r["limits"])])
+
+
 def _say_lsa(r: dict) -> str:
     if not r["present"]:
         return r["note"]
@@ -882,7 +903,7 @@ _V28_COMPOSE = {"event_source": _say_event_source, "defender_detections": _say_d
                 "privilege_escalation": _say_privesc, "attacker_toolkit": _say_toolkit,
                 "staging_exfiltration": _say_exfil, "encryption_activity": _say_encryption,
                 "execution_evidence": _say_execution, "memory_analysis": _say_memory, "live_memory": _say_live_memory, "process_memory": _say_live_memory,
-                "lsa_packages": _say_lsa, "file_journal": _say_journal, "collection_sources": _say_sources}
+                "lsa_packages": _say_lsa, "lsass_dump": _say_lsass, "file_journal": _say_journal, "collection_sources": _say_sources}
 
 
 # --------------------------------------------------------------------------
@@ -993,6 +1014,8 @@ class CaseOfflinePlanner:
             return [("case_esxi", {})]
         if re.search(r"\blinux\b|\buac (?:collection|archive)", ql) or (case.campaign.get("linux") and re.search(r"\bsudo\b|\bcron(?:tab|jobs?)?\b|\bsystemd\b|\bbash\b|\bauthorized.keys\b", ql)):
             return [("case_linux", {})]
+        if _asks_dumped(ql):
+            return [("case_lsass", {})]
         if _asks_changed(ql) and any(e.process_memory for e in case.evidence.values()):
             return [("case_process_memory", {})]
         if _has(ql, _MEMORY):
@@ -1130,6 +1153,14 @@ class CaseOfflinePlanner:
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]
+            elif c.name == "case_lsass":
+                for h in r["hosts"]:
+                    parts.append(f"{h['host']} ({h['package']}): {h['answer']}. {h['text']}" + (f" Evidence: {h['items'][0]['evidence'][0]}." if h["items"] else "")
+                                 + (f" Accounts {'to reset' if h['reset'] else 'to check'}: {', '.join(a['account'] for a in h['accounts_at_risk'][:15])}." if h["accounts_at_risk"] else "") + (f" {h['note']}" if h["answer"] == "not visible" else ""))
+                parts += [f"{u['account']}, at risk on {u['dumped_on']}, was used on {u['used_on']} from {u['from']} afterwards ({u['same']}), {u['count']} time(s), first {u['first']} [{u['source'] or u['package']}]." for u in r["used_later"][:15]]
+                if len(r["used_later"]) > 15:
+                    parts.append(f"Not shown here: {len(r['used_later']) - 15} more later use(s).")
+                parts += [r["note"]] if r["note"] else []
             elif c.name in ("case_live_memory", "case_process_memory"):
                 if r["read_on"]:
                     from . import livemem, procmem

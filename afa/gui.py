@@ -23,6 +23,7 @@ from .exfil import staging_exfiltration
 from .journal import file_journal
 from .livemem import live_memory
 from .lsa import lsa_packages
+from .lsass import lsass_dump
 from .loader import load_evidence
 from .memory import memory_analysis
 from .package import load_package, verify_package
@@ -111,6 +112,7 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
         "back_half": {"escalation": privilege_escalation(ev), "exfil": staging_exfiltration(ev),
                       "encryption": encryption_activity(ev), "toolkit": attacker_toolkit(ev)},
         "journal": file_journal(ev),
+        "lsass": lsass_dump(ev),
         "memory": {"live": live_memory(ev), "code": process_memory(ev), "lsa": lsa_packages(ev), "image": memory_analysis(ev)},
         "execution": {"blind_spots": ran["blind_spots"], "total": ran["count"], "ran": ran["ran_count"],
                       "amcache_total": len(ev.amcache), "amcache_note": amcache_entries(ev)["note"],

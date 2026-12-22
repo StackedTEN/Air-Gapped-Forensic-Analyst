@@ -24,7 +24,7 @@ foreach ($fn in $body.FindAll({ param($n) $n -is [System.Management.Automation.L
 # the labels and log names the functions read from the scriptblock's scope
 foreach ($st in $body.EndBlock.Statements) {
   if ($st -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-      "$($st.Left)" -in @('$EventLabels', '$RdpLog', '$TaskLog', '$DefenderLog', '$RcmLog', '$LsmLog', '$ClassicPsLog',
+      "$($st.Left)" -in @('$EventLabels', '$RdpLog', '$TaskLog', '$DefenderLog', '$RcmLog', '$CiLog', '$LsmLog', '$ClassicPsLog',
                           '$ReplicationRights', '$AppendedRx', '$OrdinarySecond', '$SafeRemoteKeys', '$KnownSecretKeys')) { . ([scriptblock]::Create($st.Extent.Text)) }
 }
 # the targets table and builtin SIDs from the top of the script
@@ -501,6 +501,54 @@ Check 'v2.9 WinSCP settings and logs carry no secret' {
 # must be recorded as denied and never read another way.
 $elevated = $false
 try { $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator) } catch { }
+# v2.15: memory dumps by their first bytes, and who opened LSASS
+# a minidump as minidumpapiset.h describes it: a header, one stream (the module list) and its names. No memory is in it.
+function New-Minidump([string[]]$names, [string]$mark = 'MDMP') {
+  $m = New-Object System.IO.MemoryStream; $w = New-Object System.IO.BinaryWriter($m)
+  $w.Write([System.Text.Encoding]::ASCII.GetBytes($mark)); foreach ($v in 0xA793, 1, 32, 0, 1777712400, 0, 0) { $w.Write([uint32]$v) }
+  foreach ($v in 4, (4 + 108 * $names.Count), 44) { $w.Write([uint32]$v) }; $w.Write([uint32]$names.Count)
+  $at = 48 + 108 * $names.Count
+  foreach ($n in $names) { $row = New-Object byte[] 108; [BitConverter]::GetBytes([uint32]$at).CopyTo($row, 20); $w.Write($row); $at += 4 + 2 * $n.Length + 2 }
+  foreach ($n in $names) { $w.Write([uint32](2 * $n.Length)); $w.Write([System.Text.Encoding]::Unicode.GetBytes($n)); $w.Write([uint16]0) }
+  return ,$m.ToArray()
+}
+Check 'v2.15 a dump is known by its first bytes, and LSASS by its list of modules' {
+  $dir = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'afa-dump-' + [guid]::NewGuid().ToString('N')); [void][System.IO.Directory]::CreateDirectory($dir)
+  $save = { param($n, $b, $size) $p = [System.IO.Path]::Combine($dir, $n); [System.IO.File]::WriteAllBytes($p, $b); if ($size) { $f = [System.IO.File]::OpenWrite($p); $f.SetLength($size); $f.Dispose() } }
+  & $save 'report.docx' (New-Minidump @('C:\Windows\System32\lsass.exe', 'C:\Windows\System32\lsasrv.dll')) 2MB
+  & $save 'app.dmp' (New-Minidump @('C:\Tools\harmless.exe', 'C:\Windows\System32\ntdll.dll')) 0
+  & $save 'lsass-notes.txt' ([System.Text.Encoding]::ASCII.GetBytes('these are only notes about lsass, no dump of it at all')) 0
+  & $save 'MEMORY.DMP' ([System.Text.Encoding]::ASCII.GetBytes('PAGEDU64' + ('x' * 100))) 0
+  & $save 'big.bin' (New-Object byte[] 100) 2MB
+  & $save 'odd.dmp' (New-Minidump @('C:\Users\Public\lsass.exe')) 0
+  $cut = New-Minidump @('C:\Windows\System32\lsass.exe'); & $save 'cut.dmp' ([byte[]]$cut[0..90]) 0
+  $wild = New-Minidump @('x'); [BitConverter]::GetBytes([uint32]4294967295).CopyTo($wild, 44); & $save 'wild.dmp' $wild 0
+  $r = (Read-FileScan @($dir) 60 $ToolNames @()).dumps; $none = Find-MemoryDumps @(@{ path = "$dir/app.dmp"; size = 1; created = ''; modified = ''; attributes = 4096 }) 9; $late = Find-MemoryDumps @(@{ path = "$dir/app.dmp"; size = 1; created = ''; modified = ''; attributes = 0 }) 0
+  [System.IO.Directory]::Delete($dir, $true)
+  $by = @{}; foreach ($d in $r.found) { $by[($d.path -split '[\\/]')[-1]] = $d }
+  if ($r.opened -eq 8 -and $by.Count -eq 6 -and $by['odd.dmp'].lsass -eq $false -and $by['report.docx'].lsass -eq $true -and $by['report.docx'].first_module -like '*lsass.exe' -and $by['report.docx'].modules -eq 2 -and $by['report.docx'].written -like '2026-05-02T*' -and
+      $by['report.docx'].sha256.Length -eq 64 -and $by['app.dmp'].lsass -eq $false -and $by['app.dmp'].first_module -like '*harmless.exe' -and $by['MEMORY.DMP'].kind -eq 'system memory' -and $null -eq $by['cut.dmp'].lsass -and
+      $null -eq $by['wild.dmp'].lsass -and $none.kept_elsewhere -eq 1 -and $none.opened -eq 0 -and $late.not_reached -eq 1) { $true } else { (ConvertTo-Json $r -Depth 5 -Compress) + (ConvertTo-Json $none -Compress) + (ConvertTo-Json $late -Compress) }
+}
+Check 'v2.15 4656 and 4663: only LSASS is kept, with who, which rights and whether it was refused' {
+  $d = [ordered]@{ SubjectUserSid = 'S-1-5-21-9'; SubjectUserName = 'jdoe'; SubjectDomainName = 'CORP'; SubjectLogonId = '0x1a2b'; ObjectServer = 'Security'; ObjectType = 'Process'
+    ObjectName = '\Device\HarddiskVolume3\Windows\System32\lsass.exe'; HandleId = '0x1'; AccessMask = '0x1010'; ProcessId = '0x10'; ProcessName = 'C:\Users\Public\x.exe' }
+  $e = New-MockEvent 4656 $d; $e | Add-Member -MemberType NoteProperty -Name Keywords -Value ([int64]0x8010000000000000)
+  $t = @($EventTargets | Where-Object { $_.Id -eq 4656 })[0]; $r = ConvertTo-AfaEvent $e 'Security'; $keep = Get-SkipReason $t $e
+  $d.ObjectName = '\Device\HarddiskVolume3\Windows\explorer.exe'; $other = Get-SkipReason $t (New-MockEvent 4656 $d)
+  $d.ObjectName = 'C:\Windows\System32\lsass.exe'; $d.ProcessId = '0x{0:x}' -f $PID; $self = Get-SkipReason $t (New-MockEvent 4663 $d)
+  $e | Add-Member -Force -MemberType NoteProperty -Name Keywords -Value ([int64]-9214364837600034816); $ok = ConvertTo-AfaEvent $e 'Security'
+  if ($r.process -eq 'x.exe' -and $r.user -eq 'jdoe' -and $r.properties -eq 'AccessMask=0x1010; Program=C:\Users\Public\x.exe' -and $r.status -eq 'refused' -and $ok.status -eq 'granted' -and $keep -eq '' -and $other -eq 'other' -and $self -eq 'self') { $true } else { "$keep|$other|$self|$($ok.status)|" + (ConvertTo-Json $r -Compress) }
+}
+Check 'v2.15 Defender, crash, Code Integrity and package events' {
+  $asr = ConvertTo-AfaEvent (New-MockEvent 1121 ([ordered]@{ 'Product Name' = 'x'; ID = '9E6C4E1F-7D60-472F-BA1A-A39EF669E4B2'; 'Detection Time' = 't'; User = 'CORP\jdoe'; Path = 'C:\Windows\System32\lsass.exe'; 'Process Name' = 'C:\Users\Public\x.exe' })) $DefenderLog
+  $ci = ConvertTo-AfaEvent (New-MockEvent 3066 ([ordered]@{ FileNameLength = 9; FileNameBuffer = '\Device\HarddiskVolume3\Windows\System32\sso.dll'; ProcessNameLength = 9; ProcessNameBuffer = '\Device\HarddiskVolume3\Windows\System32\lsass.exe' })) $CiLog
+  $crash = ConvertTo-AfaEvent (New-MockEvent 1000 ([ordered]@{ AppName = 'lsass.exe'; AppVersion = '10.0' })) 'Application'
+  $pack = ConvertTo-AfaEvent (New-MockEvent 4622 ([ordered]@{ SecurityPackageName = 'C:\Windows\system32\kerberos.DLL : Kerberos' })) 'Security'
+  $ppl = ConvertTo-AfaEvent (New-MockEvent 12 ([ordered]@{ Level = '4' })) 'System'
+  if ($asr.target_info -like '9E6C*' -and $asr.properties -like '*Program=C:\Users\Public\x.exe*' -and $asr.detail -like '*blocked*' -and $ci.target_file -like '*sso.dll' -and $ci.process -eq 'lsass.exe' -and $crash.detail -eq 'LSASS crashed' -and
+      $pack.target_info -like '*Kerberos' -and $ppl.detail -like '*protected process*') { $true } else { ConvertTo-Json @($asr, $ci, $crash, $pack, $ppl) -Compress }
+}
 # v2.14: the change journal through a stand-in for the volume queries
 Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Reflection; using System.Runtime.InteropServices; using System.Text;

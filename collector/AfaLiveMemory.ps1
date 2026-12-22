@@ -168,7 +168,7 @@ function Read-ThreadStarts($api, $handle, $threadIds, $clock, [double]$limitMs) 
 # SYSTEM_HANDLE_INFORMATION_EX (class 64): a count, a reserved word, then 40-byte rows of
 # object, process number, handle value, granted access. Our own handle to LSASS says which
 # object is LSASS; every other row with that object is another process's handle to it.
-function ConvertFrom-HandleTable([byte[]]$b, [int64]$ownPid, [int64]$ownHandle) {
+function ConvertFrom-HandleTable([byte[]]$b, [int64]$ownPid, [int64]$ownHandle, $clock, [double]$limitMs) {
   $n = [BitConverter]::ToInt64($b, 0)
   $n = [math]::Min($n, [int64](($b.Length - 16) / 40))
   $object = [int64]0; $found = $false
@@ -176,10 +176,11 @@ function ConvertFrom-HandleTable([byte[]]$b, [int64]$ownPid, [int64]$ownHandle) 
     $o = 16 + 40 * $i
     if ([BitConverter]::ToInt64($b, $o + 16) -eq $ownHandle -and [BitConverter]::ToInt64($b, $o + 8) -eq $ownPid) { $object = [BitConverter]::ToInt64($b, $o); $found = $true; break }
   }
-  $r = @{ found = $found; hidden = ($found -and $object -eq 0); holders = @{}; total = $n }
+  $r = @{ found = $found; hidden = ($found -and $object -eq 0); holders = @{}; total = $n; complete = $true }
   if (-not $found -or $object -eq 0) { return $r }
   for ($i = 0; $i -lt $n; $i++) {
     $o = 16 + 40 * $i
+    if ($i % 65536 -eq 65535 -and $clock -and $clock.ElapsedMilliseconds -gt $limitMs) { $r.complete = $false; break }
     if ([BitConverter]::ToInt64($b, $o) -ne $object) { continue }
     $holder = [BitConverter]::ToInt64($b, $o + 8)
     if ($holder -eq $ownPid) { continue }
@@ -189,7 +190,7 @@ function ConvertFrom-HandleTable([byte[]]$b, [int64]$ownPid, [int64]$ownHandle) 
   return $r
 }
 
-function Read-LsassHandles($api, [int]$lsassPid) {
+function Read-LsassHandles($api, [int]$lsassPid, $clock, [double]$limitMs) {
   $r = [ordered]@{ pid = $lsassPid; state = 'read'; detail = ''; holders = @() }
   $h = $api::OpenProcess([uint32]0x1000, $false, $lsassPid)
   $code = $marshal::GetLastWin32Error()
@@ -203,31 +204,52 @@ function Read-LsassHandles($api, [int]$lsassPid) {
       if ($status -ne -1073741820 -or $size -ge 512MB) { $r.state = 'failed'; $r.detail = ('the handle table could not be read (status 0x{0:x8})' -f $status); return $r }   # 0xC0000004 too small
       $size = $size * 2
     }
-    $t = ConvertFrom-HandleTable $buf $PID $h.ToInt64()
+    $t = ConvertFrom-HandleTable $buf $PID $h.ToInt64() $clock $limitMs
     if (-not $t.found) { $r.state = 'failed'; $r.detail = "the collector's own handle is not in the table, so LSASS could not be recognized in it"; return $r }
     if ($t.hidden) { $r.state = 'denied'; $r.detail = 'Windows withheld the object addresses (it gives them only to a process with the debug privilege)'; return $r }
     $r.detail = "$($t.total) open handles on the host"
+    if (-not $t.complete) { $r.state = 'partial'; $r.detail += '; the time budget ran out before all of them were compared' }
     $r.holders = @(foreach ($k in @($t.holders.Keys | Sort-Object)) { [ordered]@{ pid = $k; count = $t.holders[$k].Count; access = @($t.holders[$k] | Sort-Object -Unique) } })
     return $r
   } finally { [void]$api::CloseHandle($h) }
 }
 
-function Read-LiveMemory($api, $known, [int]$seconds, $deviceMap, $threadsOf, [string]$lsassPath) {
+# Is a mapped file still at its path? $null when Windows does not say (access refused, a path too long).
+function Test-OnDisk([string]$path) {
+  if ($path -notmatch '^[A-Za-z]:\\') { return $null }
+  try { [void][System.IO.File]::GetAttributes($path); return $true }
+  catch {
+    $e = $_.Exception.GetBaseException()
+    if ($e -is [System.IO.FileNotFoundException] -or $e -is [System.IO.DirectoryNotFoundException]) { return $false }
+    return $null
+  }
+}
+
+# $threadMap: process number -> its thread numbers, from one snapshot of the system
+function Read-LiveMemory($api, $known, [int]$seconds, $deviceMap, $threadMap, [string]$lsassPath) {
   $clock = [System.Diagnostics.Stopwatch]::StartNew(); $limitMs = 1000.0 * $seconds
   $out = [ordered]@{ asked_seconds = $seconds; seconds = 0; complete = $true; read_at = (Get-Date).ToUniversalTime().ToString('o')
                      processes_listed = 0; processes_read = 0; not_read = @(); processes = @(); modules = @(); lsass = $null }
   $notRead = New-Object System.Collections.ArrayList; $rows = New-Object System.Collections.ArrayList
-  $modules = @{}; $paths = @{}; $lsassPid = 0
+  $modules = @{}; $paths = @{}; $lsass = @{}; $lsassPid = 0
   $list = @($known | Where-Object { [int]$_.pid -gt 4 -and [int]$_.pid -ne $PID })   # 0 and 4 have no memory of their own
   $out.processes_listed = $list.Count
   foreach ($k in $list) {                                                   # paths first: they say which one is LSASS
+    if ($clock.ElapsedMilliseconds -gt $limitMs) { break }
     $h = $api::OpenProcess([uint32]0x1000, $false, [int]$k.pid)
     if ($h -eq [IntPtr]::Zero) { continue }
     try { $paths[[int]$k.pid] = Get-ImagePath $api $h } finally { [void]$api::CloseHandle($h) }
   }
-  # the real LSASS, by its path; a namesake elsewhere is read like any other process
-  foreach ($k in $list) { if ("$($k.name)" -ieq 'lsass.exe' -and (-not $paths[[int]$k.pid] -or $paths[[int]$k.pid] -ieq $lsassPath)) { $lsassPid = [int]$k.pid } }
-  if ($lsassPid) { $out.lsass = Read-LsassHandles $api $lsassPid }
+  # Every process that may be LSASS is left alone: one of that name whose path was not read, or
+  # is in any System32 folder. Only a namesake known to run from elsewhere is read like the rest.
+  foreach ($k in $list) {
+    if ("$($k.name)" -ine 'lsass.exe') { continue }
+    $where = "$($paths[[int]$k.pid])"
+    if ($where -and $where -ine $lsassPath -and $where -notlike '*\System32\lsass.exe') { continue }
+    $lsass[[int]$k.pid] = $where
+    if (-not $lsassPid -or $where -ieq $lsassPath) { $lsassPid = [int]$k.pid }
+  }
+  if ($lsassPid) { $out.lsass = Read-LsassHandles $api $lsassPid $clock $limitMs }
   else { $out.lsass = [ordered]@{ pid = 0; state = 'absent'; detail = 'no process runs from the LSASS path'; holders = @() } }
   $names = @{}; foreach ($k in $known) { $names[[int]$k.pid] = "$($k.name)" }
   foreach ($x in @($out.lsass.holders)) { $x.name = "$($names[[int]$x.pid])"; $x.path = "$($paths[[int]$x.pid])" }
@@ -235,7 +257,7 @@ function Read-LiveMemory($api, $known, [int]$seconds, $deviceMap, $threadsOf, [s
   foreach ($k in $list) {
     $id = [int]$k.pid; $path = "$($paths[$id])"
     $skip = { param($state, $detail) [void]$notRead.Add([ordered]@{ pid = $id; name = "$($k.name)"; path = $path; state = $state; detail = $detail }) }
-    if ($id -eq $lsassPid) { & $skip 'skipped' 'LSASS: its memory map and threads are never read'; continue }
+    if ($lsass.ContainsKey($id)) { & $skip 'skipped' 'LSASS: its memory map and threads are never read'; continue }
     if ($clock.ElapsedMilliseconds -gt $limitMs) { & $skip 'time' 'the time budget ran out before this process'; continue }
     $h = $api::OpenProcess([uint32]0x400, $false, $id)                      # PROCESS_QUERY_INFORMATION: no right to read memory
     $code = $marshal::GetLastWin32Error()
@@ -243,7 +265,7 @@ function Read-LiveMemory($api, $known, [int]$seconds, $deviceMap, $threadsOf, [s
     try {
       $m = Read-ProcessMap $api $h $deviceMap $clock $limitMs
       if ($m.error -and -not $m.files.Count) { & $skip $(if ($m.error -like '*budget*') { 'time' } else { 'failed' }) $m.error; continue }
-      $t = Read-ThreadStarts $api $h @(& $threadsOf $id) $clock $limitMs
+      $t = Read-ThreadStarts $api $h @($threadMap[$id] | Where-Object { $null -ne $_ }) $clock $limitMs
     } finally { [void]$api::CloseHandle($h) }
     foreach ($f in @($m.files | Sort-Object -Unique)) {
       if (-not $modules.ContainsKey($f)) { $modules[$f] = New-Object System.Collections.ArrayList }
@@ -256,11 +278,12 @@ function Read-LiveMemory($api, $known, [int]$seconds, $deviceMap, $threadsOf, [s
     [void]$rows.Add([ordered]@{ pid = $id; name = "$($k.name)"; path = $path; created = "$($k.created)"; complete = $m.complete
                                 module_count = $m.files.Count; modules_unnamed = $m.unnamed
                                 exec_regions = $m.regions.Count; exec_bytes = $total; exec_writable = $writable; regions = $shown
+                                threads_listed = $(if ($threadMap.ContainsKey($id)) { @($threadMap[$id]).Count } else { $null })
                                 threads_read = $t.read; threads_refused = $t.refused; threads_not_reached = $t.not_reached; threads_unmapped = $t.unmapped; odd_threads = @($t.odd) })
   }
-  $gone = @{}
-  foreach ($f in $modules.Keys) { $gone[$f] = $(if ($f -match '^[A-Za-z]:\\') { [System.IO.File]::Exists($f) } else { $null }) }
-  $out.modules = @(foreach ($f in @($modules.Keys | Sort-Object)) { [ordered]@{ path = $f; on_disk = $gone[$f]; pids = @($modules[$f]) } })
+  $there = @{}
+  foreach ($f in @($modules.Keys)) { $there[$f] = $(if ($clock.ElapsedMilliseconds -gt $limitMs) { $null } else { Test-OnDisk $f }) }
+  $out.modules = @(foreach ($f in @($modules.Keys | Sort-Object)) { [ordered]@{ path = $f; on_disk = $there[$f]; pids = @($modules[$f]) } })
   $out.processes = @($rows); $out.processes_read = $rows.Count; $out.not_read = @($notRead)
   $out.complete = -not (@($notRead | Where-Object { $_.state -eq 'time' }).Count + @($rows | Where-Object { -not $_.complete -or $_.threads_not_reached }).Count)
   $out.seconds = [math]::Round($clock.Elapsed.TotalSeconds, 1)
@@ -271,8 +294,12 @@ if ([IntPtr]::Size -ne 8) { throw 'the live memory tier needs 64-bit PowerShell 
 # The debug privilege belongs to an administrator's own token; this only switches it on for this process.
 $privilege = $false
 try { [System.Diagnostics.Process]::EnterDebugMode(); $privilege = $true } catch { }
-$threadsOf = { param($id) $p = $null; try { $p = [System.Diagnostics.Process]::GetProcessById($id); foreach ($t in $p.Threads) { $t.Id } } catch { } finally { if ($p) { $p.Dispose() } } }
+# one snapshot of every process and its threads; a process missing here has its threads named as not listed
+$threadMap = @{}
+foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
+  try { $threadMap[[int]$p.Id] = @(foreach ($t in $p.Threads) { [int]$t.Id }) } catch { } finally { $p.Dispose() }
+}
 $native = Get-NativeProcessApi
-$result = Read-LiveMemory $native $Known $Seconds (Get-DeviceMap $native) $threadsOf (Join-Path $env:WINDIR 'System32\lsass.exe')
+$result = Read-LiveMemory $native $Known $Seconds (Get-DeviceMap $native) $threadMap (Join-Path $env:WINDIR 'System32\lsass.exe')
 $result.debug_privilege = $privilege
 $result

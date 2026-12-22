@@ -137,6 +137,9 @@ def validate(pkg: Path, args) -> None:
               and not any(p["name"].lower() == "lsass.exe" for p in m["processes"]))
         check("the handle table names who holds LSASS", m["lsass"]["state"] == "read" and any(h["name"].lower() == "csrss.exe" for h in m["lsass"]["holders"]))
         check("the manifest names the script that ran", len(str(manifest.get("live_memory_sha256", ""))) == 64)
+        check("on this clean host nothing is a finding, and only Windows and Defender can reach LSASS's memory",
+              not [i for i in r["items"] if i["level"] == "finding"] and not [h for h in r["holders"] if h["can_read"] and not h["usual"]])
+        check("the threads of every process read were listed", all(p["threads_listed"] is not None for p in m["processes"]))
         if args.expect_odd_thread:
             mine = [i for i in r["items"] if i["pid"] == args.expect_odd_thread]
             check("a harmless program with a thread outside every program file is a lead, not a finding",

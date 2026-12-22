@@ -759,8 +759,9 @@ def _say_live_memory(r: dict) -> str:
         more = sum(i["level"] == "finding" for i in rest)
         out.append(f"Not shown here: {more} more finding(s) and {len(rest) - more} more lead(s).")
     if r["engines"]:
-        out.append("Executable memory that is ordinary, because an engine that compiles code is loaded: "
-                   + "; ".join(f"{e['process']} ({e['engine']})" for e in r["engines"][:15])
+        out.append("Executable memory in programs with an engine that compiles code, where it is usual, so it was not judged (a program that does not "
+                   "belong on this list is worth a look): "
+                   + "; ".join(f"{e['process']}{' on ' + e['host'] if e.get('host') else ''} ({e['engine']})" for e in r["engines"][:15])
                    + (f"; and {len(r['engines']) - 15} more" if len(r["engines"]) > 15 else "") + ".")
     return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What this cannot show: " + " ".join(r["limits"])])
 
@@ -1044,7 +1045,7 @@ class CaseOfflinePlanner:
             elif c.name == "case_live_memory":
                 if r["read_on"]:
                     from .livemem import LIMITS
-                    parts.append(_say_live_memory({"present": True, "items": r["items"], "engines": [], "quiet": "", "note": " ".join(r["notes"]), "limits": LIMITS}))
+                    parts.append(_say_live_memory({"present": True, "items": r["items"], "engines": r["engines"], "quiet": "", "note": " ".join(r["notes"]), "limits": LIMITS}))
                 else:
                     parts += r["notes"]
             elif c.name == "case_clocks":

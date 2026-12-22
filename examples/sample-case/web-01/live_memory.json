@@ -34,6 +34,7 @@
       "exec_bytes": 0,
       "exec_writable": 0,
       "regions": [],
+      "threads_listed": 8,
       "threads_read": 8,
       "threads_refused": 0,
       "threads_not_reached": 0,
@@ -67,6 +68,7 @@
           "allocated_as": "execute/read/write"
         }
       ],
+      "threads_listed": 8,
       "threads_read": 8,
       "threads_refused": 0,
       "threads_not_reached": 0,
@@ -93,6 +95,7 @@
           "allocated_as": "execute/read/write"
         }
       ],
+      "threads_listed": 3,
       "threads_read": 3,
       "threads_refused": 0,
       "threads_not_reached": 0,

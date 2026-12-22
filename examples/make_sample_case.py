@@ -534,7 +534,7 @@ def live_memory(host: str) -> dict:
     def proc(pid, name, path, created, regions=(), odd=(), threads=8):
         return {"pid": pid, "name": name, "path": path, "created": at(host, created), "complete": True, "module_count": 3, "modules_unnamed": 0,
                 "exec_regions": len(regions), "exec_bytes": sum(r["size"] for r in regions), "exec_writable": sum("write" in r["protect"] for r in regions),
-                "regions": list(regions), "threads_read": threads, "threads_refused": 0, "threads_not_reached": 0, "threads_unmapped": 0, "odd_threads": list(odd)}
+                "regions": list(regions), "threads_listed": threads, "threads_read": threads, "threads_refused": 0, "threads_not_reached": 0, "threads_unmapped": 0, "odd_threads": list(odd)}
 
     def region(base, size, protect="execute/read/write"):
         return {"base": base, "size": size, "type": "private", "protect": protect, "allocated_as": "execute/read/write"}

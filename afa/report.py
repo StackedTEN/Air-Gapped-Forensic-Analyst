@@ -89,6 +89,9 @@ def render_memory_section(ev: Evidence) -> str:
         more = f'<p class="sub">{len(r["items"]) - 40} more are not shown here; the console lists them all.</p>' if len(r["items"]) > 40 else ""
         files = "".join(f'<div class="tc"><span class="tn">{esc(f["name"])}</span><span class="ta">{esc(f["error"] or f["plugin"])}</span>'
                         f'<span class="tr">SHA-256 {esc(f["sha256"])}</span></div>' for f in r.get("files") or [])
+        if r.get("engines"):
+            files += (f'<div class="tc"><span class="tn">not judged</span><span class="ta">Executable memory in programs with an engine that compiles code, where it is usual. '
+                      f'A program that does not belong here is worth a look: {esc("; ".join(e["process"] + " (" + e["engine"] + ")" for e in r["engines"]))}</span></div>')
         text = " ".join(x for x in ((r.get("same_host") or {}).get("text", ""), r["quiet"], r["note"], "What this cannot show: " + " ".join(r["limits"])) if x)
         parts.append(f'<p class="sub"><b>{title}.</b> {esc(text)}</p><div class="prov">{rows}{files}</div>{more}')
     if not parts:

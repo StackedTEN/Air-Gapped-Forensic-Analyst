@@ -108,7 +108,7 @@ Add-Region $d 0x400000 0x1000 $X $Image '\Device\Mup\srv\share\lsass.exe'
 $known = @(@{ pid = 0; name = 'System Idle Process' }, @{ pid = 4; name = 'System' }, @{ pid = 700; name = 'lsass.exe' }, @{ pid = 1000; name = 'plain.exe'; created = '2026-05-02T09:00:00Z' },
            @{ pid = 1100; name = 'shield.exe' }, @{ pid = 1200; name = 'lsass.exe' }, @{ pid = 1300; name = 'ended.exe' }, @{ pid = $PID; name = 'pwsh' })
 $map = @{ $dev = 'C:' }
-$threads = { param($id) if ($id -eq 1000) { 1, 2, 3, 4, 5 } }
+$threads = @{ 1000 = @(1, 2, 3, 4, 5); 1100 = @(9) }
 
 $script:failed = 0
 function Check([string]$name, [scriptblock]$test) {
@@ -128,6 +128,20 @@ Check 'LSASS is opened for its name only, and never mapped' {
   $l = @([FakeWindows]::Asked | Where-Object { $_ -like 'process 700 *' } | Sort-Object -Unique)
   ($l -join ',') -eq 'process 700 0x1000' -and @($out.processes | Where-Object { $_.pid -eq 700 }).Count -eq 0 -and
   @($out.not_read | Where-Object { $_.pid -eq 700 -and $_.state -eq 'skipped' }).Count -eq 1
+}
+Check 'with two candidates for LSASS, neither is mapped and the one at the real path is asked about' {
+  [FakeWindows]::Asked.Clear()
+  $two = Read-LiveMemory $api (@($known) + @(@{ pid = 1400; name = 'lsass.exe' })) 60 $map $threads 'C:\Windows\System32\lsass.exe'
+  $odd = Read-LiveMemory $api $known 60 $map $threads 'D:\Other\System32\lsass.exe'
+  $two.lsass.pid -eq 700 -and $two.lsass.state -eq 'read' -and $odd.lsass.pid -eq 700 -and
+  @([FakeWindows]::Asked | Where-Object { $_ -like 'process 700 *' -and $_ -ne 'process 700 0x1000' }).Count -eq 0
+}
+Check 'threads that could not be listed are not an empty list' {
+  $null -eq @($out.processes | Where-Object { $_.pid -eq 1200 })[0].threads_listed -and $plain.threads_listed -eq 5
+}
+Check 'a file that is gone, one that is there, and one Windows does not say about' {
+  if ([IO.Path]::DirectorySeparatorChar -ne '\') { return $true }
+  (Test-OnDisk "$env:WINDIR\System32\ntdll.dll") -eq $true -and (Test-OnDisk 'C:\no-such-folder\x.dll') -eq $false -and $null -eq (Test-OnDisk '\\srv\share\x.dll')
 }
 Check 'a namesake of LSASS elsewhere is read like any process' { @($out.processes | Where-Object { $_.pid -eq 1200 }).Count -eq 1 }
 Check 'every handle is closed' { [FakeWindows]::Opened -eq [FakeWindows]::Closed }

@@ -1519,9 +1519,11 @@ $CollectCore = {
       $what = "$($liveMemory.processes_read) of $($liveMemory.processes_listed) processes, $($liveMemory.seconds) s; no process's memory was read, only what is mapped in it"
       if ($refusedP.Count) { $what += "; refused: $(@($refusedP | ForEach-Object { "$($_.name) ($($_.pid))" }) -join ', ')" }
       if ($otherP.Count) { $what += "; not read for other reasons (ended, or out of time): $($otherP.Count)" }
+      $short = @($liveMemory.processes | Where-Object { $_.threads_refused -or $null -eq $_.threads_listed })
+      if ($short.Count) { $what += "; threads not all read in $($short.Count) of them" }
       if (-not $liveMemory.complete) { $what += '; the time budget ran out (raise -LiveMemorySeconds)' }
       $state = if (-not $liveMemory.processes_read) { if ($refusedP.Count) { 'denied' } else { 'failed' } }
-               elseif ($refusedP.Count -or $otherP.Count -or -not $liveMemory.complete) { 'partial' } else { 'read' }
+               elseif ($refusedP.Count -or $otherP.Count -or $short.Count -or -not $liveMemory.complete) { 'partial' } else { 'read' }
       Add-Source 'live memory' 'running processes' $state $liveMemory.processes_read $what $refusedP.Count
       Add-Source 'LSASS handles' 'system handle table' "$($liveMemory.lsass.state)" @($liveMemory.lsass.holders).Count "$($liveMemory.lsass.detail)"
     } catch {

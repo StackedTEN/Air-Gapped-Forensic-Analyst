@@ -155,12 +155,14 @@ def case_live_memory(case: Case) -> dict:
     same: dict[tuple, set] = {}
     for h, r in results.items():
         for i in r["items"]:
-            same.setdefault((i["kind"], str(i.get("path") or i["process"]).lower()), set()).add(h)
+            if i["path"]:           # the whole path: a namesake elsewhere is not the same program
+                same.setdefault((i["kind"], i["path"].lower()), set()).add(h)
     items = [{"host": h, "package": case.packages.get(h, ""), **i,
-              "also_on": sorted(same[(i["kind"], str(i.get("path") or i["process"]).lower())] - {h})}
+              "also_on": sorted(same.get((i["kind"], i["path"].lower()), set()) - {h})}
              for h, r in results.items() for i in r["items"]]
     items.sort(key=lambda i: (i["level"] != "finding", not i["threads"], len(i["also_on"])))      # stable: each host's own order holds
     return {"count": len(items), "items": items, "read_on": sorted(h for h, r in results.items() if r["present"]),
+            "engines": [{"host": h, **e} for h, r in results.items() for e in r["engines"]],
             "not_read_on": sorted(h for h, r in results.items() if not r["present"]),
             "notes": [f"{h}: {r['quiet']} {r['note']}".replace("  ", " ") for h, r in results.items() if r["present"]]
                      + [f"{h}: {r['note']}" for h, r in results.items() if not r["present"]]}

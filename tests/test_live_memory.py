@@ -15,7 +15,7 @@ from afa.cli import app
 from afa.clock import corrected_evidence
 from afa.correlate import open_case
 from afa.gui import create_app
-from afa.livemem import live_memory
+from afa.livemem import CODE, LSASS, live_memory
 from afa.loader import Evidence
 from afa.package import load_package
 from afa.providers import CaseOfflinePlanner, OfflinePlanner
@@ -40,7 +40,7 @@ def thread(tid=77, start="0x900010"):
 def proc(pid=10, name="plain.exe", path="C:\\Tools\\plain.exe", regions=(), odd=(), **kw):
     return {"pid": pid, "name": name, "path": path, "created": "2026-05-02T09:00:00Z", "complete": True, "exec_regions": len(regions),
             "exec_bytes": sum(r["size"] for r in regions), "exec_writable": len(regions), "regions": list(regions), "odd_threads": list(odd),
-            "threads_read": 4, "threads_refused": 0, "threads_not_reached": 0, **kw}
+            "threads_listed": 4, "threads_read": 4, "threads_refused": 0, "threads_not_reached": 0, **kw}
 
 
 def host(procs=(), modules=(), holders=(), sysmon=(), **kw):
@@ -58,7 +58,6 @@ def shown(ev):
     return [(i["kind"], i["level"]) for i in live_memory(ev)["items"]]
 
 
-CODE = "code outside any program file"
 
 
 def test_executable_memory_and_odd_threads_are_leads_and_map_to_nothing():
@@ -84,13 +83,15 @@ def test_a_finding_needs_sysmons_record_of_that_very_thread():
     assert (i["level"], i["technique"], i["ts"]) == ("finding", "T1055", "2026-05-02T09:30:00Z")
     t = next(t for t in map_attack(ev)["techniques"] if t["id"] == "T1055")
     assert t["first_seen"] == "2026-05-02T09:30:00Z" and any("thread 77" in e for e in t["evidence"])
-    # the thread number alone, or a start in the region alone, is enough to tie them
+    # a start in the region is enough, and so is the number when Sysmon gave no address
     assert shown(host([target], sysmon=[s8(start_address="")])) == [(CODE, "finding")]
     assert shown(host([target], sysmon=[s8(new_thread_id="")])) == [(CODE, "finding")]
 
 
 @pytest.mark.parametrize("change", [
     {"new_thread_id": "78", "start_address": "0x7ff900000000"},                   # another thread of the same process
+    {"start_address": "0x7ff900000000"},                                          # the number given out again
+    {"ts": "2026-05-02T11:00:00Z"},                                               # after the memory was read
     {"target_pid": "12"}, {"target_image": "C:\\Tools\\other.exe"},                # another process
     {"ts": "2026-05-02T08:00:00Z"}, {"ts": ""},                                   # before this process started, or undated
 ])
@@ -98,8 +99,48 @@ def test_a_remote_thread_that_is_not_this_one_leaves_a_lead(change):
     assert shown(host([proc(regions=[region()], odd=[thread()])], sysmon=[s8(**change)])) == [(CODE, "lead")]
 
 
-def test_a_thread_that_starts_in_memory_that_cannot_run_is_not_shown():
-    assert not shown(host([proc(odd=[{**thread(), "executable": False}])]))
+def test_lsass_and_the_kernel_hold_handles_to_lsass_themselves():
+    own = [{"pid": 700, "count": 5, "access": ["0x1478"], "name": "lsass.exe", "path": ""}, {"pid": 4, "count": 7, "access": ["0x1fffff"], "name": "System", "path": ""}]
+    r = live_memory(host([proc()], holders=own))
+    assert not r["items"] and all(h["usual"] for h in r["holders"])
+
+
+def test_a_finding_covers_only_the_thread_sysmon_recorded():
+    r = live_memory(host([proc(regions=[region()], odd=[thread(), {**thread(tid=99, start="0xa00000"), "region": "0xa00000"}])], sysmon=[s8()]))
+    finding, lead = r["items"]
+    assert finding["level"] == "finding" and "has 1 thread(s)" in finding["statement"] and not any("thread 99" in e for e in finding["evidence"])
+    assert lead["level"] == "lead" and "thread 99" in lead["evidence"][0]
+
+
+def test_a_thread_whose_memory_cannot_run_now_is_still_a_lead():
+    r = live_memory(host([proc(odd=[{**thread(), "executable": False}])]))
+    assert r["items"][0]["level"] == "lead" and "cannot run at the moment" in r["items"][0]["statement"]
+
+
+def test_an_engine_counts_only_from_a_program_folder_and_what_it_covers_is_said():
+    fake = {"path": "C:\\Windows\\Temp2\\clr.dll", "on_disk": True, "pids": [10]}
+    assert shown(host([proc(regions=[region()])], [fake])) == [(CODE, "lead")]
+    r = live_memory(host([proc(regions=[region()])], [{**fake, "path": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\clr.dll"}]))
+    assert not r["items"] and "apart from 1 process(es) with an engine" in r["quiet"]
+
+
+def test_one_program_running_many_times_is_one_lead():
+    r = live_memory(host([proc(pid=i, regions=[region()]) for i in range(10, 40)]))
+    assert r["count"] == 1 and "and 25 more have 30 region(s)" in r["items"][0]["statement"]
+
+
+@pytest.mark.parametrize("damage", [
+    {"processes": [proc(odd=["x"]), "y", 3]}, {"modules": [{"path": "C:\\Users\\Public\\a.dll", "pids": 10}, None]}, {"processes": {"pid": 1}},
+    {"lsass": []}, {"lsass": {"state": "read", "holders": {"pid": 9, "access": "0x1010"}}}, {"not_read": "x"}, {"modules": 7}])
+def test_a_damaged_file_never_stops_the_analysis(damage):
+    ev = host([proc()])
+    ev.live_memory.update(damage)
+    r = live_memory(ev)
+    assert r["present"] and isinstance(map_attack(ev)["techniques"], list)
+    if "holders" in str(damage):
+        assert shown(ev) == [(LSASS, "lead")]
+    if damage.get("processes") and isinstance(damage["processes"], list):
+        assert "3 damaged row(s)" in r["note"]
 
 
 def test_files_from_folders_users_can_write_to():
@@ -120,10 +161,12 @@ def test_files_from_folders_users_can_write_to():
     ("csrss.exe", "D:\\x\\windows\\system32\\csrss.exe", ["0x1010"], True),
     ("rundll32.exe", "C:\\Windows\\System32\\rundll32.exe", ["0x1010"], True),
     ("unknown", "", ["0x1010"], True),
+    ("agent.exe", "C:\\Program Files\\Agent\\agent.exe", ["0x80"], True),                 # a child of LSASS is a copy of it
+    ("agent.exe", "C:\\Program Files\\Agent\\agent.exe", ["0x40"], True),
 ])
 def test_handles_to_lsass(name, path, access, lead):
     ev = host(holders=[{"pid": 900, "count": len(access), "access": access, "name": name, "path": path}])
-    assert shown(ev) == ([("handle to LSASS that allows reading it", "lead")] if lead else [])
+    assert shown(ev) == ([(LSASS, "lead")] if lead else [])
     assert not map_attack(ev)["techniques"]
 
 
@@ -141,12 +184,18 @@ class TestWhatItCannotSay:
         ev = host([proc()], not_read=[{"pid": 5, "name": "shield.exe", "state": "denied"}, {"pid": 6, "name": "late.exe", "state": "time"},
                                       {"pid": 7, "name": "over.exe", "state": "gone"}], processes_listed=4)
         r = live_memory(ev)
-        assert not r["items"] and "None of the 1 processes read" in r["quiet"]
+        assert not r["items"] and "In what was read of 1 process(es)" in r["quiet"] and "No other process held a handle" in r["quiet"]
         assert "1 refused: shield.exe (5)" in r["note"] and "1 not reached in the time given: late.exe (6)" in r["note"] and "over.exe" not in r["note"]
 
     def test_a_handle_table_that_was_not_read_is_never_quiet(self):
         r = live_memory(host([proc()], lsass={"pid": 700, "state": "denied", "detail": "withheld", "holders": []}))
-        assert "LSASS" not in r["quiet"] and "Handles to LSASS were not listed (denied: withheld)" in r["note"]
+        assert "LSASS" not in r["quiet"] and "Handles to LSASS were not all listed (denied: withheld)" in r["note"]
+
+
+    def test_threads_that_could_not_be_listed_or_named_are_said(self):
+        note = live_memory(host([proc(threads_listed=None), proc(pid=11, threads_unmapped=2, modules_unnamed=1)]))["note"]
+        assert "1 process(es) were read only in part" in note and "plain.exe (10)" in note
+        assert "2 thread(s) started in memory that had been freed" in note and "1 mapped program file(s) have no name" in note
 
 
 def test_the_host_clock_is_corrected_in_both_records():
@@ -160,10 +209,14 @@ class TestAcrossTheTool:
         case = open_case(CASE)
         r = case_live_memory(case)
         assert r["read_on"] == ["WEB-01"] and r["not_read_on"] == ["DB-02", "DC-01"] and r["count"] == 2 and r["items"][0]["package"]
-        case.evidence["DB-02"].live_memory = case.evidence["WEB-01"].live_memory
+        one = case.evidence["WEB-01"].live_memory
+        case.evidence["DB-02"].live_memory = one
         assert case_live_memory(case)["items"][0]["also_on"]
+        # the same file name in another folder is not the same program
+        case.evidence["DB-02"].live_memory = json.loads(json.dumps(one).replace("Users\\\\Public", "Program Files\\\\Agent"))
+        assert not any(i["also_on"] for i in case_live_memory(case)["items"])
         a = CaseOfflinePlanner().investigate("Which hosts have executable memory that no file explains?", case)
-        assert [c.name for c in a.tool_calls] == ["case_live_memory"] and "Lead only on WEB-01" in a.text and "DC-01: The live memory tier did not run" in a.text
+        assert [c.name for c in a.tool_calls] == ["case_live_memory"] and "Lead only on WEB-01" in a.text and "powershell.exe (2104) on WEB-01 (.NET)" in a.text and "DC-01: The live memory tier did not run" in a.text
 
     def test_a_mapped_file_is_found_by_the_sweep(self):
         hits = [h for h in case_find_indicator(open_case(CASE), "clr.dll")["items"] if h["artifact"] == "live_memory.json"]
@@ -214,5 +267,5 @@ class TestTheCollector:
         assert r.returncode == 0 and "FAIL" not in r.stdout, f"{r.stdout}\n{r.stderr}"
         # what the collector writes is what the analyzer reads
         shown_ = live_memory(Evidence(host_name="H", live_memory=json.loads(out.read_text(encoding="utf-8-sig"))))
-        assert {(i["kind"], i["pid"]) for i in shown_["items"]} == {(CODE, 1000), ("handle to LSASS that allows reading it", 1100)} | {
+        assert {(i["kind"], i["pid"]) for i in shown_["items"]} == {(CODE, 1000), (LSASS, 1100)} | {
             (i["kind"], i["pid"]) for i in shown_["items"] if i["kind"] == "mapped file no longer on disk"}

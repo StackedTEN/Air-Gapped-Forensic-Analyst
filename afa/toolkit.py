@@ -13,7 +13,7 @@ import re
 
 from . import coverage as _cov
 from .execution import PROVES, execution_evidence
-from .findings import bare, commands
+from .findings import bare, commands, file_name, program
 
 # files: exact names (the collector's $ToolNames is the same list); starts: versioned names;
 # product: how Amcache or Sysmon names it; command: a shape no other program shares
@@ -25,8 +25,7 @@ TOOLS: list[dict] = [
      "product": r"advanced ip scanner", "command": ""},
     {"id": "rclone", "name": "rclone", "use": "copies files to cloud storage and servers", "files": ["rclone.exe"],
      "starts": [], "product": r"^rclone",
-     "command": r"\s(?:copy|sync|move|copyto|moveto)\s.*\s\"?[\w.-]{2,}:(?!\\).*\s--(?:transfers|config|multi-thread-streams|"
-                r"no-check-certificate|ignore-existing|max-age|max-size|bwlimit|auto-confirm|checkers)\b"},
+     "command": ""},                      # its shape is parsed: afa/exfil.py parse_transfer
     {"id": "megasync", "name": "MEGAsync / MEGAcmd", "use": "copies files to MEGA cloud storage",
      "files": ["megasync.exe", "megasyncsetup64.exe", "megasyncsetup32.exe", "megacmdserver.exe", "megacmdshell.exe",
                "megaclient.exe"], "starts": [], "product": r"^mega(?:sync|cmd)", "command": ""},
@@ -77,6 +76,7 @@ def _path_key(p: str) -> str:
 
 def attacker_toolkit(ev, tool: str | None = None) -> dict:
     """The usual attacker tools on this host (AdFind, Advanced IP Scanner, rclone, MEGAsync, WinSCP, 7-Zip, WinRAR, AnyDesk, PsExec): run or only present, where, when, by whom, with hashes. Dual-use: never a verdict by name."""
+    from .exfil import parse_transfer
     from .tools import _is_suspicious_path
     renamed = _renamed(ev)
     found: dict[tuple, dict] = {}
@@ -121,13 +121,18 @@ def attacker_toolkit(ev, tool: str | None = None) -> dict:
             e["notes"].append("installed as a service")
     # command lines: by the program they name first, else by a shape only that tool has
     for c in commands(ev):
-        first = re.match(r'\s*"?([^"\s]+)', c["low"])
-        t = tool_of(first.group(1)) if first else None
-        shape = None if t else next((x for x in TOOLS if x["command"] and re.search(x["command"], c["low"])), None)
+        prog = program(c["low"])
+        t, shape = tool_of(prog), None
+        if not t:
+            shape = next((x for x in TOOLS if x["command"] and re.search(x["command"], c["low"])), None)
+            sent = parse_transfer(c["low"])
+            if sent:                                  # looked through a shell to the program itself
+                prog, inner = sent["prog"], tool_of(sent["prog"])
+                t, shape = inner, None if inner else next(x for x in TOOLS if x["id"] == "rclone")
         if not t and not shape:
             continue
         t = t or shape
-        name = re.split(r"[\\/]", first.group(1))[-1] if first else "?"
+        name = file_name(prog) or "?"
         # attach to the one entry with that file name; otherwise it stands by itself
         same = [e for e in found.values() if e["id"] == t["id"] and e["file"].lower() == name]
         e = same[0] if len(same) == 1 else entry(t, "", name)
@@ -148,10 +153,10 @@ def attacker_toolkit(ev, tool: str | None = None) -> dict:
         e["state"] = "run" if e["ran"] else "present"
         items.append(e)
     items.sort(key=lambda e: (not e["ran"], e["tool"].lower(), e["path"].lower()))
-    note = ""
+    note = "The Windows folder is not searched file by file, so a tool that only sat there shows only if it ran."
     scan = _cov.source_state(ev, "file scan")
     if scan != "read":
-        note = _cov.source_note(ev, "file scan", "The file scan")
+        note = _cov.source_note(ev, "file scan", "The file scan") + " " + note
     return {"count": len(items), "ran_count": sum(e["ran"] for e in items), "items": items,
             "tools": sorted({e["tool"] for e in items}), "dual_use": DUAL_USE, "note": note,
             "accounts": sorted({bare(p.get("user", "")) for p in ev.processes if p.get("user") and tool_of(p.get("name", ""))})}

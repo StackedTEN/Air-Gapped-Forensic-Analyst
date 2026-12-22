@@ -12,6 +12,7 @@ not when the attacker acted. The change journal ($UsnJrnl) settles that.
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 
 from . import coverage as _cov
@@ -22,6 +23,10 @@ MASS_FILES = 100            # files with the same added extension
 MASS_FOLDERS = 5
 NOTE_FOLDERS = 5            # folders holding the same small text file
 NOTE_SLACK = 3600           # s: notes are written while encrypting, or just after
+SHARE = 0.5                 # the note sits in at least this share of the folders that were hit
+# small files that ordinary software repeats; a note can use such a name, so it is then a lead
+ORDINARY_NAMES = ("license", "licence", "readme", "notice", "copying", "changelog", "changes", "authors", "requirements",
+                  "top_level", "entry_points", "cmakelists", "index", "robots", "version", "thirdpartynotices", "eula")
 GAP = 600                   # s: a pause longer than this ends a run of writing
 
 
@@ -69,7 +74,9 @@ def encryption_activity(ev) -> dict:
             past = timeutil.seconds_between(n.get("first_created"), w["end"])
             if into is not None and past is not None and into >= -NOTE_SLACK and past <= NOTE_SLACK:
                 notes.append(n)
+        notes = [n for n in notes if int(n.get("folders") or 0) >= SHARE * int(a.get("folders") or 0)]
         notes.sort(key=lambda n: -int(n.get("folders") or 0))
+        plain = bool(notes) and all(re.split(r"[.\-_ ]", n["name"].lower())[0] in [x.split("_")[0] for x in ORDINARY_NAMES] for n in notes)
         text = (f"{int(a['count']):,} files in {int(a['folders']):,}{'+' if int(a['folders']) >= 5000 else ''} folders on {ev.host} "
                 f"gained the extension .{a['extension']}")
         evidence = [f"{w['start']} {ev.host} file_scan.json: {s}" for s in (a.get("samples") or [])[:3]]
@@ -78,7 +85,13 @@ def encryption_activity(ev) -> dict:
                   notes=[{"name": n["name"], "folders": n["folders"], "first_created": n.get("first_created", ""),
                           "sha256": n.get("sha256", ""), "sample": n.get("sample", ""), "text": n.get("text", "")} for n in notes[:3]])
         windows.append({"extension": a["extension"], **w})
-        if notes:
+        if plain:
+            items.append(item("encryption", "T1486", "lead", w["start"],
+                              f"{text}, and '{notes[0]['name']}' was repeated beside them in {int(notes[0]['folders']):,} folders. "
+                              f"{span[0].upper() + span[1:]}", evidence,
+                              caveat="Ordinary software repeats files with that name, and so do some ransom notes.",
+                              needs=["what that file says, or one of the files that no longer opens"], **kw))
+        elif notes:
             n = notes[0]
             items.append(item("encryption", "T1486", "finding", w["start"],
                               f"{text}, and the same file '{n['name']}' was left in {int(n['folders']):,} folders. {span[0].upper() + span[1:]}",

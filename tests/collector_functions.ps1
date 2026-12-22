@@ -25,7 +25,7 @@ foreach ($fn in $body.FindAll({ param($n) $n -is [System.Management.Automation.L
 foreach ($st in $body.EndBlock.Statements) {
   if ($st -is [System.Management.Automation.Language.AssignmentStatementAst] -and
       "$($st.Left)" -in @('$EventLabels', '$RdpLog', '$TaskLog', '$DefenderLog', '$RcmLog', '$LsmLog', '$ClassicPsLog',
-                          '$ReplicationRights', '$AppendedRx', '$OrdinarySecond', '$SafeRemoteKeys')) { . ([scriptblock]::Create($st.Extent.Text)) }
+                          '$ReplicationRights', '$AppendedRx', '$OrdinarySecond', '$SafeRemoteKeys', '$KnownSecretKeys')) { . ([scriptblock]::Create($st.Extent.Text)) }
 }
 # the targets table and builtin SIDs from the top of the script
 foreach ($st in $ast.EndBlock.Statements) {
@@ -428,13 +428,15 @@ Check 'v2.9 an earlier run of this exact code is skipped, anything else is read'
   ((Get-SkipReason $t (Blk 'more code')) -eq '')
 }
 
+foreach ($x in @('pass', 'access_key_id', 'secret_access_key', 'bearer_token', 'key_pem')) { $KnownSecretKeys[$x] = $true }
 foreach ($x in @('bak', 'lnk', 'gz')) { $OrdinarySecond[$x] = $true }
 
 Check 'v2.9 file scan: appended extensions, notes, archives, tools, and a time budget' {
   $dir = Join-Path ([System.IO.Path]::GetTempPath()) ('afa-s-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  foreach ($i in 1..25) { [System.IO.File]::WriteAllText((Join-Path (New-Item -ItemType Directory -Force -Path (Join-Path $dir "more$($i % 6)")) "m$i.pdf.xyz1"), 'x') }
   foreach ($i in 1..6) {
     $d = New-Item -ItemType Directory -Force -Path (Join-Path $dir "share$i")
-    foreach ($j in 1..5) { [System.IO.File]::WriteAllText((Join-Path $d "report$j.docx.xyz1"), 'x') }
+    foreach ($j in 1..15) { [System.IO.File]::WriteAllText((Join-Path $d "report$j.docx.xyz1"), 'x') }
     [System.IO.File]::WriteAllText((Join-Path $d 'HOW_TO.txt'), 'read this note')
     [System.IO.File]::WriteAllText((Join-Path $d 'plan.docx.bak'), 'x')
   }
@@ -445,8 +447,8 @@ Check 'v2.9 file scan: appended extensions, notes, archives, tools, and a time b
   $none = Read-FileScan @($dir) 0 $ToolNames @()
   Remove-Item -LiteralPath $dir -Recurse -Force
   $a = @($r.appended_extensions)
-  $ok = $r.complete -and ($a.Count -eq 1) -and ($a[0].extension -eq 'xyz1') -and ($a[0].count -eq 30) -and ($a[0].folders -eq 6) -and
-    ((@($a[0].minutes) | ForEach-Object { $_.count } | Measure-Object -Sum).Sum -eq 30) -and
+  $ok = $r.complete -and ($a.Count -eq 1) -and ($a[0].extension -eq 'xyz1') -and ($a[0].count -eq 115) -and ($a[0].folders -eq 12) -and
+    ((@($a[0].minutes) | ForEach-Object { $_.count } | Measure-Object -Sum).Sum -eq 115) -and
     (@($r.repeated_files)[0].name -eq 'HOW_TO.txt') -and (@($r.repeated_files)[0].folders -eq 6) -and (@($r.repeated_files)[0].text -eq 'read this note') -and
     (@($r.archives).Count -eq 1) -and (@($r.named).Count -eq 1) -and (@($r.named)[0].sha256.Length -eq 64) -and
     (-not $none.complete) -and ($none.files -eq 0)
@@ -454,25 +456,35 @@ Check 'v2.9 file scan: appended extensions, notes, archives, tools, and a time b
 }
 
 Check 'v2.9 rclone settings: where it was pointed, never a secret' {
-  $c = ConvertFrom-RcloneConfig @('[mega]', 'type = mega', 'user = someone@example.test', 'pass = OBSCUREDSECRET1', '', '[s3]', 'type = s3',
-    'provider = Other', 'access_key_id = AKSECRET2', 'secret_access_key = SECRET3', 'endpoint = https://u:SECRET4@s3.example.test/x?sig=SECRET5', '[w]', 'type = webdav', 'url = https://h.example.test', 'bearer_token = SECRET6')
+  $c = ConvertFrom-RcloneConfig @('[mega]', 'type = mega', 'user = someone@example.test', 'pass = OBSCUREDSECRET1', '',
+    '[s3]', 'type = s3', 'provider = Other', 'access_key_id = AKSECRET2', 'Secret_Access_Key = SECRET3', 'endpoint = https://u:SECRET4@s3.example.test/x?sig=SECRET5',
+    '[w]', 'type = webdav', 'url = https://h.example.test/share/SECRET6#SECRET7', 'bearer_token = SECRET8',
+    '[f]', 'type = ftp', 'host = user:SECRET9@ftp.example.test', 'user = ops:SECRET10',
+    '[c]', 'type = crypt', 'remote = :sftp,host=h,user=u,pass=SECRET11:bucket', 'key_pem = -----BEGIN', 'SECRET12miieabcd==', 'SECRET13x = y',
+    '[c2]', 'type = crypt', 'remote = mega:SECRET14/dir', '[u]', 'type = webdav', 'url = https://user:SECRET15/b@h.example.test', '[v]', 'url = https://user:a@SECRET16@h.example.test')
   $j = ConvertTo-Json @($c.remotes) -Depth 6
+  $by = @{}; foreach ($r in $c.remotes) { $by[$r.name] = $r }
   $e = ConvertFrom-RcloneConfig @('# Encrypted rclone configuration File', '', 'RCLONE_ENCRYPT_V0:', 'SECRETBLOB')
-  $ok = (@($c.remotes).Count -eq 3) -and ($c.remotes[0].settings.user -eq 'someone@example.test') -and ($c.remotes[0].secrets_present -contains 'pass') -and
-    ($c.remotes[1].settings.endpoint -eq 'https://s3.example.test/x') -and ($c.remotes[1].secrets_present.Count -eq 2) -and ($j -notmatch 'SECRET\d') -and
+  $ok = ($j -notmatch 'SECRET\d') -and ($by.mega.settings.user -eq 'someone@example.test') -and ($by.mega.secrets_present -contains 'pass') -and
+    ($by.s3.settings.endpoint -eq 's3.example.test') -and ($by.s3.secrets_present.Count -eq 2) -and ($by.w.settings.url -eq 'h.example.test') -and
+    ($by.f.settings.host -eq 'ftp.example.test') -and ($by.f.settings.user -eq '') -and ($by.c.settings.remote -eq ':sftp') -and ($by.c2.settings.remote -eq 'mega:') -and
+    ($by.c.secrets_present -contains 'another setting') -and ($by.u.settings.url -eq '') -and ($by.v.settings.url -eq 'h.example.test') -and
     $e.encrypted -and (@($e.remotes).Count -eq 0)
   if ($ok) { $true } else { $j }
 }
 
-Check 'v2.9 WinSCP settings and log lines carry no secret' {
-  $s = @(ConvertFrom-WinScpIni @('[Configuration\Interface]', 'Password=SECRET0', '[Sessions\backup%20site]', 'HostName=203.0.113.9', 'UserName=ops', 'Password=A35C41SECRET1', 'PortNumber=22'))
+Check 'v2.9 WinSCP settings and logs carry no secret' {
+  $s = @(ConvertFrom-WinScpIni @('[Configuration\Interface]', 'Password=SECRET0', '[Sessions\backup%20site]', 'HostName=ops:SECRET1@203.0.113.9', 'UserName=ops', 'Password=A35C41SECRET2',
+    'ProxyPasswordEnc=SECRET3', 'PortNumber=22', 'RemoteDirectory=/SECRET4'))
   $f = Join-Path ([System.IO.Path]::GetTempPath()) ('afa-l-' + [guid]::NewGuid().ToString('N') + '.log')
-  [System.IO.File]::WriteAllLines($f, [string[]]@('Transferred: 1 GiB / 4 GiB, 25%', 'noise', 'Transferred: 4 GiB / 4 GiB, 100%', 'Transferred: 9 password=SECRET2'))
-  $l = Read-SharedLines $f 'Transferred:\s+[\d.]' 5
+  [System.IO.File]::WriteAllLines($f, [string[]]@('2026/05/02 10:00:01 INFO : Transferred: 1.5 GiB / 4 GiB, 37%, sid=SECRET5', 'noise', 'Transferred: 4 GiB / 4 GiB, 100%, Authorization: Bearer SECRET6',
+    'Transfer (UPLOAD) https://mega.example.test/folder/abc#SECRET7'))
+  $l = Read-LogCounts $f 'Transferred:\s+[\d.]' 'Transferred:\s+[\d.]+\s?[KMGTPE]?i?B?(?:ytes)?\s*/\s*[\d.]+\s?[KMGTPE]?i?B?(?:ytes)?,\s*\d{1,3}%'
+  $m = Read-LogCounts $f 'Transfer\s\(UPLOAD\)|upload\squeue'
   Remove-Item -LiteralPath $f -Force
-  $j = (ConvertTo-Json $s -Depth 6) + ($l.lines -join '|')
-  $ok = ($s.Count -eq 1) -and ($s[0].name -eq 'backup site') -and ($s[0].settings.host -eq '203.0.113.9') -and ($s[0].secrets_present -contains 'Password') -and
-    ($l.count -eq 3) -and ($l.lines.Count -eq 2) -and ($j -cnotmatch 'SECRET')
+  $j = (ConvertTo-Json $s -Depth 6) + ($l.lines -join '|') + ($m.lines -join '|')
+  $ok = ($j -cnotmatch 'SECRET\d') -and ($s.Count -eq 1) -and ($s[0].name -eq 'backup site') -and ($s[0].settings.host -eq '203.0.113.9') -and
+    ($s[0].secrets_present.Count -eq 2) -and ($l.count -eq 2) -and ($l.lines[0] -eq '2026/05/02 10:00:01 Transferred: 1.5 GiB / 4 GiB, 37%') -and ($m.count -eq 1) -and ($m.lines.Count -eq 0)
   if ($ok) { $true } else { $j }
 }
 

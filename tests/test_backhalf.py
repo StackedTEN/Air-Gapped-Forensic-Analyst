@@ -10,7 +10,7 @@ import pytest
 from afa.case_tools import case_host_ranking, case_ioc_sweep, case_tool_names
 from afa.correlate import correlate_case, open_case, render_case_terminal
 from afa.execution import SRUM_LIMITS
-from afa.exfil import staging_exfiltration
+from afa.exfil import parse_transfer, staging_exfiltration
 from afa.loader import Evidence
 from afa.normalize import EVENT_KEYS
 from afa.package import load_package
@@ -22,6 +22,7 @@ from afa.toolkit import TOOLS, attacker_toolkit
 
 CASE_DIR = "examples/sample-case"
 EXFIL = {"T1560.001", "T1567.002"}
+
 
 
 def run(cmd, proc="x.exe", ts="2026-05-02T10:00:00Z", user="svc", eid=4688):
@@ -82,21 +83,73 @@ class TestExfiltration:
         assert [i["level"] for i in r["items"]] == ["lead"] and "belongs to the customer" in r["leads"][0]["needs"][0]
         assert not techs(ev) & EXFIL
 
-    @pytest.mark.parametrize("cmd, why", [
-        ("C:\\ProgramData\\rclone.exe copy D:\\Finance store:in --transfers 8", "any user can write to"),
-        ("C:\\Tools\\svc.exe copy D:\\Finance store:in --transfers 8", "another name")])
-    def test_what_speaks_against_ordinary_use_makes_it_a_finding(self, cmd, why):
-        ev = Evidence(events=[run(cmd)])
-        assert why in staging_exfiltration(ev)["findings"][0]["caveat"] and "T1567.002" in techs(ev)
+    MEGA = [{"tool": "rclone", "kind": "config", "path": "c", "remotes": [
+        {"name": "store", "settings": {"type": "mega", "user": "x"}, "secrets_present": ["pass"]},
+        {"name": "vault", "settings": {"type": "sftp", "host": "10.0.0.5"}, "secrets_present": []},
+        {"name": "dmz", "settings": {"type": "sftp", "host": "203.0.113.9:22"}, "secrets_present": []}]}]
+    PACK = "7z.exe a -pX -v1g c:\\t\\a.7z d:\\hr"
 
-    def test_archives_are_leads_until_something_left(self):
-        zipped = run("7z.exe a -pX -v1g c:\\t\\a.7z d:\\hr", "7z.exe", ts="2026-05-02T09:00:00Z")
-        assert not staging_exfiltration(Evidence(events=[zipped]))["findings"]
-        both = Evidence(events=[zipped, run(self.CMD, "rclone.exe")])
-        r = staging_exfiltration(both)
-        assert {i["technique"] for i in r["findings"]} == EXFIL
-        late = {**zipped, "ts": "2026-05-02T12:00:00Z"}                    # packed after the copy: no support for it
-        assert not staging_exfiltration(Evidence(events=[late, run(self.CMD, "rclone.exe")]))["findings"]
+    def ev(self, *cmds, **kw):
+        return Evidence(events=[c if isinstance(c, dict) else run(c) for c in cmds], transfer_tools=self.MEGA, **kw)
+
+    def test_a_false_name_or_two_signs_make_a_finding(self):
+        alias = self.ev("C:\\Tools\\svc.exe copy D:\\Finance store:in --transfers 8")
+        assert "another name (svc.exe)" in staging_exfiltration(alias)["findings"][0]["caveat"] and "T1567.002" in techs(alias)
+        open_folder = "C:\\ProgramData\\x\\rclone.exe copy D:\\Finance store:in"
+        assert not staging_exfiltration(self.ev(open_folder))["findings"]                  # one sign: a lead
+        pack = run(self.PACK, ts="2026-05-02T09:00:00Z")
+        assert staging_exfiltration(self.ev(open_folder, pack))["findings"]
+
+    @pytest.mark.parametrize("cmd", [
+        '"C:\\Program Files\\rclone\\rclone.exe" copy D:\\bk store:co --transfers 8',
+        'cmd.exe /c "C:\\Tools\\rclone.exe" copy D:\\bk store:co --transfers 8',
+        'powershell -Command "rclone sync D:\\bk store:co --transfers 8"',
+        "C:\\ProgramData\\chocolatey\\bin\\rclone.exe copy D:\\bk store:co"])
+    def test_an_honest_rclone_is_never_called_renamed(self, cmd):
+        r = staging_exfiltration(self.ev(cmd))
+        assert len(r["leads"]) == 1 and not r["findings"] and "another name" not in r["leads"][0]["caveat"]
+
+    def test_a_nightly_backup_is_two_leads(self):
+        r = staging_exfiltration(self.ev(run(self.PACK, ts="2026-05-02T09:00:00Z"),
+                                         "C:\\ProgramData\\chocolatey\\bin\\rclone.exe copy D:\\bk store:co"))
+        assert len(r["leads"]) == 2 and not r["findings"]
+
+    @pytest.mark.parametrize("cmd, want", [
+        ("rclone copy -P C:\\Data store:x", ("c:\\data", "store")), ("rclone copy --transfers 10 C:\\Data store:x", ("c:\\data", "store")),
+        ("cmd /c rclone move C:\\Data store:x", ("c:\\data", "store")),
+        ("rclone copy C:\\Data :mega,user=a,pass=b:x", ("c:\\data", ":mega")),
+        ("a.exe --config c.conf copy \\\\fs\\hr store:x", ("\\\\fs\\hr", "store")),
+        ("rclone copy store:x C:\\Data", None), ("rclone copy a:x b:y", None), ("rclone copy C:\\a D:\\b", None),
+        ("s3cmd sync D:\\ s3://b --config=x", None), ("robocopy D:\\a E:\\b", None), ("git copy x y:z", None), ("", None)])
+    def test_what_counts_as_a_copy_out(self, cmd, want):
+        t = parse_transfer(cmd.lower())
+        assert (t and (t["from"], t["remote"])) == want
+
+    def test_archives_are_leads_until_something_left_soon_after(self):
+        out = "C:\\Tools\\svc.exe copy D:\\Finance store:in --transfers 8"
+        assert not staging_exfiltration(self.ev(self.PACK))["findings"]
+        both = staging_exfiltration(self.ev(run(self.PACK, ts="2026-05-02T09:00:00Z"), out))
+        assert {i["technique"] for i in both["findings"]} == EXFIL
+        for ts in ("2026-05-02T12:00:00Z", "2025-05-02T09:00:00Z"):                       # after it, or a year before
+            r = staging_exfiltration(self.ev(run(self.PACK, ts=ts), out))
+            assert [i["kind"] for i in r["findings"]] == ["transfer"]
+
+    def test_the_technique_follows_the_kind_of_remote(self):
+        def got(remote):
+            return staging_exfiltration(self.ev(f"C:\\x\\a.exe copy D:\\f {remote}:in --transfers 8"))
+        assert got("dmz")["findings"][0]["technique"] == "T1048"
+        assert got("nowhere")["findings"][0]["technique"] == "T1567"
+        inside = got("vault")                                  # a server inside the network: a lead, never swept as an indicator
+        assert not inside["findings"] and "internal address" in inside["leads"][0]["needs"][1]
+
+    def test_srum_is_matched_by_path_not_by_name(self):
+        def net(path, n):
+            return {"kind": "network", "ts": "2026-05-02T10:00:00Z", "program": "svchost.exe", "path": path, "sid": "",
+                    "account": "a", "bytes_sent": n, "bytes_received": 0}
+        ev = self.ev("C:\\Temp\\svchost.exe copy D:\\f store:in --transfers 8",
+                     srum=[net("\\Device\\HarddiskVolume2\\Windows\\System32\\svchost.exe", 900_000_000),
+                           net("\\Device\\HarddiskVolume2\\Temp\\svchost.exe", 5)])
+        assert [u["bytes_sent"] for u in staging_exfiltration(ev)["sent"]] == [5]
 
     @pytest.mark.parametrize("cmd", ["tar -xzf a.tgz", "7z x a.7z", "Compress-Archive -Path C:\\x -DestinationPath c:\\y.zip",
                                      "rclone.exe copy C:\\a D:\\b", "rclone.exe listremotes"])
@@ -134,8 +187,8 @@ class TestEncryption:
                 "last_modified": "2026-05-02T03:14:40Z", "samples": ["D:\\a.docx.zzz9"],
                 "minutes": [{"minute": f"2026-05-02T03:1{i}Z", "count": 100} for i in range(5)], **kw}
 
-    NOTE = {"name": "README_NOW.txt", "size": 900, "folders": 40, "first_created": "2026-05-02T03:10:21Z",
-            "last_created": "2026-05-02T03:14:41Z", "sample": "D:\\README_NOW.txt", "sha256": "", "text": "x"}
+    NOTE = {"name": "HOW_TO_GET_BACK.txt", "size": 900, "folders": 40, "first_created": "2026-05-02T03:10:21Z",
+            "last_created": "2026-05-02T03:14:41Z", "sample": "D:\\HOW_TO_GET_BACK.txt", "sha256": "", "text": "x"}
 
     def test_both_marks_together_are_a_finding_with_the_window(self):
         ev = Evidence(file_scan=scan(appended_extensions=[self.ext()], repeated_files=[self.NOTE]))
@@ -150,6 +203,11 @@ class TestEncryption:
         old = {**self.NOTE, "first_created": "2025-01-01T00:00:00Z"}      # a licence file that was always there
         assert not encryption_activity(Evidence(file_scan=scan(appended_extensions=[self.ext()], repeated_files=[old])))["findings"]
         assert encryption_activity(Evidence(file_scan=scan(repeated_files=[self.NOTE])))["count"] == 0
+        for change in ({"name": "LICENSE.txt"}, {"name": "README.md"}):           # what a clone or a restore repeats
+            ev = Evidence(file_scan=scan(appended_extensions=[self.ext()], repeated_files=[{**self.NOTE, **change}]))
+            assert encryption_activity(ev)["leads"] and not encryption_activity(ev)["findings"]
+        sparse = {**self.NOTE, "folders": 8}                              # beside a few of the folders only
+        assert not encryption_activity(Evidence(file_scan=scan(appended_extensions=[self.ext()], repeated_files=[sparse])))["findings"]
         few = self.ext(count=20, folders=3)
         assert encryption_activity(Evidence(file_scan=scan(appended_extensions=[few], repeated_files=[self.NOTE])))["count"] == 0
 

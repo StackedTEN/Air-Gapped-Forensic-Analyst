@@ -19,29 +19,73 @@ import re
 
 from . import coverage as _cov
 from . import timeutil
-from .execution import SRUM_LIMITS, srum_usage
-from .findings import commands, item
-from .toolkit import TOOLS, attacker_toolkit, tool_of
+from .execution import SRUM_LIMITS, _place, srum_usage
+from .findings import commands, file_name, item, tokens
+from .toolkit import attacker_toolkit, tool_of
 
 LARGE_SENT = 100_000_000          # bytes: a transfer tool that sent this much is worth a lead
+PACK_BEFORE = 86400               # s: an archive made this long before a transfer can be what was sent
 _ARCHIVE_CMD = (r"\b(?:7z[ag]?|7zr)(?:\.exe)?\"?\s+a\b|\b(?:win)?rar(?:\.exe)?\"?\s+(?:a|m)\b|\bcompress-archive\b|"
                 r"\bmakecab(?:\.exe)?\b|\btar(?:\.exe)?\"?\s+-?[a-z]*c[a-z]*f?\b")
 _PASSWORD = r"\s-(?:hp|p)(?=\S)"
 _VOLUMES = r"\s-v\d+[bkmg]?\b"
-_REMOTE_COPY = re.compile(r"\s(copy|sync|move|copyto|moveto)\s+(\"[^\"]+\"|\S+)\s+\"?([\w.-]{2,}):(?!\\)([^\s\"]*)")
 _TOOL_IDS = ("rclone", "megasync", "winscp")
+_VERBS = ("copy", "sync", "move", "copyto", "moveto")
+_SHELLS = ("cmd.exe", "cmd", "powershell.exe", "powershell", "pwsh.exe", "pwsh", "conhost.exe", "start")
+# rclone options no ordinary copy command has, and those that take a value in the next word
+_RCLONE_FLAGS = ("--transfers", "--multi-thread-streams", "--no-check-certificate", "--ignore-existing", "--max-age",
+                 "--bwlimit", "--auto-confirm", "--checkers", "--config", "--drive-chunk-size", "--fast-list")
+_VALUED = _RCLONE_FLAGS[:2] + ("--max-age", "--bwlimit", "--checkers", "--config", "--drive-chunk-size", "--min-age", "--max-size",
+                               "--min-size", "--include", "--exclude", "--log-file", "--log-level", "--filter-from", "--include-from",
+                               "--exclude-from", "--files-from", "--user-agent", "--retries", "--tpslimit", "--buffer-size", "--stats")
+_REMOTE = re.compile(r"^(:[a-z0-9]+|[\w.+-]{2,}[\w.+ -]*)(?:,[^:]*)?:(?![\\/]{1,2}[^\s]*\\)(?!//)")
 CLOUD_TYPES = {"mega": "MEGA", "s3": "S3 storage", "drive": "Google Drive", "dropbox": "Dropbox", "onedrive": "OneDrive",
-               "b2": "Backblaze B2", "azureblob": "Azure Blob storage", "pcloud": "pCloud", "box": "Box", "webdav": "WebDAV",
-               "sftp": "an SFTP server", "ftp": "an FTP server", "koofr": "Koofr", "putio": "put.io"}
+               "b2": "Backblaze B2", "azureblob": "Azure Blob storage", "pcloud": "pCloud", "box": "Box", "koofr": "Koofr",
+               "putio": "put.io", "swift": "OpenStack Swift", "gcs": "Google Cloud Storage", "jottacloud": "Jottacloud"}
+SERVER_TYPES = {"sftp": "an SFTP server", "ftp": "an FTP server", "webdav": "a WebDAV server", "http": "a web server",
+                "smb": "an SMB share"}
+# folders any user can write to, where package managers also put honest programs
+_MANAGED = ("\\programdata\\chocolatey\\", "\\scoop\\", "\\programdata\\microsoft\\", "\\programdata\\package cache\\")
+
+
+def parse_transfer(low: str) -> dict | None:
+    """An rclone-shaped copy from this host to a remote, out of one command line: the program, the
+    verb, the source and the remote's name. A shell in front is looked through. None when the
+    command does not say that: a local copy, a download, or another program's 'copy'."""
+    words = tokens(low)
+    if len(words) == 1 and " " in words[0]:
+        return parse_transfer(words[0])
+    if len(words) > 1 and file_name(words[0]) in _SHELLS:
+        for i, w in enumerate(words[1:], 1):               # cmd /c x copy ... ; powershell -command "x copy ..."
+            if any(f" {v} " in f" {w} " for v in _VERBS) and " " in w:
+                return parse_transfer(w)
+            if not w.startswith(("/", "-")):
+                return parse_transfer(" ".join(f'"{x}"' if " " in x else x for x in words[i:]))
+        return None
+    at = next((i for i, w in enumerate(words) if w in _VERBS and i), None)
+    if at is None or any(not w.startswith("-") and words[i] not in _VALUED for i, w in enumerate(words[1:at])):
+        return None
+    places, skip = [], False
+    for w in words[at + 1:]:
+        if skip:
+            skip = False
+        elif w.startswith("-"):
+            skip = w in _VALUED
+        else:
+            places.append(w)
+    known = file_name(words[0]) in ("rclone.exe", "rclone")
+    shape = any(w.split("=")[0] in _RCLONE_FLAGS for w in words[1:])
+    if len(places) < 2 or not (known or shape):
+        return None
+    src, dst = _REMOTE.match(places[0]), _REMOTE.match(places[1])
+    if not dst or src:
+        return None
+    return {"prog": words[0], "verb": words[at], "from": places[0], "remote": dst.group(1), "known": known}
 
 
 def _has_password(low: str) -> bool:
     """7-Zip's -p and WinRAR's -p / -hp; PowerShell's -Path is not one."""
     return bool(re.search(r"\b(?:7z[ag]?|7zr|rar|winrar)(?:\.exe)?\b", low) and re.search(_PASSWORD, low))
-
-
-def _file(path: str) -> str:
-    return re.split(r"[\\/]", (path or "").strip('"').lower())[-1]
 
 
 def _bytes(n) -> int:
@@ -77,74 +121,70 @@ def _archives(ev) -> list[dict]:
 
 def staging_exfiltration(ev) -> dict:
     """Data staging and exfiltration with the numbers the host kept: large archives and the commands that made them, transfer commands and where the tools were pointed (never their secrets), rclone's totals and SRUM's bytes sent per program with the period they cover."""
-    from .tools import _is_suspicious_path
+    from .tools import _is_external, _is_suspicious_path
     items: list[dict] = []
     cmds = commands(ev)
-    kit = {e["id"]: e for e in attacker_toolkit(ev)["items"] if e["id"] in _TOOL_IDS}
+    kit = [e for e in attacker_toolkit(ev)["items"] if e["id"] in _TOOL_IDS]
     sites = remotes(ev)
     by_name = {s["name"].lower(): s for s in sites}
     archives = _archives(ev)
-
     made = [c for c in cmds if re.search(_ARCHIVE_CMD, c["low"])]
-    transfers = []
-    for c in cmds:
-        m = _REMOTE_COPY.search(c["low"])
-        first = re.match(r'\s*"?([^"\s]+)', c["low"])
-        prog = first.group(1) if first else ""
-        known = (tool_of(prog) or {}).get("id") == "rclone"
-        shape = bool(re.search(next(t["command"] for t in TOOLS if t["id"] == "rclone"), c["low"]))
-        if m and (known or shape):
-            transfers.append({"c": c, "prog": prog, "verb": m.group(1), "from": m.group(2).strip('"'),
-                              "remote": m.group(3), "to": m.group(4), "known": known})
+    transfers = [{**t, "c": c} for c in cmds if (t := parse_transfer(c["low"]))]
 
-    # what the transfer tools sent, by SRUM, a copy under another name included when this
-    # evidence says what it is; every other program stays in srum_usage
-    alias = {_file(t["prog"]): "rclone" for t in transfers if t["prog"]}
-    alias.update({_file(e["path"]): i for i, e in kit.items() if e["path"]})
+    # what the transfer tools sent, by SRUM. A copy under another name counts only when SRUM
+    # names the same file, path and all: the real svchost.exe is not the renamed one
+    alias = {_place(t["prog"])[1]: "rclone" for t in transfers if _place(t["prog"])[1]}
+    alias.update({_place(e["path"])[1]: e["id"] for e in kit if _place(e["path"])[1]})
 
     def which(u: dict) -> str:
-        known = (tool_of(u["program"]) or {}).get("id") or alias.get(u["program"].lower(), "")
+        known = (tool_of(u["program"]) or {}).get("id") or alias.get(_place(u["path"])[1], "")
         return known if known in _TOOL_IDS else ""
 
     usage = srum_usage(ev)
     sent = [{**u, "tool": which(u)} for u in usage["items"] if which(u)]
 
+    out_at = []
     for t in transfers:
         c, site = t["c"], by_name.get(t["remote"])
+        kind = site["type"] if site else (t["remote"][1:] if t["remote"].startswith(":") else "")
+        host = site["host"] if site else ""
         where = f"the remote '{t['remote']}'"
-        if site:
-            where += f" ({CLOUD_TYPES.get(site['type'], site['type'] or 'type not recorded')}" + \
-                     (f", {site['host']}" if site["host"] else "") + (f", as {site['user']}" if site["user"] else "") + ")"
-        why = []
-        if not t["known"]:
-            why.append(f"the tool runs under another name ({_file(t['prog'])})")
-        if _is_suspicious_path(t["prog"]):
-            why.append("it runs from a folder any user can write to")
+        label = CLOUD_TYPES.get(kind) or SERVER_TYPES.get(kind) or kind
+        bits = [x for x in (label, host, f"as {site['user']}" if site and site["user"] else "") if x]
+        where += f" ({', '.join(bits)})" if bits else " (its settings were not collected)"
+        technique = "T1567.002" if kind in CLOUD_TYPES else "T1048" if kind in SERVER_TYPES else "T1567"
         packed = [a for a in made if _has_password(a["low"])
-                  and (gap := timeutil.seconds_between(c["ts"], a["ts"])) is not None and 0 <= gap <= 86400]
-        if packed:
-            why.append("a password-protected archive was made in the day before")
+                  and (gap := timeutil.seconds_between(c["ts"], a["ts"])) is not None and 0 <= gap <= PACK_BEFORE]
+        renamed = not t["known"]
+        open_folder = _is_suspicious_path(t["prog"]) and not any(m in t["prog"] for m in _MANAGED)
+        why = [w for w, on in ((f"the tool runs under another name ({file_name(t['prog'])})", renamed),
+                               ("it runs from a folder any user can write to", open_folder),
+                               ("a password-protected archive was made in the day before", bool(packed))) if on]
+        inside = bool(host) and not _is_external(re.sub(r":\d+$", "", host)) and bool(re.match(r"^\d{1,3}(?:\.\d{1,3}){3}", host))
         nums = [f"SRUM records {u['bytes_sent']:,} bytes sent by {u['program']} as {u['account'] or 'an unknown account'} "
                 f"between {u['first']} and {u['last']}" for u in sent if u["tool"] == "rclone"]
         support = nums[:2] + [p["cite"] for p in packed[:2]] + ([f"{site['source']}: remote '{site['name']}'"] if site else [])
-        verb = {"was run": "was run", "was running at collection": "was running at collection"}.get(c["how"], c["how"])
-        text = f"a command to {t['verb'].replace('to', '')} {t['from']} to {where} {verb} on {ev.host}"
-        if why and not c["script"]:
-            items.append(item("transfer", "T1567.002", "finding", c["ts"], text, [c["cite"]], support=support,
-                              caveat=f"What speaks against ordinary use: {'; '.join(why)}.", tool="rclone",
-                              source=t["from"], remote=t["remote"]))
+        text = f"a command to {t['verb'].removesuffix('to')} {t['from']} to {where} {c['how']} on {ev.host}"
+        kw = dict(support=support, tool="rclone", source=t["from"], remote=t["remote"])
+        # one sign alone also fits a backup job; a tool under a false name does not
+        if (renamed or len(why) >= 2) and not c["script"] and not inside:
+            items.append(item("transfer", technique, "finding", c["ts"], text, [c["cite"]],
+                              caveat=f"What speaks against ordinary use: {'; '.join(why)}.", **kw))
+            out_at.append(c["ts"])
         else:
-            items.append(item("transfer", "T1567.002", "lead", c["ts"], text, [c["cite"]], support=support, tool="rclone",
-                              source=t["from"], remote=t["remote"], caveat="Companies use rclone for backups.",
-                              needs=["whether this remote belongs to the customer"]))
-    moved = any(i["level"] == "finding" for i in items)
+            needs = ["whether this remote belongs to the customer"]
+            if inside:
+                needs.append("what the server at that internal address is")
+            items.append(item("transfer", technique, "lead", c["ts"], text, [c["cite"]], needs=needs,
+                              caveat="Companies use rclone for backups." + (f" Worth noting: {'; '.join(why)}." if why else ""), **kw))
     for c in made:
         secret, parts = _has_password(c["low"]), bool(re.search(_VOLUMES, c["low"]))
         extra = [w for w, on in (("with a password", secret), ("split into parts", parts)) if on]
         text = f"a command that makes an archive{' ' + ' and '.join(extra) if extra else ''} {c['how']} on {ev.host}"
-        if moved and secret and not c["script"]:
+        before = any((gap := timeutil.seconds_between(t, c["ts"])) is not None and 0 <= gap <= PACK_BEFORE for t in out_at)
+        if before and secret and not c["script"]:
             items.append(item("staging", "T1560.001", "finding", c["ts"], text, [c["cite"]],
-                              caveat="It stands as staging because a transfer out of this host was also found."))
+                              caveat="It stands as staging because a transfer out of this host followed within a day."))
         else:
             items.append(item("staging", "T1560.001", "lead", c["ts"], text, [c["cite"]], caveat="Archives are made every day.",
                               needs=["what went into it, and whether it left the host"]))
@@ -157,7 +197,7 @@ def staging_exfiltration(ev) -> dict:
                               caveat=SRUM_LIMITS, needs=["where it was sent: the tool's settings, or proxy and firewall logs"]))
     items.sort(key=lambda i: timeutil.key(i["ts"]))
 
-    logs = [{"tool": t["tool"], "path": t["path"], "lines": t.get("lines") or [], "line_count": t.get("line_count", 0),
+    logs = [{"tool": t["tool"], "path": t["path"], "lines": t.get("lines") or [], "line_count": t.get("line_count", 0), "partial": bool(t.get("partial")),
              "modified": t.get("modified", "")} for t in ev.transfer_tools if t.get("kind") == "log"]
     limits = []
     if usage["note"]:
@@ -169,14 +209,14 @@ def staging_exfiltration(ev) -> dict:
     if any(t.get("encrypted") for t in ev.transfer_tools):
         limits.append("an rclone settings file is encrypted, so where it points is not known")
     if any(x["tool"] == "MEGAsync" for x in logs):
-        limits.append("MEGAsync's log format is not documented by its maker: its lines are quoted, and no size or time is read from them")
+        limits.append("MEGAsync's log format is not documented by its maker: lines that name an upload are counted, and nothing else is read from it")
     limits.append("archives under 10 MiB are not listed")
     return {"count": len(items), "items": items, "findings": [i for i in items if i["level"] == "finding"],
             "leads": [i for i in items if i["level"] == "lead"], "archives": archives[:100],
             "archive_count": (ev.file_scan or {}).get("archive_count", len(archives)),
             "archive_bytes_listed": sum(_bytes(a.get("size")) for a in archives),
             "remotes": sites, "logs": logs, "sent": sent, "srum_covers": usage["covers"], "srum_limits": SRUM_LIMITS,
-            "tools": [{"tool": e["tool"], "state": e["state"], "path": e["path"]} for e in kit.values()], "limits": limits}
+            "tools": [{"tool": e["tool"], "state": e["state"], "path": e["path"]} for e in kit], "limits": limits}
 
 
 def evidence_for(ev, technique: str) -> list[str]:

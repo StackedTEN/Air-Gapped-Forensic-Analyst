@@ -166,7 +166,8 @@ def _ntds(ev) -> list[dict]:
                              f"a command that makes a shadow copy {rec['how']} on {ev.host}, a domain controller",
                              [rec["cite"]], caveat="Backups create shadow copies too.",
                              needs=["a command or file showing ntds.dit copied out of it"]))
-    own = re.compile(r"^[a-z]:\\windows\\(?:ntds|system32|winsxs)\\", re.I)
+    # its own folder, the empty template Windows ships, and an earlier Windows kept by an upgrade
+    own = re.compile(r"^[a-z]:\\(?:windows\\(?:ntds|system32|winsxs)|windows\.old|\$windows\.~bt)\\", re.I)
     on_disk = {str(f.get("path") or "").lower(): (f, "filesystem.json") for f in ev.filesystem}
     for f in (ev.file_scan or {}).get("named") or []:
         on_disk.setdefault(str(f.get("path") or "").lower(), (f, "file_scan.json"))

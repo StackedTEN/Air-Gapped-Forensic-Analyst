@@ -63,3 +63,18 @@ def commands(ev) -> list[dict]:
     for p in ev.processes:
         add(str(p.get("cmdline") or ""), "was running at collection", p.get("created"), p.get("user"), "processes.json")
     return out
+
+
+def tokens(text: str) -> list[str]:
+    """A command line's words, quotes removed; a quoted string is one word."""
+    return [a or b or c for a, b, c in re.findall(r'"([^"]*)"|\'([^\']*)\'|(\S+)', text) if a or b or c]
+
+
+def program(text: str) -> str:
+    """The program a command line starts, with its whole path ("C:\\Program Files\\x.exe" too)."""
+    t = tokens(text.strip())
+    return t[0] if t else ""
+
+
+def file_name(path: str) -> str:
+    return re.split(r"[\\/]", (path or "").strip('"').lower())[-1]

@@ -150,6 +150,7 @@ class TestNtds:
         def ev(p):
             return dc(filesystem=[{"path": p, "created": "2026-05-02T09:00:00Z"}])
         assert kinds(ev("D:\\NTDS\\ntds.dit"), "lead") == ["ntds_theft"]       # a moved live database
+        assert privilege_escalation(ev("C:\\Windows.old\\Windows\\System32\\ntds.dit"))["count"] == 0
         assert kinds(ev("C:\\Users\\Public\\Windows\\NTDS\\ntds.dit"), "finding") == ["ntds_theft"]
 
     def _script(self, text):

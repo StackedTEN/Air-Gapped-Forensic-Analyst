@@ -255,7 +255,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 - A path is the one the folder had **at that record's number** (`_Paths`): a folder moved out of `Users\Public` must not take its history along. An unknown folder is shown as `(folder not known)`, never guessed.
 - A drive whose journal is off, refused, cut at the cap or not reached is said in `journal.json`, in the source state and in the answer.
 - `$FILE_NAME` times from the live listing (`times_from: live`) are never counted as timestomping: the listing covers a few folders. The record is used only when the volume serial, the sequence number and the name all match.
-- A Velociraptor collection is an optional extra: it replaces the package's journal only when it covers the same drives. AFA reads a collection the operator ran. It never runs, bundles or downloads Velociraptor. Results are known by their columns.
+- A Velociraptor collection is an optional extra: it replaces the package's journal only when it covers the same drives and has folders. AFA reads a collection the operator ran. It never runs, bundles or downloads Velociraptor. Results are known by their columns.
 - Rows are added up as they stream past; a journal has hundreds of thousands. Lists are capped at `KEEP` and what is over is counted and said.
 - Created, renamed and deleted programs are **facts** and map to no technique: installers do the same all day. Renames feed `ransom.py`, whose
   rules do not change; only the window's source does, and its wording says which one it was.
@@ -486,7 +486,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1282 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1288 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

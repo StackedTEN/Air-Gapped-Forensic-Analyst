@@ -74,7 +74,7 @@ OWN_LIMITS = LIMITS[:2] + [
 # control characters, and the marks that turn text round on screen
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _STAGING = re.compile(r"(?i)^[a-z]:\\windows\\temp\\afa-[0-9a-f]{12}\\")
-_LATEST = 157_469_184_000_000_000        # 2100 as a FILETIME: a later time is damage
+_EARLIEST, _LATEST = 125_911_584_000_000_000, 157_469_184_000_000_000        # 2000 and 2100 as FILETIMEs: a time outside is damage
 _ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
 
 
@@ -147,8 +147,8 @@ class _Journal:
         self.pending: dict[tuple, tuple] = {}
         self.ext: dict[str, dict] = {}
         self.made: dict[str, dict] = {}
-        self.lists = {"deletions": [], "renames": [], "creations": []}
-        self.newest: dict[str, deque] = {}
+        self.lists: dict[str, dict[str, list]] = {"deletions": {}, "renames": {}, "creations": {}}
+        self.newest: dict[tuple, deque] = {}
         self.over = Counter()
         self.staging = 0
         self.seen: set = set()
@@ -161,12 +161,13 @@ class _Journal:
             self.ranges.setdefault(d, []).append(tuple(span))
         self.here = {}
 
-    def keep(self, which: str, row: dict) -> None:
-        """The first half of the room for the oldest rows, the rest for the newest ones."""
-        if len(self.lists[which]) < KEEP // 2:
-            self.lists[which].append(row)
+    def keep(self, drive: str, which: str, row: dict) -> None:
+        """For each drive, half of the room for the oldest rows and half for the newest ones."""
+        oldest = self.lists[which].setdefault(drive, [])
+        if len(oldest) < KEEP // 2:
+            oldest.append(row)
             return
-        newest = self.newest.setdefault(which, deque(maxlen=KEEP - KEEP // 2))
+        newest = self.newest.setdefault((which, drive), deque(maxlen=KEEP - KEEP // 2))
         self.over[which] += len(newest) == newest.maxlen
         newest.append(row)
 
@@ -207,7 +208,7 @@ class _Journal:
                 if _STAGING.search(path):             # what an earlier run of the collector cleaned up, or something that uses its name
                     self.staging += 1
                 elif wanted and _odd_place(path) or ext == ".evtx":
-                    self.keep("deletions", {"ts": ts, "path": path, "source": cite})
+                    self.keep(drive, "deletions", {"ts": ts, "path": path, "source": cite})
         # one rename is an old name, then a new name; the closing record repeats the new one
         if "RENAME_OLD_NAME" in why and "RENAME_NEW_NAME" not in why:
             if len(self.pending) >= 200000:
@@ -220,11 +221,11 @@ class _Journal:
             if _DOCUMENT.search(old):
                 self._document(old, old_path, name, path, ts, folder, cite)
             elif (_suffix(old) in PROGRAMS or wanted) and (_odd_place(path) or _odd_place(old_path)) and old.lower() != low:
-                self.keep("renames", {"ts": ts, "path": old_path, "new_path": path, "source": cite})
+                self.keep(drive, "renames", {"ts": ts, "path": old_path, "new_path": path, "source": cite})
         if "FILE_CREATE" in why and (file[1] is None or (file, "c") not in self.seen):
             self._once((file, "c"))
             if ext in PROGRAMS and _odd_place(path):
-                self.keep("creations", {"ts": ts, "path": path, "source": cite})
+                self.keep(drive, "creations", {"ts": ts, "path": path, "source": cite})
             elif ext in NOTES:
                 self._note(low, name, path, folder, ts, cite)
             elif m := _APPENDED.match(name):        # written as a new file beside the original, which is then deleted
@@ -293,7 +294,7 @@ class _Journal:
         return {"records": self.records, "skipped": self.skipped, "deleted": self.deleted, "renamed": self.renamed,
                 "drives": sorted(self.drives.values(), key=lambda d: d["drive"]),
                 "appended_extensions": [{**e, "folders": len(e["folders"]), "minutes": [{"minute": m, "count": c} for m, c in sorted(e["minutes"].items())]} for e in ext],
-                "repeated_files": [{**m, "folders": len(m["folders"])} for m in made], **{k: v + list(self.newest.get(k, ())) for k, v in self.lists.items()}, "own_staging": self.staging, "not_listed": dict(self.over),
+                "repeated_files": [{**m, "folders": len(m["folders"])} for m in made], **{k: [x for d, rows in v.items() for x in (*rows, *self.newest.get((k, d), ()))] for k, v in self.lists.items()}, "own_staging": self.staging, "not_listed": dict(self.over),
                 "capped": sorted(self.capped), "repeated_rows": self.repeated, "shadow_rows": self.shadow}
 
 
@@ -384,7 +385,7 @@ def usn_records(stream, others: dict | None = None):
                 ref, parent = int.from_bytes(buf[pos + 8:pos + 24], "little"), int.from_bytes(buf[pos + 24:pos + 40], "little")
                 refs = (ref & 0xFFFFFFFFFFFF, (ref >> 48) & 0xFFFF, parent & 0xFFFFFFFFFFFF)
             if at >= head and at + n <= size and n and not n % 2 and when > 0:
-                if others is not None and not why & NAMED and when < _LATEST:
+                if others is not None and not why & NAMED and _EARLIEST < when < _LATEST:
                     if others:
                         others["n"] += 1
                         others["when"] = (min(others["when"][0], when), max(others["when"][1], when))
@@ -393,7 +394,7 @@ def usn_records(stream, others: dict | None = None):
                         others.update(n=1, when=(when, when), usn=(usn, usn))
                     pos += size
                     continue
-                yield {"Timestamp": _filetime(when) if when < _LATEST else "", "Filename": buf[pos + at:pos + at + n].decode("utf-16-le", "replace"), "Reason": why,
+                yield {"Timestamp": _filetime(when) if _EARLIEST < when < _LATEST else "", "Filename": buf[pos + at:pos + at + n].decode("utf-16-le", "replace"), "Reason": why,
                        "MFTId": refs[0], "Sequence": refs[1], "ParentMFTId": refs[2], "ParentSequence": parent >> 48 & 0xFFFF, "Usn": usn}
                 pos += size
             else:
@@ -574,9 +575,10 @@ def merge(have: dict, more: dict) -> bool:
     return bool(added)
 
 
-def attach(ev, given: dict) -> None:
+def attach(ev, given: dict) -> bool:
     """Put a collection beside a host's package. A collection that names another host is refused. It comes
-    before the journal in the package itself, which then only fills what the collection lacks."""
+    before the journal in the package itself, which then only fills what the collection lacks.
+    False when nothing of the collection is used."""
     if given["host"] and not names_host(given, ev.host):
         raise ValueError(f"{given['file']} says it is from {given['host']}, and the package is from {ev.host}")
     own = ev.journal if (ev.journal or {}).get("own") else None
@@ -584,19 +586,21 @@ def attach(ev, given: dict) -> None:
         ours, theirs = ({d["drive"] for d in (g.get("journal") or {}).get("drives") or []} for g in (own, given))
         if given.get("error"):
             own["unread"].append(f"{given['file']} {given['error']}")
-            return
-        if ours and not (theirs and ("" in theirs or ours <= theirs)):
-            # the collection has no journal, or not of every drive the package has: the package's own stays
-            own["beside"] = {"file": given["file"], "host": given["host"]}
+            return False
+        raw = any("raw" in str(x.get("kind")) for x in given.get("read") or [])
+        if ours and (raw or not theirs or not ours <= theirs):
+            # no journal, one without folders, or not of every drive the package has: the package's own stays
             if theirs:
-                own["unread"].append(f"The change journal in {given['file']} covers {', '.join(sorted(theirs))} only, so the package's own was used instead")
-            merge(own, {**given, "journal": {}})
-            return
+                own["unread"].append(f"The change journal in {given['file']} {'has no folders in it' if raw else 'covers ' + (', '.join(sorted(theirs)) or 'a drive it does not name') + ' only'}, so the package's own was used instead")
+            if merge(own, {**given, "journal": {}}):
+                own["beside"] = {"file": given["file"], "host": given["host"]}
+                return True
+            return False
+        given["unread"] += own["unread"]                    # drives it could not read stay said
         if ours:
             given["unread"].append(f"{own['file']}, the journal in the package itself, was set aside for this collection's, which covers the same drives")
-        else:
-            given["unread"] += own["unread"]
     ev.journal = given
+    return True
 
 
 # --------------------------------------------------------------------------
@@ -643,6 +647,8 @@ class _Paths:
             else:
                 names[ref] = said[0][2]
         self.known: dict[int, str] = {}
+        self.turns = sorted({usn for said in self.moved.values() for usn, _, _ in said})
+        self.turn, self.now, self.held = -1, {}, 0                           # paths that hold until the next change of any folder
 
     def _was(self, ref: int, usn: int):
         said = self.moved.get(ref)
@@ -654,16 +660,21 @@ class _Paths:
         return said[n][2] if n < len(said) else self.names.get(ref) or said[-1][2]     # its first record after this one tells what it was
 
     def of(self, ref: int, usn: int) -> str:
+        if self.moved and (turn := bisect_right(self.turns, usn)) != self.turn:
+            self.turn, self.now, self.held = turn, {}, 0
         climbed, at, fixed = [], ref, True
         while True:
             if at in self.known:
                 path = self.known[at]
                 break
+            if at in self.now:
+                path, fixed = self.now[at], False
+                break
             if at & 0xFFFFFFFFFFFF == ROOT:
                 path = self.drive
                 break
             was = self._was(at, usn)
-            if was is None or len(climbed) > 255 or any(at == c for c, _, _ in climbed):
+            if was is None or len(climbed) > 255:           # not known, or a loop
                 path, fixed = f"{self.drive}\\{UNKNOWN}", fixed and was is None
                 break
             climbed.append((at, was[0], at in self.moved))
@@ -674,6 +685,11 @@ class _Paths:
             if fixed and self.room > 0:
                 self.known[at] = path
                 self.room -= len(path)
+            else:
+                if self.held > MAX_PATHS // 4:
+                    self.now, self.held = {}, 0
+                self.now[at] = path
+                self.held += len(path)
         return path
 
 
@@ -704,6 +720,8 @@ def from_package(root: Path, manifest: dict, host: str) -> dict:
         dirs = f"raw/{r.get('folders_file')}"
         if dirs in good:
             _folders((root / dirs).read_bytes(), names)
+        elif r.get("folders_file"):
+            out["part"].append(f"The copy of the folder names of {drive} did not arrive intact, so most paths are not known")
         data = (root / name).read_bytes()
         changes: dict = {}
         _folders(data, names, changes)              # folders that are gone or were renamed, from the journal's own records
@@ -717,6 +735,8 @@ def from_package(root: Path, manifest: dict, host: str) -> dict:
             row["OSPath"] = f"{folder}\\{row['Filename']}"
             _add(usn, row, name)
         usn.add_others(drive, others)
+        if data and usn.records == before:
+            out["unread"].append(f"The copy of the change journal of {drive} holds no valid record")
         files.append(name)
         out["read"].append({"name": name, "kind": "change journal", "rows": usn.records - before})
     out["file"], out["sha256"] = " and ".join(files), " and ".join(str(good[f]["sha256"]).upper() for f in files)

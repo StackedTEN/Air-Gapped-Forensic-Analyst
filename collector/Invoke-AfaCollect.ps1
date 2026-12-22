@@ -617,7 +617,8 @@ $CollectCore = {
           $info = New-Object byte[] 52
           if ($h.IsInvalid -or -not $api::GetFileInformationByHandle($h, $info)) { $missed++; continue }
           # a folder of this drive can lead to another one, whose record numbers mean other files here
-          if (-not $serials.ContainsKey($drive) -or $serials[$drive] -ne [BitConverter]::ToUInt32($info, 28)) { $elsewhere++; continue }
+          if (-not $serials.ContainsKey($drive)) { $missed++; continue }
+          if ($serials[$drive] -ne [BitConverter]::ToUInt32($info, 28)) { $elsewhere++; continue }
           $number = ([int64][BitConverter]::ToUInt32($info, 44) -shl 32) -bor [int64][BitConverter]::ToUInt32($info, 48)
           $in = [BitConverter]::GetBytes([int64]($number -band 0xFFFFFFFFFFFF)); $out = New-Object byte[] 8192
           $q = Invoke-VolumeQuery $api $vols[$drive] ([uint32]0x00090068) $in $out
@@ -2202,7 +2203,7 @@ $CollectCore = {
         $j = Read-DriveJournal "$($d.DeviceID)" $fileStage 128MB $clock (1000.0 * $JournalSeconds)
         foreach ($name in @($j.file, $j.folders_file) | Where-Object { $_ }) {
           $dest = Join-Path $fileStage $name
-          [void]$rawFiles.Add([ordered]@{ source = 'change journal'; path = $j.drive; file = $name; size = (Get-Item -LiteralPath $dest).Length
+          [void]$rawFiles.Add([ordered]@{ source = 'change journal'; path = $(if ($name -eq $j.file) { $j.drive } else { "$($j.drive) folder names" }); file = $name; size = (Get-Item -LiteralPath $dest).Length
                                           source_sha256 = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash; exported_at = (Get-Date).ToUniversalTime().ToString('o')
                                           method = 'volume query'; note = $(if ($name -eq $j.file) { 'change records as Windows gives them (USN_RECORD_V2)' } else { 'one record per folder of the drive (USN_RECORD_V2)' }); error = '' })
         }

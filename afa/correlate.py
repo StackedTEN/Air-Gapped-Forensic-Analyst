@@ -292,8 +292,8 @@ def load_case(spec, verify: bool = True, journals: list[dict] | None = None) -> 
         for j in journals or []:            # on the host's own clock, so it is corrected with everything else
             if not j["error"] and not j.get("beside") and names_host(j, ev.host):
                 if not ev.journal or ev.journal.get("own"):
-                    attach(ev, {**j, "unread": list(j["unread"])})
-                    j["beside"] = ev.host
+                    if attach(ev, {**j, "unread": list(j["unread"])}):
+                        j["beside"] = ev.host
                 elif merge(ev.journal, j):
                     j["beside"] = ev.host
         hosts.append(_host_model(p, corrected_evidence(ev, clock), manifest, custody, clock))

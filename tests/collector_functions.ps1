@@ -25,12 +25,12 @@ foreach ($fn in $body.FindAll({ param($n) $n -is [System.Management.Automation.L
 foreach ($st in $body.EndBlock.Statements) {
   if ($st -is [System.Management.Automation.Language.AssignmentStatementAst] -and
       "$($st.Left)" -in @('$EventLabels', '$RdpLog', '$TaskLog', '$DefenderLog', '$RcmLog', '$LsmLog', '$ClassicPsLog',
-                          '$ReplicationRights')) { . ([scriptblock]::Create($st.Extent.Text)) }
+                          '$ReplicationRights', '$AppendedRx', '$OrdinarySecond', '$SafeRemoteKeys', '$KnownSecretKeys')) { . ([scriptblock]::Create($st.Extent.Text)) }
 }
 # the targets table and builtin SIDs from the top of the script
 foreach ($st in $ast.EndBlock.Statements) {
   if ($st -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-      "$($st.Left)" -in @('$BuiltinSids', '$NotBuiltin', '$SysmonChannel', '$EventTargets', '$CollectorVersion')) { . ([scriptblock]::Create($st.Extent.Text)) }
+      "$($st.Left)" -in @('$BuiltinSids', '$NotBuiltin', '$SysmonChannel', '$EventTargets', '$CollectorVersion', '$ToolNames')) { . ([scriptblock]::Create($st.Extent.Text)) }
 }
 
 $script:failed = 0
@@ -417,6 +417,83 @@ Check 'v2.9 a file copy: read, absent' {
        ((Get-FileHash (Join-Path $dir 'b.bin')).Hash -eq (Get-FileHash $src).Hash) -and -not (Test-Path (Join-Path $dir 'c.bin'))
   Remove-Item -LiteralPath $dir -Recurse -Force
   $r
+}
+
+Check 'v2.9 an earlier run of this exact code is skipped, anything else is read' {
+  $t = @($EventTargets | Where-Object { $_.Id -eq 4104 })[0]
+  $SelfText = 'function One { 1 }; function Two { "the collector itself, line two" }; more code follows here'
+  function Blk([string]$text) { New-MockEvent 4104 ([ordered]@{ MessageNumber = '1'; MessageTotal = '1'; ScriptBlockText = $text }) -ProcessId 9 }
+  ((Get-SkipReason $t (Blk 'function Two { "the collector itself, line two" }')) -eq 'self') -and
+  ((Get-SkipReason $t (Blk 'function Two { "the collector itself, line two" } ; iex $x')) -eq '') -and
+  ((Get-SkipReason $t (Blk 'more code')) -eq '')
+}
+
+foreach ($x in @('pass', 'access_key_id', 'secret_access_key', 'bearer_token', 'key_pem')) { $KnownSecretKeys[$x] = $true }
+foreach ($x in @('bak', 'lnk', 'gz')) { $OrdinarySecond[$x] = $true }
+
+Check 'v2.9 file scan: appended extensions, notes, archives, tools, and a time budget' {
+  $dir = Join-Path ([System.IO.Path]::GetTempPath()) ('afa-s-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+  foreach ($i in 1..25) { [System.IO.File]::WriteAllText((Join-Path (New-Item -ItemType Directory -Force -Path (Join-Path $dir "more$($i % 6)")) "m$i.pdf.xyz1"), 'x') }
+  foreach ($i in 1..6) {
+    $d = New-Item -ItemType Directory -Force -Path (Join-Path $dir "share$i")
+    foreach ($j in 1..15) { [System.IO.File]::WriteAllText((Join-Path $d "report$j.docx.xyz1"), 'x') }
+    [System.IO.File]::WriteAllText((Join-Path $d 'HOW_TO.txt'), 'read this note')
+    [System.IO.File]::WriteAllText((Join-Path $d 'plan.docx.bak'), 'x')
+  }
+  [System.IO.File]::WriteAllText((Join-Path $dir 'rclone.exe'), 'not a program')
+  $big = [System.IO.File]::Create((Join-Path $dir 'finance.7z')); $big.SetLength(11MB); $big.Dispose()
+  $skipped = New-Item -ItemType Directory -Force -Path (Join-Path $dir 'skipme'); [System.IO.File]::WriteAllText((Join-Path $skipped 'adfind.exe'), 'x')
+  $r = Read-FileScan @($dir) 60 $ToolNames @("$skipped")
+  $none = Read-FileScan @($dir) 0 $ToolNames @()
+  Remove-Item -LiteralPath $dir -Recurse -Force
+  $a = @($r.appended_extensions)
+  $ok = $r.complete -and ($a.Count -eq 1) -and ($a[0].extension -eq 'xyz1') -and ($a[0].count -eq 115) -and ($a[0].folders -eq 12) -and
+    ((@($a[0].minutes) | ForEach-Object { $_.count } | Measure-Object -Sum).Sum -eq 115) -and
+    (@($r.repeated_files)[0].name -eq 'HOW_TO.txt') -and (@($r.repeated_files)[0].folders -eq 6) -and (@($r.repeated_files)[0].text -eq 'read this note') -and
+    (@($r.archives).Count -eq 1) -and (@($r.named).Count -eq 1) -and (@($r.named)[0].sha256.Length -eq 64) -and
+    (-not $none.complete) -and ($none.files -eq 0)
+  if ($ok) { $true } else { ConvertTo-Json $r -Depth 6 -Compress }
+}
+
+Check 'v2.9 rclone settings: where it was pointed, never a secret' {
+  $c = ConvertFrom-RcloneConfig @('[mega]', 'type = mega', 'user = someone@example.test', 'pass = OBSCUREDSECRET1', '',
+    '[s3]', 'type = s3', 'provider = Other', 'access_key_id = AKSECRET2', 'Secret_Access_Key = SECRET3', 'endpoint = https://u:SECRET4@s3.example.test/x?sig=SECRET5',
+    '[w]', 'type = webdav', 'url = https://h.example.test/share/SECRET6#SECRET7', 'bearer_token = SECRET8',
+    '[f]', 'type = ftp', 'host = user:SECRET9@ftp.example.test', 'user = ops:SECRET10',
+    '[c]', 'type = crypt', 'remote = :sftp,host=h,user=u,pass=SECRET11:bucket', 'key_pem = -----BEGIN', 'SECRET12miieabcd==', 'SECRET13x = y',
+    '[a:SECRET17@h]', 'type = ftp', '[nc]', 'type = webdav', 'user = tok', '[k]', 'type = s3', 'user = AKIASECRET1EXAMPLE7',
+    '[c2]', 'type = crypt', 'remote = mega:SECRET14/dir', '[u]', 'type = webdav', 'url = https://user:SECRET15/b@h.example.test', '[v]', 'url = https://user:a@SECRET16@h.example.test')
+  $j = ConvertTo-Json @($c.remotes) -Depth 6
+  $by = @{}; foreach ($r in $c.remotes) { $by[$r.name] = $r }
+  $e = ConvertFrom-RcloneConfig @('# Encrypted rclone configuration File', '', 'RCLONE_ENCRYPT_V0:', 'SECRETBLOB')
+  $ok = ($j -notmatch 'SECRET\d') -and ($by.mega.settings.user -eq 'someone@example.test') -and ($by.mega.secrets_present -contains 'pass') -and
+    ($by.s3.settings.endpoint -eq 's3.example.test') -and ($by.s3.secrets_present.Count -eq 2) -and ($by.w.settings.url -eq 'h.example.test') -and
+    ($by.f.settings.host -eq 'ftp.example.test') -and ($by.f.settings.user -eq '') -and ($by.c.settings.remote -eq ':sftp') -and ($by.c2.settings.remote -eq 'mega:') -and
+    ($by.c.secrets_present -contains 'another setting') -and ($by.u.settings.url -eq '') -and ($by.v.settings.url -eq 'h.example.test') -and
+    (-not $by.nc.settings.Contains('user')) -and ($by.k.settings.user -eq '') -and
+    $e.encrypted -and (@($e.remotes).Count -eq 0)
+  if ($ok) { $true } else { $j }
+}
+
+Check 'v2.9 names and accounts: plain ones kept, key-like ones dropped' {
+  ((Get-SafeName 'backup site') -eq 'backup site') -and ((Get-SafeName 'ops@203.0.113.9') -eq 'ops@203.0.113.9') -and ((Get-SafeName 'ops:pw@h') -like '(a name*') -and
+  ((Get-SafeSetting 'user' 'CORP\svc_backup') -eq 'CORP\svc_backup') -and ((Get-SafeSetting 'user' 'someone@example.test') -eq 'someone@example.test') -and
+  ((Get-SafeSetting 'user' 'drop01') -eq 'drop01') -and ((Get-SafeSetting 'user' 'Xy7TokenSecret9Q') -eq '') -and ((Get-SafeSetting 'user' 'AKIAIOSFODNN7EXAMPLE') -eq '')
+}
+
+Check 'v2.9 WinSCP settings and logs carry no secret' {
+  $s = @(ConvertFrom-WinScpIni @('[Configuration\Interface]', 'Password=SECRET0', '[Sessions\backup%20site]', 'HostName=ops:SECRET1@203.0.113.9', 'UserName=ops', 'Password=A35C41SECRET2',
+    'ProxyPasswordEnc=SECRET3', 'PortNumber=22', 'RemoteDirectory=/SECRET4'))
+  $f = Join-Path ([System.IO.Path]::GetTempPath()) ('afa-l-' + [guid]::NewGuid().ToString('N') + '.log')
+  [System.IO.File]::WriteAllLines($f, [string[]]@('2026/05/02 10:00:01 INFO : Transferred: 1.5 GiB / 4 GiB, 37%, sid=SECRET5', 'noise', 'Transferred: 4 GiB / 4 GiB, 100%, Authorization: Bearer SECRET6',
+    'Transfer (UPLOAD) https://mega.example.test/folder/abc#SECRET7'))
+  $l = Read-LogCounts $f 'Transferred:\s+[\d.]' 'Transferred:\s+[\d.]+\s?[KMGTPE]?i?B?(?:ytes)?\s*/\s*[\d.]+\s?[KMGTPE]?i?B?(?:ytes)?,\s*\d{1,3}%'
+  $m = Read-LogCounts $f 'Transfer\s\(UPLOAD\)|upload\squeue'
+  Remove-Item -LiteralPath $f -Force
+  $j = (ConvertTo-Json $s -Depth 6) + ($l.lines -join '|') + ($m.lines -join '|')
+  $ok = ($j -cnotmatch 'SECRET\d') -and ($s.Count -eq 1) -and ($s[0].name -eq 'backup site') -and ($s[0].settings.host -eq '203.0.113.9') -and
+    ($s[0].secrets_present.Count -eq 2) -and ($l.count -eq 2) -and ($l.lines[0] -eq '2026/05/02 10:00:01 Transferred: 1.5 GiB / 4 GiB, 37%') -and ($m.count -eq 1) -and ($m.lines.Count -eq 0)
+  if ($ok) { $true } else { $j }
 }
 
 # The locked-file path needs Windows and elevation: a file another handle holds exclusively

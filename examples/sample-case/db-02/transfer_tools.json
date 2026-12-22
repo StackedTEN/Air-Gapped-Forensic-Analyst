@@ -1,0 +1,28 @@
+[
+  {
+    "tool": "rclone",
+    "kind": "config",
+    "path": "C:\\ProgramData\\sync\\rclone.conf",
+    "size": 164,
+    "created": "2026-05-02T09:58:40Z",
+    "modified": "2026-05-02T09:58:40Z",
+    "sha256": "0C326C4F02797B088FC566E64FBFE2162390F52F2FEC1483EC3A413A7F11C910",
+    "encrypted": false,
+    "lines": [],
+    "line_count": 0,
+    "error": "",
+    "remotes": [
+      {
+        "name": "store",
+        "settings": {
+          "type": "sftp",
+          "host": "203.0.113.77",
+          "user": "drop01"
+        },
+        "secrets_present": [
+          "pass"
+        ]
+      }
+    ]
+  }
+]

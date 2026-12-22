@@ -218,5 +218,52 @@
   "process_command_line": true,
   "script_block_logging": true,
   "sysmon_present": true,
-  "sysmon_events_collected": 12
+  "sysmon_events_collected": 12,
+  "sources": [
+    {
+      "source": "prefetch",
+      "location": "C:\\Windows\\Prefetch",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "",
+      "detail": "EnablePrefetcher=3; SysMain service Running (Auto)"
+    },
+    {
+      "source": "file scan",
+      "location": "D:\\, C:\\Users, C:\\ProgramData",
+      "state": "read",
+      "count": 84211,
+      "denied_items": 0,
+      "method": "",
+      "detail": ""
+    },
+    {
+      "source": "amcache",
+      "location": "C:\\Windows\\appcompat\\Programs\\Amcache.hve",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "file read",
+      "detail": ""
+    },
+    {
+      "source": "srum",
+      "location": "C:\\Windows\\System32\\sru\\SRUDB.dat",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "volume read",
+      "detail": "the file was locked by another process, so its clusters were read from the volume while it was in use"
+    },
+    {
+      "source": "shimcache",
+      "location": "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\AppCompatCache",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "registry value",
+      "detail": ""
+    }
+  ]
 }

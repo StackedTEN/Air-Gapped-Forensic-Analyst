@@ -192,7 +192,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 - An admin-group add is a **lead** unless the member was created within `NEW_ACCOUNT` before it: a
   finding maps to ATT&CK, and any mapped technique makes a host a confirmed compromise. Domain Admins
   joining a local Administrators group (a domain join) is not an item at all.
-- Script blocks are read from `cmdline` (the whole text), never from `detail` (a 400-character summary).
+- These rules read script blocks from `cmdline` (the whole text), never from `detail` (a 400-character summary).
 - `evidence` dates a finding; `support` (an ordinary ticket, the logon behind it) is shown and never dates it.
 - `limits` names every log that was not read and what the rule cannot see (requests by computer
   accounts are counted, not kept; roasting with AES).
@@ -200,6 +200,28 @@ to survive another examiner checking it. These are invariants, each with a test:
   source host's address, the destination's computer account and a time within one ticket lifetime
   before the logon. An NTLM or local-account hop expects no ticket, and none seen is said as "not
   seen", never as doubt about the logon. Tickets for servers with no logon are leads (`tickets_beyond`).
+
+### Toolkit, exfiltration, encryption, ranking (`afa/toolkit.py`, `exfil.py`, `ransom.py`, `ranking.py`)
+
+- Shared shape: `afa/findings.py` (`item`, `commands`, `tokens`, `program`). Findings map to ATT&CK, leads never do.
+- A tool is **present** or **run**, never malicious by name: `toolkit.py` maps to no technique. Its file
+  list equals the collector's `$ToolNames` (a test checks). A path is read with `program()`, so a quoted
+  path with spaces is one path; a renamed copy needs Windows' own record of its name or an rclone-shaped copy.
+- A transfer is a finding when the tool runs under a false name, or on two signs together; one sign fits a
+  backup job. A remote inside the network is a lead. An archive command is a finding only when a transfer
+  finding followed within a day. SRUM is matched by **path**, never by file name. Archive sizes and SRUM
+  bytes are never added into a figure for what was taken.
+- **No secret ever leaves the host.** The collector keeps a setting's value only when the whole of it has
+  the form of a host, port, account name or type (`Get-SafeSetting`); everything else is dropped and only
+  known option names are listed in `secrets_present`. rclone's log yields numbers and a date, MEGAsync's
+  only a count. Never add a "strip what looks secret" rule; add a "keep what provably is not" one.
+- The file scan reads names, sizes and times within `-FileScanSeconds`, checks the clock inside big
+  folders, caps its lists, follows no link, never opens a file kept in the cloud, and says what it did not reach.
+- Encryption needs both marks (one added extension on many files, and a note beside them); one mark, or a
+  note with an ordinary name, is a lead. The window is when files were **last written**, never "when the attacker acted".
+- `ranking.py` orders hosts by a fixed list of places. No weights, no totals, no percentages.
+- 4104 blocks up to `LONG_SCRIPT` characters are read whole; longer ones are libraries and only their start is read.
+- The collector skips a script block as its own only when the block's whole text is part of the running code.
 
 ### Clocks and time (`afa/clock.py`, `afa/timeutil.py`)
 
@@ -239,6 +261,11 @@ afa/sysmon.py     Sysmon resolvers (optional, read ONLY when a host ran Sysmon):
                   (9), NTFS ADS (15), masquerade (1) — the image-load / in-memory telemetry
                   built-in auditing cannot record; each grounded, each silent without Sysmon
 afa/execution.py  Amcache, SRUM and Shimcache from the copied files: rows, tools, what each proves
+afa/findings.py   the finding / lead shape, and command lines read once for every rule
+afa/toolkit.py    the usual attacker tools: present or run, never a verdict by name
+afa/exfil.py      archives, transfer commands, where tools were pointed, SRUM numbers
+afa/ransom.py     added extensions, notes and the encryption window from the file scan
+afa/ranking.py    which host first, and why
 afa/privesc.py    admin-group adds, DCSync, NTDS theft, Kerberoasting: findings and leads
 afa/kerberos.py   a domain controller's tickets behind each hop; tickets beyond the path as leads
 afa/regf.py       registry hive reader (with transaction logs), standard library only
@@ -248,7 +275,7 @@ afa/register.py   the evidence register: files the customer sends, hashed into a
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (13 tools) for grounded questions across every host,
+afa/case_tools.py the case-level tool belt (14 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
@@ -269,7 +296,7 @@ examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
 .github/workflows/collector-live.yml  runs the collector on a Windows PS 5.1 runner, then validates it
@@ -280,7 +307,8 @@ tests/validate_live_package.py the analyzer's check of a package from a real liv
 A **collection package** = normalized artifact JSON files (`events.json`, `registry.json`,
 `processes.json`, `network.json`, `users.json`, `services.json`, `programs.json`, plus
 `prefetch/shimcache/filesystem/browser/wmi/tasks.json`, a `sysmon.json` when the host ran Sysmon
-(collector 2.4+), and a `coverage.json`, and with collector 2.9+ a `raw/` folder of copied files) plus a
+(collector 2.4+), and a `coverage.json`, and with collector 2.9+ `file_scan.json`, `transfer_tools.json` and a `raw/`
+folder of copied files) plus a
 `manifest.json` carrying chain-of-custody (case id, operator, host, collector version, time),
 the host's measured `clock` offset (collector 2.2+), the host's domain membership and the
 `collection` record of who collected from where (collector 2.3+), and a SHA-256 per file.
@@ -333,7 +361,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **384 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **456 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

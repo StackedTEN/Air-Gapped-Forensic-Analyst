@@ -26,11 +26,14 @@ import re
 from collections import defaultdict
 
 from . import timeutil
+from .findings import bare as _bare
+from .findings import cite as _cite
+from .findings import commands as _commands
+from .findings import item
 
 GET_CHANGES_ALL = "1131f6ad-9c07-11d1-f79f-00c04fc2dcd2"
 ROAST_WINDOW = 600          # s: the requests of one roast fall within minutes
 ROAST_SERVICES = 5          # distinct service accounts in that window
-LONG_SCRIPT = 4000          # characters: past this, a script block may be a library, not one command
 RC4 = ("0x17", "0x18")
 AES = ("0x11", "0x12")
 
@@ -56,62 +59,12 @@ NEW_ACCOUNT = 86400         # s: an account made admin within a day of being cre
 TOOL_NEAR = 3600            # s: a roasting command and the burst it made
 
 
-def _bare(a: str) -> str:
-    return (a or "").split("\\")[-1].split("@")[0].strip()
-
-
-def _cite(e: dict, host: str) -> str:
-    src = f" [{e['source']}]" if e.get("source") else ""
-    return f"{e.get('ts', '')} {e.get('computer') or host} event {e.get('event_id')}: {e.get('detail', '')}{src}"
+def _item(kind: str, level: str, ts: str, statement: str, evidence: list[str], **more) -> dict:
+    return item(kind, TECHNIQUES[kind], level, ts, statement, evidence, **more)
 
 
 def _security(e: dict) -> bool:
     return str(e.get("channel") or "Security").lower() == "security"
-
-
-def _item(kind: str, level: str, ts: str, statement: str, evidence: list[str], caveat: str = "",
-          needs: list[str] | None = None, support: list[str] | None = None, **more) -> dict:
-    """`evidence` is the activity itself and dates it. `support` is what else was relied on, such
-    as an ordinary ticket from another day: shown, and never used to date the activity."""
-    return {"kind": kind, "level": level, "technique": TECHNIQUES[kind] if level == "finding" else "",
-            "ts": ts, "statement": statement, "evidence": evidence, "support": support or [],
-            "caveat": caveat, "needs": needs or [], **more}
-
-
-def _commands(ev) -> list[dict]:
-    """Every command line and script block, with who ran it and the record it is in. Script
-    blocks are read from the full text (the collector's `detail` is a 400-character summary),
-    without their comment lines, and an encoded command is read as what it decodes to."""
-    from .tools import SERVICE_INSTALL_IDS, _decode_command
-    out = []
-
-    def add(text: str, how: str, ts: str, user: str, where: str) -> None:
-        if not text:
-            return
-        decoded, was = _decode_command(text)
-        full = f"{text}\n{decoded}" if was else text
-        out.append({"low": full.lower(), "how": how, "ts": ts or "", "user": _bare(user).lower(), "script": False,
-                    "cite": f"{ts or ''} {ev.host} [{where}]: {text[:200]}".strip()})
-
-    for e in ev.events:
-        eid, cmd = e.get("event_id"), str(e.get("cmdline") or "")
-        where = e.get("source") or f"event {eid}"
-        if eid == 4688:
-            add(cmd, "was run", e.get("ts"), e.get("user"), where)
-        elif eid in SERVICE_INSTALL_IDS:
-            add(cmd, "is the command of a service that was installed", e.get("ts"), e.get("subject_user"), where)
-        elif eid == 4104:
-            text = cmd or str(e.get("detail") or "")
-            code = "\n".join(x for x in text.splitlines() if not x.lstrip().startswith("#"))
-            if re.match(r"\s*(?:scriptblock:\s*)?#", text) and "\n" not in text:
-                code = ""                                    # one line, and all of it a comment
-            before = len(out)
-            add(code, "is in a script block that was logged", e.get("ts"), "", where)
-            for r in out[before:]:
-                r["script"] = len(text) > LONG_SCRIPT
-    for p in ev.processes:
-        add(str(p.get("cmdline") or ""), "was running at collection", p.get("created"), p.get("user"), "processes.json")
-    return out
 
 
 def _admin_adds(ev) -> list[dict]:
@@ -213,13 +166,17 @@ def _ntds(ev) -> list[dict]:
                              f"a command that makes a shadow copy {rec['how']} on {ev.host}, a domain controller",
                              [rec["cite"]], caveat="Backups create shadow copies too.",
                              needs=["a command or file showing ntds.dit copied out of it"]))
-    own = re.compile(r"^[a-z]:\\windows\\(?:ntds|system32|winsxs)\\", re.I)
-    for f in ev.filesystem:
+    # its own folder, the empty template Windows ships, and an earlier Windows kept by an upgrade
+    own = re.compile(r"^[a-z]:\\(?:windows\\(?:ntds|system32|winsxs)|windows\.old|\$windows\.~bt)\\", re.I)
+    on_disk = {str(f.get("path") or "").lower(): (f, "filesystem.json") for f in ev.filesystem}
+    for f in (ev.file_scan or {}).get("named") or []:
+        on_disk.setdefault(str(f.get("path") or "").lower(), (f, "file_scan.json"))
+    for f, where in on_disk.values():
         p = f.get("path") or ""
         if not re.search(r"(?:^|\\)ntds\.dit$", p, re.I) or own.search(p):
             continue
         t = f.get("created") or f.get("modified") or ""
-        line = [f"{t} {ev.host} filesystem.json: {p} ({f.get('size', '?')} bytes)"]
+        line = [f"{t} {ev.host} {where}: {p} ({f.get('size', '?')} bytes)"]
         if re.match(r"^[a-z]:\\ntds\\", p, re.I):
             out.append(_item("ntds_theft", "lead", t, f"an ntds.dit sits at {p}", line, path=p,
                              caveat="The live database can be kept on another drive.",
@@ -357,9 +314,12 @@ def _limits(ev) -> list[str]:
     if creations and not any(e.get("cmdline") for e in creations):
         out.append("process creations carry no command lines (that auditing was off), so a command that copies the "
                    "database would not show")
-    if not ev.filesystem:
+    scan = _cov.source_state(ev, "file scan")
+    if scan not in (_cov.NOT_COLLECTED, "read"):
+        out.append(_cov.source_note(ev, "file scan", "the file scan").rstrip("."))
+    elif not ev.filesystem and not ev.file_scan:
         out.append("no file listing was collected, so a copy of ntds.dit on disk would not show")
-    elif ev.method:
+    elif ev.method and not ev.file_scan:
         out.append("the file listing covers a few user-writable folders, not the whole disk")
     if dc and ev.coverage:
         out.append("replication requests and tickets made by computer accounts are counted by the collector, not "

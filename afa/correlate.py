@@ -47,6 +47,7 @@ from .clock import clock_info, corrected_evidence, describe
 from .lateral import TECHNIQUES as LATERAL_TECHNIQUES
 from .lateral import corroborate, is_local_address
 from .package import load_package, verify_package
+from .ranking import rank_hosts
 from .sources import suffix as _source_suffix
 from .rootcause import build_reconstruction
 from .tools import (TACTIC_ORDER, _is_external, _is_suspicious_path, _remote_host,
@@ -807,7 +808,7 @@ def _build_campaign(hosts: list[dict], rejected: list[dict]) -> dict:
         "clock": h["clock"], "clock_text": describe(h["host"], h["clock"]),
     } for h in hosts]
 
-    return {
+    campaign = {
         "case_id": case_id,
         "host_count": len(hosts),
         "hosts": host_views,
@@ -835,6 +836,9 @@ def _build_campaign(hosts: list[dict], rejected: list[dict]) -> dict:
         "custody": [{"package": h["package"], "host": h["host"],
                      "ok": h["custody"]["ok"], "files": h["custody"]["files"]} for h in hosts],
     }
+    # which host to work on first, and why (v2.9)
+    campaign["host_ranking"] = rank_hosts(campaign, {h["host"]: h["_ev"] for h in hosts})
+    return campaign
 
 
 def correlate_case(spec, verify: bool = True) -> dict:
@@ -913,6 +917,16 @@ def render_case_terminal(campaign: dict) -> str:
             kinds = ", ".join(sorted({s["type"] for s in e["shared"]}))
             vals = ", ".join(sorted({s["value"] for s in e["shared"]}))
             lines.append(f"  {e['hosts'][0]} <-> {e['hosts'][1]}  ({kinds}: {vals})")
+        lines.append("")
+    ranking = campaign.get("host_ranking") or {}
+    if ranking.get("items"):
+        lines.append("Work order (by the most serious thing each host's records show; not a score):")
+        for r in ranking["items"]:
+            top = r["reasons"][0]
+            lines.append(f"  {r['rank']}. {r['host']}: {r['why']}" + (f" ({top['ts']})" if top["ts"] else ""))
+            lines += [f"       · {x['text']}" for x in r["reasons"][:4] if x["kind"] != "nothing"]
+            if r["unread"]:
+                lines.append(f"       ! not everything could be read here ({', '.join(r['unread'])}), so more may have happened here than is shown")
         lines.append("")
     clock = campaign.get("clock") or {}
     if clock.get("hosts"):

@@ -1,7 +1,7 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.8.0",
+  "collector_version": "2.9.0",
   "profile": "quick",
   "host": {
     "computer": "DC-01",
@@ -18,7 +18,8 @@
     "netbios_domain": "CORP",
     "ips": [
       "192.0.2.13"
-    ]
+    ],
+    "profiles": []
   },
   "collected_at": "2026-05-02T10:30:00Z",
   "clock": {
@@ -52,6 +53,45 @@
   "warnings": [],
   "channel_counts": {},
   "raw_logs": [],
+  "raw_files": [],
+  "sources": [
+    {
+      "source": "prefetch",
+      "location": "C:\\Windows\\Prefetch",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "",
+      "detail": "EnablePrefetcher=3; SysMain service Running (Auto)"
+    },
+    {
+      "source": "file scan",
+      "location": "D:\\, C:\\Users, C:\\ProgramData",
+      "state": "read",
+      "count": 84211,
+      "denied_items": 0,
+      "method": "",
+      "detail": ""
+    },
+    {
+      "source": "amcache",
+      "location": "C:\\Windows\\appcompat\\Programs\\Amcache.hve",
+      "state": "denied",
+      "count": 0,
+      "denied_items": 0,
+      "method": "",
+      "detail": "Access to the path is denied."
+    },
+    {
+      "source": "srum",
+      "location": "C:\\Windows\\System32\\sru\\SRUDB.dat",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "file read",
+      "detail": ""
+    }
+  ],
   "raw_logs_staging": {
     "mode": "off",
     "target_path": "",
@@ -111,8 +151,18 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "86F5C7D118FCC0BD98EB1727A7450DAD5AF32A2EC3613FF299ACA8D02C7A79EA",
+      "sha256": "1C8B77614BFD4FE3CE82B1891E2A9E9E3B21587D2DC235E3617C3BAC6D196CBA",
       "count": 1
+    },
+    {
+      "name": "file_scan.json",
+      "sha256": "A3FC901ADCCABA9117425CB32BF489DDBEBD498B1CF679D6B551A3781B935CB8",
+      "count": 1
+    },
+    {
+      "name": "transfer_tools.json",
+      "sha256": "4F53CDA18C2BAA0C0354BB5F9A3ECBE5ED12AB4D8E11BA873C2F11161202B945",
+      "count": 0
     }
   ]
 }

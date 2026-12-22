@@ -128,7 +128,7 @@ def source_note(ev, source: str, label: str) -> str:
     """One sentence for a source with nothing to show: why, and that it is not a clean result.
     '' when the source was read (then nothing found means nothing there)."""
     state = source_state(ev, source)
-    detail = "; ".join(dict.fromkeys(str(r.get("detail") or "") for r in source_rows(ev)
+    detail = "; ".join(dict.fromkeys(str(r.get("detail") or "").rstrip(".") for r in source_rows(ev)
                                      if r.get("source") == source and r.get("detail")))
     if state == "off":
         return f"{label} is off on this host, so it cannot show whether a program ran" + (f" ({detail})." if detail else ".")
@@ -153,7 +153,7 @@ def source_notes(ev) -> list[str]:
     for r in unread_sources(ev):
         words = {"denied": "access was refused", "locked": "locked by another process", "failed": "could not be read",
                  "partial": "read only in part"}[r["state"]]
-        detail = str(r.get("detail") or "").strip()
+        detail = str(r.get("detail") or "").strip().rstrip(".")
         out.append(f"{r.get('source')} ({r.get('location')}): {words}{' - ' + detail if detail else ''}. "
                    "Nothing found there is not a clean result.")
     return out

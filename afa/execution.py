@@ -40,6 +40,7 @@ PROVES = {
     "prefetch": "ran: Windows wrote a prefetch file when the program started",
     "event 4688": "ran: the process creation was logged",
     "sysmon 1": "ran: Sysmon logged the process creation",
+    "file scan": "present: the file was on disk at collection; not proof that it ran",
     "running": "ran: the process was running at collection",
 }
 SRUM_LIMITS = ("SRUM counts everything a program sent or received on any network, internal addresses "
@@ -495,6 +496,10 @@ def execution_evidence(ev, program: str | None = None) -> dict:
     for r in ev.shimcache:
         add(r.get("name", ""), r.get("path", ""), "shimcache", r.get("last_modified", ""),
             f"position {r.get('position', '')}, file last modified {r.get('last_modified') or 'unknown'}")
+
+    for r in (ev.file_scan or {}).get("named") or []:
+        if str(r.get("name", "")).lower().endswith((".exe", ".com")):
+            add(r.get("name", ""), r.get("path", ""), "file scan", r.get("created", ""), f"{r.get('size', '?')} bytes on disk")
 
     # SRUM names a volume by number. It is the same file as a drive-letter path only when
     # exactly one drive holds that path in this evidence; otherwise it stays its own entry.

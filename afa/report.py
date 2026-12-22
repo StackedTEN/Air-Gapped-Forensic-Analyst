@@ -547,6 +547,18 @@ def render_case_html(campaign: dict) -> str:
         f'{esc(_dur(p["delta_seconds"]))} {"before" if p["delta_seconds"] >= 0 else "after"} the logon'
         f'{" — " + esc(p["finding"]) if p.get("finding") else ""}</li>'
         for p in clock.get("pairs", []))
+    ranking = campaign.get("host_ranking") or {}
+    rank_html = ""
+    if ranking.get("items"):
+        rows = "".join(
+            f'<div class="trow"><span class="tts">{r["rank"]}</span><span class="thost">{esc(r["host"])}</span>'
+            f'<span class="tdetail"><b>{esc(r["why"])}</b>'
+            + "".join(f'<br>{esc(x["ts"])} {esc(x["text"])}' + (f'<br><span class="tsrc">{esc(x["evidence"])}</span>'
+                                                                if x["evidence"] and x["evidence"] != x["text"] else "")
+                      for x in r["reasons"][:5] if x["kind"] != "nothing")
+            + (f'<br>Not everything could be read here: {esc(", ".join(r["unread"]))}' if r["unread"] else "")
+            + "</span></div>" for r in ranking["items"])
+        rank_html = f'<h2>Which host first</h2><p class="sub">{esc(ranking["note"])}</p>{rows}'
     clocks_html = (f'<h2>Host clocks</h2><p class="sub">Each host\'s clock offset, measured by the '
                    f'collector against one reference at collection and subtracted from every time that '
                    f'host recorded before hosts are compared. The logons recorded at both ends check '
@@ -750,6 +762,7 @@ def render_case_html(campaign: dict) -> str:
   <h2>Shared-indicator links</h2>
   <section>{links or '<p class="sub">No shared indicators across hosts.</p>'}</section>
 
+  {rank_html}
   {clocks_html}
 
   <h2>Unified timeline</h2>

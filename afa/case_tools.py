@@ -26,14 +26,15 @@ from .rootcause import build_reconstruction, phase_when
 # the artifact lists on Evidence that an indicator search covers
 ARTIFACTS = ("events", "processes", "network", "registry", "services", "programs",
              "prefetch", "shimcache", "filesystem", "browser", "wmi", "users",
-             "sysmon", "tasks", "amcache", "srum")
+             "sysmon", "tasks", "amcache", "srum", "file_scan", "transfer_tools")
 
 # per artifact: where its timestamp lives, and the fields worth quoting in an answer
 _WHEN = {"events": ("ts",), "processes": ("created",), "programs": ("first_run",),
          "prefetch": ("first_run", "last_run"), "shimcache": ("last_modified",),
          "filesystem": ("created", "modified"), "browser": ("timestamp",),
          "registry": ("last_write",), "users": ("last_logon",), "sysmon": ("ts",),
-         "amcache": ("recorded",), "srum": ("ts", "first")}
+         "amcache": ("recorded",), "srum": ("ts", "first"),
+         "file_scan": ("created", "first_created"), "transfer_tools": ("created",)}
 _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "processes": ("name", "path", "user"),
          "network": ("process", "local", "remote", "state"),
@@ -49,12 +50,14 @@ _WHAT = {"events": ("event_id", "process", "cmdline", "detail"),
          "sysmon": ("event_id", "detail", "dest_ip", "query_results", "image_loaded", "target_filename", "sha256"),
          "amcache": ("kind", "path", "sha1", "publisher"),
          "srum": ("kind", "path", "account", "bytes_sent"),
+         "file_scan": ("path", "name", "size", "sha256", "sample"),
+         "transfer_tools": ("tool", "kind", "path", "remotes"),
          "tasks": ("task_name", "name", "path", "command", "action", "execute", "arguments", "author")}
 
 # file-system times ($STANDARD_INFORMATION, and the Shimcache copy of it) can be
 # timestomped, so they are reported per hit but never used to say when an indicator
 # first appeared on a host
-_ALTERABLE_TIMES = {"filesystem", "shimcache"}
+_ALTERABLE_TIMES = {"filesystem", "shimcache", "file_scan", "transfer_tools"}
 
 _IP_ONLY = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 
@@ -125,6 +128,11 @@ def case_lateral_movement(case: Case) -> dict:
             "other_footholds": c.get("other_footholds", [])}
 
 
+def case_host_ranking(case: Case) -> dict:
+    """Which host to work on first: every host in order, placed by the most serious thing its own records show, with each reason and its evidence. An order, not a score."""
+    return case.campaign.get("host_ranking") or {"count": 0, "items": [], "note": "", "order": []}
+
+
 def case_clocks(case: Case) -> dict:
     """Each host's clock offset at collection, how its times were corrected, and what the logon pairs show."""
     clock = case.campaign.get("clock") or {}
@@ -154,6 +162,15 @@ def _file_of(art: str, ev) -> str:
     return _RAW_FILE.get(art, f"{art}.json")
 
 
+def rows_of(art: str, ev) -> list[dict]:
+    """An artifact's rows. The file scan is one object: its named files, archives and repeated
+    files are the rows an indicator can match."""
+    if art == "file_scan":
+        scan = ev.file_scan or {}
+        return [r for k in ("named", "archives", "repeated_files") for r in scan.get(k) or []]
+    return getattr(ev, art, None) or []
+
+
 def _case_items(case: Case) -> list[tuple]:
     return [(host, ev, case.packages.get(host, "")) for host, ev in case.evidence.items()]
 
@@ -164,7 +181,7 @@ def _scan_one(items: list[tuple], value: str) -> list[dict]:
     hits: list[dict] = []
     for host, ev, package in items:
         for art in ARTIFACTS:
-            for row in getattr(ev, art, None) or []:
+            for row in rows_of(art, ev):
                 if isinstance(row, dict) and match(_row_text(row)):
                     hits.append({"host": host, "artifact": _file_of(art, ev), "kind": art, "package": package,
                                  "when": _when(art, row), "what": _what(art, row)})
@@ -502,6 +519,7 @@ _CASE_REGISTRY = {
     "case_overview": (case_overview, {}),
     "case_lateral_movement": (case_lateral_movement, {}),
     "case_clocks": (case_clocks, {}),
+    "case_host_ranking": (case_host_ranking, {}),
     "case_shared_indicators": (case_shared_indicators, {
         "kind": {"type": "string", "description": "c2, hash or account (omit for all)"}}),
     "case_find_indicator": (case_find_indicator, {

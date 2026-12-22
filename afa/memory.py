@@ -2,7 +2,9 @@
 
 AFA takes no memory image and runs no memory tool here. It reads what `vol -r json` (or `-r jsonl`)
 wrote for windows.malfind, windows.ldrmodules and windows.netscan (also under their newer names,
-windows.malware.*), hashes each file before using it, and cites the file and the row.
+windows.malware.*), and since v2.15 windows.psxview (processes that one way of looking finds and another does
+not), windows.drivermodule (drivers without a module), windows.callbacks and windows.ssdt (who is asked
+when the kernel does something). It hashes each file before using it, and cites the file and the row.
 
 Volatility's output does not name the machine it came from. That is the operator's statement, so AFA
 compares process numbers and names with the package and says how many agree.
@@ -23,12 +25,17 @@ from .findings import item
 
 # a plugin is known by its own columns, never by the file's name
 PLUGINS = {"malfind": {"PID", "Start VPN", "Protection"}, "ldrmodules": {"Pid", "InLoad", "InInit", "InMem"},
-           "netscan": {"Proto", "ForeignAddr", "Owner"}}
+           "netscan": {"Proto", "ForeignAddr", "Owner"},
+           "psxview": {"PID", "pslist", "psscan", "thrdscan", "csrss"}, "drivermodule": {"Known Exception", "Driver Name", "Service Key"},
+           "callbacks": {"Type", "Callback", "Module", "Symbol"}, "ssdt": {"Index", "Address", "Module", "Symbol"}}
+USUAL = ("malfind", "ldrmodules", "netscan")            # named when they are missing; the others are named only as an offer
+KERNEL = {"ntoskrnl", "ntkrnlmp", "ntkrnlpa", "nt", "win32k", "win32kfull", "win32kbase", "win32ksgd"}      # where Windows' own system calls live
 JIT = "Programs that compile code while they run (.NET, Java, browsers, script engines) have such memory in ordinary use."
 LIMITS = [
     "A memory image is one moment. What had ended, or was paged out to disk, may be missing.",
     "malfind only lists executable memory that looks out of place. Injected code in memory with ordinary protection is not in it.",
     "ldrmodules compares lists a process keeps about itself with what Windows has mapped. Some files are mapped without being loaded as modules.",
+    "The kernel plugins are only as good as Volatility's symbols for this Windows. A driver it cannot name is not proof of a rootkit.",
     "netscan can show leftovers of connections that were already closed, sometimes without a process or a time.",
 ]
 
@@ -82,7 +89,7 @@ def load(paths: list, skip: Path | None = None) -> dict:
         plugins = {next((p for p, need in PLUGINS.items() if need <= set(r)), "") for r in rows}
         if len(plugins) > 1 or plugins == {""}:
             entry["error"] = ("its rows do not all have the columns of one plugin" if len(plugins) > 1 else
-                              "not the output of malfind, ldrmodules or netscan")
+                              "not the output of a plugin AFA reads (" + ", ".join(PLUGINS) + ")")
             continue
         # an empty list has no columns: only then does the file's name say which plugin it was
         plugin = plugins.pop() if plugins else _name_of(f)
@@ -115,7 +122,7 @@ def _starts_like_a_program(r: dict) -> bool:
 def same_host(ev) -> dict:
     """How far the image's processes agree with the package's, by number and name together."""
     live = {(_int(p.get("pid")), str(p.get("name") or "").lower()[:14]) for p in ev.processes}
-    seen = {(_int(r.get("PID", r.get("Pid"))), str(r.get("Process") or r.get("Owner") or "").lower()[:14])
+    seen = {(_int(r.get("PID", r.get("Pid"))), str(r.get("Process") or r.get("Owner") or r.get("Name") or "").lower()[:14])
             for rows in ev.memory["rows"].values() for r in rows}
     seen = {x for x in seen if x[0] is not None and x[1]}
     n = len(seen & live)
@@ -131,7 +138,7 @@ def memory_analysis(ev) -> dict:
     from .tools import _is_external
     mem = getattr(ev, "memory", None) or {}
     if not mem.get("files"):
-        return {"count": 0, "items": [], "connections": [], "files": [], "present": False, "limits": LIMITS, "same_host": {},
+        return {"count": 0, "items": [], "connections": [], "ended": [], "files": [], "present": False, "limits": LIMITS, "same_host": {},
                 "note": "No memory analysis was given (afa memory --package <package> --vol <files>), so nothing is said about memory. That is not a clean result."}
     rows = mem["rows"]
     who = lambda r, pid, name: (_int(r.get(pid)), str(r.get(name) or "").lower()[:14])     # noqa: E731
@@ -176,6 +183,31 @@ def memory_analysis(ev) -> dict:
                           [f"[{r['_at']}] {_hex(r.get('Base'))} {r.get('MappedPath') or 'no path'}" for r in mods[:10]],
                           "Files mapped only to be read, .NET native images and modules being unloaded look the same.",
                           ["the file on disk, its hash and signature"], pid=key[0], process=str(mods[0].get("Process") or ""), starts_like_program=False))
+    ended = []
+    for r in rows.get("psxview", []):
+        pid, name, left = _int(r.get("PID")), str(r.get("Name") or "with no name recorded"), str(r.get("Exit Time") or "")
+        flags = {k: r.get(k) for k in ("pslist", "psscan", "thrdscan", "csrss")}
+        if left and left.lower() not in ("n/a", "none", "-"):
+            ended.append({"pid": pid, "process": name, "ended": left, "source": r["_at"]})
+        elif flags["pslist"] is False and (flags["psscan"] is True or flags["thrdscan"] is True):
+            items.append(item("hidden process", "", "lead", "", f"Process {name} ({'no process number recorded' if pid is None else pid}) is in memory and not in the list Windows keeps of running processes, and no end is recorded for it.",
+                              [f"[{r['_at']}] " + ", ".join(f"{k}: {'yes' if v is True else 'no' if v is False else 'not known'}" for k, v in flags.items())],
+                              "A process that was just starting or ending when the image was taken looks the same.", ["the process's own memory, dumped from the image", "whether other plugins find its threads or files"], pid=pid, process=name, starts_like_program=False))
+    for r in rows.get("drivermodule", []):
+        if r.get("Known Exception") is True:
+            continue
+        items.append(item("driver without a module", "", "lead", "", f"The driver {r.get('Driver Name') or 'with no name recorded'} works from memory that no loaded kernel module covers.",
+                          [f"[{r['_at']}] driver object at {_hex(r.get('Offset'))}, service key {r.get('Service Key') or 'not recorded'}, other name {r.get('Alternative Name') or 'not recorded'}"],
+                          "Volatility's own list of exceptions is short. Some drivers of Windows and of security products do this too.", ["the memory at that place, from the image", "which product the driver belongs to"], pid=None, process="", starts_like_program=False))
+    for plugin, what, where in (("callbacks", "Callback", "is called when the kernel does something"), ("ssdt", "Address", "answers a system call")):
+        for r in rows.get(plugin, []):
+            module = str(r.get("Module") or "").strip()
+            unknown = module.lower() in ("", "unknown", "n/a", "-", "none")
+            if not unknown and (plugin == "callbacks" or module.lower().removesuffix(".sys").removesuffix(".exe") in KERNEL):
+                continue
+            items.append(item("kernel hook", "", "lead", "", f"Code at {_hex(r.get(what))} {where} ({r.get('Type') or 'entry ' + str(r.get('Index'))}), and " + ("no loaded module covers it." if unknown else f"it is in {module}, not in Windows' kernel."),
+                              [f"[{r['_at']}] {_hex(r.get(what))}, module {module or 'none'}, symbol {r.get('Symbol') or 'none'}"], "Volatility can lack the symbols of a module that is there." if unknown else "Older security products answer system calls themselves.",
+                              ["the memory at that address, from the image", "whether windows.modules lists a driver there"], plugin=plugin, pid=None, process="", starts_like_program=False))
     items.sort(key=lambda i: (i["level"] != "finding", not i["starts_like_program"], not i["kind"].startswith("injected"), i["pid"] or 0, i["process"]))
     live = {str(n.get("remote") or "") for n in ev.network}
     conns = [{"ts": str(r.get("Created") or ""), "process": str(r.get("Owner") or "not recorded"), "pid": _int(r.get("PID")),
@@ -184,18 +216,20 @@ def memory_analysis(ev) -> dict:
              for r in rows.get("netscan", []) if any(c.isdigit() for c in str(r.get("ForeignAddr") or "")) and _is_external(str(r["ForeignAddr"]))]
     bad = [f for f in mem["files"] if f["error"]]
     failed = {_name_of(Path(f["name"])) for f in bad if "counted once" not in f["error"]}
-    missing = [p for p in PLUGINS if p not in rows]
+    missing = [p for p in USUAL if p not in rows]
     quiet = []
-    said = {"malfind": "no executable memory that looked out of place", "ldrmodules": "no mapped program file missing from the module lists"}
+    said = {"malfind": "no executable memory that looked out of place", "ldrmodules": "no mapped program file missing from the module lists",
+            "psxview": "no running process that Windows' own list lacks", "drivermodule": "no driver outside the loaded modules", "callbacks": "no kernel callback outside the loaded modules", "ssdt": "no system call answered outside Windows' kernel"}
+    kind = {"malfind": "injected code", "ldrmodules": "module missing from the lists", "psxview": "hidden process", "drivermodule": "driver without a module"}
     for p, words in said.items():
-        if p in rows and not any(i["kind"].startswith("injected" if p == "malfind" else "module") for i in items) and not (unclear and p == "ldrmodules"):
+        if p in rows and not any(i.get("plugin") == p or i["kind"] == kind.get(p) for i in items) and not (unclear and p == "ldrmodules"):
             quiet.append(f"{p} ran and lists {words}" + (", but another of its files could not be used" if p in failed | ({""} & failed) else "") + ".")
     if not rows:
         quiet = ["None of the files could be used, so nothing is said about memory. That is not a clean result."]
     note = " ".join(([f"Not given, or not usable: {', '.join(missing)}. Nothing is said about what they would show."] if missing else [])
                     + [f"{f['name']} {f['error']}." if f["error"].startswith("could") else f"{f['name']}: {f['error']}." for f in bad]
                     + ([f"{unclear} ldrmodules row(s) have flags that could not be read and were not judged."] if unclear else []))
-    return {"count": len(items), "items": items, "connections": conns, "files": mem["files"], "present": True, "quiet": " ".join(quiet),
+    return {"count": len(items), "items": items, "connections": conns, "ended": ended, "files": mem["files"], "present": True, "quiet": " ".join(quiet),
             "same_host": same_host(ev), "note": note, "limits": LIMITS}
 
 

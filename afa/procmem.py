@@ -32,8 +32,8 @@ LONG = 256          # bytes in one change, or changed within 512 bytes of a thre
 JUMP = 16           # bytes; the longest jump a security product writes over a function's start is 14
 SHOWN = 20
 RUNTIMES = {"clr.dll", "coreclr.dll", "mscorwks.dll"}     # .NET rewrites a few of its own functions in every process that uses it
-OWN, CODE, OTHER, HIDDEN, START, DATA, SHUT, IN_LSASS, SLEEPS = ("own program replaced in memory", "changed program code", "another program than the file on disk",
-                                         "program in memory no file explains", "code that finds its own way", "data that can be run", "loaded file that cannot be read", "code in LSASS that no program file explains", "code in LSASS that cannot run or can be written")
+OWN, CODE, OTHER, HIDDEN, START, DATA, SHUT, IN_LSASS, SLEEPS, UNLISTED = ("own program replaced in memory", "changed program code", "another program than the file on disk",
+                                         "program in memory no file explains", "code that finds its own way", "data that can be run", "loaded file that cannot be read", "code in LSASS that no program file explains", "code in LSASS that cannot run or can be written", "loaded file missing from the process's own list")
 # functions that report to Windows' own watchers; changing their first bytes silences the report
 WATCH = {"amsiscanbuffer": "the antimalware scan of scripts", "amsiscanstring": "the antimalware scan of scripts", "amsiopensession": "the antimalware scan of scripts",
          "amsiinitialize": "the antimalware scan of scripts", "etweventwrite": "event tracing", "etweventwritefull": "event tracing", "etweventwriteex": "event tracing",
@@ -68,7 +68,7 @@ def _bad(m: dict) -> int:
     """Damaged rows: not judged, and counted."""
     n = _damaged(m)
     for p in _rows(m.get("processes")):
-        lists = [p.get("thread_starts"), p.get("changed"), p.get("loaded_files"), p.get("left_out")] + [f.get(k) for f in _rows(p.get("changed")) for k in ("runs", "threads", "runnable_data")]
+        lists = [p.get("files_unlisted"), p.get("thread_starts"), p.get("changed"), p.get("loaded_files"), p.get("left_out")] + [f.get(k) for f in _rows(p.get("changed")) for k in ("runs", "threads", "runnable_data")]
         n += sum(len(_vals(v)) - len(_rows(v)) for v in lists)
     return n
 
@@ -115,6 +115,8 @@ def process_memory(ev) -> dict:
         items.append(item(kind, technique, level, "", statement, evidence, caveat, list(needs), pid=p.get("pid"), process=str(p.get("name") or ""),
                           path=str(p.get("path") or "") if path is None else path, threads=threads))
     dump = "the memory itself: an image of the host, read with Volatility"
+    from .tools import _odd_place
+    unlisted, loose = {}, 0
     starts, patches, short, big, header, hidden, data, shut = [], {}, {}, {}, {}, {}, {}, {}
     for p in procs:
         main, regions = p.get("main") if isinstance(p.get("main"), dict) else {}, _rows(p.get("regions"))
@@ -136,6 +138,12 @@ def process_memory(ev) -> dict:
             add(OWN, p, "lead", f"{who(p)} has no file loaded from the path of its own program.", [line(p, "no loaded file has the name Windows gives for this process")],
                 "A program file that was renamed while it ran looks the same.", ["whether the file was renamed at that time", dump])
         odd_starts = _rows(p.get("thread_starts"))
+        for f in _rows(p.get("files_unlisted")):
+            path = str(f.get("path") or "")
+            if f.get("runnable") is True and (not path or _odd_place(path)):
+                unlisted.setdefault(path.lower(), []).append((p, f))
+            else:
+                loose += 1
         if p.get("code_only") is True and (_num(p.get("regions_total")) or odd_starts):       # the live tier left LSASS alone, so this is said here
             n = _num(p.get("regions_total"))
             add(IN_LSASS, p, "lead", f"{who(p)} has {n} region(s) of executable memory that no program file explains" + (f", and {len(odd_starts)} of its threads start outside every program file" if odd_starts else "") + ".",
@@ -244,6 +252,12 @@ def process_memory(ev) -> dict:
         add(DATA, p, "lead", f"In {some([g[0] for g in group])}, a part of {path} that is not code in the file can be run in memory.",
             [line(g[0], f"{path}: section {d.get('section')}, {_mb(d.get('size'))}") for g in group[:5] for d in _rows(g[1].get("runnable_data"))[:4]],
             "Packed and protected programs do this to themselves.", ["whether the program is packed", dump], path=path)
+    for group in unlisted.values():
+        p, f = group[0]
+        path = str(f.get("path") or "")
+        add(UNLISTED, p, "lead", f"In {some([g[0] for g in group])}, {path or 'a program file with no name'} is loaded and can run, and the process's own list of loaded files does not have it.",
+            [line(g[0], f"{path or 'no name'} at {g[1].get('base')}") for g in group[:SHOWN]], "A file that is just being loaded or unloaded, or was mapped by hand by its own program, looks the same.",
+            ["the file itself, and who signed it", dump], path=path)
     nameless = [p for p in procs if _num(p.get("files_unnamed"))]
     if nameless:
         add(OTHER, nameless[0], "lead", f"{some(nameless)} {'has' if len(nameless) == 1 else 'have'} loaded program files that Windows can give no name for, so they were not compared.",
@@ -255,7 +269,7 @@ def process_memory(ev) -> dict:
         add(SHUT, p, "lead", f"In {some([g[0] for g in group])}, {_num(f.get('unreadable'))} page(s) of {path} that hold its header or code could not be read, because the process has closed them to reading.",
             [line(g[0], f"{path} at {g[1].get('base')}: {_num(g[1].get('unreadable'))} page(s) not readable") for g in group[:SHOWN]],
             "Copy protection does this. So does code that hides while it sleeps.", ["whether the program is known to do this", dump], path=path)
-    order = {OWN: 0, CODE: 1, IN_LSASS: 1, SLEEPS: 1, HIDDEN: 2, START: 3, OTHER: 4, SHUT: 5, DATA: 6}
+    order = {OWN: 0, CODE: 1, IN_LSASS: 1, SLEEPS: 1, HIDDEN: 2, START: 3, OTHER: 4, SHUT: 5, DATA: 6, UNLISTED: 2}
     items.sort(key=lambda i: (i["level"] != "finding", not i["threads"], not i.get("silences"), order[i["kind"]], _num(i["pid"]), i["statement"]))
 
     hooks = [{"file": str(g[0][1].get("path")), "into": ", ".join(sorted({str(r.get("jumps_to_file")) for r in _rows(g[0][1].get("runs"))})), "processes": len(g),
@@ -287,6 +301,8 @@ def process_memory(ev) -> dict:
         note.append(f"The read broke off in {some(errors, 10)}: {errors[0].get('error')}.")
     if unseen:
         note.append(f"{unseen} region(s) of executable memory could not be read or were not reached.")
+    if loose:
+        note.append(f"{loose} other mapped file(s) are not in their process's own list. Files mapped for their resources, .NET images and Windows' own second loader are not, so they are only counted.")
     if missing:
         note.append(f"{len(missing)} loaded file(s) could not be compared with the disk: {', '.join(str(x.get('path')) + ' (' + str(x.get('why')) + ')' for x in missing[:5])}{f' and {len(missing) - 5} more, which the result lists' if len(missing) > 5 else ''}.")
     if hooks:
@@ -309,6 +325,9 @@ def process_memory(ev) -> dict:
         but = ", apart from the patches named above" if _rows(lsass.get("changed")) else ""
         quiet.append(f"In the code of LSASS that was compared, nothing was changed{but}, and no executable memory or thread was outside its program files." if whole else
                      f"In the part of LSASS's code that was read, nothing stood out{but}. Not all of it could be read.")
+    asked = [p for p in procs if p.get("list_read") is True]
+    if asked and not bad and UNLISTED not in kinds:
+        quiet.append(f"No program file from a place where users can write was missing from its process's own list of loaded files, in {len(asked)} process(es).")
     if procs and not bad and not kinds & {HIDDEN, START}:
         quiet.append("No executable memory outside a program file that was looked at started like a program" + (f"; {unseen} region(s) were not looked at." if unseen else "."))
     return {**base, "present": True, "count": len(items), "items": items, "patches": hooks, "runtime": runtime, "starts": starts, "not_read": left, "files_not_compared": missing, "read_at": at,

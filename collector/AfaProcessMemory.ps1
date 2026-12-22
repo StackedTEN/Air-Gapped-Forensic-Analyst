@@ -7,6 +7,8 @@
 #   - the first page of each loaded program file, and those pages of its CODE that Windows says
 #     are no longer shared with the file, to compare them with the file on disk
 #   - eight bytes that say where the process's own program file is meant to be
+#   - the process's own list of loaded files, which Windows reads for this script (EnumProcessModulesEx),
+#     to find a mapped file that was taken off it
 #
 # Hard limits, each of them a property of the calls used, not a promise:
 #   - It only reads. PROCESS_VM_READ (0x10) and PROCESS_QUERY_INFORMATION (0x400) are the only
@@ -561,6 +563,16 @@ function Read-MainImage($c, [string]$path) {
   return $r
 }
 
+# Which loaded program files are not in the list that the process keeps itself? $null when the list
+# was not given. Windows takes it from the process's memory, so LSASS is never asked for it.
+function Find-UnlistedFiles($c, $images) {
+  $cb = 65536; $b = New-Object byte[] $cb; $need = [uint32]0
+  if (-not $c.api::EnumProcessModulesEx($c.handle, $b, [uint32]$cb, [ref]$need, [uint32]3)) { return $null }          # 3: 32-bit and 64-bit files
+  $have = @{}; for ($i = 0; $i + 8 -le [math]::Min([int64]$need, [int64]$cb); $i += 8) { $have[[BitConverter]::ToInt64($b, $i)] = $true }
+  if (-not $have.Count) { return $null }
+  return ,@(foreach ($m in $images) { if (-not $have.ContainsKey($m.base)) { [ordered]@{ path = $m.path; base = ('0x{0:x}' -f $m.base); runnable = [bool]@($m.regions | Where-Object { $_.protect -band 0xF0 }).Count } } })
+}
+
 # LSASS's own program file, from the names of what is loaded: where Windows says it is stands in
 # a data page, and those are not read there.
 function Find-OwnImage($c, $images, [string]$path) {
@@ -634,11 +646,12 @@ function Read-ProcessMemoryTier($api, $live, [int]$seconds, $devices, [string]$l
       $changed = New-Object System.Collections.ArrayList; $starts = New-Object System.Collections.ArrayList; $regions = New-Object System.Collections.ArrayList
       $row = [ordered]@{ pid = $id; name = "$($k.name)"; path = $(if ($now) { $now } else { $path }); created = "$($k.created)"; complete = $false; error = ''
                          main = $null; regions_total = 0; regions_looked_at = 0; regions_unread = 0; regions = @(); starts_total = 0; thread_starts = @()
-                         code_only = [bool]$isLsass; reads_withheld = 0; loaded_files = @(); left_out = @(); listed_whole = $false
+                         code_only = [bool]$isLsass; reads_withheld = 0; loaded_files = @(); left_out = @(); listed_whole = $false; files_unlisted = @(); list_read = $false
                          files_loaded = 0; files_compared = 0; files_late = 0; files_in_part = 0; files_unnamed = 0; changed = @(); reads_refused = 0; threads_unread = 0 }
       [void]$rows.Add($row)
       $space = Read-AddressSpace $c; $row.listed_whole = $space.complete
       $row.main = $(if ($isLsass) { Find-OwnImage $c $space.images $now } else { Read-MainImage $c $now })
+      if (-not $isLsass) { $loose = Find-UnlistedFiles $c $space.images; if ($null -ne $loose) { $row.list_read = $true; $row.files_unlisted = @($loose) } }
       # 1. what the live tier could not explain
       $odd = @($k.odd_threads | Where-Object { $_ })
       if ($isLsass) {                                                       # the live tier leaves LSASS's threads alone
@@ -701,6 +714,7 @@ $readApi = New-NativeApi 'AfaMemoryRead' @(
   @{ d = 'kernel32.dll'; n = 'ReadProcessMemory'; r = [bool]; p = @($ptr, $ptr, $b, $ptr, $ptr.MakeByRefType()) },
   @{ d = 'kernel32.dll'; n = 'QueryFullProcessImageNameW'; r = [bool]; p = @($ptr, $u, $b, $i.MakeByRefType()) },
   @{ d = 'psapi.dll'; n = 'GetMappedFileNameW'; r = $u; p = @($ptr, $ptr, $b, $u) },
+  @{ d = 'psapi.dll'; n = 'EnumProcessModulesEx'; r = [bool]; p = @($ptr, $b, $u, $u.MakeByRefType(), $u) },
   @{ d = 'psapi.dll'; n = 'QueryWorkingSetEx'; r = [bool]; p = @($ptr, [long[]], $i) },
   @{ d = 'ntdll.dll'; n = 'NtQueryInformationThread'; r = $i; p = @($ptr, $i, $b, $i, $i.MakeByRefType()) },
   @{ d = 'ntdll.dll'; n = 'NtQueryInformationProcess'; r = $i; p = @($ptr, $i, $b, $i, $i.MakeByRefType()) }

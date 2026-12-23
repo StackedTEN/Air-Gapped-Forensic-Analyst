@@ -8,6 +8,7 @@ import typer
 
 from .brief import build_brief, render_brief
 from .egress import EgressBlocked
+from .engage_cli import app as engage_app
 from .loader import load_evidence
 from .package import load_package, verify_package
 from .providers import get_provider
@@ -16,6 +17,7 @@ from .rootcause import build_reconstruction, render_rootcause
 from .tools import map_attack, tool_names
 
 app = typer.Typer(add_completion=False, help="An air-gapped, tool-grounded forensic analyst.")
+app.add_typer(engage_app, name="engage")
 
 # A standard line of investigative questions, used by the `report` command.
 CASE_QUESTIONS = [

@@ -2,6 +2,24 @@
 
 Newest entry first.
 
+## 2026-12-23: the sweep runs by itself, memory capture, vCenter Server
+
+- **v2.16, a sweep that picks its own hosts, is done** (pull requests 43 and 44). `Invoke-AfaSweep.ps1` works in rounds inside a scope the operator sets once: a light, read-only check of each host for the case's indicators, a full collection of the hosts that hit or that the evidence names, then again, until a round adds no host. A host ends as hit, clean in what was read, or not reached. DHCP and DNS server logs name the machine behind an address and the clients that asked for an indicator's domain.
+- **v2.17, capturing memory** (pull request 45): Windows' own live kernel dump, or a capture tool the operator brings. Only when asked, before anything else, and the image never goes into a package.
+- **v3.0 items 3 and 4, vCenter Server** (this pull request): sign-ins, many servers powered off, rights changed, SSH switched on, from the appliance's sign-in log and an event export. Leads only. That completes v3.0.
+- **Seen on real Windows** in the workflow: the light check over WinRM finds a harmless planted file, hash and task and is quiet without them. The DHCP and DNS readers read lines that Windows Server wrote, in a zone other than UTC. The kernel dump works on Server 2022, Server 2025 and Windows 11.
+- **Fixed on the way:** a collection that is given up no longer leaves its staging folder with copied logs on the host.
+- **Tests:** 1820 pass on Python 3.13, with PowerShell. Fresh reviewers went over each part twice and found about 65 points. All were fixed, or their limit is stated.
+
+Known limits:
+
+- The sweep has never run across several real hosts, and its reading of Active Directory has only been written, not tried. No domain was at hand.
+- Memory capture works only on the host itself, not over WinRM. No real capture tool was ever started, only harmless stand-ins.
+- The DHCP reader has never seen a real lease line, and the vCenter reader never a real export. Snapshots and changed disks are not read from vCenter's events.
+- The light check does not show in the console, only in the command line and the sweep's report.
+
+Next, in the plan's order: v3.1, the engagement, starting with the scoping intake and first collection plan. The lab check still waits for the owner.
+
 ## 2026-12-22, fourth run: LSASS read and answered, what a reboot erases, hunting, the first part of the sweep
 
 - **LSASS's code compared with its files** (v2.13 item 3, pull request 38): code pages and file headers only, never its data. On the Windows runner all 92 loaded files matched. `-NoLsassRead` leaves it out.

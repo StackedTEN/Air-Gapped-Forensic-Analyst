@@ -110,6 +110,12 @@ class TestReadBack:
             r = map_attack(Evidence(host_name="H", events=[e], memory_capture=c))
             return "T1543.003" in {t["id"] for t in r["techniques"]}
         assert not ids("2026-05-03T00:01:00Z")
+        from afa.sysmon import _drivers
+        load = [{"event_id": 6, "ts": "2026-05-03T00:01:00Z", "image_loaded": f"C:\\Users\\ir\\AppData\\Local\\Temp\\{n}.sys", "signed": "true", "signature_status": "Expired"} for n in ("pmem", "other")]
+        assert [d["image_loaded"][-9:] for d in _drivers(Evidence(host_name="H", sysmon=load, memory_capture=c))] == ["other.sys"]
+        c["drivers_seen"].append("rk (C:\\Users\\Public\\rk.sys)")               # two new drivers: neither can be told to be the tool's
+        assert ids("2026-05-03T00:01:00Z")
+        c["drivers_seen"].pop()
         assert ids("2026-05-02T00:01:00Z") and ids("2026-05-03T00:01:00Z", "C:\\Users\\ir\\AppData\\Local\\Temp\\other.sys")      # another time, another file
 
     def test_a_wrong_hash_is_loud_and_hostile_text_is_text(self, tmp_path):

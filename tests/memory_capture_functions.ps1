@@ -3,7 +3,7 @@
 # Output: "ok <name>" or "FAIL <name>"; exit code 1 on failure.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..' | Join-Path -ChildPath 'collector' | Join-Path -ChildPath 'AfaMemoryCapture.ps1')
-$script:failed = 0
+$script:failed = 0; $SETTLE = 50
 function Check([string]$name, [scriptblock]$test) {
   try { $r = & $test; if ($r -eq $true) { "ok $name" } else { $script:failed++; "FAIL ${name}: got $r" } } catch { $script:failed++; "FAIL ${name}: $($_.Exception.Message) $($_.ScriptStackTrace)" }
 }
@@ -15,6 +15,13 @@ function Get-NetIPAddress { [CmdletBinding()] param() [pscustomobject]@{ IPAddre
 $env:COMPUTERNAME = 'HOST-1'; $own = "the host's own disk"
 Check "a share of this very host, or of one that is not known, is the host's own disk" {
   @('\\localhost\C$\x', '\\127.0.0.1\C$\x', '\\HOST-1\d\x', '\\10.0.4.11\d\x', '\\no-such-host.invalid\d\x' | Where-Object { (Get-PlaceKind $_) -ne $own }).Count -eq 0 -and (Get-PlaceKind '\\192.0.2.9\ir\x') -eq 'network share'
+}
+Check 'without its own addresses, no share is believed to be another host; an IPv6 name is read' {
+  $a = Get-PlaceKind '\\2001-db8--9.ipv6-literal.net\ir\x'; $real = ${function:Get-NetIPAddress}
+  function script:Get-NetIPAddress { [CmdletBinding()] param() [pscustomobject]@{ IPAddress = '2001:db8::9' } }; $b = Get-PlaceKind '\\2001-db8--9.ipv6-literal.net\ir\x'
+  function script:Get-NetIPAddress { [CmdletBinding()] param() throw 'no such command' }; $c = Get-PlaceKind '\\127.0.0.1\ir\x'
+  Set-Item function:script:Get-NetIPAddress $real
+  $a -eq 'network share' -and $b -eq $own -and $c -eq $own
 }
 Check 'odd paths are not places' { @('here', '\\?\C:\x', '\\.\C:\x', 'E:\a\..\b', '\\nas\a\..\b', '\\nas', 'C:x' | Where-Object { Get-PlaceKind $_ }).Count -eq 0 }
 
@@ -105,16 +112,25 @@ Check 'quotes around the place of the image do not split it' {
   $r.state -eq 'captured' -and $r.files[0].path -like '*a run with spaces*'
 }
 Check 'a program the tool started and that never ends: the capture is not whole' {
-  $script:family = @([pscustomobject]@{ ProcessId = 999999; ParentProcessId = 0; CreationDate = (Get-Date).AddDays(1) })
-  function script:Get-Descendants([int]$id, [datetime]$since) { return @(999999) }
-  $r = Capture 'Tool' $me $sha $line 6
-  $r.state -eq 'incomplete' -and "$($r.left_behind)" -like '*still runs: number 999999*'
+  $real = ${function:Get-Descendants}; function script:Get-Descendants([hashtable]$known) { return ,@(999999) }
+  $a = Capture 'Tool' $me $sha $line 6; function script:Get-Descendants([hashtable]$known) { return $null }; $b = Capture 'Tool' $me $sha $line
+  Set-Item function:script:Get-Descendants $real
+  $a.state -eq 'incomplete' -and "$($a.left_behind)" -like '*still runs: number 999999*' -and $b.state -eq 'incomplete' -and $b.detail -like '*did not say whether*'
 }
-. ([scriptblock]::Create(([regex]::Match([System.IO.File]::ReadAllText((Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'collector') 'AfaMemoryCapture.ps1')), '(?s)function Get-Descendants.*?\n}\r?\n').Value -replace '^function ', 'function script:')))
-Check 'what a program started is found through every step, and an older process with the same parent number is not' {
-  $now = Get-Date; $script:family = @(@(10, 5, 1), @(11, 10, 1), @(12, 5, -9), @(13, 7, 1)) | ForEach-Object { [pscustomobject]@{ ProcessId = $_[0]; ParentProcessId = $_[1]; CreationDate = $now.AddSeconds($_[2]) } }
-  $f = @(Get-Descendants 5 $now); $script:family = @()
-  ($f -join ',') -eq '10,11'
+Check 'what a program started is found through every step, also when one in the middle has ended' {
+  $now = Get-Date; $row = { param($id, $up, $s) [pscustomobject]@{ ProcessId = $id; ParentProcessId = $up; CreationDate = $now.AddSeconds($s) } }
+  $known = @{ 5 = $now }
+  $script:family = @((& $row 11 10 2), (& $row 10 5 1), (& $row 12 5 -9), (& $row 13 7 1)); $a = Get-Descendants $known
+  $script:family = @((& $row 14 11 3)); $b = Get-Descendants $known                                     # 10 and 11 are gone
+  $script:family = @((& $row 11 1 50)); $c = Get-Descendants $known; $script:family = @()               # another program was given a number again
+  ($a -join ',') -eq '10,11' -and ($b -join ',') -eq '14' -and $c.Count -eq 0
+}
+Check 'an image that still grows gets no hash and is not called captured' {
+  $grow = Join-Path $work 'grow.img'; Set-Content $grow 'a'; $SETTLE = 1500
+  $j = Start-Job -ArgumentList $grow { param($p) 1..60 | ForEach-Object { Add-Content $p 'b'; Start-Sleep -Milliseconds 100 } }
+  while ((Get-Item $grow).Length -lt 6) { Start-Sleep -Milliseconds 100 }
+  $r = Get-ImageRecord $grow; Remove-Job $j -Force; $SETTLE = 50
+  -not $r.sha256 -and $r.note -like '*still being written*'
 }
 Check 'drivers that Windows does not list are "not known", never "none left"' {
   $real = ${function:Get-RunningDrivers}; function script:Get-RunningDrivers { return $null }

@@ -1250,10 +1250,10 @@ def _is_sysmons_own(ev: Evidence, e: dict, cmd: str) -> bool:
 
 def _is_captures_own(ev: Evidence, cmd: str, ts: str = "") -> bool:
     """The driver of the memory capture tool the operator started: the very file the collector saw running while the
-    tool ran, and for an install record a time within that run."""
+    tool ran, and for an install record a time within that run. When more than one new driver ran, none can be told apart."""
     c = getattr(ev, "memory_capture", None) or {}
     seen = {m.group(1).lower().removeprefix("\\??\\") for d in c.get("drivers_seen", []) if (m := re.search(r"\((.{4,400})\)$", d))}
-    if not seen or cmd.strip().strip('"').lower().removeprefix("\\??\\") not in seen:
+    if len(seen) != 1 or cmd.strip().strip('"').lower().removeprefix("\\??\\") not in seen:
         return False
     if not ts:
         return True

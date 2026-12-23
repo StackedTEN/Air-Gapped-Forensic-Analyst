@@ -13,12 +13,17 @@ function Test-ThisHost([string]$server) {
   $own = @("$env:COMPUTERNAME", 'localhost', '.', [System.Net.Dns]::GetHostName()) | Where-Object { $_ }
   if ($own -contains $server) { return $true }
   $mine = @(); try { $mine = @(Get-NetIPAddress -ErrorAction Stop | ForEach-Object { "$($_.IPAddress)" -replace '%.*$', '' }) } catch { }
-  $at = @(); try { $at = @([System.Net.Dns]::GetHostAddresses(($server -replace '\.ipv6-literal\.net$', '' -replace '^([0-9a-f]{0,4}-)', '$1')) | ForEach-Object { $_ }) } catch { }
+  if (-not $mine.Count) { try { $mine = @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | ForEach-Object { $_.GetIPProperties().UnicastAddresses } | ForEach-Object { "$($_.Address)" -replace '%.*$', '' }) } catch { } }
+  if (-not $mine.Count) { return $true }        # its own addresses are not known, so it cannot be ruled out
+  if ($server -match '^([0-9a-fA-F-]+)(s[0-9]+)?\.ipv6-literal\.net$') { $server = $Matches[1] -replace '-', ':' }        # how Windows writes an IPv6 address in a share's name
+  $at = @(); try { $at = @([System.Net.Dns]::GetHostAddresses($server)) } catch { }
   if (-not $at.Count) { return $true }          # not known: it counts as this host
   return [bool]@($at | Where-Object { [System.Net.IPAddress]::IsLoopback($_) -or $mine -contains ("$_" -replace '%.*$', '') }).Count
 }
 
 # 'network share', 'external drive', "the host's own disk", or '' for what cannot be used
+$SETTLE = 3000
+
 function Get-PlaceKind([string]$path) {
   $own = "the host's own disk"
   if ($path -match '(^|[\\/])\.\.?([\\/]|$)' -or $path -match '^\\\\[.?]\\') { return '' }
@@ -74,15 +79,20 @@ function Get-RunningDrivers {
   try { return ,@(Get-CimInstance Win32_SystemDriver -ErrorAction Stop | Where-Object { "$($_.State)" -eq 'Running' } | ForEach-Object { "$($_.Name) ($($_.PathName))" } | Sort-Object -Unique) } catch { return $null }
 }
 
-# What a program started and that still runs, by its own number and all below it.
-function Get-Descendants([int]$id, [datetime]$since) {
-  $all = @(); try { $all = @(Get-CimInstance Win32_Process -ErrorAction Stop) } catch { return @() }
-  $found = @(); $next = @($id)
-  while ($next.Count) {
-    $next = @($all | Where-Object { $next -contains [int]$_.ParentProcessId -and $found -notcontains [int]$_.ProcessId -and [int]$_.ProcessId -ne $id -and $_.CreationDate -and $_.CreationDate -ge $since } | ForEach-Object { [int]$_.ProcessId })
-    $found += $next
+# What the tool started, directly or not, and that runs now. $known (number -> start time) is kept from one
+# look to the next, because a program in the middle may have ended. $null when Windows does not say.
+function Get-Descendants([hashtable]$known) {
+  try { $all = @(Get-CimInstance Win32_Process -ErrorAction Stop) } catch { return $null }
+  $alive = @{}; $more = $true
+  while ($more) {
+    $more = $false
+    foreach ($p in $all) {
+      $id = [int]$p.ProcessId; $up = [int]$p.ParentProcessId
+      if ($alive.ContainsKey($id) -or -not $p.CreationDate) { continue }
+      if (($known.ContainsKey($up) -and $p.CreationDate -ge $known[$up] -and $id -ne $up) -or ($known.ContainsKey($id) -and $known[$id] -eq $p.CreationDate)) { $known[$id] = $p.CreationDate; $alive[$id] = $true; $more = $true }
+    }
   }
-  return $found
+  return ,@($alive.Keys | Sort-Object)
 }
 
 # A file's place, size and hash. A file that cannot be hashed, or that still grows, is named with the reason.
@@ -90,6 +100,7 @@ function Get-ImageRecord([string]$path) {
   $r = [ordered]@{ path = $path; size = [int64]0; sha256 = ''; note = '' }
   try {
     $a = Get-Item -LiteralPath $path -Force -ErrorAction Stop; $r.size = $a.Length
+    Start-Sleep -Milliseconds $SETTLE            # a writer that nobody saw shows by the file changing
     $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash
     $b = Get-Item -LiteralPath $path -Force -ErrorAction Stop
     if ($b.Length -ne $a.Length -or $b.LastWriteTimeUtc -ne $a.LastWriteTimeUtc) { $r.size = $b.Length; $r.note = 'it was still being written while it was hashed, so no hash is given' } else { $r.sha256 = $hash }
@@ -150,19 +161,22 @@ function Invoke-SuppliedTool($rec, [string]$folder, [string]$tool, [string]$sha2
     $began = (Get-Date).AddSeconds(-2); $t.started_at = (Get-Date).ToUniversalTime().ToString('o'); $clock = [System.Diagnostics.Stopwatch]::StartNew()
     try { $p = Start-Process -FilePath $tool -ArgumentList $line -WorkingDirectory $folder -PassThru -NoNewWindow -RedirectStandardInput $nothing -ErrorAction Stop; [void]$p.Handle }
     catch { $rec.state = 'blocked'; $rec.detail = "Windows did not start it: $($_.Exception.Message)"; return }
-    $ended = $false; $below = @()
+    $ended = $false; $known = @{ [int]$p.Id = $began }; $below = $null
     while ($clock.Elapsed.TotalSeconds -lt $seconds) {
-      $done = $p.WaitForExit(2000)
+      $done = $p.WaitForExit(1000)
       $now = Get-RunningDrivers; foreach ($d in @($now | Where-Object { $_ })) { if ($null -ne $before -and $before -notcontains $d) { $during[$d] = $true } }
-      if ($done) { $below = @(Get-Descendants $p.Id $began); if (-not $below.Count) { $ended = $true; break }; Start-Sleep -Seconds 1 }      # what it started may still write
+      $below = Get-Descendants $known
+      if ($done -and ($null -eq $below -or -not @($below | Where-Object { $_ -ne $p.Id }).Count)) { $ended = $true; break }      # what it started may still write
+      if ($done) { Start-Sleep -Seconds 1 }
     }
     if (-not $ended) {
-      $below = @(Get-Descendants $p.Id $began)
       if (-not $p.HasExited) { try { $p.Kill(); [void]$p.WaitForExit(30000) } catch { } }
-      foreach ($id in $below) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+      foreach ($id in @($below | Where-Object { $_ -and $_ -ne $p.Id })) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
       Start-Sleep -Seconds 1
-      $rec.left_behind += @(Get-Descendants $p.Id $began | ForEach-Object { "a program the tool started and that still runs: number $_" })
+      $left = Get-Descendants $known
+      $rec.left_behind += @($left | Where-Object { $_ -and $_ -ne $p.Id } | ForEach-Object { "a program the tool started and that still runs: number $_" })
     }
+    $sure = $null -ne $below
     $t.ended_at = (Get-Date).ToUniversalTime().ToString('o'); $t.exit_code = $(if ($ended) { $p.ExitCode } else { $null })
     $after = Get-RunningDrivers; if ($null -ne $after -and $null -ne $before -and @($after | Where-Object { $before -notcontains $_ }).Count) { Start-Sleep -Seconds 5; $after = Get-RunningDrivers }
     if ($null -eq $before -or $null -eq $after) { $rec.drivers_compared = $false; $rec.left_behind += 'not known: Windows did not list its drivers, so whether the tool left one loaded was not checked' }
@@ -179,6 +193,7 @@ function Invoke-SuppliedTool($rec, [string]$folder, [string]$tool, [string]$sha2
     if (-not $ended) { $rec.state = $(if ($made.Count) { 'incomplete' } else { 'failed' }); $rec.detail = "it was still running after $seconds s and was ended" }
     elseif (-not $made.Count) { $rec.state = 'failed'; $rec.detail = "it ended with code $($p.ExitCode) and wrote no image where it was told to. Windows or a security product may have refused its driver" }
     elseif ($p.ExitCode) { $rec.state = 'incomplete'; $rec.detail = "it ended with code $($p.ExitCode), so what it wrote may not be whole" }
+    elseif (-not $sure) { $rec.state = 'incomplete'; $rec.detail = 'it ended with code 0, and Windows did not say whether a program it started is still writing' }
     elseif (@($made | Where-Object { -not $_.sha256 }).Count) { $rec.state = 'incomplete'; $rec.detail = "it ended with code 0, and the image could not be hashed or was still growing" }
     elseif ($size -lt 0.1 * $total) { $rec.state = 'incomplete'; $rec.detail = "it ended with code 0, and the image is far smaller than the memory: $sizes" }
     else { $rec.state = 'captured'; $rec.detail = "it ended with code 0. Whether the image is whole is for the tool that reads it to say: $sizes" }

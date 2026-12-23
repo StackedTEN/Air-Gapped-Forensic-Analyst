@@ -396,7 +396,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 - A refusal is a state with its words, never worked around. Never turn on test signing, never touch a protection.
 - **The image never goes into a package**, and nothing in it is read but a dump's first page. `captured` for a tool means exit code 0, not a whole image.
 - A place counts as the host's own disk whenever that cannot be ruled out (`Get-PlaceKind`: a share of the host itself, a link, an unknown server).
-- The tool's own driver is ordinary only when the collector saw that very file while the tool ran (`_is_captures_own`).
+- The tool's own driver is ordinary only when the collector saw that very file, and no other new driver, while the tool ran (`_is_captures_own`).
 
 ### An existing Volatility 3 run (`afa/memory.py`, `afa memory`)
 
@@ -577,7 +577,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1773 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1794 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

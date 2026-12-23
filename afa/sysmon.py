@@ -192,12 +192,14 @@ def _sideloads(ev: Evidence) -> list[dict]:
 
 
 def _drivers(ev: Evidence) -> list[dict]:
-    """E6: a kernel driver load that is unsigned or not validly signed (rootkit / BYOVD)."""
+    """E6: a kernel driver load that is unsigned or not validly signed (rootkit / BYOVD). The driver of the capture
+    tool that the operator started is named with the capture, not here."""
+    from .tools import _is_captures_own
     out = []
     for r in _sm(ev, 6):
         signed = str(r.get("signed", "")).lower()
         status = str(r.get("signature_status", "")).lower()
-        if signed == "false" or (status and status not in ("valid", "")):
+        if (signed == "false" or (status and status not in ("valid", ""))) and not _is_captures_own(ev, str(r.get("image_loaded") or ""), r.get("ts") or "-"):
             out.append({"technique": "T1014", "kind": "driver_load",
                         "image_loaded": r.get("image_loaded", ""),
                         "signed": signed, "signature_status": status,

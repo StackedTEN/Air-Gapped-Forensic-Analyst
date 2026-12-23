@@ -10,7 +10,7 @@ from .package import load_package, verify_package
 from .providers import CloudProvider, LocalOllamaProvider, OfflinePlanner, get_provider
 from .tools import dispatch, map_attack, tool_names, tool_specs
 
-__version__ = "0.1.0"
+__version__ = "3.1.0"
 
 __all__ = [
     "Evidence", "load_evidence", "load_package", "verify_package", "Answer", "ToolCall",

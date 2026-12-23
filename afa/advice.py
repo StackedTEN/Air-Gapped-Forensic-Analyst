@@ -1,0 +1,87 @@
+"""Containment advice tied to findings (v3.1). AFA advises. It never acts on a host, an account or a network.
+
+Every step names the findings it rests on. Only findings give a step. A lead gives a question to settle first,
+because switching something off over a record that also fits ordinary use does harm. A finding that a reviewer set
+aside gives nothing. The order is fixed: what has to happen at the same moment, then what needs the evidence saved
+first, then what comes before anything is restored.
+"""
+
+from __future__ import annotations
+
+from .capture import from_manifest
+
+TOGETHER, AFTER, BEFORE = "At the same moment", "After the evidence is saved", "Before anything is restored"
+NOTE = ("This is advice from the records of this case. The customer decides and acts. Prepare the first group completely and do it in one go: an attacker who loses one of "
+        "several ways in notices it and uses the others.")
+SOURCES = {"krbtgt": "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/forest-recovery-guide/ad-forest-recovery-reset-the-krbtgt-password"}
+_PERSIST = {"T1543.003", "T1053.005", "T1547.001", "T1546.003", "T1505.003", "T1574.002"}
+_REBUILD = {"T1014", "T1055", "T1055.012", "T1574.002", "T1036.005", "T1204.002", "T1071.001", "T1543.003", "T1546.003", "T1505.003"}
+
+
+def advise(case, register: dict) -> dict:
+    """The steps, each with its reason, its caution and the findings behind it, and the leads to settle first."""
+    live = [f for f in register["items"] if not f["set_aside"]]
+    found = [f for f in live if f["level"] == "finding"]
+    steps: list[dict] = []
+
+    def add(when: str, do: str, why: str, rests: list[dict], care: str = "", details: list[str] = (), source: str = "") -> None:
+        if rests:
+            steps.append({"n": len(steps) + 1, "when": when, "do": do, "why": why, "care": care, "details": list(dict.fromkeys(d for d in details if d)), "source": source,
+                          "findings": [f["id"] for f in rests], "hosts": sorted({h for f in rests for h in f["hosts"]})})
+
+    has = lambda *t: [f for f in found if set(f["techniques"]) & set(t)]
+    kind = lambda *k: [f for f in found if f["kind"] in k]
+    camp = case.campaign
+    views = {h["host"]: h for h in camp["hosts"]}
+    # machines with malicious activity: a hop's source and target, the entry, a foothold, and what the rules found on a host that is more than "possible"
+    hit = [f for f in found if f["kind"] in ("entry", "foothold", "hop", "encryption", "transfer") or set(f["techniques"]) & _REBUILD and any(views.get(h, {}).get("verdict") in ("confirmed", "likely") for h in f["hosts"])]
+    # a machine is on the list by its own records, not because it shares a line with another one
+    machines = sorted({h for f in hit for h in f["hosts"] if h in views and (f["kind"] != "technique" or views[h]["verdict"] in ("confirmed", "likely"))})
+    dcs = [h for h in machines if (case.evidence[h].host_meta or {}).get("domain_role") in (4, 5)]
+    if machines:
+        add(TOGETHER, f"Take these machines off the network and leave them switched on: {', '.join(machines)}", "The records show malicious activity on them. Switched off, they lose what is only in memory.", hit,
+            (f"{', '.join(dcs)} is a domain controller. Without one, nobody can log on: keep another one that is clean, or shield it by firewall rules instead. " if dcs else "")
+            + "Machines that nobody has collected are not on this list, and that does not make them clean.")
+    out = [*has("T1071.001", "T1071.004", "T1105"), *kind("transfer")]
+    add(TOGETHER, "Block the attacker's addresses and files at the firewall, the proxy and in the security product", "Programs of this case were connected to them.", out,
+        "Use the block list (`afa engage blocklist`). Look at what it holds back before you block that too.")
+    used = kind("hop", "admin_group_add", "dcsync", "kerberoasting")
+    names = [f["account"] for f in used if f.get("account")]
+    add(TOGETHER, f"Lock these accounts or change their passwords, and end their sessions: {', '.join(dict.fromkeys(names))}" if names else "Lock the accounts that were used", "They were used to move between machines, to raise rights or to ask for other accounts' secrets.", used,
+        "A service account stops the service that uses it. Find out first where it is used, and have the new password ready there.")
+    new = [*has("T1136.001"), *[f for f in kind("admin_group_add") if f.get("account")]]
+    add(TOGETHER, "Disable the accounts that were made during the break-in, and take them out of the administrators' groups", "A new account is a way back in.", new, "Disable, do not delete: the account's own number (SID) helps to read old logs. Ask first whether one of them was set up on purpose.",
+        [e for f in has("T1136.001") for e in f["evidence"]])
+    dump = [f for f in found if f.get("group") == "lsass"] + [f for f in has("T1003") if f.get("group") != "lsass"]
+    risk = [a for f in dump for a in f.get("at_risk", [])]
+    add(TOGETHER, "Change the passwords of everyone who was logged on where passwords may have been taken from memory" + (f": {', '.join(dict.fromkeys(risk))}" if risk else ""), "On these machines, a program opened the part of Windows that holds the passwords of logged-on users.", dump,
+        "The names are those that the records show. Others may have been logged on." if risk else "The records do not name who was logged on at that time. Ask who works on these machines.")
+    roast = kind("kerberoasting")
+    add(TOGETHER, "Give these service accounts new, long passwords (25 characters or more): " + ", ".join(dict.fromkeys(s for f in roast for s in f.get("services", []))), "Tickets for them were requested in bulk. A short password can be guessed from such a ticket, away from your network.", roast, "Change each one together with the service that uses it.")
+    domain = [*kind("dcsync"), *has("T1003.003")]
+    add(BEFORE, "Treat every password in the domain as known: change the password of the account krbtgt twice, then those of all administrators, then everyone's", "The records show somebody taking, or asking for, the domain's own secrets. With them an attacker can make himself a valid ticket at any time.", list({f["id"]: f for f in domain}.values()),
+        "Microsoft says to wait 10 hours between the two changes of krbtgt, and longer if your tickets are valid for longer. Do this when the attacker's other ways in are closed, or he takes the new ones as well.", source=SOURCES["krbtgt"])
+    stay = [f for f in found if set(f["techniques"]) & _PERSIST]
+    add(AFTER, "Remove what starts the attacker's programs by itself", "These entries start a program again after a restart or a logon.", stay, "Export each entry before you remove it. The same entry can be on machines that were not collected: search for it with `afa sweep`.", [e for f in stay for e in f["evidence"]][:20])
+    add(AFTER, f"Rebuild these machines from known good media instead of cleaning them: {', '.join(machines)}", "A program that ran with an administrator's rights can have changed anything, also where nothing was found.", hit if machines else [], "Keep the old disks or a copy until the report is accepted." + (f" For {', '.join(dcs)}, promote a new domain controller from a clean one, and never restore an old image over it." if dcs else ""))
+    enc = kind("encryption")
+    add(AFTER, "Keep the encrypted files and the note", "They show which program did it, and a way to decrypt them may appear later.", enc, "Do not restore over them.")
+    sent = kind("transfer")
+    add(TOGETHER, "Tell the person who decides about legal duties that data may have left", "A command that sends data to an outside place was run. Deadlines for telling authorities and customers can already be running.", sent, "This tool gives no legal advice, and the records here show the command and not what arrived. Ask the firewall's owner to keep its traffic logs: they have the amounts.")
+    esx = [f for f in found if f["kind"].startswith("esxi")]
+    add(TOGETHER, "Close SSH and the shell on every ESXi host, change root's password, and allow the management network from one administration machine only", "Many virtual machines were stopped or their snapshots removed from a host's own command line.", esx, "Do not restart the hosts before their logs are saved.")
+    start = kind("entry")
+    add(BEFORE, "Close the way in", "As long as it is open, everything else is undone again." + (" The start is not certain here: " + camp["root_cause"] if camp["confidence"] != "high" else " " + camp["root_cause"]), start, "VPN and mail logs settle it where these records do not. Until then, count every way in from outside as open: ask for a second factor on all of them.")
+    if hit:
+        add(BEFORE, "Check a backup before you restore it", "It can hold the attacker's program, if it was made after the first activity" + (f" ({camp['entry_ts']})." if camp.get("entry_ts") else "."), hit, "Restore into a separate network first and look there.")
+    order = [TOGETHER, AFTER, BEFORE]
+    steps.sort(key=lambda s: order.index(s["when"]))
+    for i, s in enumerate(steps, 1):
+        s["n"] = i
+    first = [{"id": f["id"], "statement": f["statement"], "needs": f["needs"], "hosts": f["hosts"]} for f in live if f["level"] == "lead"]
+    # what is lost when a machine is taken down now
+    unsaved = [h for h in machines if from_manifest(views[h]["manifest"]).get("state") != "captured"]
+    notes = [f"The memory of {', '.join(unsaved)} was not captured by AFA. If you want it, take it before these machines are switched off or rebuilt."] if unsaved else []
+    if not steps:
+        notes.append("No finding stands, so there is no step to take from these records. That does not prove the machines clean.")
+    return {"count": len(steps), "steps": steps, "check_first": first, "notes": notes, "note": NOTE}

@@ -388,9 +388,10 @@ def _table(p: _Pdf, head: list, rows: list, widths) -> None:
 
 
 def to_pdf(blocks: list[tuple], title: str = "", banner: str = "", footer: str = "") -> bytes:
-    p = _Pdf()
+    p, prev = _Pdf(), ""
     for b, n in _numbered(blocks):
-        kind = b[0]
+        kind, last = b[0], prev
+        prev = kind
         if kind == "break":
             p.new()
             continue
@@ -400,7 +401,7 @@ def to_pdf(blocks: list[tuple], title: str = "", banner: str = "", footer: str =
         font, size, lead, indent, before, after, color = _LOOK.get(kind, _LOOK["p"])
         lines = _wrap(b[1], font, size, _PAGE_W - 2 * _SIDE - indent - (8 if kind in ("code", "note") else 0))
         if p.y < _PAGE_H - _TOP:
-            p.y -= before
+            p.y += 6 if kind == last == "code" else -before          # records under each other stand close
         p.need(lead * min(len(lines), 2) + (44 if kind in ("h1", "h2") else 0))      # a heading stays with what follows it
         for i, line in enumerate(lines):
             p.need(lead)

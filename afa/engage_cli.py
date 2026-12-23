@@ -149,3 +149,171 @@ def receive(folder: Path = _FOLDER, rid: str = typer.Argument(..., help="the req
     """Files that came for a request: hash them into the evidence register, and mark the request."""
     for e in _safely(eng.receive, folder, rid, files, received_from, via, by, note, part):
         typer.echo(f"  #{e['seq']:<4} {e['sha256']}  {e['size']:>12,}  {e['file']}")
+
+
+# ---- the case behind the engagement ---------------------------------------------------
+
+_SOURCES = "sources.json"
+
+
+def _sources(folder: Path) -> dict:
+    import json
+    p = folder / _SOURCES
+    if not p.exists():
+        raise ValueError(f"name the case's collections first: afa engage use {folder} --packages <folder>")
+    s = json.loads(p.read_text(encoding="utf-8-sig"))
+    if not isinstance(s, dict) or not s.get("packages"):
+        raise ValueError(f"{p} is not a list of sources")
+    return s
+
+
+def _case(folder: Path):
+    """The case that the engagement's sources name, read and checked again each time."""
+    from .cli import _esxi_logs, _linux_hosts, _open_case_or_exit, _vcenter_logs, _vpn_logs
+    s = _safely(_sources, folder)
+    paths = lambda k: [Path(x) for x in s.get(k) or []] or None
+    return _open_case_or_exit(s["packages"], Path(s["velociraptor"]) if s.get("velociraptor") else None, _vpn_logs(paths("vpn"), s.get("vpn_zone", ""), s.get("vpn_year", "")),
+                              _esxi_logs(paths("esxi")), _linux_hosts(paths("linux"), s.get("linux_zone", ""), s.get("linux_year", "")), _vcenter_logs(paths("vcenter")))
+
+
+def _register(folder: Path):
+    from .casebook import register_of
+    s = _safely(eng.scope, folder)
+    case = _case(folder)
+    if case.campaign["case_id"] != s["case_id"]:
+        typer.secho(f"  ! the collections were made for case {case.campaign['case_id']}, and this engagement is {s['case_id']}", fg=typer.colors.YELLOW)
+    reg = _safely(register_of, case, folder)
+    for p in reg["problems"]:
+        typer.secho(f"  ! the list of reviews was changed after it was written: {p}", fg=typer.colors.RED)
+    return s, case, reg
+
+
+@app.command()
+def use(folder: Path = _FOLDER, packages: str = typer.Option(..., "--packages", help="the case's collections: a folder of packages, or a glob"),
+        velociraptor: Path = typer.Option(None, "--velociraptor"), vpn: list[Path] = typer.Option(None, "--vpn"), vpn_zone: str = typer.Option("", "--vpn-zone"), vpn_year: str = typer.Option("", "--vpn-year"),
+        esxi: list[Path] = typer.Option(None, "--esxi"), linux: list[Path] = typer.Option(None, "--linux"), linux_zone: str = typer.Option("", "--linux-zone"), linux_year: str = typer.Option("", "--linux-year"),
+        vcenter: list[Path] = typer.Option(None, "--vcenter")):
+    """Say which collections and logs belong to this engagement (the same options as `afa case`). The commands below read them each time."""
+    import json
+    _safely(eng.scope, folder)
+    full = lambda xs: [str(x.resolve()) for x in xs or []]
+    s = {"packages": str(Path(packages).resolve()), "velociraptor": str(velociraptor.resolve()) if velociraptor else "", "vpn": full(vpn), "vpn_zone": vpn_zone, "vpn_year": vpn_year, "esxi": full(esxi),
+         "linux": full(linux), "linux_zone": linux_zone, "linux_year": linux_year, "vcenter": full(vcenter)}
+    old = (folder / _SOURCES).read_bytes() if (folder / _SOURCES).exists() else None
+    (folder / _SOURCES).write_text(json.dumps(s, indent=1) + "\n", encoding="utf-8")
+    try:
+        case = _case(folder)
+    except typer.Exit:                              # what cannot be read is not kept
+        (folder / _SOURCES).write_bytes(old) if old is not None else (folder / _SOURCES).unlink()
+        raise
+    typer.echo(f"\n  {len(case.evidence)} machine(s): {', '.join(sorted(case.evidence))}. Next: afa engage findings {folder}\n")
+
+
+@app.command()
+def findings(folder: Path = _FOLDER, show: str = typer.Option("", "--show", help="one finding with all its records, e.g. F-1C450147"), out: Path = typer.Option(None, help="optional JSON file with the whole register")):
+    """The findings register: every finding and lead, how sure it is, and who reviewed it."""
+    import json
+    from .document import clean
+    _, _, reg = _register(folder)
+    typer.echo()
+    if show:
+        f = next((x for x in reg["items"] if x["id"].lower() == show.lower()), None) or _safely(_raise, f"no such finding: {show}")
+        typer.echo(clean(f"  {f['id']}  {f['level']}, confidence {f['confidence']}: {f['because']}\n  {f['ts'] or 'no time recorded'}  {', '.join(f['hosts'])}  {', '.join(f['techniques'])}\n\n  {f['statement']}.\n"))
+        for k, v in (("Left open", f["caveat"]), ("Needs", "; ".join(f["needs"])), ("Review", f["status"] + (f": {f['review']['reason']}" if f["review"].get("reason") else ""))):
+            if v:
+                typer.echo(clean(f"  {k}: {v}"))
+        for e in f["evidence"]:
+            typer.echo(clean(f"    {e}"))
+        typer.echo()
+    else:
+        for f in reg["items"]:
+            typer.echo(clean(f"  {f['id']:<11} {f['level']:<8}{f['confidence']:<7} {f['ts'][:19] or 'no time':<20} {f['plain'][:110]}  ({f['status']})"))
+        for g in reg["gone"]:
+            typer.echo(clean(f"  {g['id']:<11} no longer in the analysis. It was {g['decision']} by {g['by']}: {g['statement'][:110]}"))
+        typer.echo(f"\n  {reg['findings']} finding(s), {reg['leads']} lead(s), {reg['set_aside']} set aside, {reg['to_review']} still to review\n")
+    if out:
+        out.write_text(json.dumps(reg, indent=1) + "\n", encoding="utf-8")
+    if reg["problems"]:
+        raise typer.Exit(1)
+
+
+@app.command()
+def review(folder: Path = _FOLDER, finding: str = typer.Argument(..., help="the finding, e.g. F-1C450147"), decision: str = typer.Argument(..., help="confirmed, dismissed or open"),
+           by: str = typer.Option(..., "--by", help="your name: it stands in the report"), reason: str = typer.Option("", "--reason", help="needed for everything but a confirmed finding")):
+    """Record that you looked at a finding, and what you decided. This never changes the finding itself."""
+    from .casebook import review as _review
+    _, _, reg = _register(folder)
+    e = _safely(_review, folder, reg["items"], finding, decision, by, reason)
+    typer.echo(f"  {e['finding']}: {decision} by {e['by']}")
+
+
+@app.command()
+def advice(folder: Path = _FOLDER):
+    """What to do to contain it, tied to the findings. AFA advises and never acts."""
+    from .advice import advise
+    from .document import clean
+    _, case, reg = _register(folder)
+    a = advise(case, reg)
+    typer.echo(f"\n  {a['note']}")
+    when = ""
+    for s in a["steps"]:
+        if s["when"] != when:
+            when = s["when"]
+            typer.secho(f"\n  {when.upper()}", bold=True)
+        typer.echo(clean(f"  {s['n']}. {s['do']}\n     {s['why']}" + (f"\n     Take care: {s['care']}" if s["care"] else "") + f"\n     Rests on {', '.join(s['findings'])}"))
+    if a["check_first"]:
+        typer.secho("\n  LEADS: SETTLE THEM FIRST, NO STEP YET", bold=True)
+        for x in a["check_first"]:
+            typer.echo(clean(f"  {x['id']}  {x['statement']}. Needs: {'; '.join(x['needs']) or 'a closer look'}"))
+    for n in a["notes"]:
+        typer.echo(f"\n  ! {n}")
+    typer.echo()
+
+
+_GOOD = typer.Option(None, "--known-good", exists=True, dir_okay=False, help="a list of hashes, addresses and sites that are yours or known to be good (one per line)")
+
+
+def _own_domain(s: dict) -> str:
+    v = (s["answers"].get("domain") or {}).get("value", "")
+    return "" if v == eng.UNKNOWN else v
+
+
+@app.command()
+def blocklist(folder: Path = _FOLDER, known_good: Path = _GOOD):
+    """What the SOC can block, what a person has to look at first and why, and what to search for."""
+    from .blocklist import build, write
+    from .document import clean
+    s, case, reg = _register(folder)
+    b = build(case, reg, known_good, _own_domain(s))
+    typer.echo()
+    for word, rows in (("BLOCK", b["block"]), ("HELD", b["hold"]), ("search", b["search"])):
+        for x in rows:
+            typer.echo(clean(f"  {word:<7}{x['type']:<9}{x['value']}" + (f"\n         {'; '.join(x['held'])}" if x.get("held") else "")))
+    write(folder / "block-list", b)
+    typer.echo(f"\n  {b['limit']}\n  wrote block.csv, held-for-review.csv, search.csv and plain lists -> {folder / 'block-list'}\n")
+
+
+_ZONE = typer.Option("", "--zone", help="the time zone for the readers, e.g. America/Chicago (empty: UTC)")
+
+
+@app.command()
+def readout(folder: Path = _FOLDER, zone: str = _ZONE):
+    """One or two pages for the people who decide: what happened, what is open, what to decide. As Word and PDF."""
+    from .advice import advise
+    from .casereport import draft, readout_blocks
+    s, case, reg = _register(folder)
+    req = _safely(eng.requests, folder)
+    blocks = _safely(readout_blocks, case, reg, advise(case, reg), req, s, zone)
+    _write(folder, "readout", blocks, f"Where we stand, case {s['case_id']}", draft(reg, reg["problems"]), f"Case {s['case_id']}, confidential")
+
+
+@app.command()
+def report(folder: Path = _FOLDER, zone: str = _ZONE, known_good: Path = _GOOD, rehash: bool = typer.Option(False, "--rehash", help="hash every file that arrived again, and say so")):
+    """The report as Word and PDF: a summary in plain English first, then every finding with its records, the advice, the gaps, the method and the evidence register."""
+    from .advice import advise
+    from .blocklist import build
+    from .casereport import report_blocks
+    s, case, reg = _register(folder)
+    blocks, banner = _safely(report_blocks, case, reg, advise(case, reg), build(case, reg, known_good, _own_domain(s)), folder, _safely(eng.requests, folder), s, zone, "", rehash)
+    _write(folder, "report", blocks, f"Incident report, case {s['case_id']}", banner, f"Case {s['case_id']}, confidential")
+    typer.echo(f"  {banner or 'every finding was reviewed'}\n")

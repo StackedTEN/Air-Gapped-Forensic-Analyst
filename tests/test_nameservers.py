@@ -203,7 +203,7 @@ class TestNames:
 
     def test_a_line_cannot_stall_it(self, tmp_path):
         import time
-        bad = "5/2/2026 4:41:00 AM 0E70 PACKET " + " " * 3000 + "\n" + "5/2/2026 4:41:00 AM 0E70 PACKET  UDP Rcv 1.1.1.1 5b47   Q [" + "[" * 3000 + "\n" + "(1)a" * 900 + " PACKET \n"
+        bad = "5/2/2026 4:41:00 AM 0E70 PACKET " + " " * 3000 + "\n" + "5/2/2026 4:41:00 AM 0E70 PACKET  UDP Rcv 192.0.2.1 5b47   Q [" + "[" * 3000 + "\n" + "(1)a" * 900 + " PACKET \n"
         t = time.monotonic()
         r = read_dns(files(tmp_path, d=(bad * 200, "")), META)
         assert time.monotonic() - t < 5 and r["unread"] >= 200 and not r["rows"]

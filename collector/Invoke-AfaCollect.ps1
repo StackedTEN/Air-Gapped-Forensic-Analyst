@@ -3203,7 +3203,7 @@ function Invoke-SweepCheck([object[]]$indicators) {
         if (-not $res) {
           $first = @(@($child.JobStateInfo.Reason) + @($jobErrors) | Where-Object { $_ })[0]
           $why = if ($late[$name]) { "timed out: no result in the time allowed ($each s per host)" } elseif ($first) { Get-NotReachedReason $first } else { 'it answered without a result' }
-        } elseif (-not @($res.sources | Where-Object { $_.state -in 'read', 'partial' }).Count) { $why = 'it answered, and nothing on it could be read' }
+        } elseif (-not @($res.sources | Where-Object { $_.state -in 'read', 'partial' -and $_.source -ne 'named paths' }).Count -and -not @($res.hits | Where-Object { $_ }).Count) { $why = 'it answered, and nothing on it could be read' }
         elseif ($res.unfinished) {
           $res.sources = @($res.sources) + @([ordered]@{ source = 'event logs'; location = ''; state = 'failed'; count = 0; detail = "they were not read to the end in the time allowed ($each s per host), and nothing from them is here"; back_to = '' })
         }

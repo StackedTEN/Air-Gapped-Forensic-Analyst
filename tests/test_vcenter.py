@@ -102,6 +102,23 @@ class TestWhatIsRead:
         h = host(tmp_path / "x", e__csv=export([{"Type": "VmPoweredOnEvent"}]))
         assert "None of the changes" in h["quiet"] and "No sign-in log" in " ".join(h["notes"])
 
+    def test_stops_that_make_no_lead_are_said(self, tmp_path):
+        h = host(tmp_path, e__csv=export(stops(3)))
+        assert not h["leads"] and "3 virtual machine(s) were powered off. That is not enough" in " ".join(lines(h))
+        (tmp_path / "u").mkdir()
+        assert "9 without a usable time" in host(tmp_path / "u", e__csv=export(stops(9, Time="5/2/2026 10:06:00 AM")))["quiet"]
+        (tmp_path / "p").mkdir()
+        assert "part of it could not be read" in host(tmp_path / "p", e__csv=export([{"Type": "VmPoweredOnEvent"}]) + '"x"\n')["quiet"]
+
+    def test_an_events_text_cannot_make_an_export_something_else(self, tmp_path):
+        h = host(tmp_path, e__csv=export([{"Type": "BadUsernameSessionEvent", "FullFormattedMessage": f"Cannot login x\n{sso()}@{DB}"}, *stops(6)]))
+        assert [x["kind"] for x in h["leads"]] == ["vcenter_stop"] and not h["logins"]
+
+    def test_the_same_event_in_two_exports_is_one(self, tmp_path):
+        rows = [{"Type": "UserLoginSessionEvent", "IpAddress": DB, "FullFormattedMessage": "x"}]
+        h = host(tmp_path, a__csv=export(rows), b__json=export(rows, "json"))
+        assert [x["count"] for x in h["logins"]] == [1] and any("counted once" in n for n in h["notes"])
+
     def test_times_no_event_can_have_and_other_written_forms(self, tmp_path):
         h = host(tmp_path, a__csv=export([*stops(9, Time="0001-01-01T00:00:00.0000000Z"), {"Type": "VmRemovedEvent", "Time": "2026-05-02 10:06:00Z"}]),
                  b__json=json.dumps([{"CreatedTime": {"value": "/Date(1777716420000)/", "DateTime": "Saturday, May 2, 2026"}, "EventTypeId": "esx.audit.ssh.enabled", "Type": "EventEx"}]))
@@ -172,6 +189,7 @@ class TestInACase:
         d, c = self.open(tmp_path)
         names = lambda q: [t.name for t in CaseOfflinePlanner().investigate(q, c).tool_calls]  # noqa: E731
         assert names("Which virtual machines were powered off?") == ["case_vcenter"]
+        assert "case_vcenter" not in names("Did PowerShell run on the VM web-01?") + names("Which services were removed on the VM db-02?")
         c.evidence["VCENTER-01"] = c.evidence["DB-02"]
         assert "case_vcenter" not in names("Show the logons on VCENTER-01")
 

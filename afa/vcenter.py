@@ -140,7 +140,8 @@ def read(path: Path) -> dict:
     columns = {c.strip(' "\r\n').lower() for c in head[1 if skip and len(head) > 1 else 0].split(",")}
     rows, lines, unread, undated, span, notes = [], 0, 0, 0, ["", ""], []
     with path.open(encoding=code, errors="replace", newline="") as f:
-        if any(_SSO.fullmatch(x) for x in head):
+        listed = head[0].lstrip()[:1] in ("[", "{") or bool({"type", "eventtypeid"} & columns)       # first: an event's text can look like a line of the log
+        if not listed and any(_SSO.fullmatch(x) for x in head):
             kind, found = "log", _sso(f, name)
         elif head[0].lstrip()[:1] in ("[", "{"):
             kind = "export"
@@ -218,7 +219,7 @@ def _stops(rows: list[dict], name: str) -> list[dict]:
     return out
 
 
-def assess(name: str, rows: list[dict], files: list[dict], notes: list[str], kinds: dict | None = None, span: tuple = ("", "")) -> dict:
+def assess(name: str, rows: list[dict], files: list[dict], notes: list[str], kinds: dict | None = None, span: tuple = ("", ""), lost: bool = False) -> dict:
     from .esxi import _logins
     rows = sorted(rows, key=lambda e: (not e["ts"], timeutil.key(e["ts"])))
     leads = _stops(rows, name)
@@ -228,13 +229,15 @@ def assess(name: str, rows: list[dict], files: list[dict], notes: list[str], kin
             leads.append(item(f"vcenter_{what}", "", "lead", next((e["ts"] for e in es if e["ts"]), ""), f"on {name}, {meaning} ({len(es)} record(s){', by ' + ', '.join(who[:5]) if who else ''}{' and others' if len(who) > 5 else ''})",
                               [_cite(e) for e in es[:5]] + ([f"and {len(es) - 5} more"] if len(es) > 5 else []), needs=[needs]))
     leads.sort(key=lambda x: (not x["ts"], timeutil.key(x["ts"])))
+    acts = [e for e in rows if e["what"] not in ("", "login", "rejected")]
+    undated = sum(not e["ts"] for e in acts)
     kinds = kinds or {}
     if files and not kinds.get("export"):
         notes = [*notes, "No event export was read, so stopped or removed machines, SSH and most rights are not known. That is not a clean result."]
     if files and not kinds.get("log"):
         notes = [*notes, "No sign-in log (audit_events.log) was read. Sign-ins are known only as far as the events show them."]
-    acts = [e for e in rows if e["what"] not in ("", "login", "rejected")]
-    return {"host": name, "names": [], "reach": {"records": tuple(span)} if span[0] else {}, "quiet": "None of the changes AFA looks for is in what was read." if kinds.get("export") else "Whether anything was changed is not known: no event export could be read.", "logins": _logins(rows, "login"), "rejected": sorted(({**x, "users": [], "user_count": 0} for x in _logins(rows, "rejected")), key=lambda x: -x["count"]),
+    return {"host": name, "names": [], "reach": {"records": tuple(span)} if span[0] else {}, "quiet": f"{len(acts):,} virtual machine(s) were powered off{f', {undated:,} without a usable time' if undated else ''}. That is not enough for a lead." if acts else
+            "None of the changes AFA looks for is in what was read" + (", and part of it could not be read." if lost else ".") if kinds.get("export") else "Whether anything was changed is not known: no event export could be read.", "logins": _logins(rows, "login"), "rejected": sorted(({**x, "users": [], "user_count": 0} for x in _logins(rows, "rejected")), key=lambda x: -x["count"]),
             "commands": [{"ts": e["ts"] or e["stated"], "user": e["user"], "text": f"{e['type']} {e['vm']}".strip(), "does": e["text"], "how": e["how"], "source": e["source"]} for e in acts[:KEEP]], "command_count": len(acts),
             "findings": [], "leads": leads, "notes": notes, "files": files}
 
@@ -254,13 +257,22 @@ def load(paths) -> list[dict]:
         units.append(("vCenter", single))
     out = []
     for name, files in units:
-        rows, used, notes, kinds, spans = [], [], [], {}, []
+        rows, used, notes, kinds, spans, lost, had = [], [], [], {}, [], False, set()
         for f in files:
             try:
                 r = read(f)
             except (ValueError, OSError) as exc:
                 notes.append(f"{_clean(exc)}. It was not used.")
+                lost = True
                 continue
+            if r["kind"] == "export":          # the same event in two exports is one event
+                key = [(e["ts"] or e["stated"], e["type"], e["user"], e["ip"], e["vm"], e["text"]) for e in r["rows"]]
+                fresh = [e for e, k in zip(r["rows"], key) if k not in had]
+                if len(fresh) < len(key):
+                    r["notes"].append(f"{r['file']['name']}: {len(key) - len(fresh):,} of its events are in another export too and are counted once.")
+                had.update(key)
+                r["rows"] = fresh
+            lost = lost or r["file"]["lines"] > r["known"]
             rows += r["rows"]
             used.append(r["file"])
             kinds[r["kind"]] = kinds.get(r["kind"], 0) + r["known"]
@@ -269,7 +281,7 @@ def load(paths) -> list[dict]:
         if not used:
             notes.append("No file of this vCenter Server could be read, so nothing is known about it. That is not a clean result.")
         spans.sort(key=timeutil.key)
-        out.append(assess(_clean(name, 100), rows, used, notes, kinds, (spans[0], spans[-1]) if spans else ("", "")))
+        out.append(assess(_clean(name, 100), rows, used, notes, kinds, (spans[0], spans[-1]) if spans else ("", ""), lost))
     return out
 
 

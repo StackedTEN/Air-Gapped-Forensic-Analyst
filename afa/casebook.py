@@ -126,9 +126,15 @@ def find_all(case) -> list[dict]:
 
     # each step from machine to machine
     where: dict[tuple, str] = {}
+    firm = {h for h, v in views.items() if v["verdict"] in ("confirmed", "likely")}
     for s in camp["pivot_chain"]:
         if s["kind"] != "pivot":
             continue
+        if s["from"] not in firm:                   # an administrator's logon looks the same: it means something only when its source was hit
+            add((s["from"], s["to"], s["account"], s.get("logon_type", "")), "hop", "lead", f"{s['account']} logged on to {s['to']} from {s['from']}, after a program ran on {s['from']} that is not explained", f"The account {s['account']} went from {s['from']} to {s['to']}", [s["from"], s["to"]], [s["evidence"]], s["ts"],
+                needs=[f"whether {s['from']} was hit: this logon matters only then"], account=s["account"], source=s["from"], dest=s["to"])
+            continue
+        firm.add(s["to"])
         both = [c for c in s.get("corroboration", []) if c["kind"] != "valid_account"]
         ids = [*s.get("techniques", []), (s.get("account_scope") or {}).get("id", "")]
         unsure = bool(s.get("order_uncertain"))
@@ -215,9 +221,14 @@ def review(folder, findings: list[dict], fid: str, decision: str, by: str, reaso
 WHOLE = "CASE"
 
 
-def _whole(case, items: list[dict]) -> str:
-    """One hash for everything a person signs: the findings, the machines and the collections that were refused."""
-    body = [sorted(f["digest"] for f in items), sorted(case.evidence), sorted(str(r["reason"]) for r in case.campaign.get("rejected", []))]
+def _whole(case, items: list[dict], rows: list[dict], folder) -> str:
+    """One hash for everything a person signs: the findings, what was decided about them, every file behind them and the list of known good things."""
+    camp = case.campaign
+    others = [f for f in (camp.get("vpn") or {}).get("files", [])] + [f for s in ("esxi", "linux", "vcenter") for h in (camp.get(s) or {}).get("hosts", []) for f in h.get("files", [])]
+    good = Path(folder) / "known-good.txt" if folder else None
+    body = [sorted(f["digest"] for f in items), next((r["entry_sha256"] for r in reversed(rows) if r["finding"] != WHOLE), ""), sorted(str(r["reason"]) for r in camp.get("rejected", [])),
+            sorted([h["host"], str(f.get("name")), str(f.get("sha256")).upper()] for h in camp["hosts"] for f in h["manifest"].get("files", [])), sorted([f["name"], f["sha256"]] for f in others),
+            hashlib.sha256(good.read_bytes()).hexdigest() if good and good.exists() else ""]
     return hashlib.sha256(json.dumps(body).encode("utf-8")).hexdigest().upper()
 
 
@@ -230,7 +241,7 @@ def sign_off(folder, case, by: str, note: str = "") -> dict:
         raise ValueError(f"{reg['to_review']} finding(s) or lead(s) are not reviewed yet: afa engage findings shows them")
     if not by.strip():
         raise ValueError("a sign-off needs the name of the person who gives it (--by)")
-    return append(Path(folder) / "reviews.jsonl", [{"finding": WHOLE, "decision": "confirmed", "by": by.strip(), "reason": " ".join(note.split()), "digest": _whole(case, reg["items"]), "statement": f"{reg['count']} finding(s) and leads on {len(case.evidence)} machine(s)"}])[0]
+    return append(Path(folder) / "reviews.jsonl", [{"finding": WHOLE, "decision": "confirmed", "by": by.strip(), "reason": " ".join(note.split()), "digest": _whole(case, reg["items"], read(Path(folder) / "reviews.jsonl") if (Path(folder) / "reviews.jsonl").exists() else [], folder), "statement": f"{reg['count']} finding(s) and leads on {len(case.evidence)} machine(s)"}])[0]
 
 
 def register_of(case, folder=None) -> dict:
@@ -253,8 +264,16 @@ def register_of(case, folder=None) -> dict:
         f["status"] = ("not reviewed" if not r else DECISIONS[r["decision"]] + f" by {r['by']}" + (", for an older version of it" if f["stale"] else ""))
         # a decision about an older version, or from a list that somebody changed, does not take a finding out of the report
         f["set_aside"] = bool(r) and r["decision"] == "dismissed" and not f["stale"] and not problems
+    # a step to another machine stands on what was found where it came from: when a reviewer set all of that aside, it is a question again
+    stands = {h for f in items if f["level"] == "finding" and f["kind"] != "hop" and not f["set_aside"] for h in f["hosts"]}
+    for f in items:                                 # in the order of time, so along the path
+        if f["kind"] == "hop" and f["level"] == "finding" and not f["set_aside"]:
+            if f["source"] in stands:
+                stands.add(f["dest"])
+            else:
+                f.update(level="lead", confidence="low", because=f"Everything that was found on {f['source']} was set aside after a review.", techniques=[], needs=[f"whether {f['source']} was hit: this logon matters only then"])
     live = [f for f in items if not f["set_aside"]]
-    whole = _whole(case, items)
+    whole = _whole(case, items, rows, folder)
     return {"case_id": case.campaign["case_id"], "count": len(items), "items": items, "findings": sum(f["level"] == "finding" for f in live), "leads": sum(f["level"] == "lead" for f in live),
             "set_aside": len(items) - len(live), "to_review": sum(not f["review"] or f["stale"] or f["review"]["decision"] == "open" for f in items),
             "gone": [{"id": k, "statement": r["statement"], "decision": DECISIONS[r["decision"]], "by": r["by"], "at": r["at"]} for k, r in last.items()], "problems": problems, "signed": {k: signed[k] for k in ("by", "at", "reason")} if signed and signed["digest"] == whole and not problems else {}, "not_here": NOT_HERE,

@@ -218,6 +218,23 @@ def _excluded(host: str, rules: list[str]) -> str:
     return "unsure" if unsure else ""
 
 
+def off_limits(host: str, addresses: list[str], rules: list[str]) -> str:
+    """"yes", "" or "unsure" for a machine of which more than its name may be known: names are held against names, addresses against addresses."""
+    names, nets = [r for r in rules if _net(r) is None], [r for r in rules if _net(r) is not None]
+    at = [a for a in [host, *addresses] if _net(a) is not None]
+    name = "" if _net(host) is not None else host
+    said = [_excluded(name, names)] * bool(name and names) + [_excluded(a, nets) for a in at if nets] + ["unsure"] * bool(names and not name or nets and not at)
+    return "yes" if "yes" in said else "unsure" if "unsure" in said else ""
+
+
+def kept_off(s: dict, campaign: dict) -> list[str]:
+    """The machines of the case that the customer said must never be touched, by name or by one of their addresses. One that cannot be told apart counts as one of them."""
+    rules = (s["answers"].get("exclude") or {}).get("value", UNKNOWN)
+    if rules == UNKNOWN or not rules:
+        return []
+    return [h["host"] for h in campaign["hosts"] if off_limits(h["host"], h["ips"], rules)]
+
+
 def make_plan(s: dict, today: date | None = None) -> dict:
     """The first collection plan: steps in the order in which their evidence is lost, each with the answers it rests on."""
     today = today or datetime.now(timezone.utc).date()

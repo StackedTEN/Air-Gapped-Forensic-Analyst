@@ -18,7 +18,10 @@ def _safely(fn, *args, **kw):
     """Run it, and turn an expected failure into one line."""
     try:
         return fn(*args, **kw)
-    except (FileNotFoundError, ValueError, FileExistsError) as exc:
+    except PermissionError as exc:
+        typer.secho(f"\n  could not write {exc.filename}. If it is open in another program, close it there and run this again\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    except (OSError, ValueError) as exc:
         typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
         raise typer.Exit(1)
 
@@ -34,7 +37,7 @@ def _texts(block: tuple):
 def _write(folder: Path, name: str, blocks: list[tuple], title: str, banner: str = "", footer: str = "", kinds=(".docx", ".pdf")) -> None:
     from .document import write
     for k in kinds:
-        write(folder / f"{name}{k}", blocks, title, banner, footer)
+        _safely(write, folder / f"{name}{k}", blocks, title, banner, footer)
     if ".pdf" in kinds and (odd := sum(1 for b in blocks for x in _texts(b) for c in x if ord(c) > 255 and not c.encode("cp1252", "ignore") and c not in "→↔")):
         typer.secho(f"  ! {odd} character(s) of another script stand as numbers in the PDF. The Word file has them as they are", fg=typer.colors.YELLOW)
     typer.echo(f"  wrote {name} ({', '.join(k[1:] for k in kinds)}) -> {folder}")
@@ -281,8 +284,8 @@ def targets(folder: Path = _FOLDER):
     r = find_targets(case)
     keep, out = [], []
     for t in r["items"]:
-        said = [eng._excluded(x, rules) for x in [t["target"], *t["addresses"]]]
-        (out if "yes" in said or all(x == "unsure" for x in said) else keep).append((t, "excluded" if "yes" in said else "cannot be told from an excluded one here"))
+        said = eng.off_limits(t["target"], t["addresses"], rules)
+        (out if said else keep).append((t, "excluded" if said == "yes" else "cannot be told from an excluded one here"))
     write_files(folder / "next", {**r, "items": [t for t, _ in keep], "count": len(keep), "left_out": [{"target": t["target"], "why": why} for t, why in out]}, seed_indicators(case, None, True))
     for t, _ in keep:
         typer.echo(clean(f"  {t['target']}: {t['why']}"))
@@ -296,8 +299,8 @@ def advice(folder: Path = _FOLDER):
     """What to do to contain it, tied to the findings. AFA advises and never acts."""
     from .advice import advise
     from .document import clean
-    _, case, reg = _register(folder)
-    a = advise(case, reg)
+    scope_, case, reg = _register(folder)
+    a = advise(case, reg, eng.kept_off(scope_, case.campaign))
     typer.echo(f"\n  {a['note']}")
     when = ""
     for s in a["steps"]:
@@ -320,7 +323,15 @@ _GOOD = typer.Option(None, "--known-good", exists=True, dir_okay=False, help="a 
 def _known_good(folder: Path, given: Path | None) -> Path | None:
     kept = folder / "known-good.txt"
     if given and given.resolve() != kept.resolve():
-        kept.write_bytes(given.read_bytes())
+        from .intel import parse_intel
+        raw = given.read_bytes()
+        try:                                    # Windows PowerShell's ">" writes UTF-16
+            text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+        except UnicodeDecodeError:
+            _safely(_raise, f"{given} is not a text file")
+        if not parse_intel(text.splitlines()):
+            _safely(_raise, f"{given} names nothing")
+        kept.write_text(text, encoding="utf-8")
     return kept if kept.exists() else None
 
 
@@ -340,7 +351,7 @@ def blocklist(folder: Path = _FOLDER, known_good: Path = _GOOD):
     for word, rows in (("BLOCK", b["block"]), ("HELD", b["hold"]), ("search", b["search"])):
         for x in rows:
             typer.echo(clean(f"  {word:<7}{x['type']:<9}{x['value']}" + (f"\n         {'; '.join(x['held'])}" if x.get("held") else "")))
-    write(folder / "block-list", b)
+    _safely(write, folder / "block-list", b)
     typer.echo(f"\n  {b['limit']}\n  wrote block.csv, held-for-review.csv, search.csv and plain lists -> {folder / 'block-list'}\n")
 
 
@@ -354,7 +365,7 @@ def readout(folder: Path = _FOLDER, zone: str = _ZONE):
     from .casereport import checks, draft, readout_blocks
     s, case, reg = _register(folder)
     req = _safely(eng.requests, folder)
-    blocks = _safely(readout_blocks, case, reg, advise(case, reg), req, s, zone)
+    blocks = _safely(readout_blocks, case, reg, advise(case, reg, eng.kept_off(s, case.campaign)), req, s, zone)
     _write(folder, "readout", blocks, f"Where we stand, case {s['case_id']}", draft(reg, checks(folder, reg, req)[0]), f"Case {s['case_id']}, confidential")
 
 
@@ -365,6 +376,6 @@ def report(folder: Path = _FOLDER, zone: str = _ZONE, known_good: Path = _GOOD, 
     from .blocklist import build
     from .casereport import report_blocks
     s, case, reg = _register(folder)
-    blocks, banner = _safely(report_blocks, case, reg, advise(case, reg), build(case, reg, _known_good(folder, known_good), _own_domain(s)), folder, _safely(eng.requests, folder), s, zone, "", rehash)
+    blocks, banner = _safely(report_blocks, case, reg, advise(case, reg, eng.kept_off(s, case.campaign)), build(case, reg, _known_good(folder, known_good), _own_domain(s)), folder, _safely(eng.requests, folder), s, zone, "", rehash)
     _write(folder, "report", blocks, f"Incident report, case {s['case_id']}", banner, f"Case {s['case_id']}, confidential")
     typer.echo(f"  {banner or 'every finding was reviewed, and the case is signed off'}\n")

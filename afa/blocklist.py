@@ -21,6 +21,7 @@ from .intel import classify, parse_intel
 from .sysmon import _SYSTEM_NAMES
 from .targets import _net
 from .tools import SUSPICIOUS_PATHS
+from .casebook import _PLACE
 from .toolkit import attacker_toolkit, tool_of
 
 _NOT_OUTSIDE = [ipaddress.ip_network(n) for n in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4", "::/127", "fc00::/7", "fe80::/10", "ff00::/8")]
@@ -38,6 +39,10 @@ _EMPTY = {"d41d8cd98f00b204e9800998ecf8427e", "da39a3ee5e6b4b0d3255bfef95601890a
 # what an installer does not do: a program that did one of these has more against it than its folder
 _ACTS = {"T1003", "T1003.001", "T1003.003", "T1055", "T1055.012", "T1070", "T1070.001", "T1070.004", "T1070.006", "T1486", "T1490", "T1562.001", "T1048", "T1567", "T1567.002"}
 _FILE = re.compile(r"[A-Za-z]:\\[^\"<>|*?:\r\n]{1,240}?\.(?:exe|dll|sys|ps1|bat|cmd|vbs|js|hta|msi|scr|com|cpl|ocx)(?![\w.])", re.I)
+_NAMED = re.compile(r"(?:[A-Za-z]:|\\\\\w[\w.$-]{0,63})\\[^\"<>|*?:\r\n]{1,240}?\.(?:exe|dll|sys|ps1|psm1|bat|cmd|vbs|vbe|js|jse|wsf|hta|msi|scr|com|cpl|ocx|aspx?|ashx|asmx|jspx?|php|py|lnk|dat|bin|tmp|zip|7z|rar|iso|img|xll|dmp|docm|xlsm)(?![\w.])", re.I)
+_IP = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\.\d|\w)")
+_WEB = re.compile(r"\b(?:https?|ftp)://[^\s'\"<>)\]]{3,2000}", re.I)
+_SITE = re.compile(r"(?<![\w@\\./:-])(?:[a-z0-9-]{1,63}\.){1,6}[a-z]{2,24}(?=/\w|:\d{2,5}\b)", re.I)
 _ORDINARY = re.compile(r"^[a-z]:\\(?:program files(?: \(x86\))?|windows\\(?:system32|syswow64|winsxs|microsoft\.net|servicing))\\", re.I)
 _HASH = ("md5", "sha1", "sha256")
 LIMIT = "Whose an address is, and whether others share it, cannot be seen offline. Look it up before you block it, and take it off the list when the case is over: addresses change hands."
@@ -121,7 +126,9 @@ def build(case, register: dict, known_good=None, own_domain: str = "") -> dict:
     # programs with more against them than a folder where installers work too: the first path of a line is the one that acted
     acted = {m.group(0).lower() for f in live if set(f["techniques"]) & _ACTS for e in f["evidence"] if (m := _FILE.search(e))} | {str(f.get("path") or "").lower() for f in live if f.get("group") in ("lsass", "memory") and f.get("path")}
     here = {h: {str(p).lower() for p in _paths(ev) if any(x in str(p).lower() for x in SUSPICIOUS_PATHS)} for h, ev in case.evidence.items()}
-    bad = lambda p: p in acted and not _ORDINARY.match(p) or "\\users\\public\\" in p or _base(p) in _SYSTEM_NAMES and any(x in p for x in SUSPICIOUS_PATHS)
+    # C:\Users\Public is a place too. A program there counts when a record of another kind names it as well
+    more_said = "\n".join(said[f["id"]] for f in live if f["kind"] not in ("entry", "foothold") and not set(f["techniques"]) <= _PLACE | {"T1071.004", "T1105"})
+    bad = lambda p: p in acted and not _ORDINARY.match(p) or "\\users\\public\\" in p and p in more_said or _base(p) in _SYSTEM_NAMES and any(x in p for x in SUSPICIOUS_PATHS)
     sure = {p for ps in here.values() for p in ps if bad(p)} | {p for p in acted if bad(p)}
     # a line that gives a name without its folder counts only where no other program of that name ran from such a folder
     names = {h: {_base(p) for p in ps if p in sure} - {_base(p) for p in ps if p not in sure} for h, ps in here.items()}
@@ -150,7 +157,7 @@ def build(case, register: dict, known_good=None, own_domain: str = "") -> dict:
                 seed(q, "domain", f"analysis of {host}: name lookup of a suspect program")
     named = {}                                              # every program file that a finding names, outside Windows' and the programs' own folders
     for f in live:
-        for m in _FILE.finditer("\n".join([f["statement"], *f["evidence"]])):
+        for m in _NAMED.finditer("\n".join([f["statement"], *f["evidence"]])):
             if not _ORDINARY.match(m.group(0)):
                 named.setdefault(m.group(0).lower(), (m.group(0), f["id"]))
     for low, (p, fid) in sorted(named.items()):
@@ -158,6 +165,14 @@ def build(case, register: dict, known_good=None, own_domain: str = "") -> dict:
     for h, rows in sorted(files.items()):
         if any(r["path"].lower() in named for r in rows):
             seed(h.upper(), classify(h), "hash of " + next(r["path"] for r in rows if r["path"].lower() in named))
+    # an address or a site that stands only in the text of a record: never blocked for that, and never left out
+    quoted = set()
+    for f in live:
+        for e in [f["statement"], *f["evidence"]]:
+            for v, kind in [*((x, "ipv4") for x in _IP.findall(e)), *((x.rstrip(".,;"), "url") for x in _WEB.findall(e)), *((x, "domain") for x in _SITE.findall(e) if classify(x) == "domain")]:
+                if v.lower() not in have and v not in ours and (kind != "ipv4" or _valid_ip(v) and not v.startswith(("0.", "127."))):
+                    seed(v, kind, f"named in {f['id']}")
+                    quoted.add(v.lower())
     # names that led to an address, from the lookups that were recorded
     led = [(str(r.get("query_name") or ""), str(r.get("query_results") or "")) for ev in case.evidence.values() for r in ev.sysmon if r.get("event_id") == 22]
 
@@ -192,7 +207,7 @@ def build(case, register: dict, known_good=None, own_domain: str = "") -> dict:
     for s in seeds:
         v, low, kind = s["value"], s["value"].lower(), s["type"] if s["type"] in ("domain", "path", "account", "url") else classify(s["value"])
         tied = [f for f in live if _names(said[f["id"]], v)]
-        why: list[str] = []
+        why: list[str] = ["it only stands in the text of a record: look at what it is"] if low in quoted else []
         if kind not in ("ipv4", "ipv6", "domain", "url", *_HASH):
             search.append({"value": v, "type": kind, "origins": s["origins"], "findings": [f["id"] for f in tied]})
             continue

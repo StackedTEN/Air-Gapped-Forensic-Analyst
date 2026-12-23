@@ -112,6 +112,7 @@ _VPN_ZONE = typer.Option("", "--vpn-zone", help="the zone of VPN lines that give
 _VPN_YEAR = typer.Option("", "--vpn-year", help="the year of VPN lines that give none: the year of each file's first line, e.g. 2026, or 2026,vpn-2027*=2027 for files of different years")
 _ESXI = typer.Option(None, "--esxi", help="ESXi logs of the case: a folder per host, or a support bundle (.tgz). Repeatable")
 _LINUX = typer.Option(None, "--linux", help="Linux hosts of the case: a UAC archive per host, or a folder of them. Repeatable")
+_VCENTER = typer.Option(None, "--vcenter", help="vCenter Server of the case: its audit_events.log and an event export (CSV or JSON), or a folder with them. Repeatable")
 _LINUX_ZONE = typer.Option("", "--linux-zone", help="the zone of Linux log lines that give none, when the host's own /etc/timezone was not collected")
 _LINUX_YEAR = typer.Option("", "--linux-year", help="the year of Linux log lines that give none: that of each file's first line, e.g. 2026, or 2026,*.log.1=2025")
 _VOL = typer.Option(None, "--vol", help="with --package: Volatility 3 JSON output to read beside it, a file (repeatable) or a folder")
@@ -181,7 +182,7 @@ def rootcause(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _RE
 def case(packages: str = typer.Option(..., "--packages",
                                       help="a set of collection packages: a directory of packages, "
                                            "a single package, or a glob"),
-         velociraptor: Path = _VELOS, vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR, esxi: list[Path] = _ESXI, linux: list[Path] = _LINUX, linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR,
+         velociraptor: Path = _VELOS, vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR, esxi: list[Path] = _ESXI, linux: list[Path] = _LINUX, linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR, vcenter: list[Path] = _VCENTER,
          out: Path = typer.Option(None, help="optional self-contained campaign HTML report")):
     """Correlate a SET of packages into one cross-host campaign (v2).
 
@@ -192,7 +193,7 @@ def case(packages: str = typer.Option(..., "--packages",
     """
     from .correlate import open_case, render_case_terminal
     try:
-        whole = open_case(packages, velociraptor=velociraptor, vpn=_vpn_logs(vpn, vpn_zone, vpn_year), esxi=_esxi_logs(esxi), linux=_linux_hosts(linux, linux_zone, linux_year))
+        whole = open_case(packages, velociraptor=velociraptor, vpn=_vpn_logs(vpn, vpn_zone, vpn_year), esxi=_esxi_logs(esxi), linux=_linux_hosts(linux, linux_zone, linux_year), vcenter=_vcenter_logs(vcenter))
         campaign = whole.campaign
     except FileNotFoundError as exc:
         typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
@@ -255,10 +256,22 @@ def _linux_hosts(paths, zone: str = "", year: str = "") -> list | None:
         raise typer.Exit(1)
 
 
-def _open_case_or_exit(packages: str, velociraptor=None, vpn=None, esxi=None, linux=None):
+def _vcenter_logs(paths) -> list | None:
+    """vCenter files given beside a case (None when none were)."""
+    if not paths:
+        return None
+    from .vcenter import load
+    try:
+        return load(paths)
+    except FileNotFoundError as exc:
+        typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
+
+
+def _open_case_or_exit(packages: str, velociraptor=None, vpn=None, esxi=None, linux=None, vcenter=None):
     from .correlate import open_case
     try:
-        case = open_case(packages, velociraptor=velociraptor, vpn=vpn, esxi=esxi, linux=linux)
+        case = open_case(packages, velociraptor=velociraptor, vpn=vpn, esxi=esxi, linux=linux, vcenter=vcenter)
     except FileNotFoundError as exc:
         typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
         raise typer.Exit(1)
@@ -286,11 +299,11 @@ def _case_answerer(mode: str, model: str | None):
 
 @app.command("case-ask")
 def case_ask(question: str = typer.Argument(..., help="a question about the whole case"),
-             packages: str = _CASE_PKGS, velociraptor: Path = _VELOS, vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR, esxi: list[Path] = _ESXI, linux: list[Path] = _LINUX, linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR,
+             packages: str = _CASE_PKGS, velociraptor: Path = _VELOS, vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR, esxi: list[Path] = _ESXI, linux: list[Path] = _LINUX, linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR, vcenter: list[Path] = _VCENTER,
              mode: str = _CASE_MODE, model: str = _MODEL):
     """Ask one question across EVERY host in a case (grounded in the case tools)."""
     answer = _case_answerer(mode, model)
-    case = _open_case_or_exit(packages, velociraptor, _vpn_logs(vpn, vpn_zone, vpn_year), _esxi_logs(esxi), _linux_hosts(linux, linux_zone, linux_year))
+    case = _open_case_or_exit(packages, velociraptor, _vpn_logs(vpn, vpn_zone, vpn_year), _esxi_logs(esxi), _linux_hosts(linux, linux_zone, linux_year), _vcenter_logs(vcenter))
     render_terminal(answer(question, case))
 
 
@@ -499,7 +512,7 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
                                      help="open a CASE: a directory of packages, or a glob. Shows the "
                                           "campaign view and every host's own pages"),
         vol: list[Path] = _VOL, velociraptor: Path = _VELO,
-        vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR, esxi: list[Path] = _ESXI, linux: list[Path] = _LINUX, linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR,
+        vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR, esxi: list[Path] = _ESXI, linux: list[Path] = _LINUX, linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR, vcenter: list[Path] = _VCENTER,
         mode: str = _MODE, model: str = _MODEL,
         port: int = typer.Option(8420, help="local port"),
         host: str = typer.Option("127.0.0.1", help="bind address (localhost only by default)")):
@@ -507,8 +520,9 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
     from .gui import serve
     vpn_logs = _vpn_logs(vpn, vpn_zone, vpn_year)
     esxi_logs, linux_hosts = _esxi_logs(esxi), _linux_hosts(linux, linux_zone, linux_year)
-    if (vpn_logs or esxi_logs or linux_hosts) and not packages:
-        typer.secho("\n  --vpn, --esxi and --linux go with --packages: they are read beside the hosts of a case\n", fg=typer.colors.RED)
+    vcenter_logs = _vcenter_logs(vcenter)
+    if (vpn_logs or esxi_logs or linux_hosts or vcenter_logs) and not packages:
+        typer.secho("\n  --vpn, --esxi, --linux and --vcenter go with --packages: they are read beside the hosts of a case\n", fg=typer.colors.RED)
         raise typer.Exit(1)
     if packages:
         _open_case_or_exit(packages, velociraptor)   # fail fast on an empty or unreadable case
@@ -517,7 +531,7 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
         raise typer.Exit(1)
     src = {"dir": evidence, "events": events, "registry": registry, "package": package,
            "prefetch": prefetch, "shimcache": shimcache, "mft": mft, "browser": browser, "wmi": wmi,
-           "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "vpn": vpn_logs, "esxi": esxi_logs, "linux": linux_hosts, "mode": mode, "model": model}
+           "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "vpn": vpn_logs, "esxi": esxi_logs, "linux": linux_hosts, "vcenter": vcenter_logs, "mode": mode, "model": model}
     what = f"case at {packages}" if packages else "one host"
     typer.echo(f"\n  Air-Gapped Forensic Analyst ({what}) — http://{host}:{port}\n  (Ctrl+C to stop)\n")
     serve(src, host=host, port=port)
@@ -620,6 +634,26 @@ def esxi(logs: list[Path] = typer.Argument(..., help="a folder of ESXi logs per 
             typer.echo(f"    {c['ts']}  {c['user']}: {c['text']}" + (f"  ({c['does']})" if c["does"] else "") + f"  [{c['source']}]")
         for f in h["files"]:
             typer.echo(f"    {f['sha256']}  {f['name']}  ({f['used']:,} of {f['lines']:,} lines used)")
+    for n in v["limits"]:
+        typer.echo(f"  ! {n}")
+    typer.echo()
+
+
+@app.command()
+def vcenter(logs: list[Path] = typer.Argument(..., help="audit_events.log and an event export (CSV or JSON), or a folder with them"),
+            events: bool = typer.Option(False, "--events", help="also list the changes that were read")):
+    """Read vCenter Server: sign-ins and where they came from, virtual machines stopped, rights given. Use `case --vcenter` to read it beside the Windows hosts."""
+    from .vcenter import lines, summary
+    v = summary(_vcenter_logs(logs))
+    for h in v["hosts"]:
+        head, *rest = lines(h)
+        typer.echo(f"\n  {head}")
+        for x in rest:
+            typer.echo(f"    {x}")
+        for c in h["commands"] if events else ():
+            typer.echo(f"    {c['ts']}  {c['user']}: {c['text']}  {c['does']}  [{c['source']}]")
+        for f in h["files"]:
+            typer.echo(f"    {f['sha256']}  {f['name']}  ({f['used']:,} of {f['lines']:,} entries used)")
     for n in v["limits"]:
         typer.echo(f"  ! {n}")
     typer.echo()

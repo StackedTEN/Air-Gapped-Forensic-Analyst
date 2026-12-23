@@ -170,6 +170,15 @@ def case_esxi(case: Case) -> dict:
     return {**v, "present": True}
 
 
+def case_vcenter(case: Case) -> dict:
+    """vCenter Server from its sign-in log and an event export: logins and where they came from, many virtual machines stopped, machines removed, rights and accounts changed, SSH switched on. Leads only."""
+    v = case.campaign.get("vcenter")
+    if not v:
+        return {"count": 0, "present": False, "hosts": [], "limits": [
+            "No vCenter file was given (afa case --packages <packages> --vcenter <files>), so nothing is known about vCenter Server. That is not a clean result."]}
+    return {**v, "present": True}
+
+
 def case_linux(case: Case) -> dict:
     """The Linux hosts of the case, from UAC collections: logins and where they came from, commands and scheduled entries that stand out, new accounts and keys. Leads only."""
     v = case.campaign.get("linux")
@@ -718,6 +727,7 @@ _CASE_REGISTRY = {
     "case_vpn": (case_vpn, {}),
     "case_esxi": (case_esxi, {}),
     "case_linux": (case_linux, {}),
+    "case_vcenter": (case_vcenter, {}),
     "case_shared_indicators": (case_shared_indicators, {
         "kind": {"type": "string", "description": "c2, hash or account (omit for all)"}}),
     "case_find_indicator": (case_find_indicator, {

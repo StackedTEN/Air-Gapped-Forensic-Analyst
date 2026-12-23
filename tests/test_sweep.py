@@ -216,7 +216,7 @@ def test_the_scope_and_the_matching():
 @needs_pwsh
 def test_the_collector_reads_a_list_as_the_analyzer_does(tmp_path):
     lines = [IOCS, "HKLM\\Software\\x", "hash: " + "CD" * 32, "https://c2.example/a#b # label", "a@b.example", "2001:db8::1", "version.dll", "a.b", "host=box", "user: Bob", "weird (x)", "\"C:\\a b\\c.exe\"", "/tmp/x", "a b.exe",
-             "EF" * 20, "01" * 16, "1.2.3.4.5", "-x.example", "SVC_BACKUP", "ip = 192.0.2.4", "x.unknown1", "conhost.exe", "a:b"]
+             "EF" * 20, "01" * 16, "192.0.2.4.5", "-x.example", "SVC_BACKUP", "ip = 192.0.2.4", "x.unknown1", "conhost.exe", "a:b"]
     (tmp_path / "l.txt").write_text("\n".join(lines), encoding="utf-8")
     r = pwsh(f"$a=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path '{COLLECTOR}'),[ref]$null,[ref]$null); foreach($f in $a.EndBlock.Statements | ? {{ $_.Name -in 'Get-IndicatorType','Read-Indicators' }}) {{ . ([scriptblock]::Create($f.Extent.Text)) }};"
              f"Read-Indicators ([System.IO.File]::ReadAllLines('{tmp_path}/l.txt')) | % {{ \"$($_.type)|$($_.value)\" }}")

@@ -230,7 +230,7 @@ WEB-01 is a DMZ web server whose clock is set an hour wrong, the way a server wi
 
 ### Ask questions across the whole case
 
-The grounding contract holds across hosts. `case-ask` sends a question to 24 deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
+The grounding contract holds across hosts. `case-ask` sends a question to 25 deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
 
 ```bash
 python -m afa.cli case-ask "Where else does A94A8FE5CCB19BA61C4C0873D391E987982FBBD3 appear?" --packages examples/sample-case

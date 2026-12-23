@@ -641,7 +641,7 @@ function hostLogs(v,title,none,from){
     if(!v) return `<p class="vhead">${title}</p><div class="dnone">\u2014 ${esc(none)}</div>`;
     const hosts=(v.hosts||[]).map(h=>{
       const act=[...(h.findings||[]),...(h.leads||[])].map(x=>`<div class="find"><div class="ft"><span class="tag ${x.level==="finding"?"ext":"susp"}">${esc(x.level)}${x.technique?" "+esc(x.technique):""}</span> ${esc(x.statement)}</div>
-        <div class="fr">${esc(x.ts||"no usable time")}. ${esc(x.caveat||"")} ${(x.needs||[]).length?`Needs: ${esc(x.needs.join(", "))}.`:""}</div>${(x.evidence||[]).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")||`<div class="dnone">\u2014 none of the acts AFA looks for is in these logs</div>`;
+        <div class="fr">${esc(x.ts||"no usable time")}. ${esc(x.caveat||"")} ${(x.needs||[]).length?`Needs: ${esc(x.needs.join(", "))}.`:""}</div>${(x.evidence||[]).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")||`<div class="dnone">\u2014 ${esc(h.quiet!==undefined?h.quiet:"none of the acts AFA looks for is in these logs")}</div>`;
       const row=(x,ok)=>`<tr><td>${ok?"accepted":"rejected"}</td><td>${esc(ok?x.user:x.user_count?x.user_count+" user(s)":"names left out")}</td><td>${esc(x.how)}</td><td>${esc(x.ip||"not recorded")}${(x.from||[]).length?`<br>${esc(x.from.join("; "))}`:""}</td><td>${esc(x.count)}</td><td>${esc(x.first)}</td><td>${esc(x.source)}</td></tr>`;
       const logins=[...(h.logins||[]).slice(0,100).map(x=>row(x,true)),...(h.rejected||[]).slice(0,20).map(x=>row(x,false))].join("");
       const cmds=(h.commands||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.user)}</td><td>${esc(c.text)}</td><td>${esc(c.does)}</td><td>${esc(c.source)}</td></tr>`).join("");

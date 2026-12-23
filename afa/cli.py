@@ -661,7 +661,7 @@ def vcenter(logs: list[Path] = typer.Argument(..., help="audit_events.log and an
 
 @app.command()
 def linux(collections: list[Path] = typer.Argument(..., help="UAC archives (.tar.gz, .tar, .zip), their unpacked folders, or a folder of them"),
-          linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR, vcenter: list[Path] = _VCENTER,
+          linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR,
           commands: bool = typer.Option(False, "--commands", help="also list the commands that stand out")):
     """Read Linux hosts collected with UAC: logins, typed commands, what runs by itself. Use `case --linux` to read them beside the Windows hosts."""
     from .linux import lines, summary

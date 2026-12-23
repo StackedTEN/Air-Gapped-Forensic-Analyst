@@ -202,7 +202,33 @@
   .tl-row{display:flex;align-items:center;gap:8px;margin:3px 0}
   .tl-proc{font-family:var(--mono);font-size:12px;color:var(--text)}
   .tl-detail{color:var(--muted);font-size:13px;line-height:1.45}
-  @media(max-width:820px){.app{grid-template-columns:1fr}aside{position:static;height:auto}main{padding:22px}}
+  /* the bar that stays in view: the way back to the first page, and where you are */
+  .col{min-width:0}
+  .bar{position:sticky;top:0;z-index:30;display:flex;gap:8px 14px;align-items:center;min-height:50px;padding:4px 40px;
+    background:var(--ink2);border-bottom:1px solid var(--line);font-size:13px}
+  .bar button{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;min-height:40px;padding:0 13px;
+    border:1px solid var(--line);border-radius:8px;background:var(--ink);color:var(--text-strong);font-weight:600;white-space:nowrap}
+  .bar button:hover{border-color:var(--ember);color:var(--ember)}
+  .bar button:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
+  .bar .where{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+  #menubtn{display:none}
+  /* a narrow screen: the page first, the sidebar behind a Menu button, and wide tables that slide by themselves */
+  @media(max-width:820px){
+    .app{grid-template-columns:minmax(0,1fr)}
+    .bar{padding-left:14px;padding-right:14px}
+    #menubtn{display:inline-flex}
+    main{padding:22px;min-width:0;overflow-x:auto}
+    main :not(td):not(th){overflow-wrap:anywhere}
+    main th{white-space:nowrap}
+    main table{min-width:780px}
+    aside{display:none}
+    .menu-open{overflow:hidden}
+    .menu-open .bar{position:fixed;left:0;right:0}
+    .menu-open aside{display:block;position:fixed;inset:50px 0 0 0;height:auto;z-index:29;overflow-y:auto;overscroll-behavior:contain;
+      background:var(--ink);padding:16px 18px 60px}
+    .menu-open .brand,.menu-open .meta{display:none}
+    .menu-open .theme-btn{margin:16px 0}
+  }
   /* theme switch */
   .theme-btn{all:unset;cursor:pointer;font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--muted);
     border:1px solid var(--line);border-radius:8px;padding:6px 10px;text-align:center}
@@ -308,7 +334,14 @@
     <button class="theme-btn" id="themebtn" onclick="toggleTheme()">Dark theme</button>
     <div class="egress"><span class="led"></span> runs locally · no egress</div>
   </aside>
-  <main id="main"></main>
+  <div class="col">
+    <div class="bar">
+      <button id="menubtn" aria-expanded="false" onclick="toggleMenu()">Menu</button>
+      <button id="homebtn" onclick="goHome()">Main screen</button>
+      <span class="where" id="where" aria-live="polite"></span>
+    </div>
+    <main id="main"></main>
+  </div>
 </div>
 
 <script>
@@ -361,18 +394,26 @@ async function boot(){
   if(new URLSearchParams(location.search).get("still")) document.documentElement.dataset.still="1";
   applyTheme(new URLSearchParams(location.search).get("theme")||saved);
   try{ MODE=(await (await fetch("/api/mode")).json()).mode||"host"; }catch(e){ MODE="host"; }
-  // every view has an address: #c_path, #host/DB-02/overview, #events
-  const hash=decodeURIComponent(location.hash.slice(1));
   if(MODE==="case"){
     try{ CAMP=await (await fetch("/api/campaign")).json(); }
     catch(e){ $("#main").innerHTML="<p>Could not load the case.</p>"; return; }
+  }else{
+    try{ CASE=await (await fetch("/api/case")).json(); }
+    catch(e){ $("#main").innerHTML="<p>Could not load the case.</p>"; return; }
+    renderMeta(); renderNav();
+  }
+  await openAddress();
+}
+// every view has an address: #c_path, #host/DB-02/overview, #events
+async function openAddress(){
+  let hash=""; try{ hash=decodeURIComponent(location.hash.slice(1)); }catch(e){}
+  if(MODE==="case"){
+    if(!CAMP) return;
     const m=hash.match(/^host\/([^/]+)(?:\/(\w+))?$/);
-    if(m){ await openHost(m[1], m[2]); return; }
+    if(m&&await openHost(m[1], m[2])) return;
     campaignHome(RENDER[hash]&&hash.startsWith("c_")?hash:"c_overview"); return;
   }
-  try{ CASE=await (await fetch("/api/case")).json(); }
-  catch(e){ $("#main").innerHTML="<p>Could not load the case.</p>"; return; }
-  renderMeta(); renderNav(); show(RENDER[hash]&&!hash.startsWith("c_")?hash:"overview");
+  if(CASE) show(RENDER[hash]&&!hash.startsWith("c_")?hash:"overview");
 }
 
 // hosts in the order the attack reached them: entry, the path, then the rest
@@ -386,10 +427,11 @@ function attackOrder(){
 function campaignHome(view){ HOSTVIEW=""; CASE=null; renderCampaignMeta(); renderCampaignNav(); show(view||"c_overview"); }
 async function openHost(name, view){
   let payload;
-  try{ payload=await (await fetch("/api/host/"+encodeURIComponent(name))).json(); }catch(e){ return; }
-  if(!payload||!payload.host) return;
+  try{ payload=await (await fetch("/api/host/"+encodeURIComponent(name))).json(); }catch(e){ return false; }
+  if(!payload||!payload.host) return false;
   CASE=payload; HOSTVIEW=CASE.host; renderMeta(); renderNav();
   show(view&&RENDER[view]&&!view.startsWith("c_")?view:"overview");
+  return true;
 }
 function hostTag(h){
   if(h.host===CAMP.entry_host&&h.compromised) return "entry";
@@ -455,9 +497,36 @@ function show(id){
   if(id==="c_hunt") wireHunt();
   if(id==="c_targets") wireTargets();
   const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
-  try{ history.replaceState(null,"","#"+addr); }catch(e){}
+  arrived("#"+addr);
   window.scrollTo(0,0);
 }
+
+// ---- moving around: the browser's Back button undoes one page, and the bar says where you are ----
+let opened=false, returning=false, returns=Promise.resolve(), sidebarOf=null;
+function goHome(){ if(MODE==="case"&&CAMP) campaignHome("c_overview"); else if(CASE) show("overview"); }
+function menuToTop(){ document.querySelector("aside").scrollTop=0; $("#nav").scrollTop=0; }
+function toggleMenu(open){
+  const root=document.documentElement, b=$("#menubtn");
+  open=open===undefined?!root.classList.contains("menu-open"):open;
+  root.classList.toggle("menu-open",open); b.setAttribute("aria-expanded",open); b.textContent=open?"Close":"Menu";
+  if(open) menuToTop();
+}
+function arrived(addr){
+  if(!returning){                 // the first page, and a page opened again, take no extra step
+    try{ history[opened&&addr!==location.hash?"pushState":"replaceState"](null,"",addr); }catch(e){}
+    opened=true;
+  }
+  const on=document.querySelector("#nav button.active");
+  $("#where").textContent=(HOSTVIEW?HOSTVIEW+" \u203a ":"")+(on?on.textContent.trim():"");
+  if(sidebarOf!==HOSTVIEW){ sidebarOf=HOSTVIEW; menuToTop(); }   // another list of pages: start at its top, where "Campaign" is
+  toggleMenu(false);
+}
+// Back and Forward, one after the other, so a slow host cannot land on top of a later step
+window.addEventListener("popstate",()=>{ returns=returns.then(async()=>{
+  returning=true;
+  try{ await openAddress(); }finally{ returning=false; }
+}); });
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") toggleMenu(false); });
 function wireHostFilter(){
   document.querySelectorAll(".hchip").forEach(b=>b.addEventListener("click",()=>{
     b.classList.toggle("on");

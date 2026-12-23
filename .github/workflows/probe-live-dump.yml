@@ -25,7 +25,7 @@ jobs:
           Get-StorageSubSystem | Format-List FriendlyName, UniqueId, Model
           $out = 'C:\afa-dump'; New-Item -ItemType Directory $out | Out-Null
           $t0 = (Get-Date).ToUniversalTime(); $w = [Diagnostics.Stopwatch]::StartNew()
-          try { $r = Get-StorageSubSystem | Select-Object -First 1 | Get-StorageDiagnosticInfo -DestinationPath $out -IncludeLiveDump -ExcludeOperationalLog -ExcludeDiagnosticLog -ErrorAction Stop; 'returned:'; $r | Format-List * } catch { "FAILED $($_.FullyQualifiedErrorId): $($_.Exception.Message)" }
+          try { $r = Get-StorageSubSystem | Select-Object -First 1 | Get-StorageDiagnosticInfo -DestinationPath $out -IncludeLiveDump -TimeSpan 1 -ErrorAction Stop; 'returned:'; $r | Format-List * } catch { "FAILED $($_.FullyQualifiedErrorId): $($_.Exception.Message)" }
           "took $($w.Elapsed.TotalSeconds) s"
           Get-ChildItem $out -Recurse -Force | Format-Table FullName, Length, LastWriteTimeUtc -AutoSize | Out-String -Width 250
           'elsewhere, written since:'

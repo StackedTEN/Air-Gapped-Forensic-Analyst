@@ -57,6 +57,9 @@ $any = New-Object regex($(if ($wanted.Count) { ($wanted | ForEach-Object { "(?:$
 # Keep a row when one of its fields matches. $row is an ordered table of short texts.
 function Add-Match([string]$source, $row, [string]$ts = '', $record = '') {
   $text = @($row.Values | ForEach-Object { "$_" }) -join "`n"
+  foreach ($f in @($row.Keys | Where-Object { $_ -like '*UserName' })) {        # the log keeps an account and its domain apart
+    if ($by = "$($row[($f -replace 'UserName$', 'DomainName')])") { $text += "`n$by\$($row[$f])`n$($row[$f])@$by" }
+  }
   if ($text.IndexOf('%') -ge 0) { $text += "`n" + [Environment]::ExpandEnvironmentVariables($text) }
   if (-not $any.IsMatch($text)) { return }
   foreach ($w in $wanted) {
@@ -66,14 +69,22 @@ function Add-Match([string]$source, $row, [string]$ts = '', $record = '') {
     $counts[$k] = 1 + [int]$counts[$k]
     if ($counts[$k] -gt $KEEP) { continue }
     $cut = [ordered]@{}; foreach ($f in $row.Keys) { $s = "$($row[$f])"; $cut[$f] = $(if ($s.Length -gt 1000) { $s.Substring(0, 1000) + ' ...' } else { $s }) }
-    [void]$hits.Add([ordered]@{ value = $w.value; type = $w.type; source = $source; matched = $m.Value; ts = $ts; record_id = $record; row = $cut })
+    [void]$hits.Add([ordered]@{ value = $w.value; type = $w.type; source = $source; matched = $m.Value; ts = $ts; record_id = $record; row = [pscustomobject]$cut })
   }
 }
 
-# A file on a fixed drive of this host. Anything else could be another machine.
-function Test-LocalFile([string]$path) {
-  if ($path -notmatch '^[A-Za-z]:\\') { return $false }
-  try { return ([System.IO.DriveInfo]::new($path.Substring(0, 1)).DriveType -eq [System.IO.DriveType]::Fixed) } catch { return $false }
+# A place on a fixed drive of this host, with no link on the way: a link can lead to another machine.
+# '' = yes, else why not. Asking for a link's attributes does not follow it.
+function Get-NotLocal([string]$path) {
+  if ($path -notmatch '^[A-Za-z]:\\') { return 'not on a fixed drive of this host' }
+  try { if ([System.IO.DriveInfo]::new($path.Substring(0, 1)).DriveType -ne [System.IO.DriveType]::Fixed) { return 'not on a fixed drive of this host' } } catch { return 'not on a fixed drive of this host' }
+  $at = $path.Substring(0, 3)
+  foreach ($part in @($path.Substring(3) -split '[\\/]' | Where-Object { $_ })) {
+    if ($part -eq '..') { return 'not a plain path' }
+    $at = [System.IO.Path]::Combine($at, $part)
+    try { if ([int][System.IO.File]::GetAttributes($at) -band 0x400) { return "behind a link ($at)" } } catch { return '' }     # it is not there, or refused: opening it will say so
+  }
+  return ''
 }
 
 # ---- what goes first is read first ----
@@ -119,7 +130,7 @@ foreach ($root in $roots) {
 Add-ListState 'run keys' 'Run and RunOnce of the machine and of loaded users' $n $bad
 
 # ---- the exact places the indicators name ----
-$looked = 0; $refused = @(); $elsewhere = 0
+$looked = 0; $refused = @(); $elsewhere = @()
 $hashTypes = @($wanted | ForEach-Object { $_.type } | Where-Object { $_ -in 'sha256', 'sha1', 'md5' } | Select-Object -Unique)
 function Get-Hashes([string]$path) {
   $out = [ordered]@{}
@@ -128,7 +139,7 @@ function Get-Hashes([string]$path) {
 }
 foreach ($w in @($wanted | Where-Object { $_.type -eq 'path' })) {
   $p = [Environment]::ExpandEnvironmentVariables($w.value)
-  if (-not (Test-LocalFile $p)) { $elsewhere++; continue }
+  if ($no = Get-NotLocal $p) { $elsewhere += "$($w.value) is $no"; continue }
   $looked++
   try {
     $f = Get-Item -LiteralPath $p -Force -ErrorAction Stop
@@ -159,10 +170,11 @@ foreach ($w in @($wanted | Where-Object { $_.type -eq 'registry' })) {
     } catch { if ((Get-FailureState $_) -ne 'absent') { $refused += $_ } }
   }
 }
-$away = $(if ($elsewhere) { "$elsewhere path(s) are not on a fixed drive of this host and were not opened" } else { '' })
+$away = $(if ($elsewhere.Count) { "$($elsewhere.Count) path(s) were not opened: $(@($elsewhere | Select-Object -First 5) -join '; ')" } else { '' })
 if ($looked) {
   Add-ListState 'named paths' 'the exact files and registry keys the indicators name' ($looked - $refused.Count) $refused
-  if ($away) { $sources[$sources.Count - 1].detail = "$($sources[$sources.Count - 1].detail) $away".Trim() }
+  $last = $sources[$sources.Count - 1]
+  if ($away) { $last.detail = "$($last.detail) $away".Trim(); if ($last.state -eq 'read') { $last.state = 'partial' } }
 } elseif ($away) { Add-Source 'named paths' 'the exact files and registry keys the indicators name' 'skipped' 0 $away }
 
 # ---- the hashes of what is running, for at most 40 % of the time ----
@@ -171,14 +183,31 @@ if ($hashTypes.Count) {
   $done = 0; $err = 0; $far = 0; $until = $clock.Elapsed.TotalSeconds + 0.4 * [math]::Max(0, (Get-TimeLeft)); $late = 0
   foreach ($f in $files) {
     if ($clock.Elapsed.TotalSeconds -gt $until) { $late++; continue }
-    if (-not (Test-LocalFile $f)) { $far++; continue }
+    if (Get-NotLocal $f) { $far++; continue }
     try { $row = [ordered]@{ path = $f }; foreach ($h in (Get-Hashes $f).GetEnumerator()) { $row[$h.Key] = $h.Value }; $done++; Add-Match 'files of running processes' $row } catch { $err++ }
   }
   $unknown = @($procs | Where-Object { -not $_.ExecutablePath }).Count
-  $why = @(); if ($late) { $why += "$late not reached in time" }; if ($err) { $why += "$err could not be read" }; if ($far) { $why += "$far not on a fixed drive of this host" }; if ($unknown) { $why += "$unknown process(es) do not show their file" }
+  $why = @(); if ($late) { $why += "$late not reached in time" }; if ($err) { $why += "$err could not be read" }; if ($far) { $why += "$far not opened (not on a fixed drive, or behind a link)" }; if ($unknown) { $why += "$unknown process(es) do not show their file" }
   if (-not $files.Count) { $why = @('no running process showed its file') }
   Add-Source 'files of running processes' 'their hashes' $(if (-not $done) { 'failed' } elseif ($late -or $err -or $far) { 'partial' } else { 'read' }) $done ($why -join '; ')
 }
+
+# What there is so far goes out before the logs: one of them can take longer than the host is given,
+# and what is found by now must not be lost with it.
+$cs = $null; try { $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop } catch { }
+$ips = @(); try { $ips = @(Get-NetIPAddress -ErrorAction Stop | ForEach-Object { "$($_.IPAddress)" -replace '%\d+$', '' } | Where-Object { $_ -and $_ -notmatch '^(127\.|169\.254\.|::1$|fe80:|0\.0\.0\.0$)' } | Select-Object -Unique) } catch { }
+function Get-Answer([bool]$unfinished) {
+  return [ordered]@{
+    unfinished = $unfinished
+  host = [ordered]@{ computer = "$env:COMPUTERNAME"; domain = $(if ($cs) { "$($cs.Domain)" } else { '' }); ips = $ips }
+  days = $Days; seconds_allowed = $Seconds; seconds_used = [math]::Round($clock.Elapsed.TotalSeconds, 1); finished_at = (Get-Date).ToUniversalTime().ToString('o')
+  indicators = @($wanted | ForEach-Object { [ordered]@{ value = $_.value; type = $_.type } })
+  sources = @($sources); hits = @($hits)
+  hit_counts = @($counts.Keys | Sort-Object | ForEach-Object { $s, $v = $_ -split '\|', 2; [ordered]@{ source = $s; value = $v; count = $counts[$_] } })
+  own_logons_set_aside = $setAside
+}
+}
+Get-Answer $true
 
 # ---- event logs, newest first, each with a share of the time that is left ----
 $sysmon = 'Microsoft-Windows-Sysmon/Operational'
@@ -203,6 +232,8 @@ for ($i = 0; $i -lt $logs.Count; $i++) {
       Get-WinEvent -FilterHashtable @{ LogName = $t.log; Id = $t.id; StartTime = $since } -ErrorAction Stop | ForEach-Object {
         $evt = $_; $read++; $last = $evt.TimeCreated.ToUniversalTime().ToString('o')
         $flat = @($evt.Properties | ForEach-Object { "$($_.Value)" }) -join "`n"
+        $at = @{ 4624 = 5; 4688 = 1 }[[int]$t.id]
+        if ($at) { $pv = $evt.Properties; if ($pv.Count -gt $at + 1) { $flat += "`n$($pv[$at + 1].Value)\$($pv[$at].Value)`n$($pv[$at].Value)@$($pv[$at + 1].Value)" } }
         if ($any.IsMatch($flat) -or ($flat -match '%[A-Za-z]' -and $any.IsMatch([Environment]::ExpandEnvironmentVariables($flat)))) {
           $row = [ordered]@{}; $j = 0
           try { foreach ($d in @(([xml]$evt.ToXml()).Event.EventData.Data)) { $row[$(if ("$($d.Name)") { "$($d.Name)" } else { "Data$j" })] = "$($d.'#text')"; $j++ } } catch { $row['text'] = $flat }
@@ -225,13 +256,4 @@ for ($i = 0; $i -lt $logs.Count; $i++) {
   }
 }
 
-$cs = $null; try { $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop } catch { }
-$ips = @(); try { $ips = @(Get-NetIPAddress -ErrorAction Stop | ForEach-Object { "$($_.IPAddress)" -replace '%\d+$', '' } | Where-Object { $_ -and $_ -notmatch '^(127\.|169\.254\.|::1$|fe80:|0\.0\.0\.0$)' } | Select-Object -Unique) } catch { }
-return [ordered]@{
-  host = [ordered]@{ computer = "$env:COMPUTERNAME"; domain = $(if ($cs) { "$($cs.Domain)" } else { '' }); ips = $ips }
-  days = $Days; seconds_allowed = $Seconds; seconds_used = [math]::Round($clock.Elapsed.TotalSeconds, 1); finished_at = (Get-Date).ToUniversalTime().ToString('o')
-  indicators = @($wanted | ForEach-Object { [ordered]@{ value = $_.value; type = $_.type } })
-  sources = @($sources); hits = @($hits)
-  hit_counts = @($counts.Keys | Sort-Object | ForEach-Object { $s, $v = $_ -split '\|', 2; [ordered]@{ source = $s; value = $v; count = $counts[$_] } })
-  own_logons_set_aside = $setAside
-}
+Get-Answer $false

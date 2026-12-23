@@ -57,7 +57,7 @@ def validate(pkg: Path, args) -> None:
           "" if custody["ok"] else str([f["name"] for f in custody["files"] if not f["ok"]]))
     ev, manifest = load_package(pkg)
 
-    check("collector version is 2.15.x", str(manifest.get("collector_version", "")).startswith("2.15."),
+    check("collector version is 2.16.x", str(manifest.get("collector_version", "")).startswith("2.16."),
           manifest.get("collector_version", ""))
     # v2.8: the method is recorded (the collector's own hash and the settings it ran with)
     check("manifest records the collector's SHA-256 and its settings",

@@ -141,9 +141,9 @@ becomes what gets hunted on every host.
 
 - A light check is **never a collection and never a verdict**. Its result has a manifest of its own (`kind: light check`), and `verify_package` refuses it. A host is hit, clean in what was read, or not reached.
   The state is worked out in `hostcheck.py` from the rows and the sources, never taken from the host. A host that answered with nothing readable, a broken result and a stopped run all end as not reached.
-- The check writes nothing on the host, opens no process and contacts no other machine: a path is opened only on a fixed drive (`Test-LocalFile`). A test lists the words it may not hold.
+- The check writes nothing on the host, opens no process and contacts no other machine: a path is opened only on a fixed drive with no link on the way (`Get-NotLocal`). It answers twice, once before the event logs, so a slow log cannot take a hit with it. A test lists the words it may not hold.
 - Every indicator is looked for in every field. Its type only sets where a match may begin and end. `Get-IndicatorType` and `Read-Indicators` in the collector equal `afa/intel.py` (a test compares them).
-- **The scope is the fence.** `Resolve-Target` is the only way to a name that is contacted, for hosts of the scope and for targets alike. A name in a record is typed by an attacker: it counts only when the directory, the operator's list or the workstation's name service ties it to the scope. `-Exclude` wins, by name and by address.
+- **The scope is the fence.** `Resolve-Target` is the only way to a name that is contacted, for hosts of the scope and for targets alike. A name in a record is typed by an attacker: it counts only when the directory, the operator's list or the workstation's DNS servers tie it to the scope, and in a network scope the checked address is contacted, not the name. `-Exclude` wins, by name and by address; what cannot be told from an excluded host counts as excluded. Lookups go to DNS only (`-DnsOnly`): the ordinary Windows lookup can ask the host itself.
 - Each round's lists are written before its hosts are contacted. The loop stops when a round adds no host. What was left out, not collected or outside the scope is named.
 - The loop calls the collector and the analyzer and does nothing on a host itself. The analyzer still contacts nothing.
 

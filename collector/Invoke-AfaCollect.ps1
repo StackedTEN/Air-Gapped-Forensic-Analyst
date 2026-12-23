@@ -94,6 +94,10 @@
   With -ComputerName: how many hosts are collected at the same time (default 16). Each
   host still gets its own session, its own clock measurement and its own sealed package.
 
+.PARAMETER HostTimeoutSeconds
+  With -ComputerName: stop waiting for a host after this long (default 0: wait until it ends). With
+  more hosts than -ThrottleLimit the time counts once per turn. A host that was given up is named.
+
 .PARAMETER Sweep
   A light check instead of a collection (v2.16): a list of indicators, one per line, as
   `afa targets --out` writes it. Each host is asked whether they show in its running processes
@@ -137,6 +141,7 @@ param(
   [ValidateRange(1, 256)] [int]$ThrottleLimit = 16,
   [string]$Sweep,
   [ValidateRange(10, 3600)] [int]$SweepSeconds = 120,
+  [ValidateRange(0, 604800)] [int]$HostTimeoutSeconds = 0,
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
@@ -163,7 +168,7 @@ if (Test-Path -LiteralPath $ProcessMemoryPath) {
 $SweepCheckPath = Join-Path $PSScriptRoot 'AfaSweepCheck.ps1'
 $SweepCheckCode = ''
 if (Test-Path -LiteralPath $SweepCheckPath) { $SweepCheckCode = [System.IO.File]::ReadAllText($SweepCheckPath) }
-elseif ($Sweep) { throw "-Sweep needs AfaSweepCheck.ps1 beside this script; it is not at $SweepCheckPath" }
+elseif ($PSBoundParameters.ContainsKey('Sweep')) { throw "-Sweep needs AfaSweepCheck.ps1 beside this script; it is not at $SweepCheckPath" }
 
 # Tools attackers often bring, by file name. They all have honest uses: finding one is a
 # fact about the host, never a verdict. afa/toolkit.py holds the same list (a test checks).
@@ -3149,7 +3154,7 @@ function Invoke-SweepCheck([object[]]$indicators) {
   if (-not $asked.Count) {
     Write-Host "light check of this host for $($indicators.Count) indicator(s), at most $SweepSeconds s ..."
     $summary.asked = @("$env:COMPUTERNAME"); $summary.most_seconds = $SweepSeconds
-    Write-SweepResult (& $code @passed) "$env:COMPUTERNAME" $folder
+    Write-SweepResult @(& $code @passed)[-1] "$env:COMPUTERNAME" $folder
   } else {
     $each = $SweepSeconds + 75       # signing in and finishing the last step take a while beside the check itself
     $summary.most_seconds = [int][math]::Ceiling($asked.Count / $ThrottleLimit) * $each
@@ -3177,6 +3182,9 @@ function Invoke-SweepCheck([object[]]$indicators) {
           $first = @(@($child.JobStateInfo.Reason) + @($jobErrors) | Where-Object { $_ })[0]
           $why = if ($late[$name]) { "timed out: no result in the time allowed ($each s per host)" } elseif ($first) { Get-NotReachedReason $first } else { 'it answered without a result' }
         } elseif (-not @($res.sources | Where-Object { $_.state -in 'read', 'partial' }).Count) { $why = 'it answered, and nothing on it could be read' }
+        elseif ($res.unfinished) {
+          $res.sources = @($res.sources) + @([ordered]@{ source = 'event logs'; location = ''; state = 'failed'; count = 0; detail = "they were not read to the end in the time allowed ($each s per host), and nothing from them is here"; back_to = '' })
+        }
         if ($why) { $summary.not_reached += [ordered]@{ target = $name; reason = $why }; Write-Warning "  ${name}: NOT REACHED, $why" }
         else { Write-SweepResult $res $name $folder }
       }
@@ -3197,7 +3205,8 @@ $rawNote = if ($NoRawLogs) { 'raw logs off' } else { 'raw logs on' }
 Write-Host "AFA triage collector v$CollectorVersion  profile=$CollectionProfile  case=$CaseId  window=${Days}d  max per event ID=$MaxEvents  $rawNote"
 $myAccount = if ($Credential) { $Credential.UserName } else { "$env:USERDOMAIN\$env:USERNAME" }
 
-if ($Sweep) {
+if ($PSBoundParameters.ContainsKey('Sweep')) {
+  if (-not $Sweep) { throw '-Sweep needs the file with the indicators' }       # never a full collection by mistake
   $indicators = @(Read-Indicators ([System.IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Sweep).ProviderPath)))
   if (-not $indicators.Count) { throw "-Sweep: $Sweep holds no indicator" }
   if ($indicators.Count -gt 2000) { throw "-Sweep: $Sweep holds $($indicators.Count) indicators; 2,000 is the most one check takes" }
@@ -3223,9 +3232,10 @@ if ($Sweep) {
     $started = (Get-Date).ToUniversalTime().ToString('o')
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
       -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead), $SweepCheckCode
-    Wait-Job -Job $job | Out-Null
+    if ($HostTimeoutSeconds) { Wait-Job -Job $job -Timeout ([int][math]::Min(2000000, [math]::Ceiling($sessions.Count / $ThrottleLimit) * $HostTimeoutSeconds)) | Out-Null } else { Wait-Job -Job $job | Out-Null }
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location
+      if ("$($child.State)" -in 'NotStarted', 'Running') { Write-Warning "  ${cn}: given up, it did not finish in the time allowed"; Stop-Job -Job $child -ErrorAction SilentlyContinue; continue }
       $session = @($sessions | Where-Object { $_.ComputerName -eq $cn })[0]
       $got = @(Receive-Job -Job $child -ErrorAction SilentlyContinue -ErrorVariable jobErrors)
       foreach ($je in @($jobErrors)) { Write-Warning "  ${cn}: $("$($je.Exception.Message)".Trim())" }

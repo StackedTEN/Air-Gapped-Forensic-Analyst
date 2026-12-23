@@ -999,7 +999,7 @@ def render_checks_terminal(result: dict) -> str:
     for h in result["hosts"]:
         out.append(f"{'HIT  ' if h['state'] == 'hit' else 'clean'} {_printable(h['target'])}" + (f" ({_printable(h['computer'])})" if h["computer"].lower() != h["target"].lower() else "") + ("  collected in full since" if h.get("collected") else ""))
         for x in h["hits"][:3]:
-            out.append(f"         {_printable(x['value'], 60)} in {x['source']}{' at ' + _printable(x['ts'], 40) if x['ts'] else ''}: {_printable(x['what'])}")
+            out.append(f"         {_printable(x['value'], 60)} in {_printable(x['source'], 60)}{' at ' + _printable(x['ts'], 40) if x['ts'] else ''}: {_printable(x['what'])}")
         if len(h["hits"]) > 3:
             out.append(f"         and {len(h['hits']) - 3} more row(s)")
         for gap in h["gaps"]:
@@ -1015,6 +1015,7 @@ def _checks_html(light: dict) -> str:
     e = lambda x, n=300: _html.escape(_printable(x, n))  # noqa: E731
     rows = "".join(f'<tr class="{"hit" if h["state"] == "hit" else "miss"}"><td class="v">{e(h["target"])}{" (collected in full since)" if h.get("collected") else ""}</td><td class="s">{"HIT" if h["state"] == "hit" else "clean in what was read"}</td><td>'
                    + "".join(f'<div class="prov"><span class="p1">{e(x["value"])} · {e(x["source"])}</span> {e(x["what"])}</div>' for x in h["hits"][:4])
+                   + (f'<div class="origin">and {len(h["hits"]) - 4} more row(s)</div>' if len(h["hits"]) > 4 else "")
                    + "".join(f'<div class="origin">{e(g)}</div>' for g in h["gaps"]) + "</td></tr>" for h in light["hosts"])
     rows += "".join(f'<tr><td class="v">{e(h["target"])}</td><td class="s">not reached</td><td>{e(h["reason"])}</td></tr>' for h in light["not_reached"])
     rows += "".join(f'<tr><td class="v">{e(r["file"])}</td><td class="s">not used</td><td>{e(r["reason"])}</td></tr>' for r in light["rejected"])

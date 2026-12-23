@@ -8,7 +8,8 @@ Newest entry first.
 - **A hit on an account alone comes late in the order.** A reused service account signs in on many servers every day, and such hits would use up `-MaxHosts` before a host with the attacker's file.
 - **All hosts are asked again in a later round only when it has new indicators**, then with the whole list, so that each answer stands alone. A host that did not answer is not asked twice, because each try can take half a minute.
 - **A short name in two domains of the scope is not resolved.** It is named and left to the operator.
-- **An address of the scope is contacted by its name when the name leads back to it.** WinRM to an address needs more setup.
+- **An address of the scope is contacted by its name when the name leads back to it.** WinRM to an address needs more setup. A name that only its own DNS ties to the scope is contacted by the address that was checked, because that DNS may belong to the attacker.
+- **What cannot be told from an excluded host is not contacted.** A plant's control system is the usual exclusion, and one host too few costs less than one of those too many.
 - **Networks of up to 1,024 addresses.** Trying every address of a larger one takes long and tells little. The domain or an OU is the better scope.
 - **Fifty hosts and five rounds** are the limits unless the operator sets others. A full collection of fifty hosts already fills an analyst's day.
 - **Events are read newest first, 50,000 at most of each ID, each with a share of the time.** A domain controller will not be read back a whole week. The answer says how far it got.

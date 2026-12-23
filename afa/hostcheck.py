@@ -20,7 +20,8 @@ _READ = ("read", "partial")
 
 
 def _text(v, most: int = 2000) -> str:
-    return "" if v is None else str(v)[:most]
+    """Text from a checked host: one line, printable, bounded."""
+    return "" if v is None else "".join(c if c.isprintable() else " " if c in "\r\n\t" else "?" for c in str(v)[:most])
 
 
 def _rows(v) -> list[dict]:
@@ -50,22 +51,37 @@ def _one(folder: Path) -> dict:
         row = h.get("row") if isinstance(h.get("row"), dict) else {}
         what = ", ".join(f"{k}: {_text(v, 400)}" for k, v in row.items() if _text(v).strip() not in ("", "-"))
         hits.append({"value": _text(h.get("value")), "type": _text(h.get("type")), "source": _text(h.get("source")), "matched": _text(h.get("matched")), "ts": _text(h.get("ts")), "record_id": _text(h.get("record_id")), "what": what})
-    return {"target": _text(manifest.get("target")) or _text(host.get("computer")), "computer": _text(host.get("computer")), "ips": [_text(a) for a in host.get("ips") or []] if isinstance(host.get("ips"), list) else [],
+    kept: dict = {}
+    for h in hits:
+        kept[h["source"], h["value"]] = kept.get((h["source"], h["value"]), 0) + 1
+    cut = []
+    for n in _rows(data.get("hit_counts")):
+        have, count = kept.get((_text(n.get("source")), _text(n.get("value"))), 0), n.get("count")
+        if isinstance(count, int) and count > have:
+            cut.append({"source": _text(n.get("source")), "value": _text(n.get("value")), "count": count, "kept": have})
+    days = data.get("days")
+    return {"cut": cut, "days": days if isinstance(days, int) and 0 < days <= 366 else 7, "domain": _text(host.get("domain")), "target": _text(manifest.get("target")) or _text(host.get("computer")), "computer": _text(host.get("computer")), "ips": [_text(a) for a in host.get("ips") or []] if isinstance(host.get("ips"), list) else [],
             "at": _text(data.get("finished_at")), "folder": folder.name, "sources": sources, "hits": hits, "own_logons_set_aside": _text(data.get("own_logons_set_aside") or 0),
             "indicators": [{"value": _text(i.get("value")), "type": _text(i.get("type"))} for i in _rows(data.get("indicators"))]}
 
 
-def _gaps(sources: list[dict]) -> list[str]:
+def _gaps(c: dict) -> list[str]:
     """What the check could not see on this host, source by source."""
     out = []
-    for s in sources:
+    end = timeutil.parse(c["at"])
+    for s in c["sources"]:
         why = f": {s['detail']}" if s["detail"] else ""
-        if s["state"] == "partial":
-            out.append(f"{s['source']}: read in part{why}" + (f"; back to {s['back_to']}" if s["back_to"] else ""))
+        if s["state"] == "absent":
+            out.append(f"{s['source']}: not on this host")
         elif s["state"] not in _READ:
-            out.append(f"{s['source']}: {'not on this host' if s['state'] == 'absent' else s['state'] or 'state not known'}" + ("" if s["state"] == "absent" else why))
-        elif s["back_to"] and s["count"] in ("0", ""):
-            out.append(f"{s['source']}: none recorded, so it could show nothing")
+            out.append(f"{s['source']}: {s['state'] or 'state not known'}{why}")
+        else:
+            begin = timeutil.parse(s["back_to"])
+            short = bool(s["back_to"]) and (not begin or not end or (end - begin).total_seconds() < c["days"] * 86400 - 3600)
+            if s["state"] == "partial" or why or short:
+                out.append(f"{s['source']}: {'read in part' if s['state'] == 'partial' else 'read'}{why}" + (f"; back to {s['back_to']}" if short else ""))
+    for n in c["cut"]:
+        out.append(f"only the first {n['kept']} of {n['count']} rows for {n['value']} in {n['source']} were kept")
     return out
 
 
@@ -80,6 +96,7 @@ def load(folder) -> dict:
             found.append(_one(d))
         except (ValueError, OSError, RecursionError) as exc:
             rejected.append({"file": d.name, "reason": f"{exc}"})
+    late: dict = {}
     asked: dict = {}
     silent: dict = {}
     for f in sorted(folder.glob("sweep-summary-*.json")):
@@ -95,6 +112,7 @@ def load(folder) -> dict:
                 silent.setdefault(_text(t).lower(), "the check was stopped before this host answered")
         for n in _rows(data.get("not_reached")):
             silent[_text(n.get("target")).lower()] = _text(n.get("reason")) or "no reason was recorded"
+            late[_text(n.get("target")).lower()] = max(at, late.get(_text(n.get("target")).lower(), at), key=timeutil.key)
     hosts: dict = {}
     for c in sorted(found, key=lambda c: (timeutil.key(c["at"]), c["folder"])):
         hosts.setdefault(c["target"].lower(), []).append(c)
@@ -111,10 +129,13 @@ def load(folder) -> dict:
         if not hits and not read:
             silent[key] = "it answered, and nothing on it could be read"
             continue
+        gaps = _gaps(last)
+        if key in silent and (key not in late or timeutil.key(late[key]) > timeutil.key(last["at"])):
+            gaps.append(f"it was asked again later and not reached ({silent[key]}), so newer indicators were not checked")
         hits.sort(key=lambda h: (h["type"] == "account", h["value"].lower(), h["source"], timeutil.key(h["ts"])))
-        out.append({"target": last["target"], "computer": last["computer"], "ips": last["ips"], "state": "hit" if hits else "clean", "at": last["at"], "checks": len(runs), "own_logons_set_aside": last["own_logons_set_aside"], "hits": hits,
+        out.append({"target": last["target"], "computer": last["computer"], "domain": last["domain"], "ips": last["ips"], "state": "hit" if hits else "clean", "at": last["at"], "checks": len(runs), "own_logons_set_aside": last["own_logons_set_aside"], "hits": hits,
                     "values": list(dict.fromkeys(h["value"] for h in hits)), "accounts_only": bool(hits) and all(h["type"] == "account" for h in hits),
-                    "read": [s["source"] for s in read], "sources": last["sources"], "gaps": _gaps(last["sources"]), "indicators": sorted({i["value"].lower() for c in runs for i in c["indicators"]})})
+                    "read": [s["source"] for s in read], "sources": last["sources"], "gaps": gaps, "indicators": sorted({i["value"].lower() for c in runs for i in c["indicators"]})})
     answered = {h["target"].lower() for h in out}
     for k, v in asked.items():              # asked, and neither a result nor a reason: said, never dropped
         if k not in answered:

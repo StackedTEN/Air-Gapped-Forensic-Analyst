@@ -6,6 +6,14 @@ Every release of the plan is built. Later runs pull, run the tests and end. What
 
 Newest entry first.
 
+## 2026-12-23, asked for by the owner: getting around the console
+
+- **There is always a way back.** Inside a host, "Campaign" could be scrolled out of view, and nothing else led back to the first page. A bar that stays in view now holds "Main screen" and says which page this is.
+- **The browser's Back button goes back one page.** Before, it left the console.
+- **Phones and narrow windows:** the page comes first and the sidebar opens from a Menu button. No page is wider than the screen, and wide tables slide by themselves.
+- **Tests:** 11 new ones, 8 of them in a real browser. All 11 fail on the page as it was. Without PowerShell 1947 pass and 37 are skipped. PowerShell was not available in this session, and nothing in this change touches the collector.
+- The pictures of the console in the README were taken before this and do not show the bar yet.
+
 ## 2026-12-23, second run: v3.1, the engagement
 
 - **`afa engage`**: 23 scoping questions, a first collection plan in the order in which evidence is lost, nine pages in plain English for the customer's staff, and requests that only a file in the evidence register can close.

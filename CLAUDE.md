@@ -607,7 +607,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1973 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1984 tests**. Without PowerShell 1947 pass and 37 are skipped. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and
@@ -657,3 +657,4 @@ normalizer, add the test that proves it finds the real artifact **and** stays qu
 - Synthetic artifacts only; all addresses are RFC 5737 documentation ranges. Don't introduce real IOCs.
 - No build step, no external/CDN assets in the GUI or the HTML reports — they must run on an isolated host with zero egress.
 - **Theme:** the console and both HTML reports default to a light, warm palette with dark text; the console keeps the original dark palette behind its theme switch. Every colour lives in the palette variables (`:root` / `[data-theme="dark"]` in `static/index.html`): add a variable, not a literal colour.
+- **Getting around the console:** the bar with "Main screen" stands outside the sidebar and `#main`, so no scrolling and no redrawing can take the way back out of view. Every page opened goes through `show()`, which makes it a step the browser's Back button undoes; `openAddress()` is the one place that turns an address into a page. No page may be wider than a phone: a phone zooms out then, and taps land on the wrong thing. `tests/test_console_navigation.py` checks this in a real browser where Playwright is installed and skips it elsewhere, so run it with Playwright before changing the layout.

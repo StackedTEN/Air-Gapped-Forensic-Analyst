@@ -9,10 +9,10 @@ Newest entry first.
 ## 2026-12-23, second run: v3.1, the engagement
 
 - **`afa engage`**: 23 scoping questions, a first collection plan in the order in which evidence is lost, nine pages in plain English for the customer's staff, and requests that only a file in the evidence register can close.
-- **The findings register**: every finding and lead per machine with all its records, a confidence by fixed rules, reviews by name, and a sign-off. Containment advice and a block list rest on findings that stand. Machines the customer excluded are in no command and no step.
+- **The findings register**: every finding and lead per machine with all its records, a confidence by fixed rules, reviews by name, and a sign-off. Containment advice and a block list rest on findings that stand. No command and no step touches a machine that the customer excluded.
 - **The readout and the report** as Word and PDF, written without a new dependency. The console has a Findings page, and `case-ask` answers "How do we contain this?" and "What should we block?".
 - **Fixed on the way:** the v2.16 field guide told administrators to put the workstation's address into WinRM's address filter. That filter names the machine's own addresses, so remoting would not have worked.
-- **Tests:** 1971 pass on Python 3.13, with PowerShell. Four fresh reviews found about 45 points, some of them serious: a way to slip a command into the plan's PowerShell line, harmless sites on the block list, and advice to rebuild a domain controller over an administrator's logon. All were fixed, or their limit is stated.
+- **Tests:** 1973 pass on Python 3.13, with PowerShell. Five fresh reviews found about 60 points, some of them serious: a way to slip a command into the plan's PowerShell line, harmless sites on the block list, and advice to rebuild a domain controller over an administrator's logon. All were fixed, or their limit is stated.
 
 Known limits:
 

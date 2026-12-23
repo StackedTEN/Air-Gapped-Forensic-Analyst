@@ -227,12 +227,18 @@ def off_limits(host: str, addresses: list[str], rules: list[str]) -> str:
     return "yes" if "yes" in said else "unsure" if "unsure" in said else ""
 
 
-def kept_off(s: dict, campaign: dict) -> list[str]:
-    """The machines of the case that the customer said must never be touched, by name or by one of their addresses. One that cannot be told apart counts as one of them."""
+def kept_off(s: dict, campaign: dict) -> dict[str, str]:
+    """The machines of the case that the customer said must never be touched, by name or by one of their addresses: "yes", or "unsure" for one that cannot be told apart. Both are left alone."""
     rules = (s["answers"].get("exclude") or {}).get("value", UNKNOWN)
     if rules == UNKNOWN or not rules:
-        return []
-    return [h["host"] for h in campaign["hosts"] if off_limits(h["host"], h["ips"], rules)]
+        return {}
+    out = {}
+    for h in campaign["hosts"]:
+        domain = str((h.get("host_meta") or {}).get("domain") or "")
+        full = h["host"] if "." in h["host"] or "." not in domain else f"{h['host']}.{domain}"
+        if said := off_limits(full, h["ips"], rules):
+            out[h["host"]] = said
+    return out
 
 
 def make_plan(s: dict, today: date | None = None) -> dict:

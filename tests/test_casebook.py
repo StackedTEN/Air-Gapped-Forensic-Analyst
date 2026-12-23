@@ -172,12 +172,23 @@ class TestCalibration:
     def test_machines_that_must_not_be_touched_are_in_no_step(self, sample, folder):
         eng.answer(folder, {"exclude": "db-02,192.0.2.13"})
         off = eng.kept_off(eng.scope(folder), sample.campaign)
-        assert sorted(off) == ["DB-02", "DC-01"]
+        assert off == {"DB-02": "yes", "DC-01": "yes"}
         a = advise(sample, casebook.register_of(sample), off)
         for s in a["steps"]:
             if "off the network" in s["do"] or s["do"].startswith("Rebuild"):
                 assert s["do"].endswith(": WEB-01") and "DB-02, DC-01 shows the same" in s["care"]
+            if s["do"].startswith("Remove what starts"):
+                assert s["hosts"] == ["WEB-01"]
+            assert "promote a new domain controller" not in s["care"]
         assert "must never be touched" in a["notes"][0]
+
+    def test_an_exclusion_for_another_domain_keeps_nobody_out(self, sample, folder):
+        eng.answer(folder, {"exclude": "*.ot.corp.example"})
+        assert eng.kept_off(eng.scope(folder), sample.campaign) == {}
+        eng.answer(folder, {"exclude": "*.corp.example"})
+        assert set(eng.kept_off(eng.scope(folder), sample.campaign).values()) == {"yes"}
+        a = advise(sample, casebook.register_of(sample), {"DB-02": "unsure"})
+        assert "cannot be told here" in a["notes"][0] and not any("You said that" in n for n in a["notes"])
 
 
 class TestManyRecords:
@@ -486,6 +497,16 @@ class TestCliAndConsole:
         (folder / "g.txt").write_bytes("203.0.113.45\r\n".encode("utf-16"))
         assert run("blocklist", folder, "--known-good", folder / "g.txt").exit_code == 0
         assert "203.0.113.45" not in (folder / "block-list" / "block-addresses.txt").read_text() and run("report", folder).exit_code == 0
+
+    def test_a_new_known_good_list_ends_the_sign_off_at_once(self, folder):
+        run("use", folder, "--packages", CASE)
+        items = casebook.find_all(open_case(CASE))
+        for f in items:
+            casebook.review(folder, items, f["id"], "confirmed", "T", "seen")
+        run("sign-off", folder, "--by", "T")
+        assert "is signed off" in run("report", folder).output
+        (folder / "g.txt").write_text("198.51.100.1\n")
+        assert "DRAFT" in run("report", folder, "--known-good", folder / "g.txt").output
 
     def test_what_is_excluded_is_not_on_the_list_of_targets(self, folder):
         run("use", folder, "--packages", CASE)

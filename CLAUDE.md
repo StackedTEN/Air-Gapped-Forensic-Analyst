@@ -417,7 +417,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 ### The engagement (`afa/engagement.py`, `casebook.py`, `advice.py`, `blocklist.py`, `casereport.py`, `document.py`)
 
 - **What a customer types ends up in PowerShell lines.** Only `check_answer()` lets a name, address, exclusion or case number in, and `_load()` checks a file edited by hand the same way. No quote, `%` or space ever passes.
-- **An excluded machine is in no command, no `targets.txt` and no step of the advice.** Names are held against names and addresses against addresses (`off_limits`). What cannot be told apart counts as excluded and is named. Until the question is answered there is no line to copy.
+- **An excluded machine is in no command and no `targets.txt`, and no step of the advice touches it.** Names are held against names and addresses against addresses (`off_limits`). What cannot be told apart counts as excluded and is named. Until the question is answered there is no line to copy.
 - A plan step names the answers it rests on. No answer means "it may be there". The order is what is lost first.
 - A request is closed by entries of the evidence register, never by a word.
 - **A review never changes a finding.** Leads stay leads, whoever confirms them. A review holds for one digest, made from all records. A list that somebody changed sets nothing aside.
@@ -607,7 +607,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1971 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1973 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

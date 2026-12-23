@@ -228,6 +228,7 @@ def _whole(case, items: list[dict], rows: list[dict], folder) -> str:
     good = Path(folder) / "known-good.txt" if folder else None
     body = [sorted(f["digest"] for f in items), next((r["entry_sha256"] for r in reversed(rows) if r["finding"] != WHOLE), ""), sorted(str(r["reason"]) for r in camp.get("rejected", [])),
             sorted([h["host"], str(f.get("name")), str(f.get("sha256")).upper()] for h in camp["hosts"] for f in h["manifest"].get("files", [])), sorted([f["name"], f["sha256"]] for f in others),
+            sorted([h, str((ev.journal or {}).get("sha256") or ""), str((ev.journal or {}).get("read") or "")] for h, ev in case.evidence.items()),
             hashlib.sha256(good.read_bytes()).hexdigest() if good and good.exists() else ""]
     return hashlib.sha256(json.dumps(body).encode("utf-8")).hexdigest().upper()
 

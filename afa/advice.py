@@ -18,7 +18,7 @@ _PERSIST = {"T1543.003", "T1053.005", "T1547.001", "T1546.003", "T1505.003", "T1
 _REBUILD = {"T1014", "T1055", "T1055.012", "T1574.002", "T1036.005", "T1204.002", "T1071.001", "T1543.003", "T1546.003", "T1505.003"}
 
 
-def advise(case, register: dict, keep_off=()) -> dict:
+def advise(case, register: dict, keep_off: dict | None = None) -> dict:
     """The steps, each with its reason, its caution and the findings behind it, and the leads to settle first.
     `keep_off`: machines that the customer said must never be touched. They are named, and no step tells anybody to touch them."""
     live = [f for f in register["items"] if not f["set_aside"]]
@@ -43,8 +43,11 @@ def advise(case, register: dict, keep_off=()) -> dict:
     hit = [f for f in found if f["kind"] in ("entry", "foothold", "hop", "encryption", "transfer") or set(f["techniques"]) & _REBUILD and firm(f)]
     # a machine is on the list by its own records, not because it shares a line with another one
     every = sorted({h for f in hit for h in f["hosts"] if h in views})
+    keep_off = keep_off or {}
     machines, kept = [h for h in every if h not in keep_off], [h for h in every if h in keep_off]
-    apart = f" {', '.join(kept)} shows the same and is not in this step, because you said that it must not be touched. Somebody has to decide about it." if kept else ""
+    said, unsettled = [h for h in kept if keep_off[h] == "yes"], [h for h in kept if keep_off[h] != "yes"]
+    apart = (f" {', '.join(said)} shows the same and is not in this step, because you said that it must not be touched. Somebody has to decide about it." if said else "") + (
+        f" {', '.join(unsettled)} shows the same and is not in this step, because it cannot be told here from something you excluded. Settle that first." if unsettled else "")
     # one thing that stands out on a machine where nothing else does is a question, not a reason to switch something off
     unsure = [f for f in found if f["kind"] == "technique" and not set(f["hosts"]) & set(every)]
     found = [f for f in found if f not in unsure]
@@ -77,9 +80,9 @@ def advise(case, register: dict, keep_off=()) -> dict:
             "Microsoft says to wait 10 hours between the two changes of krbtgt, and longer if your tickets are valid for longer. Do this when the attacker's other ways in are closed.", source=SOURCES["krbtgt"])
     add(BEFORE, "Treat every password in the domain as known: change the password of the account krbtgt twice, then those of all administrators, then everyone's", "The records show somebody taking, or asking for, the domain's own secrets. With them, an attacker can make valid tickets at any time.", list({f["id"]: f for f in domain}.values()),
         "Microsoft says to wait 10 hours between the two changes of krbtgt, and longer if your tickets are valid for longer. Do this when the attacker's other ways in are closed, or the new ones are taken as well.", source=SOURCES["krbtgt"])
-    stay = [f for f in found if set(f["techniques"]) & _PERSIST]
-    add(AFTER, "Remove what starts the attacker's programs by itself", "These entries start a program again after a restart or a logon.", stay, "Export each entry before you remove it, and check that it is not one of your own: a rule matched it. The same entry can be on machines that were not collected: search for it with afa sweep.", rows(stay))
-    add(AFTER, f"Rebuild these machines from known good media instead of cleaning them: {', '.join(machines)}", "A program that ran with an administrator's rights can have changed anything, also where nothing was found.", hit if machines else [], "Keep the old disks or a copy until the report is accepted." + (f" For {', '.join(dcs)}, promote a new domain controller from a clean one, and never restore an old image over it." if dcs else "") + apart)
+    stay = [f for f in found if set(f["techniques"]) & _PERSIST and set(f["hosts"]) - set(kept)]
+    add(AFTER, "Remove what starts the attacker's programs by itself", "These entries start a program again after a restart or a logon.", stay, "Export each entry before you remove it, and check that it is not one of your own: a rule matched it. The same entry can be on machines that were not collected: search for it with afa sweep." + apart, rows(stay))
+    add(AFTER, f"Rebuild these machines from known good media instead of cleaning them: {', '.join(machines)}", "A program that ran with an administrator's rights can have changed anything, also where nothing was found.", hit if machines else [], "Keep the old disks or a copy until the report is accepted." + (f" For {', '.join(d for d in dcs if d in machines)}, promote a new domain controller from a clean one, and never restore an old image over it." if set(dcs) & set(machines) else "") + apart)
     enc = kind("encryption")
     add(AFTER, "Keep the encrypted files and the note", "They show which program did it, and a way to decrypt them may appear later.", enc, "Do not restore over them.")
     sent = kind("transfer")
@@ -99,8 +102,10 @@ def advise(case, register: dict, keep_off=()) -> dict:
     # what is lost when a machine is taken down now
     unsaved = [h for h in machines if from_manifest(views[h]["manifest"]).get("state") != "captured"]
     notes = [f"The memory of {', '.join(unsaved)} was not captured by AFA. If you want it, take it before these machines are switched off or rebuilt."] if unsaved else []
-    if kept:
-        notes.insert(0, f"You said that {', '.join(kept)} must never be touched, and the records show malicious activity there. Decide with the people who run it.")
+    if unsettled:
+        notes.insert(0, f"{', '.join(unsettled)} shows malicious activity and cannot be told here from something you excluded, so no step touches it. Settle that first.")
+    if said:
+        notes.insert(0, f"You said that {', '.join(said)} must never be touched, and the records show malicious activity there. Decide with the people who run it.")
     if not steps:
         notes.append("The records give no reason to switch anything off. That does not prove the machines clean.")
     return {"count": len(steps), "steps": steps, "check_first": first, "notes": notes, "note": NOTE}

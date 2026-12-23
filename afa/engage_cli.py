@@ -375,7 +375,8 @@ def report(folder: Path = _FOLDER, zone: str = _ZONE, known_good: Path = _GOOD, 
     from .advice import advise
     from .blocklist import build
     from .casereport import report_blocks
+    good = _known_good(folder, known_good)          # first, because a sign-off covers this list too
     s, case, reg = _register(folder)
-    blocks, banner = _safely(report_blocks, case, reg, advise(case, reg, eng.kept_off(s, case.campaign)), build(case, reg, _known_good(folder, known_good), _own_domain(s)), folder, _safely(eng.requests, folder), s, zone, "", rehash)
+    blocks, banner = _safely(report_blocks, case, reg, advise(case, reg, eng.kept_off(s, case.campaign)), build(case, reg, good, _own_domain(s)), folder, _safely(eng.requests, folder), s, zone, "", rehash)
     _write(folder, "report", blocks, f"Incident report, case {s['case_id']}", banner, f"Case {s['case_id']}, confidential")
     typer.echo(f"  {banner or 'every finding was reviewed, and the case is signed off'}\n")

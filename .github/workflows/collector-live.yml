@@ -32,6 +32,8 @@ on:
       - "afa/targets.py"
       - "tests/lab/own_dump.py"
       - "afa/journal.py"
+      - "afa/hostcheck.py"
+      - "tests/sweep_functions.ps1"
       - "afa/tools.py"
       - "afa/rootcause.py"
       - "tests/live_memory_functions.ps1"
@@ -76,6 +78,10 @@ jobs:
         shell: powershell
         run: .\tests\process_memory_functions.ps1
 
+      - name: Sweep function unit tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\tests\sweep_functions.ps1
+
       - name: Turn on the auditing the collector reads
         shell: powershell
         run: |
@@ -119,6 +125,25 @@ jobs:
         run: |
           powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 `
             -Profile quick -Operator CI -CaseId CI-LIVE-LOCAL -Days 1 -OutputPath .\out-local
+
+      - name: Light check over WinRM, without and with a harmless planted indicator (v2.16)
+        shell: powershell
+        run: |
+          Enable-PSRemoting -Force -SkipNetworkProfileCheck | Out-Null
+          Set-Item WSMan:\localhost\Client\TrustedHosts -Value '*' -Force
+          $file = "$env:PUBLIC\afa-sweep-check.txt"
+          $text = 'a harmless file for the sweep check'
+          $sha = [BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::ASCII.GetBytes($text))) -replace '-', ''
+          Set-Content -Path sweep-iocs.txt -Encoding ascii -Value @("$file  # planted", "$sha", '203.0.113.45', 'afa-sweep-check.example', 'afa-planted-task')
+          powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 -Sweep sweep-iocs.txt -ComputerName localhost -SweepSeconds 90 -Operator CI -CaseId CI-SWEEP -OutputPath .\out-sweep-quiet
+          [System.IO.File]::WriteAllText($file, $text)
+          Register-ScheduledTask -TaskName 'AFA-SweepCheck' -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c echo afa-planted-task') -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(1)) -Force | Out-Null
+          # 192.0.2.1 is a documentation address: it is asked and never answers
+          powershell.exe -ExecutionPolicy Bypass -NoProfile -Command "& .\collector\Invoke-AfaCollect.ps1 -Sweep sweep-iocs.txt -ComputerName localhost,192.0.2.1 -SweepSeconds 90 -Operator CI -CaseId CI-SWEEP -OutputPath .\out-sweep-hit"
+          Unregister-ScheduledTask -TaskName 'AFA-SweepCheck' -Confirm:$false
+          Remove-Item $file
+          python tests/validate_live_package.py --sweep .\out-sweep-quiet .\out-sweep-hit
+          if ($LASTEXITCODE) { exit 1 }
 
       - name: Run the collector over WinRM to localhost (exercises fan-out, clock, raw-log staging)
         shell: powershell
@@ -188,6 +213,8 @@ jobs:
           path: |
             out-local/**
             out-winrm/**
+            out-sweep-quiet/**
+            out-sweep-hit/**
           if-no-files-found: warn
 
   # A second, independent run that installs Sysmon first, so the collector's optional

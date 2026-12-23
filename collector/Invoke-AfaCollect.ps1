@@ -94,6 +94,24 @@
   With -ComputerName: how many hosts are collected at the same time (default 16). Each
   host still gets its own session, its own clock measurement and its own sealed package.
 
+.PARAMETER HostTimeoutSeconds
+  With -ComputerName: stop waiting for a host after this long (default 0: wait until it ends). With
+  more hosts than -ThrottleLimit the time counts once per turn. A host that was given up is named.
+
+.PARAMETER Sweep
+  A light check instead of a collection (v2.16): a list of indicators, one per line, as
+  `afa targets --out` writes it. Each host is asked whether they show in its running processes
+  and their files, services, scheduled tasks, Run keys, connections, DNS cache, the logon,
+  process and service events, and in the exact places the indicators name. Only matching rows
+  come back, hashed like a package, under checks\. Nothing is written on the host. A host ends
+  as hit, clean in what was read, or not reached with the reason. It is never a collection and
+  never a verdict. The code is in AfaSweepCheck.ps1, beside this script.
+  Invoke-AfaSweep.ps1 runs this and the collections by itself, round after round.
+
+.PARAMETER SweepSeconds
+  With -Sweep: how long the check may take on each host (default 120). The run says how long all
+  hosts together can take at most.
+
 .EXAMPLE
   .\Invoke-AfaCollect.ps1 -Profile quick -Operator "T.Nelson" -CaseId IR-2026-014
 .EXAMPLE
@@ -121,10 +139,13 @@ param(
   [ValidateRange(0, 86400)] [int]$ProcessMemorySeconds = 0,
   [switch]$NoLsassRead,
   [ValidateRange(1, 256)] [int]$ThrottleLimit = 16,
+  [string]$Sweep,
+  [ValidateRange(10, 3600)] [int]$SweepSeconds = 120,
+  [ValidateRange(0, 604800)] [int]$HostTimeoutSeconds = 0,
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
-$CollectorVersion = '2.15.0'
+$CollectorVersion = '2.16.0'
 
 # The live memory tier is its own script. Its text always goes along, so that script blocks an
 # earlier run of it left in the PowerShell log are recognized; it only runs with -LiveMemorySeconds.
@@ -142,6 +163,12 @@ if (Test-Path -LiteralPath $ProcessMemoryPath) {
   $ProcessMemoryCode = [System.IO.File]::ReadAllText($ProcessMemoryPath)
   $ProcessMemorySha256 = (Get-FileHash -LiteralPath $ProcessMemoryPath -Algorithm SHA256).Hash
 } elseif ($ProcessMemorySeconds -gt 0) { throw "-ProcessMemorySeconds needs AfaProcessMemory.ps1 beside this script; it is not at $ProcessMemoryPath" }
+# The light check of -Sweep is a script of its own too. Its text goes along with every collection,
+# so that the script blocks a check left in the PowerShell log are recognized.
+$SweepCheckPath = Join-Path $PSScriptRoot 'AfaSweepCheck.ps1'
+$SweepCheckCode = ''
+if (Test-Path -LiteralPath $SweepCheckPath) { $SweepCheckCode = [System.IO.File]::ReadAllText($SweepCheckPath) }
+elseif ($PSBoundParameters.ContainsKey('Sweep')) { throw "-Sweep needs AfaSweepCheck.ps1 beside this script; it is not at $SweepCheckPath" }
 
 # Tools attackers often bring, by file name. They all have honest uses: finding one is a
 # fact about the host, never a verdict. afa/toolkit.py holds the same list (a test checks).
@@ -306,9 +333,9 @@ $EventTargets = @(
 # ---- the collection scriptblock; runs locally or on a remote host ----
 $CollectCore = {
   # $ExportRawLogs, not $RawLogs: PowerShell names are case-insensitive, and $rawLogs below is the list
-  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, $NoLsassRead)
+  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, $NoLsassRead, $SweepCheckCode)
 
-  $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)`n$LiveMemoryCode`n$ProcessMemoryCode"   # this code, to recognize its own script blocks
+  $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)`n$LiveMemoryCode`n$ProcessMemoryCode`n$SweepCheckCode"   # this code, to recognize its own script blocks
   $warnings = New-Object System.Collections.ArrayList
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
              ).IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)
@@ -2510,7 +2537,8 @@ $CollectCore = {
   $rawLogs = New-Object System.Collections.ArrayList
   $rawStage = ''
   if ($ExportRawLogs) {
-    $rawStage = if ($StageDir) { $StageDir } else {
+    # a remote run is given the folder's name, so that the workstation can still remove it when this run is cut off
+    $rawStage = if ($StageDir -match '^AFA-[0-9a-f]{12}$') { Join-Path $env:SystemRoot "Temp\$StageDir" } elseif ($StageDir) { $StageDir } else {
       Join-Path $env:SystemRoot ('Temp\AFA-' + ([guid]::NewGuid().ToString('N').Substring(0, 12))) }
     try { New-Item -ItemType Directory -Force -Path $rawStage -ErrorAction Stop | Out-Null }
     catch {
@@ -2914,6 +2942,24 @@ function Receive-RawLogs($session, $res, [string]$dir) {
   return $out
 }
 
+# A run that was cut off left its staging folder behind: remove it over a session of its own, and
+# name it when that does not work. Only this run's own folder is ever touched.
+function Remove-Staging([string]$name, [string]$leaf) {
+  if ($leaf -notmatch '^AFA-[0-9a-f]{12}$') { return }
+  $gone = $false; $j = $null
+  try {
+    $how = @{ ComputerName = $name; ArgumentList = $leaf; AsJob = $true; ErrorAction = 'Stop'; ScriptBlock = {
+      param($leaf) $p = Join-Path $env:SystemRoot "Temp\$leaf"
+      for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $p); $i++) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $p) { Start-Sleep -Seconds 3 } }
+      -not (Test-Path -LiteralPath $p) } }
+    if ($Credential) { $how.Credential = $Credential }
+    $j = Invoke-Command @how
+    if (Wait-Job -Job $j -Timeout 60) { $gone = (@(Receive-Job -Job $j -ErrorAction SilentlyContinue)[-1] -eq $true) } else { Stop-Job -Job $j -ErrorAction SilentlyContinue }
+  } catch { } finally { if ($j) { Remove-Job -Job $j -Force -ErrorAction SilentlyContinue } }
+  if ($gone) { Write-Host "  ${name}: the staging folder of the unfinished run was removed" }
+  else { Write-Warning "  ${name}: copies of its logs may still be in %SystemRoot%\Temp\$leaf. Delete that folder there." }
+}
+
 # ---- write a normalized package with manifest + chain-of-custody ----
 function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
   $files = [ordered]@{
@@ -3036,6 +3082,144 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
   }
 }
 
+# ---- the light check of many hosts (-Sweep, v2.16) ----
+
+# The type of an indicator, by its form. afa/intel.py classify() does the same (a test compares
+# them). It only decides where a match may begin and end, never whether a value is looked for.
+function Get-IndicatorType([string]$v) {
+  $v = $v.Trim()
+  if (-not $v) { return 'other' }
+  if ($v -match '^[a-zA-Z][a-zA-Z0-9+.\-]*://') { return 'url' }
+  if ($v -match '^[^@\s]+@[^@\s]+\.[^@\s]+$') { return 'email' }
+  if ($v -match '^[0-9a-fA-F]{64}$') { return 'sha256' }
+  if ($v -match '^[0-9a-fA-F]{40}$') { return 'sha1' }
+  if ($v -match '^[0-9a-fA-F]{32}$') { return 'md5' }
+  if ($v -match '^[0-9]{1,3}(?:\.[0-9]{1,3}){3}$') { return 'ipv4' }
+  if ($v -match '^(HKLM|HKCU|HKU|HKCR|HKEY_)') { return 'registry' }
+  if ($v.Contains('\') -or ($v.StartsWith('/') -and $v.Length -gt 1)) { return 'path' }
+  if (($v -split ':').Count -ge 3 -and $v -match '^[0-9a-fA-F:]+$') { return 'ipv6' }
+  if ($v.Contains('.')) {
+    $file = $v -match '^[^\\/:*?"<>|]+\.[A-Za-z0-9]{1,8}$'
+    if ($file -and ('exe dll sys ps1 psm1 bat cmd vbs vbe js jse wsf hta scr com pif cpl msi msp jar lnk dat bin tmp log txt doc docx xls xlsx ppt pptx pdf zip rar 7z gz iso img reg inf ini conf so elf sh py php aspx asp jsp dmp' -split ' ') -contains ($v -split '\.')[-1]) { return 'filename' }
+    if ($v.Length -le 253 -and $v -match '^(?!-)[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+$') { return 'domain' }
+    if ($file) { return 'filename' }
+    return 'other'
+  }
+  if ($v -match '^[A-Za-z0-9._$-]+$') { return 'account' }
+  return 'other'
+}
+
+# One indicator per line, as afa/intel.py parse_intel() reads it: "value  # label" or "type=value".
+function Read-Indicators([string[]]$lines) {
+  $alias = @{ hash = 'sha256'; ip = 'ipv4'; host = 'domain'; file = 'filename'; reg = 'registry'; user = 'account' }
+  $seen = @{}
+  foreach ($raw in $lines) {
+    $line = "$raw".Trim(); $type = ''
+    if (-not $line -or $line.StartsWith('#')) { continue }
+    $cut = $line.IndexOf(' #'); if ($cut -ge 0) { $line = $line.Substring(0, $cut).Trim() }
+    if ($line -match '^(sha256|sha1|md5|hash|ip|ipv4|ipv6|domain|host|url|file|filename|path|registry|reg|account|user|email)\s*[=:]\s*(.+)$') { $type = $Matches[1].ToLower(); $line = $Matches[2].Trim() }
+    $v = $line.Trim().Trim('"').Trim("'")
+    if (-not $v -or $seen.ContainsKey($v.ToLower())) { continue }
+    $seen[$v.ToLower()] = $true
+    if ($alias.ContainsKey($type)) { $type = $alias[$type] }
+    @{ value = $v; type = $(if ($type) { $type } else { Get-IndicatorType $v }) }
+  }
+}
+
+# Text that came from a host, for the screen: no control characters, one line.
+function Get-PlainText([string]$text) { return ($text -replace '[\x00-\x20\x7f-\x9f]+', ' ').Trim() }
+
+# Why a host did not answer. The words of the error are kept beside it, in the workstation's language.
+function Get-NotReachedReason($err) {
+  $e = if ($err -is [System.Management.Automation.ErrorRecord]) { $err.Exception } else { $err }
+  $code = 0; try { $code = [int64]$e.ErrorCode } catch { }
+  $why = switch ($code) {
+    5 { 'refused: the host did not accept this account' }
+    -2144108526 { 'no answer on the WinRM port: remoting may be off (it is by default on Windows 10 and 11), or a firewall is in between' }
+    -2144108250 { 'no answer on the WinRM port: the host may be off, remoting may be off (it is by default on Windows 10 and 11), or a firewall is in between' }
+    default { 'no session' }
+  }
+  return "$why. $(Get-PlainText "$($e.Message)")".Trim()
+}
+
+# One sealed result per host, never mixed with a collection: its manifest says what it is.
+function Write-SweepResult($res, [string]$target, [string]$folder) {
+  $utf8 = New-Object System.Text.UTF8Encoding($false)
+  $dir = Join-Path $folder ("SWEEP_{0}_{1}" -f ($target -replace '[\\/:*?"<>|]', '_'), (Get-Date -Format 'yyyyMMdd-HHmmss'))
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $path = Join-Path $dir 'sweep.json'
+  $body = [ordered]@{}
+  foreach ($k in 'host', 'days', 'seconds_allowed', 'seconds_used', 'finished_at', 'own_logons_set_aside') { $body[$k] = $res.$k }
+  foreach ($k in 'indicators', 'sources', 'hits', 'hit_counts') { $body[$k] = @($res.$k | Where-Object { $null -ne $_ }) }
+  [System.IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $body -Depth 8), $utf8)
+  $manifest = [ordered]@{
+    kind = 'light check'; case_id = $CaseId; operator = $Operator; collector_version = $CollectorVersion; collector_sha256 = $CollectorSha256
+    sweep_check_sha256 = (Get-FileHash -LiteralPath $SweepCheckPath -Algorithm SHA256).Hash
+    host = $res.host; target = $target; workstation = $env:COMPUTERNAME; account = $myAccount; collected_at = (Get-Date).ToUniversalTime().ToString('o')
+    files = @([ordered]@{ name = 'sweep.json'; sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash; count = $body.hits.Count })
+  }
+  [System.IO.File]::WriteAllText((Join-Path $dir 'manifest.json'), (ConvertTo-Json -InputObject $manifest -Depth 8), $utf8)
+  Write-Host ("  {0}: {1}" -f $target, $(if ($body.hits.Count) { "HIT, $(@($body.hits | ForEach-Object { $_.value } | Select-Object -Unique).Count) indicator(s)" } else { 'clean in what was read' }))
+}
+
+function Invoke-SweepCheck([object[]]$indicators) {
+  $folder = Join-Path $OutputPath 'checks'
+  New-Item -ItemType Directory -Force -Path $folder | Out-Null
+  $code = [scriptblock]::Create($SweepCheckCode)
+  $shared = "$($CollectCore.Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-FailureState' }, $true).Extent.Text)"
+  $passed = @($indicators, $Days, 50000, $SweepSeconds, [string[]]@(Get-MyIPs), $myAccount, $shared)
+  $asked = @($ComputerName | Where-Object { $_ } | Sort-Object -Unique)
+  $summary = [ordered]@{ kind = 'light check summary'; case_id = $CaseId; operator = $Operator; started_at = (Get-Date).ToUniversalTime().ToString('o'); finished_at = ''
+                         days = $Days; seconds_per_host = $SweepSeconds; most_seconds = 0; asked = $asked; not_reached = @() }
+  $file = Join-Path $folder ("sweep-summary-{0}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+  $save = { [System.IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $summary -Depth 6), (New-Object System.Text.UTF8Encoding($false))) }
+  if (-not $asked.Count) {
+    Write-Host "light check of this host for $($indicators.Count) indicator(s), at most $SweepSeconds s ..."
+    $summary.asked = @("$env:COMPUTERNAME"); $summary.most_seconds = $SweepSeconds
+    Write-SweepResult @(& $code @passed)[-1] "$env:COMPUTERNAME" $folder
+  } else {
+    $each = $SweepSeconds + 75       # signing in and finishing the last step take a while beside the check itself
+    $summary.most_seconds = [int][math]::Ceiling($asked.Count / $ThrottleLimit) * $each
+    Write-Host ("light check of {0} host(s) for {1} indicator(s), up to {2} at a time, {3} s each; at most {4} min in all ..." -f $asked.Count, $indicators.Count, $ThrottleLimit, $SweepSeconds, [math]::Ceiling($summary.most_seconds / 60))
+    & $save
+    # no profile is made on the hosts, and no session stays open
+    $how = @{ ComputerName = $asked; ScriptBlock = $code; ArgumentList = $passed; ThrottleLimit = $ThrottleLimit; AsJob = $true
+              SessionOption = (New-PSSessionOption -NoMachineProfile -OpenTimeout 30000 -CancelTimeout 10000) }
+    if ($Credential) { $how.Credential = $Credential }
+    $job = Invoke-Command @how
+    $open = @($job.ChildJobs); $late = @{}; $allowed = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($open.Count) {
+      $still = @()
+      foreach ($child in $open) {
+        if ("$($child.State)" -in 'NotStarted', 'Running') {
+          $over = $allowed.Elapsed.TotalSeconds -gt $summary.most_seconds + 30
+          if ($over -or ("$($child.State)" -eq 'Running' -and $child.PSBeginTime -and ((Get-Date) - $child.PSBeginTime).TotalSeconds -gt $each)) { $late["$($child.Location)"] = $true; Stop-Job -Job $child -ErrorAction SilentlyContinue }
+          else { $still += $child; continue }
+        }
+        $name = "$($child.Location)"
+        $got = @(Receive-Job -Job $child -ErrorAction SilentlyContinue -ErrorVariable jobErrors)
+        $res = @($got | Where-Object { $_ -and $_.host -and $null -ne $_.sources })[-1]
+        $why = ''
+        if (-not $res) {
+          $first = @(@($child.JobStateInfo.Reason) + @($jobErrors) | Where-Object { $_ })[0]
+          $why = if ($late[$name]) { "timed out: no result in the time allowed ($each s per host)" } elseif ($first) { Get-NotReachedReason $first } else { 'it answered without a result' }
+        } elseif (-not @($res.sources | Where-Object { $_.state -in 'read', 'partial' -and $_.source -ne 'named paths' }).Count -and -not @($res.hits | Where-Object { $_ }).Count) { $why = 'it answered, and nothing on it could be read' }
+        elseif ($res.unfinished) {
+          $res.sources = @($res.sources) + @([ordered]@{ source = 'event logs'; location = ''; state = 'failed'; count = 0; detail = "they were not read to the end in the time allowed ($each s per host), and nothing from them is here"; back_to = '' })
+        }
+        if ($why) { $summary.not_reached += [ordered]@{ target = $name; reason = $why }; Write-Warning "  ${name}: NOT REACHED, $why" }
+        else { Write-SweepResult $res $name $folder }
+      }
+      $open = $still
+      if ($open.Count) { Start-Sleep -Milliseconds 500 }
+    }
+    Remove-Job -Job $job -Force
+  }
+  $summary.finished_at = (Get-Date).ToUniversalTime().ToString('o')
+  & $save
+  Write-Host "done: $file"
+}
+
 # ---- run locally or fan out over WinRM ----
 $OutputPath = (New-Item -ItemType Directory -Force -Path $OutputPath).FullName
 $Parameters.output_path = $OutputPath
@@ -3043,7 +3227,13 @@ $rawNote = if ($NoRawLogs) { 'raw logs off' } else { 'raw logs on' }
 Write-Host "AFA triage collector v$CollectorVersion  profile=$CollectionProfile  case=$CaseId  window=${Days}d  max per event ID=$MaxEvents  $rawNote"
 $myAccount = if ($Credential) { $Credential.UserName } else { "$env:USERDOMAIN\$env:USERNAME" }
 
-if ($ComputerName) {
+if ($PSBoundParameters.ContainsKey('Sweep')) {
+  if (-not $Sweep) { throw '-Sweep needs the file with the indicators' }       # never a full collection by mistake
+  $indicators = @(Read-Indicators ([System.IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Sweep).ProviderPath)))
+  if (-not $indicators.Count) { throw "-Sweep: $Sweep holds no indicator" }
+  if ($indicators.Count -gt 2000) { throw "-Sweep: $Sweep holds $($indicators.Count) indicators; 2,000 is the most one check takes" }
+  Invoke-SweepCheck $indicators
+} elseif ($ComputerName) {
   # one session per host; the clock is measured over it, then every host is collected in
   # parallel (up to -ThrottleLimit at a time), each into its own sealed package
   $sp = @{ ComputerName = $ComputerName; ErrorAction = 'SilentlyContinue'; ErrorVariable = 'sessionErrors'
@@ -3062,18 +3252,20 @@ if ($ComputerName) {
   if ($sessions.Count) {
     Write-Host ("collecting from {0} host(s), up to {1} at a time ..." -f $sessions.Count, $ThrottleLimit)
     $started = (Get-Date).ToUniversalTime().ToString('o')
+    $stageName = $(if ($NoRawLogs) { '' } else { 'AFA-' + [guid]::NewGuid().ToString('N').Substring(0, 12) })
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
-      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead)
-    Wait-Job -Job $job | Out-Null
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), $stageName, '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead), $SweepCheckCode
+    if ($HostTimeoutSeconds) { Wait-Job -Job $job -Timeout ([int][math]::Min(2000000, [math]::Ceiling($sessions.Count / $ThrottleLimit) * $HostTimeoutSeconds)) | Out-Null } else { Wait-Job -Job $job | Out-Null }
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location
+      if ("$($child.State)" -in 'NotStarted', 'Running') { Write-Warning "  ${cn}: given up, it did not finish in the time allowed"; Stop-Job -Job $child -ErrorAction SilentlyContinue; Remove-Staging $cn $stageName; continue }
       $session = @($sessions | Where-Object { $_.ComputerName -eq $cn })[0]
       $got = @(Receive-Job -Job $child -ErrorAction SilentlyContinue -ErrorVariable jobErrors)
-      foreach ($je in @($jobErrors)) { Write-Warning "  ${cn}: $("$($je.Exception.Message)".Trim())" }
+      foreach ($je in @($jobErrors)) { Write-Warning "  ${cn}: $(Get-PlainText "$($je.Exception.Message)")" }
       $res = @($got | Where-Object { $_ -and $_.host -and $null -ne $_.coverage })[-1]
-      if (-not $res) { Write-Warning "  $cn failed: $($child.JobStateInfo.Reason)"; continue }
+      if (-not $res) { Write-Warning "  $cn failed: $(Get-PlainText "$($child.JobStateInfo.Reason)")"; Remove-Staging $cn $stageName; continue }
       Write-Host "collected $cn"
-      $collection = [ordered]@{ method = 'winrm'; workstation = $env:COMPUTERNAME; workstation_ips = @(Get-MyIPs)
+      $collection = [ordered]@{ method = 'winrm'; target = $cn; workstation = $env:COMPUTERNAME; workstation_ips = @(Get-MyIPs)
                                 account = $myAccount; started_at = $started; finished_at = ''; parameters = $Parameters }
       $dir = New-PackageDir $cn
       $raw = Receive-RawLogs $session $res $dir
@@ -3097,9 +3289,9 @@ if ($ComputerName) {
   }
   $dir = New-PackageDir $env:COMPUTERNAME
   $stage = if ($NoRawLogs) { '' } else { Join-Path $dir 'evtx' }
-  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode $JournalSeconds ([bool]$NoLsassRead)
+  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode $JournalSeconds ([bool]$NoLsassRead) $SweepCheckCode
   $raw = Get-LocalRawLogs $res $dir
   Write-Package $res $dir $clock $collection $raw | Out-Null
 }
 
-Write-Host "done. Analyze with:  python -m afa.cli attack --package <package.zip>"
+if (-not $Sweep) { Write-Host "done. Analyze with:  python -m afa.cli attack --package <package.zip>" }

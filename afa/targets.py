@@ -294,7 +294,9 @@ def find_targets(case) -> dict:
     if any(t["is_address"] for t in items):
         notes.append("No record gives a name for the targets shown as an address. PowerShell remoting to an address needs more setup than to a name, so look the name up first.")
     quiet = "" if items or not evidence else f"The records of {', '.join(sorted(evidence))} name no machine inside the network that has no package. Read were logons, file shares, logons with other credentials, Remote Desktop, tickets, and sessions open at collection."
-    return {"count": len(items), "items": items, "outside": away, "unusable": bad, "quiet": quiet, "notes": notes, "note": " ".join(notes), "limits": LIMITS, "hosts": sorted(evidence)}
+    return {"count": len(items), "items": items, "outside": away, "unusable": bad, "quiet": quiet, "notes": notes, "note": " ".join(notes), "limits": LIMITS, "hosts": sorted(evidence),
+            "collected": [{"host": h, "domain": str((ev.host_meta or {}).get("domain") or ""), "ips": [a for a in (ev.host_meta or {}).get("ips") or [] if isinstance(a, str)] if isinstance((ev.host_meta or {}).get("ips"), list) else [],
+                           "target": str((ev.collection or {}).get("target") or "")} for h, ev in sorted(evidence.items())]}
 
 
 def write_files(folder, result: dict, indicators: list[dict]) -> list[str]:

@@ -1,0 +1,433 @@
+<#
+.SYNOPSIS
+  Invoke-AfaSweep: a sweep that picks its own hosts. Runs on the operator's workstation, in rounds,
+  inside a scope that is set once.
+
+  Each round: the analyzer reads the packages so far and names the indicators and the machines to
+  look at next. The hosts of the scope get a light check for the indicators (Invoke-AfaCollect.ps1
+  -Sweep). Hosts that hit, and hosts the evidence names, are collected in full and verified. The next
+  round starts from what they show. It stops when a round adds no host.
+
+  No host outside the scope is ever contacted. Each round's host list, with the reason for each
+  host, is written before that round contacts it. On the hosts it does what the collector does and
+  nothing else: it reads. The analyzer itself never touches the network.
+
+.PARAMETER Packages
+  The folder with the case's packages. New packages are added to it. It may be empty when -Iocs is given.
+.PARAMETER Domain
+  Scope: every enabled computer account of this domain (for example corp.example), read from Active
+  Directory over LDAP. Nothing is installed and nothing in the directory is changed.
+.PARAMETER Scope
+  Scope: host names, addresses, IPv4 networks (10.0.4.0/24; at most 1,024 addresses each) and OUs
+  (OU=Servers,DC=corp,DC=example), in any mix. A file: -Scope (Get-Content hosts.txt).
+.PARAMETER Exclude
+  Host names (* is allowed), addresses, networks and OUs that are never contacted. This always wins.
+.PARAMETER TargetsOnly
+  Check only the hosts the evidence names, not the whole scope. They still have to be in the scope.
+.PARAMETER Iocs
+  An intel list (one indicator per line) to look for beside the ones the analysis finds.
+.PARAMETER CollectWith
+  Settings for the full collections, as the collector takes them: @{ Days = 14; LiveMemorySeconds = 120 }.
+.PARAMETER MaxRounds
+  At most this many rounds (default 5).
+.PARAMETER MaxHosts
+  Collect at most this many hosts in all (default 50). Hosts left out for this are named.
+.PARAMETER HostTimeoutSeconds
+  Give a full collection up after this long (default two hours), so that one hanging host cannot stop the run.
+.PARAMETER ConfirmEachRound
+  Stop after each list and wait for 'yes'.
+.PARAMETER Python
+  The Python that runs the analyzer (default: python).
+
+.EXAMPLE
+  .\Invoke-AfaSweep.ps1 -Packages .\afa-collections -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential CORP\ir-collector) -CaseId IR-2026-014
+.EXAMPLE
+  .\Invoke-AfaSweep.ps1 -Packages .\afa-collections -Scope 10.0.4.0/24,db-02 -TargetsOnly -ConfirmEachRound
+#>
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory = $true)] [string]$Packages,
+  [string]$Domain,
+  [string[]]$Scope,
+  [string[]]$Exclude,
+  [switch]$TargetsOnly,
+  [string]$Iocs,
+  [System.Management.Automation.PSCredential]$Credential,
+  [string]$Operator = $env:USERNAME,
+  [string]$CaseId = ("IR-" + (Get-Date -Format 'yyyyMMdd-HHmmss')),
+  [ValidateRange(1, 365)] [int]$Days = 7,
+  [ValidateRange(10, 3600)] [int]$SweepSeconds = 120,
+  [ValidateRange(1, 256)] [int]$ThrottleLimit = 16,
+  [ValidateRange(1, 100)] [int]$MaxRounds = 5,
+  [ValidateRange(1, 10000)] [int]$MaxHosts = 50,
+  [hashtable]$CollectWith = @{},
+  [ValidateRange(60, 604800)] [int]$HostTimeoutSeconds = 7200,
+  [switch]$ConfirmEachRound,
+  [string]$OutputPath = (Join-Path (Get-Location) ("afa-sweep-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
+  [string]$Python = 'python',
+  [string]$Collector = (Join-Path $PSScriptRoot 'Invoke-AfaCollect.ps1')
+)
+$ErrorActionPreference = 'Stop'
+$MAX_NET = 1024          # addresses of one network that are tried one by one
+
+# ---- addresses and networks ----
+function ConvertTo-Address([string]$text) {
+  $a = $null
+  # Parse() also reads "10" and "0x0a000001" as addresses, which are names here
+  if (($text -match '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' -or $text -match '^[0-9a-fA-F:.]*:[0-9a-fA-F:.]*$') -and [System.Net.IPAddress]::TryParse($text, [ref]$a)) {
+    if ($a.IsIPv4MappedToIPv6) { $a = $a.MapToIPv4() }
+    return $a
+  }
+  return $null
+}
+function ConvertTo-Network([string]$text) {
+  $ip, $bits = $text -split '/', 2
+  $a = ConvertTo-Address $ip
+  if (-not $a) { return $null }
+  $all = 8 * $a.GetAddressBytes().Length
+  if ($null -eq $bits) { $bits = $all } elseif ($bits -notmatch '^[0-9]{1,3}$' -or [int]$bits -gt $all) { throw "$text is not a network" }
+  return @{ text = $text; bytes = $a.GetAddressBytes(); bits = [int]$bits }
+}
+function Test-InNetwork($address, $net) {
+  $b = $address.GetAddressBytes()
+  if ($b.Length -ne $net.bytes.Length) { return $false }
+  for ($i = 0; $i -lt $b.Length; $i++) {
+    $left = $net.bits - 8 * $i
+    if ($left -le 0) { break }
+    $mask = if ($left -ge 8) { 255 } else { 256 - [int][math]::Pow(2, 8 - $left) }
+    if (($b[$i] -band $mask) -ne ($net.bytes[$i] -band $mask)) { return $false }
+  }
+  return $true
+}
+function Get-NetworkAddresses($net) {
+  if ($net.bytes.Length -ne 4) { if ($net.bits -eq 128) { return @(([System.Net.IPAddress]::new([byte[]]$net.bytes)).ToString()) }; return @() }
+  $size = [int64][math]::Pow(2, 32 - $net.bits)
+  if ($size -gt $MAX_NET) { throw "$($net.text) holds $size addresses. A sweep tries at most $MAX_NET of one network one by one: name smaller networks, hosts or an OU, or use -Domain." }
+  $first = ([int64]$net.bytes[0] * 16777216) + ([int64]$net.bytes[1] * 65536) + ([int64]$net.bytes[2] * 256) + $net.bytes[3]
+  $first -= $first % $size
+  $from, $to = 0, ($size - 1)
+  if ($size -gt 2) { $from, $to = 1, ($size - 2) }              # not the network's own and broadcast addresses
+  return @(for ($i = $from; $i -le $to; $i++) { $n = $first + $i; "$([math]::Floor($n / 16777216)).$([math]::Floor($n / 65536) % 256).$([math]::Floor($n / 256) % 256).$($n % 256)" })
+}
+# Questions to the DNS servers of this workstation only (-DnsOnly): the ordinary Windows lookup would
+# also ask the host itself (NetBIOS) and the local network, where any machine can answer. Together they
+# may take $NAME_SECONDS; after that a name is not known, and what is not known is not contacted.
+function Invoke-Lookup([string]$what, [string[]]$types) {
+  if ($asking.Elapsed.TotalSeconds -gt $NAME_SECONDS) { $script:lookupsLate = $true; return }
+  $asking.Start()
+  try { foreach ($t in $types) { Resolve-DnsName -Name $what -Type $t -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction SilentlyContinue } } catch { } finally { $asking.Stop() }
+}
+function Get-Addresses([string]$name) {
+  if (-not $looked.ContainsKey($name)) { $looked[$name] = @(Invoke-Lookup $name @('A', 'AAAA') | Where-Object { $_.IPAddress } | ForEach-Object { ConvertTo-Address "$($_.IPAddress)" } | Where-Object { $_ }) }
+  return $looked[$name]
+}
+function Get-NamesOf([string]$address) {
+  if (-not $nameOf.ContainsKey($address)) { $nameOf[$address] = @(Invoke-Lookup $address @('PTR') | Where-Object { $_.NameHost } | ForEach-Object { "$($_.NameHost)".TrimEnd('.').ToLower() }) }
+  return $nameOf[$address]
+}
+
+# ---- Active Directory, read only ----
+function Get-DirectoryComputers([string]$path) {
+  $entry = if ($Credential) { New-Object System.DirectoryServices.DirectoryEntry("LDAP://$path", $Credential.UserName, $Credential.GetNetworkCredential().Password, [System.DirectoryServices.AuthenticationTypes]'Secure, Signing, Sealing') }
+           else { New-Object System.DirectoryServices.DirectoryEntry("LDAP://$path") }
+  $s = New-Object System.DirectoryServices.DirectorySearcher($entry, '(&(objectCategory=computer)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))', [string[]]@('name', 'dnshostname', 'operatingsystem'))
+  $s.PageSize = 500
+  try {
+    foreach ($r in $s.FindAll()) {
+      $name = "$($r.Properties['dnshostname'] | Select-Object -First 1)"; if (-not $name) { $name = "$($r.Properties['name'] | Select-Object -First 1)" }
+      if ($name) { @{ name = $name.ToLower(); os = "$($r.Properties['operatingsystem'] | Select-Object -First 1)" } }
+    }
+  } finally { $s.Dispose(); $entry.Dispose() }
+}
+
+# ---- the scope: set once, and asked before every contact ----
+function Get-Short([string]$name) { return ($name.ToLower() -split '\.')[0] }
+$NAME_SECONDS = 600; $looked = @{}; $nameOf = @{}; $lookupsLate = $false
+$asking = New-Object System.Diagnostics.Stopwatch
+$inScope = [ordered]@{}            # name -> where it comes from
+$nets = @(); $outNames = @(); $outNets = @(); $notWindows = [ordered]@{}
+
+function Test-ExcludedName([string]$low) {
+  foreach ($x in $outNames) {
+    if ($low -like $x -or ((Get-Short $low) -like $x) -or ($low -notmatch '\.' -and $low -like (Get-Short $x)) -or ($x -notmatch '[*?]' -and ((Get-Short $x) -eq (Get-Short $low)) -and ($x -notmatch '\.' -or $low -notmatch '\.'))) { return "excluded ($x)" }
+  }
+  return ''
+}
+# '' = not excluded. Where that cannot be told, the host counts as excluded.
+function Test-Excluded([string]$name) {
+  $low = $name.ToLower(); $a = ConvertTo-Address $low
+  if ($a) {
+    foreach ($n in $outNets) { if (Test-InNetwork $a $n) { return "its address is excluded ($($n.text))" } }
+    if (-not $outNames.Count) { return '' }
+    $open = @($outNames | Where-Object { $_ -match '[*?]' }).Count
+    foreach ($x in @($outNames | Where-Object { $_ -notmatch '[*?]' })) {
+      $at = @(Get-Addresses $x)
+      if (-not $at.Count) { $open++ }
+      if (@($at | Where-Object { "$_" -eq "$a" }).Count) { return "it is the address of an excluded host ($x)" }
+    }
+    $names = @(Get-NamesOf "$a" | Where-Object { $_ })
+    foreach ($named in $names) { if ($why = Test-ExcludedName $named) { return $why } }
+    if ($open -and -not $names.Count) { return 'DNS has no name for this address, so it cannot be told from a host excluded by name' }
+    return ''
+  }
+  if ($why = Test-ExcludedName $low) { return $why }
+  if ($outNets.Count) {
+    $at = @(Get-Addresses $low)
+    if (-not $at.Count) { return 'its address could not be looked up, so it cannot be told from an excluded one' }
+    foreach ($a in $at) { foreach ($n in $outNets) { if (Test-InNetwork $a $n) { return "its address $a is excluded ($($n.text))" } } }
+  }
+  return ''
+}
+# An entry that is none of the forms would silently fence nothing, so it stops the run.
+function Get-ScopeParts([string[]]$given, [string]$option) {
+  foreach ($x in @($given | Where-Object { "$_".Trim() })) {
+    $x = "$x".Trim()
+    if ($x -match '^(OU|CN|DC)=') { @{ kind = 'directory'; text = $x }; continue }
+    foreach ($one in @($x -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+      $n = ConvertTo-Network $one
+      if ($n) { @{ kind = 'network'; text = $one; net = $n } }
+      elseif ($one -notmatch '^[A-Za-z0-9_*?][A-Za-z0-9_.*?-]*$' -or $one -match '^[0-9.*?-]+$' -or ($option -eq '-Scope' -and $one -match '[*?]')) { throw "$option does not understand '$one'. It takes host names$(if ($option -eq '-Exclude') { ' (with *)' }), addresses, networks such as 10.0.4.0/24, and OUs." }
+      else { @{ kind = 'name'; text = $one.TrimEnd('.').ToLower() } }
+    }
+  }
+}
+function Test-Me([string]$name) {
+  $a = ConvertTo-Address $name
+  if ($a) { return ($myIPs -contains "$a" -or [System.Net.IPAddress]::IsLoopback($a)) }
+  return ((Get-Short $name) -in $myNames)
+}
+# What to contact for a machine the evidence names, or why it is not contacted.
+function Resolve-Target([string]$target) {
+  $t = $target.Trim().TrimEnd('.').ToLower(); $contact = ''
+  if (Test-Me $t) { return @{ contact = ''; why = 'it is this workstation' } }
+  if ($why = Test-Excluded $t) { return @{ contact = ''; why = $why } }
+  $a = ConvertTo-Address $t
+  if ($a) {
+    foreach ($n in $nets) { if (Test-InNetwork $a $n) { $contact = "$a" } }
+    if (@($inScope.Keys | Where-Object { -not (ConvertTo-Address $_) } | Select-Object -First 1).Count) {
+      foreach ($named in @(Get-NamesOf "$a")) {                    # a name of the scope, when the name leads back to the address
+        $fit = @($inScope.Keys | Where-Object { $_ -eq $named -or ($_ -notmatch '\.' -and $_ -eq (Get-Short $named)) })
+        if ($fit.Count -and @(Get-Addresses $fit[0] | Where-Object { "$_" -eq "$a" }).Count) { $contact = $fit[0]; break }
+      }
+    }
+    if (-not $contact) { return @{ contact = ''; why = 'outside the scope: no host of the scope is known to have this address' } }
+  } elseif ($inScope.Contains($t)) { $contact = $t }
+  else {
+    $fit = @($inScope.Keys | Where-Object { (Get-Short $_) -eq (Get-Short $t) })
+    if ($t -notmatch '\.' -and $fit.Count -eq 1) { $contact = $fit[0] }
+    elseif ($t -notmatch '\.' -and $fit.Count -gt 1) { return @{ contact = ''; why = "more than one host of the scope has this name ($($fit -join ', '))" } }
+    elseif ($fit.Count -eq 1 -and $fit[0] -notmatch '\.') {       # the scope has the short name: the same machine only at the same address
+      $here = @(Get-Addresses $fit[0] | ForEach-Object { "$_" }); $there = @(Get-Addresses $t | ForEach-Object { "$_" })
+      if ($there.Count -and -not @($there | Where-Object { $here -notcontains $_ }).Count) { $contact = $fit[0] }
+    }
+    if (-not $contact -and $nets.Count) {
+      $at = @(Get-Addresses $t)
+      $in = @($at | Where-Object { $a1 = $_; @($nets | Where-Object { Test-InNetwork $a1 $_ }).Count })
+      if ($in.Count) {
+        foreach ($a1 in $at) { if ($why = Test-Excluded "$a1") { return @{ contact = ''; why = $why } } }
+        # whoever runs the name's DNS could answer with another address next time, so an address that
+        # was checked is contacted, unless every address is inside and its own record gives this name too
+        $own = @(Get-NamesOf "$($in[0])" | Where-Object { $_ -eq $t -or ($t -notmatch '\.' -and (Get-Short $_) -eq $t) })
+        $contact = $(if ($own.Count -and $in.Count -eq $at.Count) { $t } else { "$($in[0])" })
+      }
+    }
+    if (-not $contact) { return @{ contact = ''; why = 'outside the scope' } }
+  }
+  if (Test-Me $contact) { return @{ contact = ''; why = 'it is this workstation' } }
+  if ($why = Test-Excluded $contact) { return @{ contact = ''; why = $why } }
+  if ($notWindows.Contains($contact)) { return @{ contact = ''; why = "the directory says it runs $($notWindows[$contact])" } }
+  return @{ contact = $contact; why = '' }
+}
+
+# ---- the analyzer, offline, beside this script ----
+function Invoke-Analyzer([string[]]$what) {
+  Push-Location (Join-Path $PSScriptRoot '..')
+  try { & $Python -m afa.cli @what | Out-Host; if ($LASTEXITCODE) { throw "the analyzer stopped with an error (afa $($what[0]))" } } finally { Pop-Location }
+}
+function Invoke-Sweep([string]$page) {
+  Invoke-Analyzer (@('sweep', '--packages', $Packages, '--out', $page) + $(if ($Iocs) { @('--iocs', $Iocs) }) + $(if (Test-Path -LiteralPath $checks) { @('--checks', $checks) }))
+}
+# One failing run of the collector must not end the loop: what it did not bring back is named afterwards.
+function Invoke-Collector([hashtable]$with) {
+  $ErrorActionPreference = 'Continue'
+  try { & $Collector @with } catch { Write-Warning "the collector stopped: $($_.Exception.Message)"; $script:trouble += "round ${round}: the collector stopped: $($_.Exception.Message)" }
+}
+function Get-Plain([string]$text) { return ($text -replace '[^\x20-\x7e]', '?') }
+function Read-Json([string]$path) { return (ConvertFrom-Json ([System.IO.File]::ReadAllText($path))) }
+function Write-Json([string]$path, $what) { [System.IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $what -Depth 8), (New-Object System.Text.UTF8Encoding($false))) }
+function Test-Go([string]$question) {
+  if (-not $ConfirmEachRound) { return $true }
+  $a = ''; try { $a = Read-Host "$question Type yes to go on" } catch { }
+  return ($a.Trim() -eq 'yes')
+}
+
+if (-not $Domain -and -not @($Scope | Where-Object { $_ }).Count) { throw 'set the scope first: -Domain, or -Scope with hosts, networks or OUs' }
+foreach ($k in $CollectWith.Keys) { if ($k -in 'ComputerName', 'Credential', 'Sweep', 'SweepSeconds', 'OutputPath', 'CaseId', 'Operator', 'ThrottleLimit') { throw "-CollectWith cannot set $k" } }
+if (-not (Test-Path -LiteralPath $Collector)) { throw "the collector is not at $Collector" }
+$Packages = (New-Item -ItemType Directory -Force -Path $Packages).FullName
+$OutputPath = (New-Item -ItemType Directory -Force -Path $OutputPath).FullName
+if ($OutputPath.TrimEnd('\', '/') -eq $Packages.TrimEnd('\', '/')) { throw '-OutputPath must not be the folder of the packages' }
+if ($Iocs) { $Iocs = (Resolve-Path -LiteralPath $Iocs).ProviderPath }
+$myNames = @(@("$env:COMPUTERNAME", [System.Net.Dns]::GetHostName(), 'localhost') | Where-Object { $_ } | ForEach-Object { Get-Short $_ } | Select-Object -Unique)
+$myIPs = @(); try { $myIPs = @(Get-NetIPAddress -ErrorAction Stop | ForEach-Object { "$($_.IPAddress)" -replace '%.*$', '' }) } catch { }
+
+foreach ($x in @(Get-ScopeParts $Exclude '-Exclude')) {
+  if ($x.kind -eq 'network') { $outNets += $x.net } elseif ($x.kind -eq 'name') { $outNames += $x.text }
+  else { foreach ($c in Get-DirectoryComputers $x.text) { $outNames += $c.name } }
+}
+$parts = @(Get-ScopeParts $Scope '-Scope')
+if ($Domain) { if ($Domain -notmatch '^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$') { throw "-Domain does not understand '$Domain'" }; $parts += @{ kind = 'directory'; text = $Domain } }
+foreach ($x in $parts) {
+  if ($x.kind -eq 'network') { $nets += $x.net; foreach ($a in Get-NetworkAddresses $x.net) { if (-not $inScope.Contains($a)) { $inScope[$a] = "in the network $($x.text)" } } }
+  elseif ($x.kind -eq 'name') { $inScope[$x.text] = 'in the list of the scope' }
+  else {
+    foreach ($c in Get-DirectoryComputers $x.text) {
+      if (-not $inScope.Contains($c.name)) { $inScope[$c.name] = "in the directory ($($x.text))" }
+      if ($c.os -and $c.os -notmatch 'Windows') { $notWindows[$c.name] = $c.os }
+    }
+  }
+}
+if ($nets.Count) {
+  $lost = @($outNames | Where-Object { $_ -notmatch '[*?]' -and -not @(Get-Addresses $_).Count })
+  if ($lost.Count) { throw "DNS has no address for the excluded host(s) $($lost -join ', '), so they cannot be told apart in a network. Exclude them by address." }
+}
+Write-Host "scope: $($inScope.Count) host(s) or addresses$(if ($outNames.Count + $outNets.Count) { ", $($outNames.Count + $outNets.Count) exclusion(s)" }). Rounds: at most $MaxRounds. Full collections: at most $MaxHosts."
+
+$run = [ordered]@{ case_id = $CaseId; operator = $Operator; started_at = (Get-Date).ToUniversalTime().ToString('o'); finished_at = ''
+  sweep_sha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
+  scope = [ordered]@{ domain = "$Domain"; scope = @($Scope | Where-Object { $_ }); exclude = @($Exclude | Where-Object { $_ }); hosts = $inScope.Count; targets_only = [bool]$TargetsOnly }
+  max_rounds = $MaxRounds; max_hosts = $MaxHosts; rounds = @(); stopped = ''; left = @(); still_named = @(); out_of_scope = @(); could_not_collect = @(); trouble = @() }
+$save = { Write-Json (Join-Path $OutputPath 'sweep-run.json') $run }
+$checks = Join-Path $OutputPath 'checks'
+$seen = @{}; $checked = @{}; $silent = @{}; $tried = @{}; $added = 0
+$trouble = @()
+$asked = @()                       # what the last round asked the collector for
+
+$case = $null; $have = @(); $isCollected = { $false }
+try {
+for ($round = 1; ; $round++) {
+  $before = $(if ($round -gt 1) { $here } else { '' })
+  $here = (New-Item -ItemType Directory -Force -Path (Join-Path $OutputPath ("round-{0:00}" -f $round))).FullName
+  Write-Host "`n=== round $round ==="
+  # 1. what the case shows so far
+  $case = $null; $list = Join-Path $here 'indicators.txt'
+  if (@(Get-ChildItem -LiteralPath $Packages -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.zip' -or (Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json')) }).Count -or (Test-Path -LiteralPath (Join-Path $Packages 'manifest.json'))) {
+    Invoke-Analyzer (@('targets', '--packages', $Packages, '--out', $here) + $(if ($Iocs) { @('--iocs', $Iocs) }))
+    $case = Read-Json (Join-Path $here 'targets.json')
+  } elseif ($Iocs) { Copy-Item -LiteralPath $Iocs -Destination $list } else { throw "there is no package in $Packages, and no -Iocs to start from" }
+  $have = @($case.collected | Where-Object { $_ })
+  $isCollected = { param($name)
+    $a = ConvertTo-Address $name
+    foreach ($h in $have) {
+      if ($a) { if (@($h.ips) -contains "$a") { return $true } }
+      elseif ("$($h.target)".ToLower() -eq $name) { return $true }
+      elseif ((Get-Short "$($h.host)") -eq (Get-Short $name) -and ($name -notmatch '\.' -or -not $h.domain -or $h.domain -notmatch '\.' -or $name -eq "$(Get-Short "$($h.host)").$($h.domain)".ToLower())) { return $true }
+    }
+    return $false }
+  if ($round -gt 1) {
+    $got = @($asked | Where-Object { & $isCollected $_ })
+    $run.could_not_collect += @($asked | Where-Object { $got -notcontains $_ } | ForEach-Object { [ordered]@{ host = $_; round = $round - 1; reason = 'the collector was started for it and no verified package came back; its own output says why' } })
+    $run.rounds[-1].added = $got; $added += $got.Count
+    if ($got.Count) { Invoke-Sweep (Join-Path $before 'sweep.html') }
+    if (-not $got.Count) { $run.stopped = "round $($round - 1) added no host"; break }
+    if ($added -ge $MaxHosts) { $run.stopped = "the limit of $MaxHosts collected host(s) was reached"; break }
+    if ($round -gt $MaxRounds) { $run.stopped = "the limit of $MaxRounds round(s) was reached"; break }
+  }
+  $shown = @([System.IO.File]::ReadAllLines($list) | Where-Object { $_.Trim() -and -not $_.Trim().StartsWith('#') })
+  $values = @($shown | ForEach-Object { ($_ -split ' #')[0].Trim().ToLower() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+  $new = @($values | Where-Object { -not $seen.ContainsKey($_) }); foreach ($v in $values) { $seen[$v] = $true }
+  # 2. the machines the evidence names, inside the scope or not
+  $named = [ordered]@{}; $outside = @()
+  foreach ($t in @($case.items | Where-Object { $_ })) {
+    $r = Resolve-Target "$($t.target)"
+    if (-not $r.contact) { $outside += [ordered]@{ host = "$($t.target)"; reason = $r.why; named_by = @($t.named_by) }; continue }
+    if ((& $isCollected $r.contact) -or $named.Contains($r.contact)) { continue }
+    $named[$r.contact] = @{ tier = [int]$t.tier; why = "named by $(@($t.named_by) -join ', '): $($t.why)"; record = "$(@($t.records)[0].evidence)" }
+  }
+  $run.out_of_scope = $outside
+  # 3. the light check
+  $toCheck = [ordered]@{}; $not = @()
+  if (-not $TargetsOnly) {
+    foreach ($h in $inScope.Keys) {
+      if ((& $isCollected $h) -or $silent.ContainsKey($h) -or ($checked.ContainsKey($h) -and -not $new.Count)) { continue }
+      $r = Resolve-Target $h
+      if ($r.contact) { if (-not $toCheck.Contains($r.contact)) { $toCheck[$r.contact] = $inScope[$h] } } else { $not += [ordered]@{ host = $h; reason = $r.why } }
+    }
+  }
+  foreach ($h in $named.Keys) { if (-not $silent.ContainsKey($h) -and ($new.Count -or -not $checked.ContainsKey($h))) { $toCheck[$h] = $named[$h].why } }
+  Write-Json (Join-Path $here 'check.json') ([ordered]@{ round = $round; written_at = (Get-Date).ToUniversalTime().ToString('o'); indicators = $values.Count; new_indicators = $new.Count
+    check = @($toCheck.Keys | ForEach-Object { [ordered]@{ host = $_; reason = $toCheck[$_] } }); not_contacted = $not; outside = $outside })
+  $entry = [ordered]@{ round = $round; indicators = $values.Count; checked = $toCheck.Count; collect = @(); added = @() }
+  $run.rounds += $entry; & $save
+  Write-Host "$($values.Count) indicator(s), $($new.Count) new. Light check of $($toCheck.Count) host(s): $(Join-Path $here 'check.json')"
+  $common = @{ CaseId = $CaseId; Operator = $Operator; ThrottleLimit = $ThrottleLimit }
+  if ($Credential) { $common.Credential = $Credential }
+  if ($toCheck.Count -and $values.Count) {
+    if (-not (Test-Go "Check these $($toCheck.Count) host(s)?")) { $run.stopped = 'the operator stopped it'; break }
+    $lines = @($shown | Select-Object -First 2000); $ask = Join-Path $here 'indicators-checked.txt'      # the most one check takes
+    [System.IO.File]::WriteAllLines($ask, [string[]]$lines)
+    if ($shown.Count -gt 2000) { $entry.indicators_left_out = $shown.Count - 2000; Write-Warning "only the first 2,000 of $($shown.Count) indicators are checked" }
+    Invoke-Collector ($common + @{ ComputerName = @($toCheck.Keys); Sweep = $ask; SweepSeconds = $SweepSeconds; Days = $Days; OutputPath = $OutputPath })
+    foreach ($h in $toCheck.Keys) { $checked[$h] = $true }
+  }
+  # 4. what to collect, in a fixed order: other hits, what the attacker reached, what reached a compromised host, account-only hits, the rest
+  $wanted = @(); $who = @{}
+  if (Test-Path -LiteralPath $checks) {
+    Invoke-Analyzer @('checks', $checks, '--out', (Join-Path $here 'checked.json'))
+    $answer = Read-Json (Join-Path $here 'checked.json')
+    foreach ($h in @($answer.not_reached | Where-Object { $_ })) { $silent["$($h.target)".ToLower()] = "$($h.reason)" }
+    foreach ($h in @($answer.hosts | Where-Object { $_ })) { $who["$($h.target)".ToLower()] = $h }
+    foreach ($h in @($answer.hosts | Where-Object { $_ -and $_.state -eq 'hit' })) {
+      $wanted += @{ host = "$($h.target)".ToLower(); place = $(if ($h.accounts_only) { 4 } else { 1 }); why = "the light check found $(@($h.values | Select-Object -First 5) -join ', ')$(if ($h.accounts_only) { ' (accounts only)' })" }
+    }
+  }
+  foreach ($h in $named.Keys) { $wanted += @{ host = $h; place = @(0, 2, 3, 5)[$named[$h].tier]; why = "$($named[$h].why). $($named[$h].record)" } }
+  $collect = [ordered]@{}; $left = @()
+  # one machine under two names is collected once: it gave the same name, domain and an address in common
+  $sameAs = { param($h)
+    $me = $who[$h]; if (-not $me -or -not $me.computer -or -not @($me.ips).Count) { return '' }
+    foreach ($o in @(@($collect.Keys | Where-Object { $who[$_] } | ForEach-Object { @{ at = $_; host = $who[$_].computer; domain = $who[$_].domain; ips = $who[$_].ips } }) + @($have | ForEach-Object { @{ at = "$($_.host)"; host = "$($_.host)"; domain = "$($_.domain)"; ips = $_.ips } }))) {
+      if ($o.host -eq $me.computer -and "$($o.domain)" -eq "$($me.domain)" -and @(@($o.ips) | Where-Object { @($me.ips) -contains $_ }).Count) { return $o.at }
+    }
+    return '' }
+  foreach ($place in 1..5) {
+    foreach ($w in @($wanted | Where-Object { $_.place -eq $place })) {
+      $h = $w.host
+      if ($collect.Contains($h) -or $tried.ContainsKey($h) -or (& $isCollected $h) -or @($left | Where-Object { $_.host -eq $h }).Count) { continue }
+      if ($twin = & $sameAs $h) { $left += [ordered]@{ host = $h; reason = "it says it is the same machine as $twin (name, domain and address)"; wanted = $w.why }; continue }
+      if ($silent.ContainsKey($h)) { $left += [ordered]@{ host = $h; reason = "not reached: $($silent[$h])"; wanted = $w.why } }
+      elseif ($why = (Resolve-Target $h).why) { $left += [ordered]@{ host = $h; reason = $why; wanted = $w.why } }
+      elseif ($added + $collect.Count -ge $MaxHosts) { $left += [ordered]@{ host = $h; reason = "the limit of $MaxHosts collected host(s)"; wanted = $w.why } }
+      else { $collect[$h] = $w.why }
+    }
+  }
+  $run.left = $left
+  $rows = @($collect.Keys | ForEach-Object { [ordered]@{ host = $_; reason = $collect[$_] } })
+  Write-Json (Join-Path $here 'collect.json') ([ordered]@{ round = $round; written_at = (Get-Date).ToUniversalTime().ToString('o'); collect = $rows; left_out = $left })
+  $entry.collect = $rows; & $save
+  if (-not $collect.Count) { $run.stopped = "round $round names no further host that can be collected"; break }
+  Write-Host "Full collection of $($collect.Count) host(s): $(Join-Path $here 'collect.json')"
+  foreach ($h in $collect.Keys) { Write-Host (Get-Plain "  ${h}: $($collect[$h])") }
+  if (-not (Test-Go "Collect these $($collect.Count) host(s)?")) { $run.stopped = 'the operator stopped it'; break }
+  $asked = @($collect.Keys); foreach ($h in $asked) { $tried[$h] = $true }
+  $settings = $common + @{ Days = $Days; HostTimeoutSeconds = $HostTimeoutSeconds; ComputerName = $asked; OutputPath = $Packages }; foreach ($k in $CollectWith.Keys) { $settings[$k] = $CollectWith[$k] }
+  Invoke-Collector $settings
+}
+} catch { $run.stopped = "an error: $($_.Exception.Message)"; Write-Warning $run.stopped }
+
+# ---- the answer ----
+if ($lookupsLate) { $trouble += "name lookups took longer than $NAME_SECONDS s together; names not looked up by then were not contacted" }
+$run.trouble = $trouble
+$run.still_named = @($case.items | Where-Object { $_ -and -not (& $isCollected "$($_.target)".ToLower()) } | ForEach-Object { "$($_.target)" })
+$run.finished_at = (Get-Date).ToUniversalTime().ToString('o'); & $save
+Write-Host "`nstopped: $($run.stopped). $added host(s) added."
+foreach ($x in $run.left) { Write-Host (Get-Plain "  left out: $($x.host), $($x.reason)") }
+foreach ($x in $run.could_not_collect) { Write-Host (Get-Plain "  not collected: $($x.host), $($x.reason)") }
+if ($run.still_named.Count) { Write-Host "  named by the evidence and without a package: $($run.still_named -join ', ')" }
+if ($run.out_of_scope.Count) { Write-Host "  of these, not contacted: $(@($run.out_of_scope | ForEach-Object { "$($_.host) ($($_.reason))" }) -join '; ')" }
+foreach ($x in $run.trouble) { Write-Host "  note: $x" }
+if ($case -or $added) {
+  try { Invoke-Sweep (Join-Path $OutputPath 'sweep.html'); Invoke-Analyzer @('case', '--packages', $Packages, '--out', (Join-Path $OutputPath 'campaign.html')) } catch { Write-Warning "$($_.Exception.Message)" }
+}
+Write-Host "the run, with every list and reason: $(Join-Path $OutputPath 'sweep-run.json')"
+if ($run.stopped -like 'an error:*') { exit 1 }

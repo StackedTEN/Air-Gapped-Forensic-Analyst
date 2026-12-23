@@ -1999,7 +1999,7 @@ class TestCollector:
         assert "$SysmonChannel; Id=8" in text and "$SysmonChannel; Id=7" in text
         assert "$SysmonChannel; Id=10" in text and "$SysmonChannel; Id=25" in text
         assert "Sysmon=$true" in text
-        assert "$CollectorVersion = '2.15.0'" in text
+        assert "$CollectorVersion = '2.16.0'" in text
 
     def test_records_the_new_fields(self):
         text = self.PS.read_text(encoding="utf-8")

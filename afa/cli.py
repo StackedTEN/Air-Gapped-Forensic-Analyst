@@ -327,6 +327,7 @@ def sweep(packages: str = _CASE_PKGS,
               True, "--from-analysis/--manual-only",
               help="seed the sweep from the indicators the analysis itself surfaced (default); "
                    "--manual-only sweeps only the IOCs you pass"),
+          checks: Path = typer.Option(None, "--checks", exists=True, file_okay=False, help="the folder with light checks (the collector's -Sweep): hosts that were only checked, and hosts not reached"),
           out: Path = typer.Option(None, help="optional standalone HTML sweep report")):
     """Sweep indicators across EVERY host in a case: where each hits (grounded), which are clean, and
     the corroboration behind each. By default the sweep is seeded from the forensic analysis's own
@@ -346,10 +347,26 @@ def sweep(packages: str = _CASE_PKGS,
         raise typer.Exit(1)
     case = _open_case_or_exit(packages)
     result = case_ioc_sweep(case, iocs=items or None, from_analysis=from_analysis)
+    if checks:
+        from .hostcheck import beside, load
+        result["light"] = beside(load(checks), case, [r["value"] for r in result.get("results", [])])
     typer.echo("\n" + render_sweep_terminal(result, case.campaign.get("case_id", "")) + "\n")
     if out:
         out.write_text(render_sweep_html(result, case.campaign.get("case_id", "")), encoding="utf-8")
         typer.echo(f"  wrote IOC sweep report -> {out}")
+
+
+@app.command()
+def checks(folder: Path = typer.Argument(..., exists=True, file_okay=False, help="the folder with light checks (checks/ of a sweep)"),
+           out: Path = typer.Option(None, help="optional JSON file with the answer for every host")):
+    """Read the light checks of many hosts (the collector's -Sweep): hit, clean in what was read, or not reached. Contacts nothing."""
+    import json
+    from .hostcheck import load
+    from .report import render_checks_terminal
+    result = load(folder)
+    typer.echo("\n" + render_checks_terminal(result) + "\n")
+    if out:
+        out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
 
 
 @app.command()

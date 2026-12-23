@@ -1,6 +1,6 @@
 # Taking a memory image without AFA
 
-AFA never takes an image of a host's whole memory: that needs a driver. When you need one, take it yourself, before anyone reboots the host. AFA reads what Volatility 3 makes of it.
+AFA has no driver, so it cannot take an image of a host's whole memory by itself. It can make Windows' own kernel dump, or start a capture tool that you bring, and record both ([v2.17](v2.17.md)). When you take an image without it, do it before anyone reboots the host. AFA reads what Volatility 3 makes of it.
 
 Take the image **before** running other tools. Each program you start overwrites a little of what you are looking for.
 

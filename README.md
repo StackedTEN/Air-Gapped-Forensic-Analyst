@@ -503,6 +503,8 @@ assert_local("https://api.anthropic.com/v1/messages")  # -> EgressBlocked
 collector/        Invoke-AfaCollect.ps1 — read-only live triage collector (Windows)
                   AfaLiveMemory.ps1 — the live memory tier, run only with -LiveMemorySeconds
                   AfaProcessMemory.ps1 — reads process memory, only with -ProcessMemorySeconds
+                  AfaMemoryCapture.ps1 — captures memory, only with -CaptureMemory
+                  AfaSweepCheck.ps1, Invoke-AfaSweep.ps1 — the light check of many hosts, and the sweep that runs by itself
 afa/package.py    load collection packages + verify chain-of-custody (SHA-256)
 afa/rootcause.py  attack-chain reconstruction + root-cause determination + IOCs
 afa/correlate.py  cross-host correlation: a set of packages -> one campaign
@@ -521,6 +523,7 @@ afa/ranking.py    which host to work on first, and why
 afa/coverage.py   how far back each log was read, and what happened to each source
 afa/livemem.py    what each running process had mapped (the live memory tier)
 afa/procmem.py    code put into a process or changed there, from reading its memory
+afa/capture.py    a memory image the collector took first: where it is, its hash, what the tool did
 afa/lsa.py        the packages Windows is told to load into LSASS, and who signed them
 afa/lsass.py      was LSASS dumped: one answer from every source, with what was missing
 afa/volatile.py   what a reboot erases: compared lists, loaded drivers, pipes, sessions
@@ -581,6 +584,10 @@ On the way to v3.0, beyond Windows:
 - **Linux hosts from UAC collections.** Logins, rejected logins, commands that stand out, cron and systemd entries, new accounts and keys (`afa linux`, `case --linux`, `case_linux`, the console and the campaign report). Leads only.
 - **VPN logs.** Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. The address a VPN gave out is joined to the Windows logons from it, within the session's time (`afa vpn`, `case --vpn`, `case_vpn`, the console and the campaign report).
 - **ESXi host logs.** Logins, typed commands, servers stopped and snapshots removed, from auth.log, shell.log, hostd.log and vobd.log or a support bundle (`afa esxi`, `case --esxi`, `case_esxi`, the console and the campaign report).
+
+Shipped in v2.17, capturing memory:
+
+- **Two ways, both only when you ask, and before anything else is collected:** Windows' own live kernel dump, or a capture tool you bring, checked by its hash and recorded with everything it did. The image is hashed and named in the manifest and never put into the package (`-CaptureMemory`, `afa verify --memory-image`).
 
 Shipped in v2.16, a sweep that picks its own hosts:
 

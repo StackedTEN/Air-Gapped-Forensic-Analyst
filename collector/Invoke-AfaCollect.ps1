@@ -94,6 +94,30 @@
   With -ComputerName: how many hosts are collected at the same time (default 16). Each
   host still gets its own session, its own clock measurement and its own sealed package.
 
+.PARAMETER CaptureMemory
+  Capture memory first, before anything else is collected (v2.17). OFF unless you ask for it, and
+  only for the host the collector runs on, not with -ComputerName.
+  Windows   Windows' own live kernel dump, through its Storage module. Kernel memory only, no
+            driver. Windows always writes it to the system drive first, so it needs -MemoryOnHostDisk.
+  Tool      a capture program you bring, for the whole memory. It loads its own driver. AFA has
+            none, brings none and never downloads one.
+  The image is hashed and named in the manifest. It is never put into the package, because it can
+  hold passwords. A refusal by Windows or a security product is recorded and never worked around.
+  The code is in AfaMemoryCapture.ps1, beside this script.
+
+.PARAMETER MemoryPath
+  Where the image goes: a folder on an external drive or a network share.
+
+.PARAMETER MemoryOnHostDisk
+  Accept that memory is written to the examined host's own disk, where it can overwrite deleted evidence.
+
+.PARAMETER MemoryTool
+  With -CaptureMemory Tool: the program, with -MemoryToolSha256 (its expected SHA-256) and
+  -MemoryToolArguments (its command line, with {image} where the image's path goes).
+
+.PARAMETER MemorySeconds
+  How long that program may run (default 7200).
+
 .PARAMETER HostTimeoutSeconds
   With -ComputerName: stop waiting for a host after this long (default 0: wait until it ends). With
   more hosts than -ThrottleLimit the time counts once per turn. A host that was given up is named.
@@ -142,10 +166,17 @@ param(
   [string]$Sweep,
   [ValidateRange(10, 3600)] [int]$SweepSeconds = 120,
   [ValidateRange(0, 604800)] [int]$HostTimeoutSeconds = 0,
+  [ValidateSet('Windows', 'Tool')] [string]$CaptureMemory,
+  [string]$MemoryPath,
+  [switch]$MemoryOnHostDisk,
+  [string]$MemoryTool,
+  [string]$MemoryToolSha256,
+  [string]$MemoryToolArguments,
+  [ValidateRange(60, 86400)] [int]$MemorySeconds = 7200,
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
-$CollectorVersion = '2.16.0'
+$CollectorVersion = '2.17.0'
 
 # The live memory tier is its own script. Its text always goes along, so that script blocks an
 # earlier run of it left in the PowerShell log are recognized; it only runs with -LiveMemorySeconds.
@@ -163,6 +194,20 @@ if (Test-Path -LiteralPath $ProcessMemoryPath) {
   $ProcessMemoryCode = [System.IO.File]::ReadAllText($ProcessMemoryPath)
   $ProcessMemorySha256 = (Get-FileHash -LiteralPath $ProcessMemoryPath -Algorithm SHA256).Hash
 } elseif ($ProcessMemorySeconds -gt 0) { throw "-ProcessMemorySeconds needs AfaProcessMemory.ps1 beside this script; it is not at $ProcessMemoryPath" }
+# Capturing memory is a script of its own as well, and it runs only here, never on a remote host.
+$MemoryCapturePath = Join-Path $PSScriptRoot 'AfaMemoryCapture.ps1'
+$MemoryCapture = $null; $MemoryCaptureSha256 = ''; $MemoryCaptureCode = ''       # its text goes along only so that its script blocks are recognized
+if (Test-Path -LiteralPath $MemoryCapturePath) { $MemoryCaptureCode = [System.IO.File]::ReadAllText($MemoryCapturePath) }
+if ($CaptureMemory) {
+  if ($ComputerName -or $Sweep) { throw '-CaptureMemory is for the host the collector runs on. Run it there, without -ComputerName and -Sweep' }
+  if (-not (Test-Path -LiteralPath $MemoryCapturePath)) { throw "-CaptureMemory needs AfaMemoryCapture.ps1 beside this script; it is not at $MemoryCapturePath" }
+  $MemoryCaptureSha256 = (Get-FileHash -LiteralPath $MemoryCapturePath -Algorithm SHA256).Hash
+  . $MemoryCapturePath
+  if ($MemoryTool) { $MemoryTool = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($MemoryTool) }
+  $objection = Get-CaptureObjection $CaptureMemory $MemoryPath ([bool]$MemoryOnHostDisk) $MemoryTool $MemoryToolSha256 "$MemoryToolArguments" ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath))
+  if ($objection) { throw $objection }
+}
+
 # The light check of -Sweep is a script of its own too. Its text goes along with every collection,
 # so that the script blocks a check left in the PowerShell log are recognized.
 $SweepCheckPath = Join-Path $PSScriptRoot 'AfaSweepCheck.ps1'
@@ -333,9 +378,9 @@ $EventTargets = @(
 # ---- the collection scriptblock; runs locally or on a remote host ----
 $CollectCore = {
   # $ExportRawLogs, not $RawLogs: PowerShell names are case-insensitive, and $rawLogs below is the list
-  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, $NoLsassRead, $SweepCheckCode)
+  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, $NoLsassRead, $SweepCheckCode, $MemoryCaptureCode)
 
-  $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)`n$LiveMemoryCode`n$ProcessMemoryCode`n$SweepCheckCode"   # this code, to recognize its own script blocks
+  $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)`n$LiveMemoryCode`n$ProcessMemoryCode`n$SweepCheckCode`n$MemoryCaptureCode"   # this code, to recognize its own script blocks
   $warnings = New-Object System.Collections.ArrayList
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
              ).IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)
@@ -2894,7 +2939,7 @@ $CollectorSha256 = ''
 try { if ($PSCommandPath) { $CollectorSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash } } catch { }
 $Parameters = [ordered]@{
   profile = $CollectionProfile; case_id = $CaseId; operator = $Operator; days = $Days; max_events = $MaxEvents
-  file_scan_seconds = $FileScanSeconds; journal_seconds = $JournalSeconds; live_memory_seconds = $LiveMemorySeconds; process_memory_seconds = $ProcessMemorySeconds; no_lsass_read = [bool]$NoLsassRead; hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit
+  file_scan_seconds = $FileScanSeconds; journal_seconds = $JournalSeconds; live_memory_seconds = $LiveMemorySeconds; process_memory_seconds = $ProcessMemorySeconds; no_lsass_read = [bool]$NoLsassRead; hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit; capture_memory = "$CaptureMemory"; memory_on_host_disk = [bool]$MemoryOnHostDisk
   time_reference = "$TimeReference"; computer_name = @($ComputerName | Where-Object { $_ })
   credential_user = $(if ($Credential) { $Credential.UserName } else { '' }); output_path = "$OutputPath"
 }
@@ -3093,6 +3138,9 @@ function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
     collector_sha256 = $CollectorSha256
     live_memory_sha256 = $(if ($LiveMemorySeconds -gt 0) { $LiveMemorySha256 } else { '' })
     process_memory_sha256 = $(if ($ProcessMemorySeconds -gt 0) { $ProcessMemorySha256 } else { '' })
+    memory_capture_sha256 = $MemoryCaptureSha256
+    # a memory image taken before this collection: where it is and its hash. It is not in the package.
+    memory_capture = $MemoryCapture
     profile = $CollectionProfile; host = $result.host
     collected_at = (Get-Date).ToUniversalTime().ToString('o')
     clock = $clock
@@ -3302,7 +3350,7 @@ if ($PSBoundParameters.ContainsKey('Sweep')) {
     $started = (Get-Date).ToUniversalTime().ToString('o')
     $stageName = $(if ($NoRawLogs) { '' } else { 'AFA-' + [guid]::NewGuid().ToString('N').Substring(0, 12) })
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
-      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), $stageName, '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead), $SweepCheckCode
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), $stageName, '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead), $SweepCheckCode, $MemoryCaptureCode
     if ($HostTimeoutSeconds) { Wait-Job -Job $job -Timeout ([int][math]::Min(2000000, [math]::Ceiling($sessions.Count / $ThrottleLimit) * $HostTimeoutSeconds)) | Out-Null } else { Wait-Job -Job $job | Out-Null }
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location
@@ -3335,9 +3383,17 @@ if ($PSBoundParameters.ContainsKey('Sweep')) {
   } else {
     $clock = [ordered]@{ method = 'none'; note = 'local collection without -TimeReference' }
   }
+  if ($CaptureMemory) {
+    Write-Host "capturing memory first ($CaptureMemory) ..."
+    $MemoryCapture = Invoke-MemoryCapture $CaptureMemory $MemoryPath ("{0}_{1}_memory_{2}" -f ($CaseId -replace '[\\/:*?"<>|]', '_'), $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd-HHmmss')) $MemoryTool $MemoryToolSha256 "$MemoryToolArguments" $MemorySeconds
+    Write-Host "  memory: $($MemoryCapture.state). $($MemoryCapture.detail)"
+    foreach ($f in $MemoryCapture.files) { Write-Host "  $($f.path)  $([math]::Round($f.size / 1MB)) MB  $(if ($f.sha256) { "SHA-256 $($f.sha256)" } else { $f.note })" }
+    foreach ($x in $MemoryCapture.left_behind) { Write-Warning "  left behind: $x" }
+    if ($MemoryCapture.files.Count) { Write-Host "  It can hold passwords and keys: store it encrypted. Record it in the register: python -m afa.cli intake `"$(Split-Path -Parent $MemoryCapture.files[0].path)`"" }
+  }
   $dir = New-PackageDir $env:COMPUTERNAME
   $stage = if ($NoRawLogs) { '' } else { Join-Path $dir 'evtx' }
-  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode $JournalSeconds ([bool]$NoLsassRead) $SweepCheckCode
+  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode $JournalSeconds ([bool]$NoLsassRead) $SweepCheckCode $MemoryCaptureCode
   $raw = Get-LocalRawLogs $res $dir
   Write-Package $res $dir $clock $collection $raw | Out-Null
 }

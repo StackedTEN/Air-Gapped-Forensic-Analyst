@@ -258,7 +258,7 @@ class TestTheCollector:
 
     def test_off_unless_asked_and_its_text_travels_so_old_script_blocks_are_known(self):
         assert "[int]$LiveMemorySeconds = 0" in COLLECTOR and "if ($LiveMemorySeconds -le 0) { Add-Source 'live memory' 'running processes' 'skipped'" in COLLECTOR
-        assert '`n$LiveMemoryCode`n$ProcessMemoryCode`n$SweepCheckCode"' in COLLECTOR and "live_memory_sha256" in COLLECTOR and "live_memory_seconds = $LiveMemorySeconds" in COLLECTOR
+        assert '`n$LiveMemoryCode`n$ProcessMemoryCode`n$SweepCheckCode`n$MemoryCaptureCode"' in COLLECTOR and "live_memory_sha256" in COLLECTOR and "live_memory_seconds = $LiveMemorySeconds" in COLLECTOR
 
     @pytest.mark.skipif(not PWSH, reason="PowerShell is not installed")
     def test_against_a_stand_in_for_windows(self, tmp_path):

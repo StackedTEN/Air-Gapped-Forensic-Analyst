@@ -1237,7 +1237,7 @@ def _service_key_ev(ev: Evidence, telling: bool) -> list[str]:
         own = re.match(r'^\W*[a-z]:\\programdata\\[^"]*?\.(?:exe|sys)\b', cmd, re.I)
         rest = cmd[own.end():] if own else cmd
         plain = bool(own) and ".." not in cmd and not _HOST_PROGRAMS.search(rest) and not _odd_place(rest) and not _alarming(cmd)
-        if plain != telling:
+        if (plain or _is_captures_own(ev, cmd)) != telling:
             out.append(_r(row))
     return out
 
@@ -1246,6 +1246,19 @@ def _is_sysmons_own(ev: Evidence, e: dict, cmd: str) -> bool:
     """Sysmon installs itself straight into the Windows folder, on a host that has its log."""
     m = re.match(r'^\W*(?:[a-z]:\\windows|%systemroot%)\\(sysmon(?:64a?)?(?=\.exe)|sysmondrv(?=\.sys))\.\w{3}\W*$', cmd, re.I)
     return bool(m) and sysmon.present(ev) and (e.get("service_name") or "").lower() == m.group(1).lower()
+
+
+def _is_captures_own(ev: Evidence, cmd: str, ts: str = "") -> bool:
+    """The driver of the memory capture tool the operator started: the very file the collector saw running while the
+    tool ran, and for an install record a time within that run. When more than one new driver ran, none can be told apart."""
+    c = getattr(ev, "memory_capture", None) or {}
+    seen = {m.group(1).lower().removeprefix("\\??\\") for d in c.get("drivers_seen", []) if (m := re.search(r"\((.{4,400})\)$", d))}
+    if len(seen) != 1 or cmd.strip().strip('"').lower().removeprefix("\\??\\") not in seen:
+        return False
+    if not ts:
+        return True
+    a, b = (timeutil.seconds_between(ts, c["tool"].get(k)) for k in ("started_at", "ended_at"))
+    return a is not None and b is not None and a >= -5 and b <= 5
 
 
 def _service_install_ev(ev: Evidence, telling: bool) -> list[str]:
@@ -1258,7 +1271,7 @@ def _service_install_ev(ev: Evidence, telling: bool) -> list[str]:
         # with no command recorded there is nothing to call telling. A program put straight into the
         # Windows folder is what remote-execution tools do (Impacket, Metasploit)
         odd = bool(cmd) and (not _in_program_folder(cmd) or _telling(cmd) or bool(_IN_WINDOWS_ITSELF.match(cmd)))
-        if (odd and not _is_sysmons_own(ev, e, cmd)) == telling:
+        if (odd and not _is_sysmons_own(ev, e, cmd) and not _is_captures_own(ev, cmd, e.get("ts") or "-")) == telling:
             out.append(_e(e))
     return out
 
@@ -1327,7 +1340,7 @@ ATTACK_RULES = [
      "match": lambda ev: _service_key_ev(ev, True)
                          + _service_install_ev(ev, True),
      "ordinary": lambda ev: _service_key_ev(ev, False) + _service_install_ev(ev, False),
-     "why": "installed from a folder where programs belong, or with no path recorded, or already there and running from ProgramData, where many products live"},
+     "why": "installed from a folder where programs belong, or with no path recorded, or already there and running from ProgramData, where many products live, or the driver of the capture tool the operator started"},
     {"id": "T1569.002", "name": "System Services: Service Execution",
      "tactics": ["Execution"],
      "match": lambda ev: [f"{i['provenance']} [{i['remote_execution']}]"

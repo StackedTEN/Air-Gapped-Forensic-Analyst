@@ -388,9 +388,19 @@ to survive another examiner checking it. These are invariants, each with a test:
 - "A program in the kernel can lie to every list" is on every answer.
 - LSASS is never asked for its own list of loaded files: Windows would read it from LSASS's data.
 
+### Capturing memory (`collector/AfaMemoryCapture.ps1`, `afa/capture.py`)
+
+- **Off unless asked for** (`-CaptureMemory Windows` or `Tool`), on the host itself, before anything else is collected. Its code is never sent to another host.
+- **AFA writes, bundles and downloads no driver and no tool.** Windows' way is the documented `Get-StorageDiagnosticInfo -IncludeLiveDump`, kernel memory only. A tool is the operator's: its hash is checked, the file is held open while it runs, and exactly that is started. A test lists the words the script may not hold.
+- Writing to the host's own disk needs `-MemoryOnHostDisk`. Windows' way always does, because it stages the dump on the system drive.
+- A refusal is a state with its words, never worked around. Never turn on test signing, never touch a protection.
+- **The image never goes into a package**, and nothing in it is read but a dump's first page. `captured` for a tool means exit code 0, not a whole image.
+- A place counts as the host's own disk whenever that cannot be ruled out (`Get-PlaceKind`: a share of the host itself, a link, an unknown server).
+- The tool's own driver is ordinary only when the collector saw that very file, and no other new driver, while the tool ran (`_is_captures_own`).
+
 ### An existing Volatility 3 run (`afa/memory.py`, `afa memory`)
 
-- AFA never takes a memory image and never runs Volatility. It reads JSON or JSONL output the operator gives, hashed first.
+- AFA never reads a memory image and never runs Volatility. It reads JSON or JSONL output the operator gives, hashed first.
 - A plugin is recognized by its columns, never by the file name. The one exception is an empty list, which has no columns.
 - malfind alone is a **lead**, because of JIT memory. A finding (T1055) needs a region that starts like a program file
   **and** a Sysmon 8 thread into the same process (number and name). An unlisted ldrmodules row is ordinary in .NET and never supports a finding.
@@ -419,6 +429,7 @@ collector/Invoke-AfaCollect.ps1   read-only live triage collector (Windows, Powe
 collector/AfaLiveMemory.ps1       the live memory tier: queries only, off unless asked for
 collector/AfaSweepCheck.ps1       the light check of -Sweep: are these indicators here? matching rows only
 collector/Invoke-AfaSweep.ps1     the loop on the operator's workstation: scope, check, collect, analyze, again
+collector/AfaMemoryCapture.ps1    captures memory first, two ways, off unless asked for
 collector/AfaProcessMemory.ps1    reads process memory to find injected or changed code, off unless asked for
 
 afa/package.py    load a collection package + verify chain-of-custody (SHA-256) before analysis
@@ -458,6 +469,7 @@ afa/case_tools.py the case-level tool belt (25 tools) for grounded questions acr
                   indicators) run across every package, with origin + corroboration + correlation
 afa/livemem.py    the live memory tier read back: mapped files, unexplained code, LSASS handles; leads
 afa/procmem.py    what reading process memory showed: replaced programs, changed code, hidden programs; two finding rules
+afa/capture.py    a captured memory image as the manifest names it: place, hash, what the tool did; never read
 afa/lsa.py        the packages Windows is told to load into LSASS, and who signed them
 afa/lsass.py      was LSASS dumped: one of four answers, what was missing, the accounts at risk
 afa/volatile.py   what a reboot erases: lists compared, loaded drivers, programs without a file, pipes, sessions
@@ -492,11 +504,12 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs; test_capture.py: capturing memory)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
 tests/process_memory_functions.ps1  reading process memory against a stand-in with made-up program files
+tests/memory_capture_functions.ps1  capturing memory, against a stand-in for Windows
 tests/sweep_functions.ps1      the scope and the matching of the sweep, with a made-up name service
 tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
 .github/workflows/collector-live.yml  runs the collector on a Windows PS 5.1 runner, then validates it
@@ -564,7 +577,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1773 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1794 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and
@@ -600,7 +613,7 @@ normalizer, add the test that proves it finds the real artifact **and** stays qu
 
 - **Time zone names** need a database that Windows does not have, so `tzdata` (Apache-2.0, data only) is a dependency there. Without it a name is refused with a message, never guessed.
 - **Python ≥ 3.10** (`pyproject.toml`). The same quote inside an f-string's braces needs 3.12: it broke `vpn.py` on 3.10 once, and the runner's 3.12 does not show it. Validated locally on 3.14.
-- The collector is **read-only toward the evidence** and does **live triage, not disk imaging**. Keep it that way: it must only read OS-native facilities, write to its output folder, and on a remote target write nothing but the one guarded raw-log staging folder described above (removed after a verified copy; `-NoRawLogs` for none at all). The clock measurement reads the target's clock (WinRM) or sends one SNTP query (`-TimeReference`); it never sets a clock.
+- The collector is **read-only toward the evidence** and does **live triage, not disk imaging**. Keep it that way: it must only read OS-native facilities, write to its output folder, and on a remote target write nothing but the one guarded raw-log staging folder described above, unless `-CaptureMemory` was asked for (removed after a verified copy; `-NoRawLogs` for none at all). The clock measurement reads the target's clock (WinRM) or sends one SNTP query (`-TimeReference`); it never sets a clock.
 - **PowerShell `switch` trap (fixed):** inside `switch ($eid) { ... }`, `$_` is the switch value (the event id), not the event. Event parsing now lives in the `ConvertTo-AfaEvent` function, which reads the event through `$evt` and its `Get-EventDataMap` table; `TestCollector.test_reads_the_event_not_the_switch_value` and `tests/collector_functions.ps1` guard it. The collector runs end to end on a Windows PowerShell 5.1 runner in CI (`.github/workflows/collector-live.yml`); a fanned-out run across separate lab hosts is the remaining field check.
 - **Writing JSON arrays:** `ConvertTo-Json` of an empty list writes nothing and of a one-item list writes a bare object, so `Write-Package` always calls `ConvertTo-Json -InputObject @(...)` on a filtered array. A regression here makes `events.json` an object the loader can't read. `tests/collector_functions.ps1` guards the empty/one/many cases.
 - **Encoding boundary (fixed):** Windows PowerShell 5.1's `Out-File -Encoding utf8` writes a UTF-8

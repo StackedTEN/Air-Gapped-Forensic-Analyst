@@ -53,6 +53,7 @@ class Evidence:
     # v2.8: each event log exported whole (channel, file in the package, hashes), and how
     # the package was made (collector + its hash, settings, raw-log staging) — the method
     # a report has to document so another examiner can reproduce it
+    memory_capture: dict = field(default_factory=dict)      # a memory image taken first, by path and hash (2.17+)
     raw_logs: list[dict] = field(default_factory=list)
     method: dict = field(default_factory=dict)
 

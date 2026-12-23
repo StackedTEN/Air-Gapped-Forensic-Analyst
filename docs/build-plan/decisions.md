@@ -2,6 +2,19 @@
 
 Newest entry first.
 
+## 2026-12-23: capturing memory
+
+- **Windows' own dump goes through the Storage module only.** It is documented, a script can call it, and it worked on Windows Server 2022, Server 2025 and Windows 11. No undocumented call was needed.
+- **It always needs the consent to write on the host's disk**, because Windows stages the dump on the system drive. This was seen on the runners. Microsoft's page does not say it.
+- **An hour of storage logs comes with it.** With the logs left out, Windows makes no dump: it never creates the folder it writes to.
+- **The memory of programs is not offered with it.** The documented call has no such option. Task Manager has, by hand.
+- **Only on the host itself, not over WinRM.** A tool and its image would have to be written to the host and copied back, which is the overwriting this feature tries to avoid. Remote capture can follow when someone needs it.
+- **The need for memory is an estimate**: five times what Windows' own counters show for the kernel, at least 2 GB. On three machines the dump was at most 4.2 times that sum.
+- **The free space of a share is not checked**, and the package says so. Windows' own dump has no time limit, because the documented call has none.
+- **An image under a tenth of the memory is called incomplete.** Compressed formats are smaller than the memory, but not by that much. The number is a judgment.
+- **The tool's own driver is not counted as an attacker's service**, only when the collector saw that very file running during the capture.
+- **An unsigned tool is recorded and not refused.** The operator named its hash, and that is the stronger statement. A file changed after signing is refused.
+
 ## 2026-12-22: DHCP and DNS server logs
 
 - **The last write of a file confirms the zone and the date order.** Microsoft states neither for these logs. A guess of one hour would give an address to the wrong machine.

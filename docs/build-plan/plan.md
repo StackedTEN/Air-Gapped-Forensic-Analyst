@@ -94,7 +94,7 @@ The owner requires both (2026-12-22): the product must find injected code, hidde
 
 The owner decided on 2026-12-22: a sweep must work out by itself which hosts to check. Today `afa sweep` only searches the packages the operator chose to collect. Built after v2.15 and before v2.17.
 
-Items 1 and 2 were built on 2026-12-22, and what item 6 says of the lists. **Next to build:** items 3 to 5, 7 and 8.
+Built on 2026-12-22 and 23.
 
 The sweep runs in rounds inside a scope the operator sets once. Each round it checks hosts for the case's indicators, collects the hosts that hit and the hosts the evidence names, analyzes them, and starts the next round with what they show. It stops when a round adds no host.
 
@@ -110,6 +110,8 @@ The sweep runs in rounds inside a scope the operator sets once. Each round it ch
 **Done means** what section 3 says, and: starting from `examples/sample-case`'s web-01 alone, the first round names db-02 from web-01's own records and the second names dc-01 from db-02's; against a stand-in for WinRM, a sweep of six hosts finds the planted indicator on two, marks one not reached with its reason and never calls it clean; no host outside the scope is contacted (a test lists every connection attempted); the loop stops when a round adds no host and at `-MaxHosts`; and on the Windows runner, a sweep of the runner itself over WinRM finds a harmless planted indicator and stays quiet without it.
 
 ### v2.17 Capturing memory
+
+Built on 2026-12-23, for the host the collector runs on. Capture over WinRM is not built, and the memory of programs is not offered with Windows' own dump (see `decisions.md`).
 
 The owner decided this on 2026-12-22: AFA can capture memory in two ways, both off unless the operator asks, for one named host at a time. AFA writes no driver of its own.
 

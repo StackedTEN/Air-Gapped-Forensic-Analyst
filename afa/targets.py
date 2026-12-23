@@ -231,14 +231,14 @@ def find_targets(case, names=()) -> dict:
             m.update(address=given, says=True)
         else:
             m["what"] += f" (the record also gives the address {given}, the target's or the one the caller came from)"
-    held: set = set()
+    held: dict = {}
     for h, m in found:                      # the lease that held the address at that moment names the machine
         lease = holder(evidence, m["address"], m["ts"]) if m["address"] and not m["name"] else {}
         if not _name(lease.get("name")):
             continue
         if owner := addresses.get(m["address"]):       # an address of a collected host: the client chose the name, so it makes no target
             if _short(_name(lease["name"])) != _short(owner):
-                held.add(f"{m['address']}, now an address of {owner}, was held by {''.join(c if c.isprintable() else '?' for c in lease['name'])[:80]} at {m['ts']} ({lease['ref']}).")
+                held.setdefault((m["address"], owner, lease["mac"]), []).append((timeutil.key(m["ts"]), m["ts"], lease))
         elif not m.get("until") or holder(evidence, m["address"], m["until"]).get("mac") == lease["mac"]:
             m["name"], m["says"] = _name(lease["name"]), False      # for this moment only
             m["what"] += f" (the address was held by {''.join(c if c.isprintable() else '?' for c in lease['name'])[:80]} then: {lease['ref']})"
@@ -327,7 +327,12 @@ def find_targets(case, names=()) -> dict:
             notes.append(f"{h}: no logon was recorded in its package, so machines that reached it are not known from it.")
         if n := sum(r["computer_accounts_counted"] for r in _coverage.event_rows(ev) if r["event_id"] in (4624, 4625)):
             notes.append(f"{h}: {n:,} logon(s) by computer accounts were counted and not kept, so the machines behind them are not known.")
-    notes += many + sorted(held)[:10] + [n for h, ev in sorted(evidence.items()) for n in _problems(h, ev)]
+    for (address, owner, _), seen in sorted(held.items(), key=lambda x: (-len(x[1]), x[0]))[:10]:
+        lease, times = seen[0][2], sorted(seen, key=lambda x: x[0])
+        notes.append(f"{address}, now an address of {owner}, was held by {''.join(c if c.isprintable() else '?' for c in lease['name'])[:80]} at the time of {len(seen)} record(s), {times[0][1]} to {times[-1][1]} ({lease['ref']}).")
+    if len(held) > 10:
+        notes.append(f"{len(held) - 10} more such address and machine pair(s) are not shown.")
+    notes += many + [n for h, ev in sorted(evidence.items()) for n in _problems(h, ev)]
     for name, h in sorted(hosts.cut):
         notes.append(f"{name} was taken as {h}, because Windows cuts a computer's name to 15 characters.")
     for name, long in sorted(cut.items()):

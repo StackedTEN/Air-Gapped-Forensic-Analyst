@@ -679,7 +679,6 @@ Shipped in v2.3:
 
 What's next (the build order is in [the build plan](docs/build-plan/plan.md)):
 
-- **v3.0, beyond Windows.** The vCenter appliance through UAC collections, and vCenter events. VPN logs, ESXi host logs and Linux hosts are done.
 - **v3.1, the engagement.** Scoping intake and a first collection plan, plain-English collection runbooks for the customer's staff, tracked evidence requests, containment advice tied to findings, and a Word/PDF report written for both technical and non-technical readers.
 - **Engagement output (with v3.1).** An IOC block-list export for the SOC and a stakeholder timeline readout, generated from the same grounded results.
 - **A fanned-out live run ([ready to run](docs/lab-check.md), not done).** The same collector against two or three real lab hosts over WinRM, producing genuine cross-host 4624s, to confirm the fields and clock offsets end to end in the field, not just in CI.

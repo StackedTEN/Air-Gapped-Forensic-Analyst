@@ -2,11 +2,11 @@
 
 For: the VMware administrator. Time: 30 minutes. You need: an administrator's account in vCenter and a workstation with PowerCLI.
 
-vCenter keeps its events for 30 days unless someone changed that. After that they are gone.
+vCenter keeps its events for 30 days unless someone changed that. After that they are gone. If yours are kept longer, put the larger number into the line below.
 
 ## Steps
 
-1. **Take a snapshot of nothing and restart nothing.** Leave the appliance as it is.
+1. **Do not restart or update the appliance.** Leave it as it is.
 2. **Export the events** on the workstation. Put your server's name in the first line:
 
 ```powershell

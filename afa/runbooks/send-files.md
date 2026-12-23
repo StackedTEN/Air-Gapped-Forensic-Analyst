@@ -14,7 +14,7 @@ Later, someone may ask whether the file in our report is the one you had. A hash
 Get-ChildItem .\logs -Recurse -File | Get-FileHash -Algorithm SHA256 | Export-Csv hashes.csv -NoTypeInformation
 ```
 
-On Linux or a Mac:
+On Linux (on a Mac, write `shasum -a 256` instead of `sha256sum`):
 
 ```bash
 find logs -type f -exec sha256sum {} + > hashes.txt

@@ -22,8 +22,8 @@ import unicodedata
 import zipfile
 import zlib
 
-_HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\uffff\ud800-\udfff]"
-                     "|[\U000e0000-\U000e0fff]")
+_HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\xad\u034f\u2800\u061c\u115f\u1160\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\uffff\ud800-\udfff]"
+                     "|[\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
 
 
 def clean(text) -> str:
@@ -90,6 +90,8 @@ def from_markdown(text: str) -> list[tuple]:
         else:
             para.append(line.strip())
     flush()
+    if code:
+        out.append(("code", "\n".join(code)))
     return out
 
 
@@ -166,8 +168,14 @@ def _run(text: str, props: str = "") -> str:
 
 
 def _shares(cols: int, widths) -> list[float]:
-    w = list(widths) if widths and len(widths) == cols else [1] * cols
+    w = list(widths) if widths and len(widths) == cols and min(widths) > 0 else [1] * cols
     return [x / sum(w) for x in w]
+
+
+def _whole(head: list, rows: list) -> tuple[list, list]:
+    """A table in which every row has as many cells as the widest one: nothing is cut off in silence."""
+    n = max([len(head), 1, *(len(r) for r in rows)])
+    return [*head, *[""] * (n - len(head))], [[*r, *[""] * (n - len(r))] for r in rows]
 
 
 def _styles() -> str:
@@ -195,15 +203,16 @@ def to_docx(blocks: list[tuple], title: str = "", banner: str = "", footer: str 
     for b, n in _numbered(blocks):
         kind = b[0]
         if kind == "table":
-            grid = [round(s * _WIDE) for s in _shares(len(b[1]), b[3] if len(b) > 3 else None)]
+            head, rows = _whole(b[1], b[2])
+            grid = [round(s * _WIDE) for s in _shares(len(head), b[3] if len(b) > 3 else None)]
 
             def row(cells, head: bool) -> str:
                 tcs = "".join(f'<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/>{"<w:shd w:val=%sclear%s w:color=%sauto%s w:fill=%sEFE6D3%s/>" % ((chr(34),) * 6) if head else ""}</w:tcPr>'
-                              f'<w:p><w:pPr><w:pStyle w:val="Cell"/></w:pPr>{_run(c, "<w:b/>" if head else "")}</w:p></w:tc>' for c, w in zip(list(cells) + [""] * (len(grid) - len(cells)), grid))
+                              f'<w:p><w:pPr><w:pStyle w:val="Cell"/></w:pPr>{_run(c, "<w:b/>" if head else "")}</w:p></w:tc>' for c, w in zip(cells, grid))
                 return f'<w:tr><w:trPr>{"<w:tblHeader/>" if head else ""}</w:trPr>{tcs}</w:tr>'
             edge = "".join(f'<w:{e} w:val="single" w:sz="4" w:space="0" w:color="D9CCB5"/>' for e in ("top", "left", "bottom", "right", "insideH", "insideV"))
             body.append(f'<w:tbl><w:tblPr><w:tblW w:w="{sum(grid)}" w:type="dxa"/><w:tblBorders>{edge}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="50" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar></w:tblPr>'
-                        f'<w:tblGrid>{"".join(f"<w:gridCol w:w={chr(34)}{g}{chr(34)}/>" for g in grid)}</w:tblGrid>{row(b[1], True)}{"".join(row(r, False) for r in b[2])}</w:tbl><w:p><w:pPr><w:pStyle w:val="Cell"/></w:pPr></w:p>')
+                        f'<w:tblGrid>{"".join(f"<w:gridCol w:w={chr(34)}{g}{chr(34)}/>" for g in grid)}</w:tblGrid>{row(head, True)}{"".join(row(r, False) for r in rows)}</w:tbl><w:p><w:pPr><w:pStyle w:val="Cell"/></w:pPr></w:p>')
         elif kind == "break":
             body.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
         else:
@@ -277,6 +286,7 @@ def _width(b: bytes, font: str, size: float) -> float:
 
 def _wrap(text: str, font: str, size: float, room: float) -> list[bytes]:
     lines: list[bytes] = []
+    room = max(room, size * 1.2)                               # one character always fits
     for para in clean(text).split("\n"):
         cur, wide, gap = b"", 0.0, b""
         for part in re.findall(rb" +|[^ ]+", _western(para)):
@@ -340,11 +350,12 @@ _LOOK = {"title": ("F2", 22, 27, 0, 0, 12, "0.14 0.11 0.08"), "h1": ("F2", 15, 1
 
 def _table(p: _Pdf, head: list, rows: list, widths) -> None:
     full = _PAGE_W - 2 * _SIDE
+    head, rows = _whole(head, rows)
     cols = [s * full for s in _shares(len(head), widths)]
     size, lead, pad = 9.5, 12, 5
 
     def draw(cells, font: str) -> None:
-        wrapped = [_wrap(c, font, size, w - 2 * pad) for c, w in zip(list(cells) + [""] * (len(cols) - len(cells)), cols)]
+        wrapped = [_wrap(c, font, size, w - 2 * pad) for c, w in zip(cells, cols)]
         left = max(len(w) for w in wrapped)
         at = 0
         while left > 0:                                        # a row longer than the page goes on, on the next one

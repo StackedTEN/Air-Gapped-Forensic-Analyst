@@ -22,4 +22,4 @@ A break-in often starts with a VPN login. The device knows who logged in, from w
 ## Do not
 
 - Do not open the export in Excel and save it again.
-- Do not delete unknown VPN users yet. Disable them, and write down when.
+- Do not delete or disable unknown VPN users by yourself. Tell us at once: they are closed together with everything else, and a session that is open can stay open after its user was disabled.

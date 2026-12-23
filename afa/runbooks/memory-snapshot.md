@@ -16,4 +16,5 @@ Some traces exist only while a machine runs: programs without a file, code that 
 
 - **Ask first for a domain controller, a database cluster or a cluster node.** A snapshot can stop them for a moment, and going back to one can do harm.
 - **Never go back to this snapshot** ("revert"). It is there to be read.
+- **Watch the free space.** A snapshot grows as long as it exists, and a full datastore stops every machine on it. We tell you when we have our copy. Delete the snapshot then, and only then.
 - **The file holds passwords and keys.** Keep it where only the administrators can read it, and never put it into a ticket or a mail.

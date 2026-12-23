@@ -18,7 +18,7 @@ vm-support -w /vmfs/volumes/<datastore>/
 ```
 
 3. **If the bundle fails**, copy these folders as they are: `/var/run/log/`, `/var/log/` and `/scratch/log/`. Take the older files ending in `.gz` too.
-4. **If you have a syslog server**, export its copy for these hosts as well, for the last 90 days or as far as it goes. The attacker could change the files on the host, but not those.
+4. **If you have a syslog server**, export its copy for these hosts as well, for the last 90 days or as far as it goes. Someone with root on the host can change its files. That copy is harder to reach.
 5. **Look at the datastores** in the datastore browser and write down: names of files with a new ending, and text files that look like a ransom note. Do not delete, rename or open them.
 6. **Do not remove snapshots**, and do not switch virtual machines on again.
 7. Write down the host's time and your own time at the same moment.

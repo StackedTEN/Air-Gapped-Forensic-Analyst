@@ -21,4 +21,4 @@ We use UAC, a free, open collection script that only reads the server and packs 
 
 ## If you cannot run a script there
 
-Copy `/var/log` whole, with the older files in it, and `/etc`, but without `/etc/shadow` and without private keys (`/etc/ssl/private`, `/etc/ssh/ssh_host_*_key`). Keep the folder structure.
+Copy `/var/log` whole, with the older files in it, and `/etc`, but without passwords and keys: leave out `/etc/shadow`, `/etc/shadow-`, `/etc/gshadow`, `/etc/gshadow-`, `/etc/krb5.keytab`, `/etc/ssl/private` and `/etc/ssh/ssh_host_*_key`. Keep the folder structure.

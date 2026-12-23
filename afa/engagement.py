@@ -51,7 +51,7 @@ QUESTIONS = [
     ("linux", "Are there Linux servers?", "They are collected in another way.", "yesno"),
     ("dhcp_dns", "Are DHCP and DNS run on Windows servers?", "They say which machine had which address, and who asked for the attacker's site.", "yesno"),
     ("edr", "Which security product (EDR, antivirus) runs on the machines?", "It may block our collector, and it has records of its own.", "text"),
-    ("siem", "Are logs sent to a central place (SIEM, syslog server), and for how long are they kept?", "An attacker can clear a machine's log, but not that copy.", "text"),
+    ("siem", "Are logs sent to a central place (SIEM, syslog server), and for how long are they kept?", "An attacker can clear a machine's own log. A copy elsewhere is harder to change.", "text"),
     ("cloud", "Do you use Microsoft 365 or another cloud directory?", "Its sign-in records are deleted after days or weeks.", "yesno"),
     ("backups", "Are the backups disconnected from the network?", "They are the next target.", "yesno"),
     ("done_already", "What was already restarted, restored, cleaned or reset, and when?", "It explains traces that are missing, and traces that you made yourselves.", "text"),
@@ -66,24 +66,31 @@ def now_utc() -> str:
 # ---- the scope -----------------------------------------------------------------------
 
 def _words(v) -> list[str]:
-    parts = v if isinstance(v, (list, tuple)) else re.split(r"[,;\s]+", str(v))
-    return list(dict.fromkeys(p.strip() for p in parts if str(p).strip()))
+    parts = v if isinstance(v, (list, tuple)) else re.split(r"[,;\n]+", str(v))
+    return list(dict.fromkeys(str(p).strip().rstrip(".") for p in parts if str(p).strip()))
+
+
+def _net(w: str):
+    """The address or network somebody wrote, or None. No zone name ("fe80::1%eth0"): Python takes any text there."""
+    if not re.fullmatch(r"[0-9A-Fa-f.:]+(/\d{1,3})?", w):
+        return None
+    try:
+        n = ipaddress.ip_network(w, strict=False)
+    except ValueError:
+        return None
+    inner = getattr(n.network_address, "ipv4_mapped", None)
+    return ipaddress.ip_network(f"{inner}/{max(n.prefixlen - 96, 0)}", strict=False) if inner else n
 
 
 def _host(w: str) -> bool:
-    try:
-        ipaddress.ip_address(w)
-        return True
-    except ValueError:
-        return _valid(w)
+    return (_net(w) is not None and "/" not in w) or _valid(w)
 
 
 def _exclusion(w: str) -> bool:
-    try:
-        ipaddress.ip_network(w, strict=False)
+    """An address, a network, or a name with * and ? as the sweep's own -Exclude takes them. What looks like half an address is refused, because it would fence nothing."""
+    if _net(w) is not None:
         return True
-    except ValueError:
-        return bool(re.fullmatch(r"[A-Za-z0-9_.*?-]{1,253}", w)) and bool(re.search(r"[A-Za-z0-9]", w)) and not re.fullmatch(r"[\d.*?]+", w)
+    return bool(re.fullmatch(r"[A-Za-z0-9_*?][A-Za-z0-9_.*?-]{0,252}", w)) and bool(re.search(r"[A-Za-z]", w)) and not re.fullmatch(r"\d+\.\d+.*", w)
 
 
 def check_answer(key: str, value) -> object:
@@ -125,15 +132,26 @@ def check_answer(key: str, value) -> object:
     return text
 
 
+def _case_id(text) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", str(text or "")):
+        raise ValueError("the case number may hold letters, digits, dot, dash and underscore (64 at most)")
+    return str(text)
+
+
 def _load(folder) -> dict:
     p = Path(folder) / "scope.json"
     if not p.exists():
         raise FileNotFoundError(f"no engagement at {folder}: start one with `afa engage start`")
     s = json.loads(p.read_text(encoding="utf-8-sig"))
-    if not isinstance(s, dict) or not isinstance(s.get("answers"), dict):
+    if not isinstance(s, dict) or not isinstance(s.get("answers"), dict) or not all(isinstance(a, dict) for a in s["answers"].values()):
         raise ValueError(f"{p} is not a scope file")
+    s["case_id"] = _case_id(s.get("case_id"))
+    s["customer"] = " ".join(str(s.get("customer") or "").split())[:200]
+    s["changed"] = s["changed"] if isinstance(s.get("changed"), list) else []
     for k, a in s["answers"].items():               # the file can be edited by hand: check it like anything typed
         a["value"] = check_answer(k, a.get("value", ""))
+        a.setdefault("by", "")
+        a.setdefault("at", "")
     return s
 
 
@@ -141,9 +159,7 @@ def start(folder, case_id: str, customer: str = "") -> dict:
     p = Path(folder) / "scope.json"
     if p.exists():
         raise ValueError(f"{p} exists already")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", case_id or ""):
-        raise ValueError("the case number may hold letters, digits, dot, dash and underscore (64 at most)")
-    s = {"case_id": case_id, "customer": " ".join(customer.split())[:200], "started": now_utc(), "answers": {}, "changed": []}
+    s = {"case_id": _case_id(case_id), "customer": " ".join(customer.split())[:200], "started": now_utc(), "answers": {}, "changed": []}
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(s, indent=1) + "\n", encoding="utf-8")
     return s
@@ -180,20 +196,26 @@ def shown(v) -> str:
 
 # ---- the first plan ------------------------------------------------------------------
 
-def _excluded(host: str, rules: list[str]) -> bool:
-    short = host.lower().split(".")[0]
-    for r in rules:
-        try:
-            if ipaddress.ip_address(host) in ipaddress.ip_network(r, strict=False):
-                return True
-            continue
-        except (ValueError, TypeError):
-            pass
-        low = r.lower()
-        # a rule for one name also covers its long and its short form
-        if fnmatch.fnmatchcase(host.lower(), low) or fnmatch.fnmatchcase(short, low.split(".")[0] if "." in low else low):
-            return True
-    return False
+def _excluded(host: str, rules: list[str]) -> str:
+    """"yes", "" or "unsure": a name and an address cannot be compared without asking DNS, and this module asks nobody. The sweep's own rules (Test-ExcludedName) decide about names."""
+    at, low = _net(host), host.lower()
+    short, unsure = low.split(".")[0], False
+    for rule in rules:
+        net, x = _net(rule), rule.lower()
+        if (net is None) != (at is None):
+            unsure = True
+        elif net is not None:
+            if at.version == net.version and at.subnet_of(net):
+                return "yes"
+        else:
+            wild = bool(re.search(r"[*?]", x))
+            if fnmatch.fnmatchcase(low, x) or fnmatch.fnmatchcase(short, x) or ("." not in low and "." in x and fnmatch.fnmatchcase(low, x.split(".")[0]) and x.split(".")[0] != "*"):
+                return "yes"
+            if not wild and (x.split(".")[0] == short and ("." not in x or "." not in low) or low.endswith("." + x)):
+                return "yes"
+            if wild and "." in x and "." not in low:
+                unsure = True                       # "*.ot.corp.example", and a name without its domain
+    return "unsure" if unsure else ""
 
 
 def make_plan(s: dict, today: date | None = None) -> dict:
@@ -210,8 +232,11 @@ def make_plan(s: dict, today: date | None = None) -> dict:
                       "assumed": get(rests[0]) == UNKNOWN, "do": list(do), "commands": list(commands), "runbook": runbook, "request": request})
 
     exclude = lst("exclude")
-    left_out = [h for h in dict.fromkeys(lst("affected") + lst("domain_controllers")) if _excluded(h, exclude)]
-    first = [h for h in dict.fromkeys(lst("domain_controllers") + lst("affected")) if h not in left_out]
+    named = list(dict.fromkeys(lst("domain_controllers") + lst("affected")))
+    left_out = [h for h in named if _excluded(h, exclude) == "yes"]
+    unsure = [h for h in named if _excluded(h, exclude) == "unsure"]
+    first = [h for h in named if h not in left_out and h not in unsure]
+    fenced = get("exclude") != UNKNOWN              # until somebody said what must not be touched, there is no line to copy
     noticed = get("noticed_at")
     days = min(LONGEST, max((today - date.fromisoformat(noticed)).days, 0) + LOOK_BACK) if noticed != UNKNOWN else LOOK_BACK
     case = s["case_id"]
@@ -226,12 +251,12 @@ def make_plan(s: dict, today: date | None = None) -> dict:
         "Most traces are lost by repairs. The page says what to leave alone, and asks for a note of what was already done.", ["done_already"], runbook="first-hour",
         request="A list of everything that was already restarted, restored, cleaned or reset, with times")
     if get("backups") != "yes":
-        add("backups", "Have the backups disconnected from the network", "customer", "at the attacker's next step", "Without them there is no way back but paying. This step protects and collects nothing.", ["backups"])
+        add("backups", "Have the backups disconnected from the network", "customer", "at the attacker's next step", "Attackers go for the backups so that nothing can be restored. This step protects them. It collects nothing.", ["backups"])
     if maybe("esxi"):
         add("esxi", "Save the logs of the ESXi hosts, and restart none of them", "customer", "at the next restart, on hosts that keep their logs in memory",
             "The logs show who logged in and what was typed before the servers went down." + (" A host was already restarted: collect it all the same, and ask for the syslog server's copy." if get("esxi_restarted") == "yes" else ""),
             ["esxi", "esxi_restarted"], runbook="esxi-hosts", request="Support bundle or log folders of every ESXi host, and the syslog server's copy")
-    if first:
+    if named:
         add("memory", "Keep the memory of one or two of the machines that were hit", "customer", "at the next restart",
             "Programs that were never written to a file are only there. A snapshot of a virtual machine with its memory changes nothing inside it. Name the machines yourself: the ones that matter most, and never a domain controller without asking.",
             ["affected"], runbook="memory-snapshot", request="Snapshot with memory of the machines we name")
@@ -240,7 +265,7 @@ def make_plan(s: dict, today: date | None = None) -> dict:
         add("vpn", "Export the VPN and firewall logs", "customer", "within hours or days, on devices that keep their logs in memory",
             "The way in is often a VPN login, and only this device knows the outside address behind it." + (" Not every user needs a second factor, so a stolen password may have been enough." if get("vpn_mfa") == "no" else ""),
             ["vpn", "vpn_mfa"], runbook="vpn-firewall", request="VPN logins, logouts and rejected logins, and traffic logs, for the last 30 days or as far back as they go")
-    quoted = lambda xs: ",".join(f"'{x}'" for x in xs)      # every name was checked: none holds a quote
+    quoted = lambda xs: ",".join(f"'{x}'" for x in xs)      # _host and _exclusion let no quote through
     names = quoted(first)
     how = [f"-CaseId {case}", f"-Days {days}"]
     if get("winrm") == "no":
@@ -248,11 +273,17 @@ def make_plan(s: dict, today: date | None = None) -> dict:
         cmds = [f"powershell -ExecutionPolicy Bypass -File E:\\collector\\Invoke-AfaCollect.ps1 {' '.join(how)} -OutputPath E:\\afa-collections"]
     else:
         do = ["Domain controllers come first, because their logs are written over soonest."]
-        cmds = [f".\\collector\\Invoke-AfaCollect.ps1 -ComputerName {names} {' '.join(how)} -Credential (Get-Credential)"] if first else []
-        if not first:
+        cmds = [f".\\collector\\Invoke-AfaCollect.ps1 -ComputerName {names} {' '.join(how)} -Credential (Get-Credential)"] if first and fenced else []
+        if first and not fenced:
+            do.append("There is no line to copy yet: first ask what must never be touched. 'none' is an answer too.")
+        if any(_net(h) for h in first):
+            do.append("Windows takes an address here only over HTTPS or when it is in your workstation's TrustedHosts. A name is easier.")
+        if not named:
             do.append("No machine is named yet. Ask for the domain controllers and the machines that were hit.")
-    if exclude and first:
-        do.append(f"Never touch: {', '.join(exclude)}. Check that none of the names above stands for one of these.")
+    if exclude and named:
+        do.append(f"Never touch: {', '.join(exclude)}.")
+    if unsure:
+        do.append(f"Not in the line, because a name and an address cannot be compared here: {', '.join(unsure)}. Look up each one, make sure that it is not excluded, and add it by hand.")
     add("windows", "Collect the domain controllers and the machines that were hit", "you", "within hours or days on a busy domain controller",
         f"The logs are read {days} days back" + (f": from {noticed} and {LOOK_BACK} days before it, because a break-in is often older than what was noticed first." if noticed != UNKNOWN else ", because the day it was noticed is not known."),
         ["domain_controllers", "affected", "winrm", "noticed_at", "edr"], do, cmds, "windows-access", "An account for the collector, and access with WinRM or by hand")
@@ -268,20 +299,20 @@ def make_plan(s: dict, today: date | None = None) -> dict:
     if maybe("linux"):
         add("linux", "Collect the Linux servers", "customer", "as their logs are rotated, often after four weeks", "Attackers use them because they are watched less.", ["linux"], runbook="linux-servers", request="A UAC collection of every Linux server that was hit or can be reached from outside")
     add("central", "Have the central logs and the security product's records kept", "customer", "when their storage time runs out",
-        "An attacker can clear the log on a machine, but not a copy that was already sent away. Ask to stop the deletion first, and export later.", ["siem", "edr"],
+        "An attacker can clear the log on a machine. A copy that was already sent away is harder to change. Ask to stop the deletion first, and export later.", ["siem", "edr"],
         request="Stop the deletion of old logs in the SIEM, syslog server and security product, and tell us how far back they go")
     sweep = f".\\collector\\Invoke-AfaSweep.ps1 -Packages .\\afa-collections -Domain {get('domain')} -CaseId {case} -Days {days} -Credential (Get-Credential)" + (f" -Exclude {quoted(exclude)}" if exclude else "")
     add("analyze", "Read what came in, and let it name the next machines", "you", "",
         "Every package is checked, then read as one case. The sweep then looks for what was found, on the other machines.", ["domain", "exclude"],
-        ["Read the list of machines before you collect from them.", "The sweep contacts nothing outside the domain you give it, and never what is excluded."] if get("domain") != UNKNOWN else
-        ["Read the list of machines before you collect from them.", "The sweep needs the domain's name or a list of machines (-Scope)."],
-        ["python -m afa.cli case --packages afa-collections --out campaign.html", "python -m afa.cli targets --packages afa-collections --out next"] + ([sweep] if get("domain") != UNKNOWN else []))
+        ["Read the list of machines before you collect from them.", "The sweep contacts nothing outside the domain you give it, and never what is excluded."] if get("domain") != UNKNOWN and fenced else
+        ["Read the list of machines before you collect from them.", "The sweep's line comes when two things are known: the domain's name, and what must never be touched."],
+        ["python -m afa.cli case --packages afa-collections --out campaign.html", "python -m afa.cli targets --packages afa-collections --out next"] + ([sweep] if get("domain") != UNKNOWN and fenced else []))
     notes = []
     if left_out:
         notes.append(f"Left out because you excluded them: {', '.join(left_out)}. If one of them was hit, somebody has to decide about it.")
-    nets = [r for r in exclude if re.fullmatch(r"[0-9a-fA-F.:/]+", r) and ("." in r or ":" in r)]
-    if nets and any(not re.fullmatch(r"[0-9a-fA-F.:]+", h) for h in first):
-        notes.append(f"The exclusion {', '.join(nets)} is an address, and the machines are given by name. This plan cannot tell whether one of them lies in it: check that before you run the line.")
+    whole = [r for r in exclude if _net(r) is None and not re.search(r"[*?]", r) and any(h.lower().endswith("." + r.lower()) for h in named)]
+    if whole:
+        notes.append(f"{', '.join(whole)} looks like a domain. The sweep takes it as one machine's name: write *.{whole[0]} for everything in it.")
     if days == LONGEST:
         notes.append(f"The collector reads {LONGEST} days back at most, which does not reach {LOOK_BACK} days before {noticed}.")
     notes.append("The logs may not reach back that far. Each package says how far they did.")
@@ -327,7 +358,8 @@ STATES = {"open": "not asked yet", "asked": "asked", "part": "came in part", "re
 
 
 def append(path, rows: list[dict]) -> list[dict]:
-    """Add rows to a chained list (the evidence register's own form). A list whose chain is broken takes no new row."""
+    """Add rows to a chained list (the evidence register's own form). A list whose chain is broken takes no new row.
+    The chain shows a row that was changed, moved or taken out. It cannot show that the last rows are gone: the report prints the last row's hash for that."""
     p = Path(path)
     if p.exists() and not (check := verify_chain(p))["ok"]:
         raise ValueError(f"{p.name} was changed after it was written, so nothing is added: {check['chain_problems'][0]}")
@@ -417,8 +449,9 @@ def receive(folder, rid: str, paths: list, received_from: str = "", via: str = "
     if not any(x["id"].lower() == rid.lower() for x in requests(folder)["items"]):
         raise ValueError(f"no such request: {rid}")
     reg = Path(folder) / "evidence-register.jsonl"
-    if reg.exists() and not verify_chain(reg)["ok"]:
-        raise ValueError("the evidence register fails its own check, so nothing is added: run `afa register-verify`")
+    for p in (reg, Path(folder) / "requests.jsonl"):        # both, before anything is written into either
+        if p.exists() and not verify_chain(p)["ok"]:
+            raise ValueError(f"{p.name} was changed after it was written, so nothing is added")
     rows = intake(paths, reg, _load(folder)["case_id"], received_from, via, f"{rid.upper()}{': ' + note if note else ''}", by)
     if not rows:
         raise ValueError("there is no file in what you gave")

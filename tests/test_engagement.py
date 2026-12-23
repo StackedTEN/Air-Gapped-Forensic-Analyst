@@ -41,7 +41,8 @@ class TestScope:
         assert s["answers"]["esxi"]["value"] == "no" and s["answers"]["esxi"]["by"] == "B"
         assert s["changed"][0]["value"] == "yes" and s["changed"][0]["by"] == "A"
 
-    @pytest.mark.parametrize("key,bad", [("affected", "fs01;Remove-Item"), ("affected", "a'b"), ("affected", "$(calc)"), ("affected", "0x10"), ("affected", "-Credential"),
+    @pytest.mark.parametrize("key,bad", [("affected", "fs01;Remove-Item"), ("affected", "a'b"), ("affected", "$(calc)"), ("affected", "0x10"), ("affected", "-Credential"), ("affected", "fe80::1%'|calc|'"), ("exclude", "fe80::1%\u2019|calc|\u2019"),
+                                         ("exclude", "the MRI scanners"), ("exclude", ".ot.corp.example"), ("exclude", "10.9.1.x"), ("exclude", "10.9.1.1-10.9.1.50"),
                                          ("exclude", "'; x"), ("exclude", "*"), ("exclude", "10.*"), ("domain", "corp"), ("domain", "corp.example -X"), ("esxi", "maybe"), ("noticed_at", "yesterday"),
                                          ("noticed_at", "2999-01-01"), ("nonsense", "x")])
     def test_what_could_end_up_in_a_command_is_checked(self, case, key, bad):
@@ -59,6 +60,13 @@ class TestScope:
         p.write_text(json.dumps(s))
         with pytest.raises(ValueError):
             eng.scope(case)
+
+    @pytest.mark.parametrize("bad", [{"case_id": "IR 1; calc"}, {"case_id": None}, {"answers": {"esxi": "yes"}}, {"answers": []}, {"answers": {"affected": {"value": [1, "a b"]}}}])
+    def test_a_broken_file_is_one_clear_line(self, case, bad):
+        p = case / "scope.json"
+        p.write_text(json.dumps({**json.loads(p.read_text()), **bad}))
+        r = run("plan", case)
+        assert r.exit_code == 1 and not isinstance(r.exception, (KeyError, AttributeError, TypeError))
 
     def test_not_known_is_an_answer_and_stays_open(self, case):
         eng.answer(case, {"esxi": "not known"})
@@ -87,7 +95,7 @@ class TestPlan:
         assert keys == ["stop", "channel", "rules", "backups", "esxi", "memory", "vpn", "windows", "names", "cloud", "vcenter", "linux", "central", "analyze"]
 
     def test_the_command_is_the_collectors_own(self, case):
-        c = _step(_plan(case, affected="web01,dc01", domain_controllers="dc01", noticed_at="2026-05-02"), "windows")["commands"][0]
+        c = _step(_plan(case, affected="web01,dc01", domain_controllers="dc01", noticed_at="2026-05-02", exclude="none"), "windows")["commands"][0]
         assert "-ComputerName 'dc01','web01' -CaseId IR-2026-045 -Days 38 " in c
         known = (eng.RUNBOOKS.parent.parent / "collector" / "Invoke-AfaCollect.ps1").read_text(encoding="utf-8-sig").split("\n)\n")[0]
         for name in re.findall(r" -(\w+)", c.split("-Credential")[0]):
@@ -97,11 +105,26 @@ class TestPlan:
         known = (eng.RUNBOOKS.parent.parent / "collector" / "Invoke-AfaSweep.ps1").read_text(encoding="utf-8-sig").split("\n)\n")[0]
         assert "-Exclude 'hmi-*','10.9.0.0/16'" in sweep and all(f"${n}" in known for n in re.findall(r" -(\w+)", sweep.replace("(Get-Credential)", "")))
 
+    @pytest.mark.parametrize("host,rule,want", [
+        ("hmi-02", "hmi-*", "yes"), ("HMI-03.corp.example", "hmi-*", "yes"), ("plc.corp.example", "PLC", "yes"), ("plc", "plc.corp.example", "yes"),
+        ("plc1.ot.corp.example", "*.ot.corp.example", "yes"), ("plc1.ot.corp.example", "ot.corp.example", "yes"), ("web01", "*.ot.corp.example", "unsure"), ("dc01.corp.example", "*.ot.corp.example", ""),
+        ("db.corp.example", "db.other.example", ""), ("10.9.1.1", "10.9.0.0/16", "yes"), ("::ffff:10.9.1.5", "10.9.0.0/16", "yes"), ("10.9.1.5", "::ffff:10.9.1.0/120", "yes"),
+        ("10.8.0.1", "10.9.0.0/16", ""), ("10.9.1.5", "hmi-*", "unsure"), ("web01", "10.9.0.0/16", "unsure"), ("web01", "fe80::/10", "unsure"), ("10.0.0.1", "fe80::/10", "")])
+    def test_who_is_excluded(self, host, rule, want):
+        eng.check_answer("exclude", rule)
+        assert eng._excluded(host, [rule]) == want
+
     def test_nothing_excluded_is_ever_in_a_command(self, case):
-        p = _plan(case, affected="hmi-02,HMI-03.corp.example,plc.corp.example,10.9.1.1,web01", domain_controllers="dc01", exclude="hmi-*,plc,10.9.0.0/16")
-        c = _step(p, "windows")["commands"][0]
-        assert "'dc01','web01'" in c and not re.search("hmi|plc|10.9", c, re.I)
-        assert "hmi-02" in p["notes"][0] and any("cannot tell" in n for n in p["notes"])
+        p = _plan(case, affected="hmi-02,plc.corp.example,10.9.1.1,web01", domain_controllers="dc01", exclude="hmi-*,plc")
+        w = _step(p, "windows")
+        assert "-ComputerName 'dc01','web01' " in w["commands"][0] and "hmi-02" in p["notes"][0]
+        assert any("Not in the line" in d and "10.9.1.1" in d for d in w["do"])
+
+    def test_no_line_to_copy_before_somebody_said_what_must_not_be_touched(self, case):
+        p = _plan(case, affected="web01", domain="corp.example")
+        assert not _step(p, "windows")["commands"] and any("never be touched" in d for d in _step(p, "windows")["do"])
+        assert not any("Sweep" in c for c in _step(p, "analyze")["commands"])
+        assert _step(_plan(case, exclude="none"), "windows")["commands"]
 
     def test_how_far_back(self, case):
         assert _plan(case)["days"] == eng.LOOK_BACK
@@ -171,6 +194,15 @@ class TestRequests:
             eng.set_request(case, "R-02", "unavailable")
         eng.set_request(case, "R-02", "unavailable", note="the log was never kept")
         assert eng.requests(case)["items"][1]["history"][-1]["note"] == "the log was never kept"
+
+    def test_nothing_enters_the_register_when_the_list_was_changed(self, case, tmp_path):
+        self._with(case)
+        (tmp_path / "f").write_text("x")
+        p = case / "requests.jsonl"
+        p.write_text(p.read_text().replace("ESXi", "other", 1))
+        with pytest.raises(ValueError):
+            eng.receive(case, "R-01", [tmp_path / "f"])
+        assert not (case / "evidence-register.jsonl").exists()
 
     def test_overdue(self, case):
         self._with(case)
@@ -277,6 +309,13 @@ class TestDocument:
         words = " ".join(f"w{i}" for i in range(4000))
         t = pdf_text(doc.to_pdf([("table", ["A", "B"], [["k", words]], None)]))
         assert "w0 " in t and "w3999" in t and t.count("Page ") > 3
+
+    def test_odd_tables(self):
+        for t in (("table", list("ab") * 35, [["x"] * 70], None), ("table", ["a", "b"], [["1", "2", "LAST"]], [1, 0.0001]), ("table", [], [["LAST"]], [0]), ("table", [], [], None)):
+            assert ("LAST" in str(t)) == ("LAST" in pdf_text(doc.to_pdf([t])).replace("\n", "")) and doc.to_docx([t])
+
+    def test_an_unclosed_fence_keeps_its_text(self):
+        assert doc.from_markdown("a\n```\nb") == [("p", "a"), ("code", "b")]
 
     def test_html_is_text_only(self):
         h = doc.to_html([("p", "<script>x</script>"), ("table", ["<a>"], [["<img>"]], None), ("code", "<b>")], "<t>")

@@ -1076,6 +1076,8 @@ class CaseOfflinePlanner:
             return [("case_host_ranking", {})]
         if re.search(r"\bvpn", ql) or (re.search(r"anyconnect|globalprotect|fortigate|sonicwall|netscaler|netextender", ql) and re.search(r"log(ged|s|in|on)?\b|session|came in|come in|connect", ql)):
             return [("case_vpn", {})]
+        if re.search(r"\bv-?center\b|\bvcsa\b", ql):
+            return [("case_vcenter", {})]
         if re.search(r"\besxi?\b|hypervisor|vsphere|\bsnapshots? (?:were |was )?(?:removed|deleted)|remov\w+ (?:the )?snapshots", ql) or (
                 case.campaign.get("esxi") and re.search(r"virtual machines?\b|\bvms?\b", ql) and re.search(r"stopp|shut|power|snapshot|encrypt|datastore|kill", ql)):
             return [("case_esxi", {})]
@@ -1218,9 +1220,9 @@ class CaseOfflinePlanner:
                     parts.append("Rejected VPN logins, most first: " + "; ".join(f"{f['public_ip'] or 'address not recorded'}: {f['count']} for {f['user_count']} user(s), "
                                  f"{f['first'] or 'no usable time'} to {f['last'] or 'no usable time'} [{f['sources'][0]}]" for f in r["failed"][:5]) + ".")
                 parts += r["notes"] + r["limits"]
-            elif c.name in ("case_esxi", "case_linux"):
-                from . import esxi, linux
-                said = (esxi if c.name == "case_esxi" else linux).lines
+            elif c.name in ("case_esxi", "case_linux", "case_vcenter"):
+                from . import esxi, linux, vcenter
+                said = {"case_esxi": esxi, "case_linux": linux, "case_vcenter": vcenter}[c.name].lines
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]

@@ -612,8 +612,8 @@ def _esxi_html(v: dict | None, title: str = "ESXi hosts") -> str:
     """The case's ESXi or Linux hosts ('' when nothing of them was given)."""
     if not v:
         return ""
-    from . import esxi, linux
-    lines = esxi.lines if title == "ESXi hosts" else linux.lines
+    from . import esxi, linux, vcenter
+    lines = {"ESXi hosts": esxi, "Linux hosts": linux, "vCenter Server": vcenter}[title].lines
     esc, out = html.escape, ""
     for h in v["hosts"]:
         head, *rest = lines(h)
@@ -727,7 +727,7 @@ def render_case_html(campaign: dict) -> str:
             + (f'<br>Not everything could be read here: {esc(", ".join(r["unread"]))}' if r["unread"] else "")
             + "</span></div>" for r in ranking["items"])
         rank_html = f'<h2>Which host first</h2><p class="sub">{esc(ranking["note"])}</p>{rows}'
-    vpn_html = _vpn_html(campaign.get("vpn")) + _esxi_html(campaign.get("esxi")) + _esxi_html(campaign.get("linux"), "Linux hosts") + render_targets_section(campaign.get("targets")) + render_hunt_section(campaign.get("hunt"), "across hosts of one role and against their own history")
+    vpn_html = _vpn_html(campaign.get("vpn")) + _esxi_html(campaign.get("esxi")) + _esxi_html(campaign.get("linux"), "Linux hosts") + _esxi_html(campaign.get("vcenter"), "vCenter Server") + render_targets_section(campaign.get("targets")) + render_hunt_section(campaign.get("hunt"), "across hosts of one role and against their own history")
     clocks_html = (f'<h2>Host clocks</h2><p class="sub">Each host\'s clock offset, measured by the '
                    f'collector against one reference at collection and subtracted from every time that '
                    f'host recorded before hosts are compared. The logons recorded at both ends check '

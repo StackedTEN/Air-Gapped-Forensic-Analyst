@@ -330,7 +330,7 @@ const NAV_GROUPS=[
 const CAMP_NAV=[
   ["Campaign",[["c_overview","Overview"],["c_path","Attack path"],["c_graph","Network graph"],["c_leads","Leads & attempts"],
     ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_hunt","Hunt without intel"],["c_targets","Hosts to collect"],["c_attack","ATT&CK rollup"],
-    ["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
+    ["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_vcenter","vCenter Server"],["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
   "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds","journal"];
@@ -919,6 +919,7 @@ const RENDER={
       <p class="subnote" style="margin-top:14px">${esc([...(v.notes||[]),...(v.limits||[])].join(" "))}</p>`;
   },
   c_esxi(){ return hostLogs(CAMP.esxi,"ESXi hosts","No ESXi log was given (afa gui --packages <packages> --esxi <logs>), so nothing is known about the ESXi hosts.","from their own logs"); },
+  c_vcenter(){ return hostLogs(CAMP.vcenter,"vCenter Server","No vCenter file was given (afa gui --packages <packages> --vcenter <files>), so nothing is known about vCenter Server.","from its sign-in log and an event export"); },
   c_linux(){ return hostLogs(CAMP.linux,"Linux hosts","No Linux collection was given (afa gui --packages <packages> --linux <UAC archives>), so nothing is known about Linux hosts.","from their UAC collections"); },
   c_clocks(){
     const k=CAMP.clock||{hosts:[],pairs:[]};

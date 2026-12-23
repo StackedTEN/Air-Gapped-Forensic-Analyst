@@ -1,0 +1,140 @@
+"""v3.0 items 3 and 4: vCenter Server's sign-in log and an event export. Lines in the published forms, all made up."""
+
+import csv
+import io
+import json
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from afa.case_tools import case_vcenter
+from afa.cli import app
+from afa.correlate import open_case, render_case_terminal
+from afa.gui import create_app
+from afa.providers import CaseOfflinePlanner
+from afa.report import render_case_html
+from afa.vcenter import MANY, lines, load
+
+CASE = "examples/sample-case"
+DB = "192.0.2.12"                    # db-02 of the sample case, compromised from 09:30 on
+SSO = '{ts} {{"user":"administrator@vsphere.local","client":"{ip}","timestamp":"05/02/2026 10:05:00 GMT","description":"{d}","eventSeverity":"INFO","type":"com.vmware.sso.{t}"}}\n'
+
+
+def sso(ts="2026-05-02T10:05:00.123Z", ip=DB, t="LoginSuccess", d="User administrator@vsphere.local logged in with response code 200"):
+    return SSO.format(ts=ts, ip=ip, t=t, d=d)
+
+
+def export(rows, kind="csv"):
+    cols = ["Time", "Type", "UserName", "IpAddress", "UserAgent", "Vm", "Host", "Key", "FullFormattedMessage"]
+    full = [{**dict.fromkeys(cols, ""), "Time": "2026-05-02T10:06:00.0000000Z", "UserName": "VSPHERE.LOCAL\\Administrator", **r} for r in rows]
+    if kind == "json":
+        return json.dumps(full)
+    out = io.StringIO()
+    w = csv.DictWriter(out, cols, quoting=csv.QUOTE_ALL)
+    w.writeheader()
+    w.writerows(full)
+    return out.getvalue()
+
+
+def stops(n, minute=lambda i: i, **kw):
+    return [{"Type": "VmPoweredOffEvent", "Vm": f"srv-{i}", "Time": f"2026-05-02T10:{minute(i):02}:00Z", "FullFormattedMessage": f"srv-{i} on esx1 in DC is powered off", **kw} for i in range(n)]
+
+
+def host(tmp_path, **files):
+    d = tmp_path / "vc01"
+    d.mkdir(exist_ok=True)
+    for n, text in files.items():
+        (d / n.replace("__", ".")).write_text(text, encoding="utf-8")
+    return load([d])[0]
+
+
+class TestWhatIsRead:
+    def test_sign_ins_from_both_files(self, tmp_path):
+        h = host(tmp_path, audit_events__log=sso() + sso(t="LoginFailure", d="User hunter2-typed-here failed to log in with response code 401") * 3,
+                 events__csv=export([{"Type": "UserLoginSessionEvent", "FullFormattedMessage": f"User VSPHERE.LOCAL\\Administrator@{DB} logged in as VMware-client/6.5.0"}, {"Type": "BadUsernameSessionEvent", "UserName": "hunter2-typed-here", "FullFormattedMessage": f"Cannot login hunter2-typed-here@{DB}"}]))
+        assert [(x["user"], x["ip"], x["how"]) for x in h["logins"]] == [("administrator@vsphere.local", DB, "vCenter (SSO)"), ("VSPHERE.LOCAL\\Administrator", DB, "vCenter (event)")]
+        assert sum(x["count"] for x in h["rejected"]) == 4 and "hunter2" not in json.dumps(h)              # a name typed at a rejected login can be a password
+        assert not h["findings"] and not h["leads"] and "none of the changes" in lines(h)[-1]
+
+    @pytest.mark.parametrize("kind", ["csv", "json"])
+    def test_every_kind_of_change_is_a_lead_with_its_row(self, tmp_path, kind):
+        rows = [{"Type": t, "FullFormattedMessage": "x"} for t in ("VmRemovedEvent", "DatastoreFileDeletedEvent", "esx.audit.ssh.enabled", "esx.audit.lockdownmode.disabled", "PermissionAddedEvent", "AccountCreatedEvent", "com.vmware.sso.IdentitySourceManagement", "VMware.Vim.RoleAddedEvent")]
+        h = host(tmp_path, **{f"e__{kind}": export(rows, kind)})
+        assert {x["kind"] for x in h["leads"]} == {f"vcenter_{k}" for k in ("removed", "deleted", "ssh", "lockdown", "rights", "account", "signin")}
+        assert all(x["level"] == "lead" and not x["technique"] and x["needs"] and f"[e.{kind} " in x["evidence"][0] for x in h["leads"])
+
+    def test_many_machines_stopped_within_an_hour(self, tmp_path):
+        h = host(tmp_path, e__csv=export(stops(MANY)))
+        assert [x["kind"] for x in h["leads"]] == ["vcenter_stop"] and f"{MANY} different virtual machines" in h["leads"][0]["statement"] and "as VSPHERE.LOCAL\\Administrator" in h["leads"][0]["statement"]
+
+    @pytest.mark.parametrize("rows", [stops(MANY - 1), stops(1) * 20, stops(4) + stops(4, Time="2026-05-02T14:00:00Z"), [{"Type": "VmPoweredOnEvent", "FullFormattedMessage": "Remove all snapshots, SSH access has been enabled."}]])
+    def test_everyday_work_is_quiet(self, tmp_path, rows):
+        assert host(tmp_path, e__csv=export(rows))["leads"] == []
+
+    def test_a_time_without_a_zone_joins_nothing(self, tmp_path):
+        h = host(tmp_path, e__csv=export([{"Type": "UserLoginSessionEvent", "Time": "5/2/2026 10:06:00 AM", "IpAddress": DB}, *stops(9, Time="5/2/2026 10:06:00 AM")]))
+        assert h["logins"][0]["first"] == "5/2/2026 10:06:00 AM" and not h["leads"] and not h["reach"] and any("no time zone" in n for n in h["notes"])
+
+    def test_powershells_other_forms(self, tmp_path):
+        d = tmp_path / "x"
+        d.mkdir()
+        text = '#TYPE Selected.VMware.Vim.Event\n' + export([{"Type": "VmRemovedEvent"}])
+        (d / "a.csv").write_bytes(text.encode("utf-16"))
+        (d / "b.json").write_text(json.dumps({"CreatedTime": "/Date(1777716360000)/", "Type": "VmRemovedEvent", "Vm": {"Name": "srv"}}))
+        h = load([d])[0]
+        assert h["leads"][0]["statement"].count("2 record(s)") == 1 and h["reach"]["records"] == ("2026-05-02T10:06:00Z", "2026-05-02T10:06:00Z")
+
+    def test_what_cannot_be_read_is_never_quiet(self, tmp_path):
+        h = host(tmp_path, a__csv="CreatedTime,UserName\n1,2\n", b__log="hello\n", c__json="[{", d__log=sso() + "broken\n" + '2026-05-02T10:05:00Z {"user":1}\n')
+        assert [f["name"] for f in h["files"]] == ["d.log"] and len([n for n in h["notes"] if "not used" in n]) == 3 and any("2 of 3 entries were not understood" in n for n in h["notes"])
+        h = host(tmp_path / "e" if (tmp_path / "e").mkdir() is None else tmp_path, z__log="nothing\n")
+        assert any("not a clean result" in n for n in h["notes"]) and "none of the changes" not in " ".join(lines(h))
+
+    def test_hostile_text_and_long_lines(self, tmp_path):
+        t = time.monotonic()
+        h = host(tmp_path, a__log=sso(d="\\u001b[2J" + "x" * 60000) * 50 + "2026-05-02T10:05:00Z " + "{" * 200000 + "\n", e__json="[" + ",".join(['{"Type":"VmRemovedEvent","Time":"2026-05-02T10:06:00Z","FullFormattedMessage":"' + "a@" * 5000 + '\\u001b[2J"}'] * 50) + "]")
+        assert time.monotonic() - t < 5 and "\\u001b" not in json.dumps(h)
+        deep = tmp_path / "deep"
+        deep.mkdir()
+        (deep / "x.json").write_text("[" * 100000)
+        assert load([deep])[0]["notes"]
+
+
+class TestInACase:
+    def open(self, tmp_path):
+        d = tmp_path / "vc01"
+        d.mkdir()
+        (d / "audit_events.log").write_text(sso(ts="2026-05-02T08:00:00Z") + sso())
+        (d / "events.csv").write_text(export(stops(6)))
+        return d, open_case(CASE, vcenter=load([d]))
+
+    def test_a_login_from_a_compromised_host_is_shown_and_never_a_pivot(self, tmp_path):
+        d, c = self.open(tmp_path)
+        plain = open_case(CASE)
+        x = c.campaign["vcenter"]["hosts"][0]["logins"][0]
+        assert "DB-02, compromised from" in x["from"][0] and "vCenter's own clock" in x["from"][0] and "1 of these 2 came after that" in x["from"][0]
+        assert all(c.campaign[k] == plain.campaign[k] for k in ("pivot_chain", "confidence", "root_cause", "host_ranking") if k in plain.campaign)
+
+    def test_everywhere_it_is_shown(self, tmp_path):
+        d, c = self.open(tmp_path)
+        assert case_vcenter(c)["present"] and "6 different virtual machines" in CaseOfflinePlanner().investigate("What happened on the vCenter?", c).text
+        assert "vCenter Server, from its sign-in log" in render_case_terminal(c.campaign) and "6 different virtual machines" in render_case_html(c.campaign)
+        run = CliRunner()
+        out = run.invoke(app, ["vcenter", str(d), "--events"])
+        assert out.exit_code == 0 and "6 different virtual machines" in out.output and "VmPoweredOffEvent srv-0" in out.output and "records.log" not in out.output
+        assert "6 different virtual machines" in run.invoke(app, ["case", "--packages", CASE, "--vcenter", str(d)]).output
+        assert run.invoke(app, ["vcenter", str(tmp_path / "none")]).exit_code == 1
+        client = TestClient(create_app({"packages": CASE, "vcenter": load([d])}))
+        assert client.get("/api/campaign").json()["vcenter"]["hosts"][0]["leads"]
+
+    def test_without_it_nothing_is_called_clean(self):
+        r = case_vcenter(open_case(CASE))
+        assert not r["present"] and "not a clean result" in r["limits"][0]
+
+
+def test_the_guides_command_gives_the_columns_that_are_read():
+    guide = open("docs/field-guides/v3.0.md", encoding="utf-8").read()
+    for word in ("Get-VIEvent", "ToUniversalTime()", "n='Time'", "n='Type'", "n='IpAddress'", "FullFormattedMessage", "Export-Csv", "/var/log/audit/sso-events/audit_events.log"):
+        assert word in guide, word

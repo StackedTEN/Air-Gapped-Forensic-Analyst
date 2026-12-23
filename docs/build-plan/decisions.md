@@ -2,6 +2,14 @@
 
 Newest entry first.
 
+## 2026-12-23: vCenter Server
+
+- **Events come from an export with a command the field guide gives.** It keeps the type and writes UTC. PowerCLI's plain export has neither.
+- **The type decides, never the text.** vCenter translates its texts, and a user can put words into some of them.
+- **Leads only**, as for Linux: nothing here has a second source, and administrators do all of it.
+- **Snapshots and disks are left out.** They show only as tasks with a translated text, and no page with stable names for them was found. ESXi's own logs show removed snapshots.
+- **The sign-in log and the sign-in events are listed apart.** One sign-in can be in both, and adding them up would count it twice.
+
 ## 2026-12-23: capturing memory
 
 - **Windows' own dump goes through the Storage module only.** It is documented, a script can call it, and it worked on Windows Server 2022, Server 2025 and Windows 11. No undocumented call was needed.

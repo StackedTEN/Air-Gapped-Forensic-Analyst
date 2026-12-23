@@ -852,6 +852,16 @@ def _say_targets(r: dict) -> str:
     return " ".join(out + [x for x in (r["quiet"], r["note"]) if x] + ["What this cannot show: " + " ".join(r["limits"])])
 
 
+def _say_name_records(r: dict) -> str:
+    out = [f"{x['server']}: {x['ip']} {x['what']} to {x['name'] or 'a machine without a name'} ({x['mac'] or 'no MAC'}) at {x['ts'] or x['date'] + ' ' + x['clock'] + ' as written'} [{x['file']} line {x['line']}, {x['package']}]." for x in r["leases"][-10:]]
+    out += [f"{x['server']}: {x['client']} asked for {x['name']}, {x['count']} time(s), first {x['first'] or x['written'] + ' as written'} [{x['file']} line {x['line']}, {x['package']}]." for x in r["asked"][:10]]
+    if r["lease_count"] > 10 or r["asked_count"] > 10:
+        out.append(f"In all: {r['lease_count']} lease record(s) and {r['asked_count']} client and name pair(s).")
+    if not out and r["servers"]:
+        out.append(f"The DHCP and DNS server logs of {', '.join(r['servers'])} hold no record of {r['address'] or r['name']}.")
+    return " ".join(out + r["notes"] + ["What this cannot show: " + " ".join(r["limits"])])
+
+
 def _say_volatile(r: dict) -> str:
     said = _say_live_memory(r)
     if not r["present"]:
@@ -1046,6 +1056,9 @@ class CaseOfflinePlanner:
 
         if ind:
             plan = [("case_find_indicator", {"value": ind})]
+            if re.search(r"\bdhcp\b|\blease[ds]?\b|\bwh(?:o|ich \w{1,20}) (?:held|had|used) (?:the )?(?:ip |address )?\d|\bdns server|\basked (?:dns )?for\b", ql):
+                from .nameservers import _address
+                return [("case_name_records", {"address": ind} if _address(ind) else {"name": ind})]
             return plan + [("case_lateral_movement", {})] if lateral else plan
         if _has(ql, _RARE) or (_has(ql, _ODD) and _has(ql, _STACKED) and not lateral and not _has(ql, _SYSMON + _ATTACK + _CLOCK + _COVERAGE)):
             kinds = [k for k in ("service", "driver", "task", "autorun", "process") if k in ql]
@@ -1207,6 +1220,8 @@ class CaseOfflinePlanner:
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]
+            elif c.name == "case_name_records":
+                parts.append(_say_name_records(r))
             elif c.name == "case_targets":
                 parts.append(_say_targets(r))
             elif c.name == "case_hunt":

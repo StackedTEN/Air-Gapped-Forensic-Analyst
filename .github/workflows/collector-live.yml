@@ -33,6 +33,7 @@ on:
       - "tests/lab/own_dump.py"
       - "afa/journal.py"
       - "afa/hostcheck.py"
+      - "afa/nameservers.py"
       - "tests/sweep_functions.ps1"
       - "afa/tools.py"
       - "afa/rootcause.py"
@@ -276,3 +277,46 @@ jobs:
           name: afa-sysmon-package
           path: out-sysmon/**
           if-no-files-found: warn
+
+  # A third runner becomes a DNS and a DHCP server for a few minutes, so that the readers of their
+  # logs meet lines that Windows itself wrote. No lease is given out: the runner's network is not touched.
+  name-servers:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the analyzer
+        shell: pwsh
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Install the DNS and DHCP roles, write their logs, ask for a name
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          tzutil /s "Central Standard Time"      # a zone that is not UTC, so that the conversion is really tested
+          Install-WindowsFeature DNS, DHCP -IncludeManagementTools | Format-Table
+          Start-Service DNS
+          Set-DnsServerDiagnostics -All $true
+          Add-DnsServerPrimaryZone -Name 'afa-check.example' -ZoneFile 'afa-check.example.dns'
+          Start-Service DHCPServer
+          1..3 | ForEach-Object { nslookup.exe -type=A "beacon.afa-check.example" 127.0.0.1 2>$null | Out-Null }
+          Start-Sleep -Seconds 5
+          Set-DnsServerDiagnostics -All $false
+          Stop-Service DHCPServer
+          Get-ChildItem "$env:WINDIR\System32\dns", "$env:WINDIR\System32\dhcp" -Filter *.log | Format-Table FullName, Length, LastWriteTimeUtc
+          Get-Content "$env:WINDIR\System32\dns\dns.log" -ErrorAction SilentlyContinue | Select-Object -First 60
+          Get-ChildItem "$env:WINDIR\System32\dhcp" -Filter 'DhcpSrvLog-*.log' | Get-Content
+
+      - name: Run the collector locally (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 `
+            -Operator CI -CaseId CI-NAMES -Days 1 -FileScanSeconds 0 -JournalSeconds 0 -OutputPath .\out-names
+
+      - name: The analyzer reads both logs
+        shell: pwsh
+        run: python tests/validate_live_package.py --names .\out-names

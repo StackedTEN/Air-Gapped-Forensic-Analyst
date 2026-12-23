@@ -219,6 +219,18 @@ def case_targets(case: Case) -> dict:
     return find_targets(case)
 
 
+def case_name_records(case: Case, address: str = "", name: str = "") -> dict:
+    """Which machine held an address and when (DHCP server logs), and which clients asked for a name (DNS server logs), from the servers collected in this case."""
+    from .nameservers import _address, records
+    held = _address(str(address or "").strip())
+    if address and not held:
+        return {"error": f"{str(address)[:80]} is no address"}
+    if not held and not str(name or "").strip(" ."):
+        return {"error": "an address or a name is required"}
+    r = records(case.evidence, held, str(name or "").strip(" ."))
+    return {**r, "leases": [{**x, "package": case.packages.get(x["server"], "")} for x in r["leases"]], "asked": [{**x, "package": case.packages.get(x["server"], "")} for x in r["asked"]]}
+
+
 def case_volatile(case: Case) -> dict:
     """What a reboot would erase, on every host: hidden processes, drivers that stand out, programs running without their file, and where the same shows on several hosts."""
     from .volatile import volatile_state
@@ -700,6 +712,9 @@ _CASE_REGISTRY = {
     "case_hunt": (case_hunt, {
         "host": {"type": "string", "description": "limit to one host (optional)"}}),
     "case_targets": (case_targets, {}),
+    "case_name_records": (case_name_records, {
+        "address": {"type": "string", "description": "an IP address: which machine held it, and what it asked DNS for"},
+        "name": {"type": "string", "description": "a domain: which clients asked for it; or a machine name: which addresses it held"}}),
     "case_vpn": (case_vpn, {}),
     "case_esxi": (case_esxi, {}),
     "case_linux": (case_linux, {}),

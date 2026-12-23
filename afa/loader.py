@@ -38,6 +38,8 @@ class Evidence:
     volatile: dict = field(default_factory=dict)            # what a reboot erases: compared lists, loaded drivers, pipes, sessions (2.15+)
     live_memory: dict = field(default_factory=dict)         # what each process had mapped (2.11+, only when asked for)
     journal: dict = field(default_factory=dict)             # a Velociraptor collection's $UsnJrnl and $MFT (afa/journal.py)
+    dhcp: dict = field(default_factory=dict)                # a DHCP server's audit log: leases (2.16+)
+    dns_server: dict = field(default_factory=dict)          # a DNS server's debug log: who asked for which name (2.16+)
     raw_files: list[dict] = field(default_factory=list)     # files copied whole (manifest raw_files)
     parsed_files: dict = field(default_factory=dict)        # what parsing each of them gave (afa/execution.py)
     collection_warnings: list[str] = field(default_factory=list)

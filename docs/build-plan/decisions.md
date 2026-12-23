@@ -5,7 +5,7 @@ Newest entry first.
 ## 2026-12-22: DHCP and DNS server logs
 
 - **The last write of a file confirms the zone and the date order.** Microsoft states neither for these logs. A guess of one hour would give an address to the wrong machine.
-- **A lease counts for eight days**, Windows' usual lease time, when nothing ended it. The log does not write how long a lease runs.
+- **A lease counts for eight days**, Windows' usual lease time, when nothing ended it and the logs cover the whole time. The log does not write how long a lease runs, and a missing day could hold its end.
 - **Clients that asked for an indicator's domain come third**, after the machines that a compromised host touched: a lookup shows interest and no connection.
 - **More than 25 clients of one name are not listed.** A download address can be a site everyone uses. The light check still finds the hosts that hold it.
 - **These rows are not part of the indicator sweep's hits.** The DNS server would look affected, although only its clients were. They have a tool of their own.

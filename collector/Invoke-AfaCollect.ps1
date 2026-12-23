@@ -2537,7 +2537,8 @@ $CollectCore = {
   $rawLogs = New-Object System.Collections.ArrayList
   $rawStage = ''
   if ($ExportRawLogs) {
-    $rawStage = if ($StageDir) { $StageDir } else {
+    # a remote run is given the folder's name, so that the workstation can still remove it when this run is cut off
+    $rawStage = if ($StageDir -match '^AFA-[0-9a-f]{12}$') { Join-Path $env:SystemRoot "Temp\$StageDir" } elseif ($StageDir) { $StageDir } else {
       Join-Path $env:SystemRoot ('Temp\AFA-' + ([guid]::NewGuid().ToString('N').Substring(0, 12))) }
     try { New-Item -ItemType Directory -Force -Path $rawStage -ErrorAction Stop | Out-Null }
     catch {
@@ -2941,6 +2942,24 @@ function Receive-RawLogs($session, $res, [string]$dir) {
   return $out
 }
 
+# A run that was cut off left its staging folder behind: remove it over a session of its own, and
+# name it when that does not work. Only this run's own folder is ever touched.
+function Remove-Staging([string]$name, [string]$leaf) {
+  if ($leaf -notmatch '^AFA-[0-9a-f]{12}$') { return }
+  $gone = $false; $j = $null
+  try {
+    $how = @{ ComputerName = $name; ArgumentList = $leaf; AsJob = $true; ErrorAction = 'Stop'; ScriptBlock = {
+      param($leaf) $p = Join-Path $env:SystemRoot "Temp\$leaf"
+      for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $p); $i++) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $p) { Start-Sleep -Seconds 3 } }
+      -not (Test-Path -LiteralPath $p) } }
+    if ($Credential) { $how.Credential = $Credential }
+    $j = Invoke-Command @how
+    if (Wait-Job -Job $j -Timeout 60) { $gone = (@(Receive-Job -Job $j -ErrorAction SilentlyContinue)[-1] -eq $true) } else { Stop-Job -Job $j -ErrorAction SilentlyContinue }
+  } catch { } finally { if ($j) { Remove-Job -Job $j -Force -ErrorAction SilentlyContinue } }
+  if ($gone) { Write-Host "  ${name}: the staging folder of the unfinished run was removed" }
+  else { Write-Warning "  ${name}: copies of its logs may still be in %SystemRoot%\Temp\$leaf. Delete that folder there." }
+}
+
 # ---- write a normalized package with manifest + chain-of-custody ----
 function Write-Package($result, [string]$dir, $clock, $collection, $raw) {
   $files = [ordered]@{
@@ -3107,6 +3126,9 @@ function Read-Indicators([string[]]$lines) {
   }
 }
 
+# Text that came from a host, for the screen: no control characters, one line.
+function Get-PlainText([string]$text) { return ($text -replace '[\x00-\x20\x7f-\x9f]+', ' ').Trim() }
+
 # Why a host did not answer. The words of the error are kept beside it, in the workstation's language.
 function Get-NotReachedReason($err) {
   $e = if ($err -is [System.Management.Automation.ErrorRecord]) { $err.Exception } else { $err }
@@ -3117,7 +3139,7 @@ function Get-NotReachedReason($err) {
     -2144108250 { 'no answer on the WinRM port: the host may be off, remoting may be off (it is by default on Windows 10 and 11), or a firewall is in between' }
     default { 'no session' }
   }
-  return "$why. $("$($e.Message)" -replace '\s+', ' ')".Trim()
+  return "$why. $(Get-PlainText "$($e.Message)")".Trim()
 }
 
 # One sealed result per host, never mixed with a collection: its manifest says what it is.
@@ -3230,17 +3252,18 @@ if ($PSBoundParameters.ContainsKey('Sweep')) {
   if ($sessions.Count) {
     Write-Host ("collecting from {0} host(s), up to {1} at a time ..." -f $sessions.Count, $ThrottleLimit)
     $started = (Get-Date).ToUniversalTime().ToString('o')
+    $stageName = $(if ($NoRawLogs) { '' } else { 'AFA-' + [guid]::NewGuid().ToString('N').Substring(0, 12) })
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
-      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), '', '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead), $SweepCheckCode
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), $stageName, '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead), $SweepCheckCode
     if ($HostTimeoutSeconds) { Wait-Job -Job $job -Timeout ([int][math]::Min(2000000, [math]::Ceiling($sessions.Count / $ThrottleLimit) * $HostTimeoutSeconds)) | Out-Null } else { Wait-Job -Job $job | Out-Null }
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location
-      if ("$($child.State)" -in 'NotStarted', 'Running') { Write-Warning "  ${cn}: given up, it did not finish in the time allowed"; Stop-Job -Job $child -ErrorAction SilentlyContinue; continue }
+      if ("$($child.State)" -in 'NotStarted', 'Running') { Write-Warning "  ${cn}: given up, it did not finish in the time allowed"; Stop-Job -Job $child -ErrorAction SilentlyContinue; Remove-Staging $cn $stageName; continue }
       $session = @($sessions | Where-Object { $_.ComputerName -eq $cn })[0]
       $got = @(Receive-Job -Job $child -ErrorAction SilentlyContinue -ErrorVariable jobErrors)
-      foreach ($je in @($jobErrors)) { Write-Warning "  ${cn}: $("$($je.Exception.Message)".Trim())" }
+      foreach ($je in @($jobErrors)) { Write-Warning "  ${cn}: $(Get-PlainText "$($je.Exception.Message)")" }
       $res = @($got | Where-Object { $_ -and $_.host -and $null -ne $_.coverage })[-1]
-      if (-not $res) { Write-Warning "  $cn failed: $($child.JobStateInfo.Reason)"; continue }
+      if (-not $res) { Write-Warning "  $cn failed: $(Get-PlainText "$($child.JobStateInfo.Reason)")"; Remove-Staging $cn $stageName; continue }
       Write-Host "collected $cn"
       $collection = [ordered]@{ method = 'winrm'; target = $cn; workstation = $env:COMPUTERNAME; workstation_ips = @(Get-MyIPs)
                                 account = $myAccount; started_at = $started; finished_at = ''; parameters = $Parameters }

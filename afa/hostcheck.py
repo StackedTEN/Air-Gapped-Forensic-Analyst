@@ -61,7 +61,7 @@ def _one(folder: Path) -> dict:
             cut.append({"source": _text(n.get("source")), "value": _text(n.get("value")), "count": count, "kept": have})
     days = data.get("days")
     return {"cut": cut, "days": days if isinstance(days, int) and 0 < days <= 366 else 7, "domain": _text(host.get("domain")), "target": _text(manifest.get("target")) or _text(host.get("computer")), "computer": _text(host.get("computer")), "ips": [_text(a) for a in host.get("ips") or []] if isinstance(host.get("ips"), list) else [],
-            "at": _text(data.get("finished_at")), "folder": folder.name, "sources": sources, "hits": hits, "own_logons_set_aside": _text(data.get("own_logons_set_aside") or 0),
+            "at": _text(data.get("finished_at")), "written": _text(manifest.get("collected_at")), "folder": folder.name, "sources": sources, "hits": hits, "own_logons_set_aside": _text(data.get("own_logons_set_aside") or 0),
             "indicators": [{"value": _text(i.get("value")), "type": _text(i.get("type"))} for i in _rows(data.get("indicators"))]}
 
 
@@ -106,15 +106,17 @@ def load(folder) -> dict:
             rejected.append({"file": f.name, "reason": f"{exc}"})
             continue
         at = _text(data.get("finished_at"))
+        when = at or _text(data.get("started_at"))      # the workstation's clock, as in a check's manifest: a host's own can be wrong
         for t in data.get("asked") if isinstance(data.get("asked"), list) else []:
             asked.setdefault(_text(t).lower(), _text(t))
             if not at:
                 silent.setdefault(_text(t).lower(), "the check was stopped before this host answered")
+                late[_text(t).lower()] = max(when, late.get(_text(t).lower(), when), key=timeutil.key)
         for n in _rows(data.get("not_reached")):
             silent[_text(n.get("target")).lower()] = _text(n.get("reason")) or "no reason was recorded"
-            late[_text(n.get("target")).lower()] = max(at, late.get(_text(n.get("target")).lower(), at), key=timeutil.key)
+            late[_text(n.get("target")).lower()] = max(when, late.get(_text(n.get("target")).lower(), when), key=timeutil.key)
     hosts: dict = {}
-    for c in sorted(found, key=lambda c: (timeutil.key(c["at"]), c["folder"])):
+    for c in sorted(found, key=lambda c: (timeutil.key(c["written"]), c["folder"])):
         hosts.setdefault(c["target"].lower(), []).append(c)
     out = []
     for key, runs in sorted(hosts.items()):
@@ -130,7 +132,7 @@ def load(folder) -> dict:
             silent[key] = "it answered, and nothing on it could be read"
             continue
         gaps = _gaps(last)
-        if key in silent and (key not in late or timeutil.key(late[key]) > timeutil.key(last["at"])):
+        if key in silent and timeutil.key(late[key]) > timeutil.key(last["written"]):
             gaps.append(f"it was asked again later and not reached ({silent[key]}), so newer indicators were not checked")
         hits.sort(key=lambda h: (h["type"] == "account", h["value"].lower(), h["source"], timeutil.key(h["ts"])))
         out.append({"target": last["target"], "computer": last["computer"], "domain": last["domain"], "ips": last["ips"], "state": "hit" if hits else "clean", "at": last["at"], "checks": len(runs), "own_logons_set_aside": last["own_logons_set_aside"], "hits": hits,

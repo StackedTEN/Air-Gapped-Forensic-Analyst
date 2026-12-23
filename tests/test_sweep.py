@@ -75,6 +75,7 @@ function global:Get-WinEvent { [CmdletBinding()] param($ListLog, $FilterHashtabl
   switch ("$($global:at) $($FilterHashtable.Id)") {
     'web-1 4688' { New-Event 4688 ([ordered]@{ NewProcessName = 'C:\Windows\System32\curl.exe'; CommandLine = 'curl http://203.0.113.45/x'; TokenElevationType = '%%1936' }) }
     'db-2 4624' { New-Event 4624 ([ordered]@{ a = ''; b = ''; c = ''; d = ''; e = ''; TargetUserName = 'jdoe'; TargetDomainName = 'CORP'; IpAddress = '10.0.4.9' }) }
+    'dc-4 4688' { New-Event 4688 ([ordered]@{ a = ''; SubjectUserName = 'x'; SubjectDomainName = 'CORP'; b = ''; c = ''; d = ''; e = ''; f = ''; g = ''; h = ''; TargetUserName = 'jdoe'; TargetDomainName = 'CORP' }) }
     'dc-4 4624' { foreach ($ip in '10.0.4.11', '10.0.4.200') { New-Event 4624 ([ordered]@{ TargetUserName = 'svc_backup'; TargetDomainName = 'CORP'; IpAddress = $ip }) } }
     'app-3 4624' { New-Event 4624 ([ordered]@{ TargetUserName = 'svc_backup2'; IpAddress = '10.0.4.9' }) }
     default { Write-Error -Message 'No events were found' -ErrorId 'NoMatchingEventsFound' -ErrorAction $ErrorActionPreference }
@@ -114,7 +115,7 @@ class TestTheLightCheck:
     def test_the_operators_own_logon_is_set_aside_and_a_share_is_never_opened(self, six):
         r = load(six[0] / "out" / "checks")
         dc = next(h for h in r["hosts"] if h["target"] == "dc-4")
-        assert len(dc["hits"]) == 1 and "10.0.4.11" in dc["hits"][0]["what"] and dc["own_logons_set_aside"] == "1"
+        assert [h["value"] for h in dc["hits"]] == ["CORP\\jdoe", "svc_backup"] and "10.0.4.11" in dc["hits"][1]["what"] and dc["own_logons_set_aside"] == "1"
         assert any("\\\\files\\share\\u.exe is not on a fixed drive" in g for g in dc["gaps"])
 
     def test_every_source_says_what_it_was(self, six):
@@ -151,13 +152,13 @@ class TestTheLightCheck:
         assert [n["target"] for n in r["not_reached"]] == ["a", "b"] and not r["hosts"] and len(r["rejected"]) == 1
 
 
-def answer(folder, host, at, back="", detail="", hits=(), days=7, counts=(), sources=None):
+def answer(folder, host, at, back="", detail="", hits=(), days=7, counts=(), sources=None, written=""):
     d = folder / f"SWEEP_{host}_{at[:10]}{at[11:13]}"
     d.mkdir(parents=True)
     body = json.dumps({"host": {"computer": host}, "days": days, "finished_at": at, "sources": sources or [{"source": "logons (4624)", "state": "read", "count": 5, "back_to": back, "detail": detail}],
                        "hits": list(hits), "hit_counts": list(counts), "indicators": []})
     (d / "sweep.json").write_text(body)
-    (d / "manifest.json").write_text(json.dumps({"kind": "light check", "target": host, "files": [{"name": "sweep.json", "sha256": hashlib.sha256(body.encode()).hexdigest()}]}))
+    (d / "manifest.json").write_text(json.dumps({"kind": "light check", "target": host, "collected_at": written or at, "files": [{"name": "sweep.json", "sha256": hashlib.sha256(body.encode()).hexdigest()}]}))
 
 
 class TestWhatStandsBesideClean:
@@ -172,6 +173,11 @@ class TestWhatStandsBesideClean:
         answer(tmp_path, "a", "2026-05-08T00:00:00Z")
         (tmp_path / "sweep-summary-1.json").write_text(json.dumps({"asked": ["a"], "finished_at": "2026-05-08T01:00:00Z", "not_reached": [{"target": "a", "reason": "timed out"}]}))
         assert "asked again later and not reached (timed out)" in load(tmp_path)["hosts"][0]["gaps"][0]
+        answer(tmp_path, "b", "2030-05-08T00:00:00Z", written="2026-05-08T00:00:00Z")                # a host's own clock settles nothing
+        (tmp_path / "sweep-summary-2.json").write_text(json.dumps({"asked": ["a", "b"], "started_at": "2026-05-08T02:00:00Z", "finished_at": ""}))
+        assert all("asked again later" in h["gaps"][0] for h in load(tmp_path)["hosts"])
+        answer(tmp_path, "b", "2026-05-08T03:00:00Z")                                                # and one that answered since has no gap
+        assert next(h for h in load(tmp_path)["hosts"] if h["target"] == "b")["gaps"] == []
 
     def test_a_check_cut_off_in_the_logs_keeps_its_hit(self, tmp_path):
         answer(tmp_path, "a", "2026-05-08T00:00:00Z", hits=[{"value": C2, "type": "ipv4", "source": "network connections", "row": {"remote": C2}}], counts=[{"source": "network connections", "value": C2, "count": 90}],
@@ -319,9 +325,26 @@ def test_an_empty_sweep_never_becomes_a_collection(tmp_path):
 
 
 @needs_pwsh
+def test_a_collection_that_was_cut_off_leaves_nothing_behind(tmp_path):
+    """The folder of a run given up is removed by its name, and named when that fails. Nothing else can be removed."""
+    code = COLLECTOR.read_text(encoding="utf-8")
+    f = code[code.index("function Remove-Staging"):code.index("# ---- write a normalized package with manifest")]
+    (tmp_path / "Temp" / "AFA-0123456789ab").mkdir(parents=True)
+    (tmp_path / "Temp" / "keep").mkdir()
+    r = pwsh(f"$env:SystemRoot = '{tmp_path}'; function Invoke-Command {{ param($ComputerName, $ArgumentList, [switch]$AsJob, $ScriptBlock, $ErrorAction) if ($ComputerName -eq 'gone') {{ throw 'x' }}; Start-Job -ScriptBlock ([scriptblock]::Create(\"$ScriptBlock\")) -ArgumentList $ArgumentList }}\n"
+             f"{f}\nRemove-Staging a 'keep'; Remove-Staging a '..'; Remove-Staging a ''; Remove-Staging gone 'AFA-0123456789ab'; Remove-Staging a 'AFA-0123456789ab'")
+    assert "may still be in" in r.stdout and "was removed" in r.stdout, r.stdout + r.stderr
+    if "\\" in str(tmp_path):
+        assert not (tmp_path / "Temp" / "AFA-0123456789ab").exists()
+    assert (tmp_path / "Temp" / "keep").exists()
+    assert "Remove-Staging $cn $stageName" in code and "$stageName, '', $FileScanSeconds" in code
+
+
+@needs_pwsh
 def test_a_link_is_never_followed(tmp_path):
     code = CHECK.read_text()
-    f = code[code.index("function Get-NotLocal"):code.index("# ---- what goes first")]
+    shared = COLLECTOR.read_text(encoding="utf-8")
+    f = shared[shared.index("  function Get-FailureState"):shared.index("  function Add-Source(")] + code[code.index("function Get-NotLocal"):code.index("# ---- what goes first")]
     (tmp_path / "real").mkdir()
     (tmp_path / "real" / "u.txt").write_text("x")
     (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)

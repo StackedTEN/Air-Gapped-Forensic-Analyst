@@ -19,7 +19,7 @@ function Check([string]$name, [scriptblock]$test) {
 # the name service, made up
 $dns = @{ 'db-02.corp.example' = '10.0.4.22'; 'db-02' = '10.0.4.22'; 'hmi-1.corp.example' = '10.9.0.5'; 'split' = '10.0.4.9,192.0.2.7'; 'new-07' = '10.0.4.77'; 'db-02.evil.example' = '192.0.2.66'; 'app-1' = '10.0.4.30'; 'app-1.corp.example' = '10.0.4.30'; 'plant.corp.example' = '10.9.0.8'; 'own-name' = '10.0.4.40'; 'x.evil.example' = '10.0.4.5' }
 function Get-Addresses([string]$name) { if ($dns[$name]) { @($dns[$name] -split ',' | ForEach-Object { ConvertTo-Address $_ }) } }
-function Get-NameOf([string]$address) { return @{ '10.0.4.22' = 'db-02.corp.example'; '10.0.4.99' = 'db-02.corp.example'; '10.0.4.40' = 'own-name.corp.example' }[$address] }
+function Get-NamesOf([string]$address) { return @{ '10.0.4.22' = 'db-02.corp.example'; '10.0.4.99' = 'db-02.corp.example'; '10.0.4.40' = 'own-name.corp.example'; '10.0.4.41' = @('app-old', 'hmi-1') }[$address] }
 $MAX_NET = 1024; $myNames = @('ops-ws'); $myIPs = @('10.0.4.200'); $notWindows = [ordered]@{ 'nas.corp.example' = 'Linux' }
 function Set-Scope([string[]]$names, [string[]]$networks, [string[]]$noNames, [string[]]$noNetworks) {
   $script:inScope = [ordered]@{}; foreach ($n in $names) { $script:inScope[$n] = 'x' }
@@ -54,7 +54,7 @@ Check 'a list of short names: a full name counts only at the same address' {
 }
 Check 'a network as scope: a name counts only when every address of it is inside' {
   Set-Scope @() @('10.0.4.0/24')
-  (To 'new-07') -eq '10.0.4.77' -and (To 'own-name') -eq 'own-name' -and (To 'x.evil.example') -eq '10.0.4.5' -and (To '10.0.4.50') -eq '10.0.4.50' -and -not (To 'split') -and -not (To 'unknown') -and -not (To '10.0.5.1')
+  (To 'new-07') -eq '10.0.4.77' -and (To 'own-name') -eq 'own-name' -and (To 'x.evil.example') -eq '10.0.4.5' -and (To '10.0.4.50') -eq '10.0.4.50' -and (To 'split') -eq '10.0.4.9' -and -not (To 'unknown') -and -not (To '10.0.5.1')
 }
 Check 'exclusions win, by name, pattern, address and network' {
   Set-Scope @('db-02.corp.example', 'hmi-1.corp.example', 'app-1.corp.example', 'plant.corp.example', 'lost.corp.example') @('10.0.4.0/24') @('app-1', 'hmi-*') @('10.9.0.0/16', '10.0.4.77')
@@ -69,9 +69,13 @@ Check 'an excluded host is not reached through its address either' {
   -not (To 'other-name-of-quiet')
 }
 Check 'an exclusion by name that cannot be told apart keeps an address out' {
-  Set-Scope @() @('10.0.4.0/24') @('hmi-*'); $a = (To '10.0.4.50'), (To '10.0.4.40')          # no name for .50, a harmless one for .40
+  Set-Scope @() @('10.0.4.0/24') @('hmi-*'); $a = (To '10.0.4.50'), (To '10.0.4.40'), (To '10.0.4.41')          # no name for .50, a harmless one for .40
   Set-Scope @() @('10.0.4.0/24') @('hmi-01'); $b = To '10.0.4.50'                              # hmi-01 is not in DNS
-  -not $a[0] -and $a[1] -eq '10.0.4.40' -and -not $b -and (Resolve-Target '10.0.4.50').why -like '*cannot be told*'
+  -not $a[0] -and $a[1] -eq '10.0.4.40' -and -not $a[2] -and -not $b -and (Resolve-Target '10.0.4.50').why -like '*cannot be told*'
+}
+Check 'a full-name pattern excludes the short name too' {
+  Set-Scope @('hmi-1', 'app-1') @() @('hmi-*.corp.example')
+  -not (To 'hmi-1') -and (To 'app-1') -eq 'app-1'
 }
 Check 'an entry that would fence nothing stops the run' {
   $said = foreach ($x in '10.0.4.*', '10.0.4.40-60', 'a b', '10.0.0.0/33', '999.1.1.1') { try { Get-ScopeParts $x '-Exclude' | Out-Null; "took $x" } catch { } }

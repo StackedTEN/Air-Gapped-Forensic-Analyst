@@ -121,8 +121,8 @@ function Get-Addresses([string]$name) {
   if (-not $looked.ContainsKey($name)) { $looked[$name] = @(Invoke-Lookup $name @('A', 'AAAA') | Where-Object { $_.IPAddress } | ForEach-Object { ConvertTo-Address "$($_.IPAddress)" } | Where-Object { $_ }) }
   return $looked[$name]
 }
-function Get-NameOf([string]$address) {
-  if (-not $nameOf.ContainsKey($address)) { $nameOf[$address] = "$(Invoke-Lookup $address @('PTR') | Where-Object { $_.NameHost } | Select-Object -First 1 -ExpandProperty NameHost)".TrimEnd('.').ToLower() }
+function Get-NamesOf([string]$address) {
+  if (-not $nameOf.ContainsKey($address)) { $nameOf[$address] = @(Invoke-Lookup $address @('PTR') | Where-Object { $_.NameHost } | ForEach-Object { "$($_.NameHost)".TrimEnd('.').ToLower() }) }
   return $nameOf[$address]
 }
 
@@ -149,7 +149,7 @@ $nets = @(); $outNames = @(); $outNets = @(); $notWindows = [ordered]@{}
 
 function Test-ExcludedName([string]$low) {
   foreach ($x in $outNames) {
-    if ($low -like $x -or ((Get-Short $low) -like $x) -or ($x -notmatch '[*?]' -and ((Get-Short $x) -eq (Get-Short $low)) -and ($x -notmatch '\.' -or $low -notmatch '\.'))) { return "excluded ($x)" }
+    if ($low -like $x -or ((Get-Short $low) -like $x) -or ($low -notmatch '\.' -and $low -like (Get-Short $x)) -or ($x -notmatch '[*?]' -and ((Get-Short $x) -eq (Get-Short $low)) -and ($x -notmatch '\.' -or $low -notmatch '\.'))) { return "excluded ($x)" }
   }
   return ''
 }
@@ -165,8 +165,9 @@ function Test-Excluded([string]$name) {
       if (-not $at.Count) { $open++ }
       if (@($at | Where-Object { "$_" -eq "$a" }).Count) { return "it is the address of an excluded host ($x)" }
     }
-    if ($named = "$(Get-NameOf "$a")") { return (Test-ExcludedName $named) }
-    if ($open) { return 'DNS has no name for this address, so it cannot be told from a host excluded by name' }
+    $names = @(Get-NamesOf "$a" | Where-Object { $_ })
+    foreach ($named in $names) { if ($why = Test-ExcludedName $named) { return $why } }
+    if ($open -and -not $names.Count) { return 'DNS has no name for this address, so it cannot be told from a host excluded by name' }
     return ''
   }
   if ($why = Test-ExcludedName $low) { return $why }
@@ -203,9 +204,11 @@ function Resolve-Target([string]$target) {
   $a = ConvertTo-Address $t
   if ($a) {
     foreach ($n in $nets) { if (Test-InNetwork $a $n) { $contact = "$a" } }
-    if (@($inScope.Keys | Where-Object { -not (ConvertTo-Address $_) } | Select-Object -First 1).Count -and ($named = "$(Get-NameOf "$a")")) {      # a name of the scope, when the name leads back to the address
-      $fit = @($inScope.Keys | Where-Object { $_ -eq $named -or ($_ -notmatch '\.' -and $_ -eq (Get-Short $named)) })
-      if ($fit.Count -and @(Get-Addresses $fit[0] | Where-Object { "$_" -eq "$a" }).Count) { $contact = $fit[0] }
+    if (@($inScope.Keys | Where-Object { -not (ConvertTo-Address $_) } | Select-Object -First 1).Count) {
+      foreach ($named in @(Get-NamesOf "$a")) {                    # a name of the scope, when the name leads back to the address
+        $fit = @($inScope.Keys | Where-Object { $_ -eq $named -or ($_ -notmatch '\.' -and $_ -eq (Get-Short $named)) })
+        if ($fit.Count -and @(Get-Addresses $fit[0] | Where-Object { "$_" -eq "$a" }).Count) { $contact = $fit[0]; break }
+      }
     }
     if (-not $contact) { return @{ contact = ''; why = 'outside the scope: no host of the scope is known to have this address' } }
   } elseif ($inScope.Contains($t)) { $contact = $t }
@@ -219,12 +222,13 @@ function Resolve-Target([string]$target) {
     }
     if (-not $contact -and $nets.Count) {
       $at = @(Get-Addresses $t)
-      if ($at.Count -and -not @($at | Where-Object { $a1 = $_; -not @($nets | Where-Object { Test-InNetwork $a1 $_ }).Count }).Count) {
+      $in = @($at | Where-Object { $a1 = $_; @($nets | Where-Object { Test-InNetwork $a1 $_ }).Count })
+      if ($in.Count) {
         foreach ($a1 in $at) { if ($why = Test-Excluded "$a1") { return @{ contact = ''; why = $why } } }
-        # whoever runs the name's DNS could answer with another address next time, so the address that
-        # was checked is contacted, unless the address's own record gives this name too
-        $own = "$(Get-NameOf "$($at[0])")"
-        $contact = $(if ($own -and ($own -eq $t -or ($t -notmatch '\.' -and (Get-Short $own) -eq $t))) { $t } else { "$($at[0])" })
+        # whoever runs the name's DNS could answer with another address next time, so an address that
+        # was checked is contacted, unless every address is inside and its own record gives this name too
+        $own = @(Get-NamesOf "$($in[0])" | Where-Object { $_ -eq $t -or ($t -notmatch '\.' -and (Get-Short $_) -eq $t) })
+        $contact = $(if ($own.Count -and $in.Count -eq $at.Count) { $t } else { "$($in[0])" })
       }
     }
     if (-not $contact) { return @{ contact = ''; why = 'outside the scope' } }
@@ -282,6 +286,10 @@ foreach ($x in $parts) {
       if ($c.os -and $c.os -notmatch 'Windows') { $notWindows[$c.name] = $c.os }
     }
   }
+}
+if ($nets.Count) {
+  $lost = @($outNames | Where-Object { $_ -notmatch '[*?]' -and -not @(Get-Addresses $_).Count })
+  if ($lost.Count) { throw "DNS has no address for the excluded host(s) $($lost -join ', '), so they cannot be told apart in a network. Exclude them by address." }
 }
 Write-Host "scope: $($inScope.Count) host(s) or addresses$(if ($outNames.Count + $outNets.Count) { ", $($outNames.Count + $outNets.Count) exclusion(s)" }). Rounds: at most $MaxRounds. Full collections: at most $MaxHosts."
 

@@ -50,8 +50,11 @@ function Get-IndicatorPattern([string]$value, [string]$type) {
 
 $opt = [System.Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant'
 $wanted = @($Indicators | Where-Object { $_ -and $_.value } | ForEach-Object {
-  $p = Get-IndicatorPattern "$($_.value)" "$($_.type)"
-  @{ value = "$($_.value)"; type = "$($_.type)"; pattern = $p; rx = (New-Object regex($p, $opt)) } })
+  $type = "$($_.type)"
+  if ($type -eq 'path' -and "$($_.value)" -match '^[^\\/:*?"<>|%]+\\[^\\/:*?"<>|%]+$' -and "$($_.value)" -notmatch '\.(exe|dll|sys|ps1|bat|cmd|vbs|js|txt|zip|dat|tmp|bin)$') { $type = 'account' }     # DOMAIN\user
+  $p = Get-IndicatorPattern "$($_.value)" $type
+  @{ value = "$($_.value)"; type = $type; pattern = $p; rx = (New-Object regex($p, $opt)) } })
+$withDomain = @($wanted | Where-Object { $_.value -match '[\\@]' }).Count -gt 0
 $any = New-Object regex($(if ($wanted.Count) { ($wanted | ForEach-Object { "(?:$($_.pattern))" }) -join '|' } else { '(?!)' }), $opt)
 
 # Keep a row when one of its fields matches. $row is an ordered table of short texts.
@@ -82,7 +85,8 @@ function Get-NotLocal([string]$path) {
   foreach ($part in @($path.Substring(3) -split '[\\/]' | Where-Object { $_ })) {
     if ($part -eq '..') { return 'not a plain path' }
     $at = [System.IO.Path]::Combine($at, $part)
-    try { if ([int][System.IO.File]::GetAttributes($at) -band 0x400) { return "behind a link ($at)" } } catch { return '' }     # it is not there, or refused: opening it will say so
+    try { if ([int][System.IO.File]::GetAttributes($at) -band 0x400) { return "behind a link ($at)" } }
+    catch { if ((Get-FailureState $_) -eq 'absent') { return '' }; return "behind a folder that could not be looked at ($at)" }
   }
   return ''
 }
@@ -232,8 +236,10 @@ for ($i = 0; $i -lt $logs.Count; $i++) {
       Get-WinEvent -FilterHashtable @{ LogName = $t.log; Id = $t.id; StartTime = $since } -ErrorAction Stop | ForEach-Object {
         $evt = $_; $read++; $last = $evt.TimeCreated.ToUniversalTime().ToString('o')
         $flat = @($evt.Properties | ForEach-Object { "$($_.Value)" }) -join "`n"
-        $at = @{ 4624 = 5; 4688 = 1 }[[int]$t.id]
-        if ($at) { $pv = $evt.Properties; if ($pv.Count -gt $at + 1) { $flat += "`n$($pv[$at + 1].Value)\$($pv[$at].Value)`n$($pv[$at].Value)@$($pv[$at + 1].Value)" } }
+        if ($withDomain) {       # the log keeps an account and its domain in two fields: who asked, whose it is, and for whom
+          $pv = $evt.Properties
+          foreach ($at in $(if ($t.id -eq 4624) { 1, 5, 22 } elseif ($t.id -eq 4688) { 1, 10 })) { if ($pv.Count -gt $at + 1) { $flat += "`n$($pv[$at + 1].Value)\$($pv[$at].Value)`n$($pv[$at].Value)@$($pv[$at + 1].Value)" } }
+        }
         if ($any.IsMatch($flat) -or ($flat -match '%[A-Za-z]' -and $any.IsMatch([Environment]::ExpandEnvironmentVariables($flat)))) {
           $row = [ordered]@{}; $j = 0
           try { foreach ($d in @(([xml]$evt.ToXml()).Event.EventData.Data)) { $row[$(if ("$($d.Name)") { "$($d.Name)" } else { "Data$j" })] = "$($d.'#text')"; $j++ } } catch { $row['text'] = $flat }

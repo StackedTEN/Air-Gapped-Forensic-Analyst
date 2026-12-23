@@ -228,19 +228,22 @@ def case_targets(case: Case) -> dict:
     return find_targets(case)
 
 
+NO_REVIEWS = "Reviews, the customer's own domain and the list of known good things belong to an engagement and are not read here: `afa engage advice` and `afa engage blocklist` use them."
+
+
 def case_containment(case: Case) -> dict:
     """What to do to contain the incident: steps in a fixed order, each tied to the findings it rests on, and the leads to settle first. Advice only; AFA never acts."""
     from .advice import advise
     from .casebook import register_of
     reg = register_of(case)
-    return {**advise(case, reg), "findings": {f["id"]: {"statement": f["statement"], "hosts": f["hosts"], "evidence": f["evidence"][:1]} for f in reg["items"]}}
+    return {**advise(case, reg), "reviews": NO_REVIEWS, "findings": {f["id"]: {"statement": f["statement"], "hosts": f["hosts"], "evidence": f["evidence"][:1]} for f in reg["items"]}}
 
 
 def case_blocklist(case: Case) -> dict:
     """Which of the case's indicators can be blocked, which are held back for a person to look at and why, and which are only good to search for."""
     from .blocklist import build
     from .casebook import register_of
-    return build(case, register_of(case))
+    return {**build(case, register_of(case)), "reviews": NO_REVIEWS}
 
 
 def case_name_records(case: Case, address: str = "", name: str = "") -> dict:

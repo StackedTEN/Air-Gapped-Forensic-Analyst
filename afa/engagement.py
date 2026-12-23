@@ -304,9 +304,9 @@ def make_plan(s: dict, today: date | None = None) -> dict:
     sweep = f".\\collector\\Invoke-AfaSweep.ps1 -Packages .\\afa-collections -Domain {get('domain')} -CaseId {case} -Days {days} -Credential (Get-Credential)" + (f" -Exclude {quoted(exclude)}" if exclude else "")
     add("analyze", "Read what came in, and let it name the next machines", "you", "",
         "Every package is checked, then read as one case. The sweep then looks for what was found, on the other machines.", ["domain", "exclude"],
-        ["Read the list of machines before you collect from them.", "The sweep contacts nothing outside the domain you give it, and never what is excluded."] if get("domain") != UNKNOWN and fenced else
-        ["Read the list of machines before you collect from them.", "The sweep's line comes when two things are known: the domain's name, and what must never be touched."],
-        ["python -m afa.cli case --packages afa-collections --out campaign.html", "python -m afa.cli targets --packages afa-collections --out next"] + ([sweep] if get("domain") != UNKNOWN and fenced else []))
+        ["Read the list of machines before you collect from them. What you excluded is left out of it.", "The sweep contacts nothing outside the domain you give it, and never what is excluded."] if get("domain") != UNKNOWN and fenced else
+        ["Read the list of machines before you collect from them. What you excluded is left out of it.", "The sweep's line comes when two things are known: the domain's name, and what must never be touched."],
+        ["python -m afa.cli engage use <this folder> --packages afa-collections", "python -m afa.cli engage findings <this folder>", "python -m afa.cli engage targets <this folder>"] + ([sweep] if get("domain") != UNKNOWN and fenced else []))
     notes = []
     if left_out:
         notes.append(f"Left out because you excluded them: {', '.join(left_out)}. If one of them was hit, somebody has to decide about it.")

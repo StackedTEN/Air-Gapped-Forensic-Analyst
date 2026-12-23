@@ -804,8 +804,8 @@ _DUMP_Q = re.compile(r"\blsass\b.{0,60}\b(?:dump\w*|read|opened|stolen|protected
 
 # what a reboot erases: hidden processes, loaded drivers, programs without a file, open pipes and sessions
 _MACHINES = r"\b(?:hosts?|machines?|computers?|servers?|systems?)\b"
-_BLOCK = re.compile(r"\bblock[ -]?list|\b(?:what|which|should|can|to)\b.{0,40}\bblock(?:ed)?\b(?! (?:by|on)\b)")
-_CONTAIN = re.compile(r"\bcontainment\b|\b(?:we|to|i|you|be) contain(?:ed)?\s*(?:it|this|the (?:incident|attack\w*|breach|intrusion)|this \w+)?\s*(?:\?|$|now\b|first\b)|\bevict|\beradicat|\bget (?:him|them|the attacker) out\b|\bwhat (?:should|do|must) we do\b")
+_BLOCK = re.compile(r"\bblock[ -]?lists?\b|\b(?:what|which|should|can|could|must)\b.{0,40}\b(?:we|i|soc|they|to)\b.{0,12}(?<!script )\bblock\b(?! (?:by|on|logging)\b)|\b(?:indicators?|address\w*|ips?|domains?|hash\w*|iocs?)\b.{0,20}\bto block\b")
+_CONTAIN = re.compile(r"\bcontainment\b|\b(?:we|to|i|you|be) contain(?:ed)?(?: (?:it|this|the (?:incident|attack\w*|breach|intrusion)|this \w+))? ?(?:\?|$|now\b|first\b)|\b(?:to|we|how)\b.{0,12}\b(?:evict|eradicate)\b|\bget (?:him|them|the attackers?) out\b|\bwhat (?:should|do|must) we do(?: (?:now|next|first|about (?:it|this)))* ?(?:\?|$)")
 _TARGETS = re.compile(rf"{_MACHINES}(?!.{{0,40}}\b(?:attacker|intruder|they|he|she)\b).{{0,40}}\b(?:collect(?:ed)?|check(?:ed)?|triaged?|look(?:ed)? at|investigated?|examined?)\b.{{0,20}}\bnext\b|\bnext\b.{{0,20}}{_MACHINES}.{{0,30}}\b(?:collect|check|triage)|"
                       rf"{_MACHINES}(?!.{{0,40}}\b(?:logs?|events?|sysmon|memory|srum|prefetch|journal|registry)\b).{{0,40}}(?:\bwithout a package|(?:\bnot|\bnever|n't)(?: yet)?(?: been)?(?: yet)? collected|\b(?:have|has) no package|\bneeds? (?:to be collected|collecting)|\bmissing from (?:the|this) case)|\bcollect(?:ion)? targets?\b|\bwhat (?:should|do) (?:i|we) collect next")
 _VOLATILE = re.compile(r"\bhidden (?:process|thread|driver)|\brootkits?\b|\bloaded drivers?\b|\bdrivers? (?:is|are|was|were) loaded\b|\breboot\b.{0,40}\b(?:erase|lose|lost|gone|destroy)|\b(?:erase|lose|lost|gone)\b.{0,40}\breboot|\bvolatile\b"
@@ -1240,14 +1240,14 @@ class CaseOfflinePlanner:
                 parts += [f"{s['when']}: {s['do']}. {s['care']} (rests on {'; '.join(r['findings'][i]['statement'] for i in s['findings'][:2])}" + (f" and {len(s['findings']) - 2} more" if len(s["findings"]) > 2 else "") + ")" for s in r["steps"]]
                 if r["check_first"]:
                     parts.append(f"{len(r['check_first'])} lead(s) have to be settled first and give no step: {'; '.join(x['statement'] for x in r['check_first'][:5])}.")
-                parts += r["notes"]
+                parts += [*r["notes"], r["reviews"]]
             elif c.name == "case_blocklist":
                 parts.append("To block: " + ("; ".join(f"{x['value']} ({x['type']}, seen on {', '.join(x['hosts'])})" for x in r["block"][:40]) or "nothing stands well enough") + ".")
                 if r["hold"]:
                     parts.append("Held back, to be looked at first: " + "; ".join(f"{x['value']} ({', '.join(x['held'])})" for x in r["hold"][:40]) + ".")
                 if len(r["block"]) > 40 or len(r["hold"]) > 40:
                     parts.append("The lists are longer: `afa engage blocklist` writes all of it.")
-                parts.append(r["limit"])
+                parts += [r["limit"], r["reviews"]]
             elif c.name == "case_targets":
                 parts.append(_say_targets(r))
             elif c.name == "case_hunt":

@@ -18,6 +18,7 @@ from .rootcause import build_reconstruction
 from .vpn import zone_of
 
 SURE = {"high": "recorded, and other records agree or show the act itself", "medium": "recorded, with a question left open", "low": "not certain"}
+SHOWN = 12              # records of one finding in the report. It says how many more there are
 SHORT = {"high": "sure", "medium": "recorded", "low": "not certain"}
 # what belongs in a readout for people who decide. Everything else is in the report
 _KEY_KINDS = {"entry", "foothold", "hop", "admin_group_add", "dcsync", "ntds_theft", "kerberoasting", "staging", "transfer", "encryption", "esxi_prepared", "esxi_snapshots"}
@@ -52,17 +53,22 @@ def summary(case, reg: dict) -> list[str]:
     out = []
     entry = next(iter(by("entry")), None)
     n = len(case.evidence)
-    if not found:
-        return [f"Nothing in what was collected from {n} machine(s) stands as a finding. That does not prove them clean: it covers only what was collected."
-                + (f" {len(_live(reg, 'lead'))} thing(s) still have to be looked at." if _live(reg, "lead") else "")]
+    if not _broken_in(case, reg):
+        out.append(f"The records do not establish a break-in. That does not prove the {n} machine(s) clean: it covers only what was collected.")
+        out += [f"This stands out and needs an explanation: {f['plain']}." for f in found[:6]]
+        if len(found) > 6:
+            out.append(f"{len(found) - 6} more finding(s) are in the report.")
+        if leads := _live(reg, "lead"):
+            out.append(f"{len(leads)} lead(s) still have to be looked at.")
+        return out
     if entry:
-        out.append(f"The earliest activity of the attacker that was found is on {entry['hosts'][0]}. " + ("The records give the way in with high confidence." if camp["confidence"] == "high" else "The way in is not certain yet."))
+        out.append(entry["plain"] + ". " + ("The confidence in this is high." if camp["confidence"] == "high" else f"This is not certain yet: the confidence is {camp['confidence']}."))
     else:
         out.append("Where it began is not known.")
     hops = by("hop")
     if hops:
         reached = list(dict.fromkeys(f["dest"] for f in hops))
-        out.append(f"From there the attacker reached {_names(reached)}, with the account(s) {_names(list(dict.fromkeys(f['account'] for f in hops)))}.")
+        out.append(("From there the" if entry else "The") + f" attacker reached {_names(reached)}, with the account(s) {_names(list(dict.fromkeys(f['account'] for f in hops)))}.")
     if f := by("dcsync") + tech("T1003.003"):
         out.append(f"The records on {_names(sorted({h for x in f for h in x['hosts']}))} show that the passwords of the whole domain were asked for or copied. They have to be treated as known.")
     if f := by("transfer"):
@@ -80,13 +86,27 @@ def summary(case, reg: dict) -> list[str]:
     return out
 
 
+def _broken_in(case, reg: dict) -> bool:
+    """Is there a machine whose records say more than that something stands out?"""
+    word = {h["host"]: h["verdict"] for h in case.campaign["hosts"]}
+    return any(f["kind"] in ("entry", "foothold", "hop", "encryption", "transfer", "dcsync", "ntds_theft", "esxi_prepared") or any(word.get(h) in ("confirmed", "likely") for h in f["hosts"]) for f in _live(reg, "finding"))
+
+
+def checks(folder, reg: dict, requests: dict | None = None, rehash: bool = False) -> tuple[list[str], dict]:
+    """What is wrong with the lists of this case, for the readout and the report alike, and the evidence register's own check."""
+    path = Path(folder) / "evidence-register.jsonl" if folder else None
+    chain = verify_chain(path, rehash=rehash) if path and path.exists() else {"ok": True, "chain_problems": [], "files_changed": [], "files_missing": []}
+    return [*chain["chain_problems"], *[f"changed after it arrived: {p}" for p in chain["files_changed"]], *[f"not in its place, so it could not be hashed again: {p}" for p in chain["files_missing"]],
+            *reg["problems"], *(requests or {}).get("problems", [])], chain
+
+
 def _key(reg: dict) -> list[dict]:
     return [f for f in _live(reg, "finding") if f["ts"] and (f["kind"] in _KEY_KINDS or set(f["techniques"]) & _KEY_TECHNIQUES)]
 
 
 def _open_points(case, reg: dict, requests: dict | None, scope: dict | None) -> list[str]:
     camp, out = case.campaign, []
-    if camp["confidence"] != "high":
+    if camp["confidence"] != "high" and _broken_in(case, reg):
         out.append(f"How it began: the confidence is {camp['confidence']}.")
     if camp.get("rejected"):
         out.append(f"{len(camp['rejected'])} collection(s) failed the check of their hashes and were not used.")
@@ -104,10 +124,9 @@ def _open_points(case, reg: dict, requests: dict | None, scope: dict | None) -> 
 
 
 def readout_blocks(case, reg: dict, advice: dict, requests: dict | None = None, scope: dict | None = None, zone: str = "", made: str = "") -> list[tuple]:
-    """One or two pages for the people who decide: what happened, what is open, what to decide."""
+    """A few pages for the people who decide: what happened, what is open, what to decide."""
     show, name = _clock(zone)
-    camp = case.campaign
-    out: list[tuple] = [("title", f"Where we stand, case {camp['case_id']}"), ("small", f"As of {made or _now()} UTC, from the records of {len(case.evidence)} machine(s). Times below are in {name}.")]
+    out: list[tuple] = [("title", f"Where we stand, case {_number(case, scope)}"), ("small", f"As of {made or _now()} UTC, from the records of {len(case.evidence)} machine(s). Times below are in {name}.")]
     out += [("h1", "In short")] + [("p", s) for s in summary(case, reg)]
     key = _key(reg)
     if key:
@@ -121,9 +140,18 @@ def readout_blocks(case, reg: dict, advice: dict, requests: dict | None = None, 
     if now:
         out += [("h1", "What to decide now"), ("p", "These belong together. Done one by one, they warn the attacker.")] + [("num", s["do"] + ".", i) for i, s in enumerate(now, 1)]
     later = [s for s in advice["steps"] if s["when"] == BEFORE]
+    middle = [s for s in advice["steps"] if s["when"] == AFTER]
+    if middle:
+        out += [("h2", "After the evidence is saved")] + [("li", s["do"] + ".") for s in middle]
     if later:
         out += [("h2", "Before anything is restored")] + [("li", s["do"] + ".") for s in later]
+    if not advice["steps"]:
+        out += [("h1", "What to decide now"), ("p", " ".join(advice["notes"]))]
     return out
+
+
+def _number(case, scope: dict | None) -> str:
+    return (scope or {}).get("case_id") or case.campaign["case_id"]
 
 
 def _now() -> str:
@@ -131,10 +159,12 @@ def _now() -> str:
 
 
 def draft(reg: dict, problems: list[str]) -> str:
-    """What the report says of its own state, on every page. '' when every finding was reviewed and every list is whole."""
+    """What the readout and the report say of their own state, on every page. '' only when every finding was reviewed, every list is whole and a person has signed the case as it is now."""
     if problems:
-        return "DRAFT: a list of this case was changed after it was written. See \"Evidence and method\"."
-    return f"DRAFT: {reg['to_review']} of {reg['count']} finding(s) and leads not reviewed yet" if reg["to_review"] else ""
+        return "DRAFT: a check of this case's lists or files failed. The report says which."
+    if reg["to_review"]:
+        return f"DRAFT: {reg['to_review']} of {reg['count']} finding(s) and leads not reviewed yet"
+    return "" if reg["signed"] else "DRAFT: nobody has signed off the case as it is now"
 
 
 def report_blocks(case, reg: dict, advice: dict, blocks: dict, folder=None, requests: dict | None = None, scope: dict | None = None, zone: str = "", made: str = "", rehash: bool = False) -> tuple[list[tuple], str]:
@@ -142,13 +172,11 @@ def report_blocks(case, reg: dict, advice: dict, blocks: dict, folder=None, requ
     from . import __version__
     show, name = _clock(zone)
     camp, made = case.campaign, made or _now()
-    path = Path(folder) / "evidence-register.jsonl" if folder else None
-    arrived = read(path) if path else []
-    chain = verify_chain(path, rehash=rehash) if arrived else {"ok": True, "chain_problems": [], "files_changed": [], "files_missing": []}
-    problems = [*chain["chain_problems"], *[f"changed after it arrived: {p}" for p in chain["files_changed"]], *reg["problems"], *(requests or {}).get("problems", [])]
+    arrived = read(Path(folder) / "evidence-register.jsonl") if folder else []
+    problems, chain = checks(folder, reg, requests, rehash)
     customer = (scope or {}).get("customer", "")
     found, leads = _live(reg, "finding"), _live(reg, "lead")
-    out: list[tuple] = [("title", f"Incident report, case {camp['case_id']}"),
+    out: list[tuple] = [("title", f"Incident report, case {_number(case, scope)}"),
                         ("p", (f"For {customer}. " if customer else "") + f"As of {made} UTC. Times are in {name}, unless a line quotes a record: records are in UTC."),
                         ("h1", "1. Summary"), *[("p", s) for s in summary(case, reg)],
                         ("p", f"The report rests on {len(case.evidence)} machine(s), {len(found)} finding(s) and {len(leads)} open lead(s). A finding is something that the records show. A lead also fits everyday work, and is no accusation."),
@@ -162,11 +190,12 @@ def report_blocks(case, reg: dict, advice: dict, blocks: dict, folder=None, requ
     for f in found:
         out += [("h2", f"{f['id']}  {f['plain'][:1].upper()}{f['plain'][1:]}"), ("p", f["statement"] + "."),
                 ("small", f"{show(f['ts'])}  |  {', '.join(f['hosts'])}  |  confidence: {f['confidence']} ({f['because'].rstrip('.')})" + (f"  |  MITRE ATT&CK {', '.join(f['techniques'])}" if f["techniques"] else "")),
-                *([("p", f"What speaks against it, or is left open: {f['caveat']}")] if f["caveat"] else []), *[("code", e) for e in f["evidence"]], ("small", _reviewed(f))]
+                *([("p", f"What speaks against it, or is left open: {f['caveat']}")] if f["caveat"] else []), *[("code", e) for e in f["evidence"][:SHOWN]], *([("small", f"{f['records'] - SHOWN} more record(s) belong to it: afa engage findings --show {f['id']}")] if f["records"] > SHOWN else []), ("small", _reviewed(f))]
     if not found:
         out.append(("p", "None."))
     out.append(("h1", "5. Leads: to be settled"))
     out.append(("table", ["No.", "What the records show", "What would settle it", "Reviewed"], [[f["id"], f"{show(f['ts'])}  {f['statement']}. {f['caveat']}\n{f['evidence'][0] if f['evidence'] else ''}", "; ".join(f["needs"]), _reviewed(f)] for f in leads], [4, 11, 6, 4]) if leads else ("p", "None."))
+    out.append(("small", reg["not_here"]))
     aside = [f for f in reg["items"] if f["set_aside"]]
     if aside:
         out += [("h2", "Set aside after a review"), ("table", ["No.", "What it was", "Why it was set aside"], [[f["id"], f["statement"], f"{f['review']['reason']} ({f['review']['by']}, {f['review']['at']})"] for f in aside], [3, 9, 8])]
@@ -194,7 +223,9 @@ def report_blocks(case, reg: dict, advice: dict, blocks: dict, folder=None, requ
     out += [("h2", "For the whole case")] + [("li", n) for n in camp["notes"]] if camp["notes"] else []
 
     out += [("h1", "9. Evidence and method"), ("p", f"The Air-Gapped Forensic Analyst {__version__} read the collections below, offline. Every collection carries a list of the SHA-256 of its files, and each was checked against it before anything was read. "
-             "The findings come from fixed rules. No language model wrote or judged anything in this report.")]
+             "The findings come from fixed rules. No language model wrote or judged anything in this report."), ("p", f"Signed off by {reg['signed']['by']} on {reg['signed']['at']}." + (f" {reg['signed']['reason']}" if reg["signed"]["reason"] else "") if reg["signed"] else "Nobody has signed off the case as it is now.")]
+    if camp["case_id"] != _number(case, scope):
+        out.append(("note", f"The collections were made under the number {camp['case_id']}, and this report is for {_number(case, scope)}."))
     rows = []
     for h in camp["hosts"]:
         m, c = h["manifest"], (h["manifest"].get("collection") or {})
@@ -215,7 +246,7 @@ def report_blocks(case, reg: dict, advice: dict, blocks: dict, folder=None, requ
         if reg["last_entry"]:
             out.append(("p", f"The list of reviews ends with entry {reg['last_entry']}."))
     if problems:
-        out += [("note", "These checks failed: " + "; ".join(problems))]
+        out.append(("note", "These checks failed: " + "; ".join(problems)))
     if requests and requests["items"]:
         out += [("h2", "What was asked for"), ("table", ["No.", "What", "State"], [[r["id"], r["what"], r["state_text"] + (f": {r['history'][-1]['note']}" if r["state"] == "unavailable" else "")] for r in requests["items"]], [2, 12, 6])]
     return out, draft(reg, problems)

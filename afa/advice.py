@@ -29,14 +29,22 @@ def advise(case, register: dict) -> dict:
             steps.append({"n": len(steps) + 1, "when": when, "do": do, "why": why, "care": care, "details": list(dict.fromkeys(d for d in details if d)), "source": source,
                           "findings": [f["id"] for f in rests], "hosts": sorted({h for f in rests for h in f["hosts"]})})
 
+    def rows(fs: list[dict], most: int = 40) -> list[str]:
+        every = list(dict.fromkeys(e for f in fs for e in f["evidence"]))
+        return every[:most] + ([f"{len(every) - most} more: afa engage findings --show {fs[0]['id']}" + (f" (and {', '.join(f['id'] for f in fs[1:])})" if len(fs) > 1 else "")] if len(every) > most else [])
+
     has = lambda *t: [f for f in found if set(f["techniques"]) & set(t)]
     kind = lambda *k: [f for f in found if f["kind"] in k]
     camp = case.campaign
     views = {h["host"]: h for h in camp["hosts"]}
     # machines with malicious activity: a hop's source and target, the entry, a foothold, and what the rules found on a host that is more than "possible"
-    hit = [f for f in found if f["kind"] in ("entry", "foothold", "hop", "encryption", "transfer") or set(f["techniques"]) & _REBUILD and any(views.get(h, {}).get("verdict") in ("confirmed", "likely") for h in f["hosts"])]
+    firm = lambda f: any(views.get(h, {}).get("verdict") in ("confirmed", "likely") for h in f["hosts"])
+    hit = [f for f in found if f["kind"] in ("entry", "foothold", "hop", "encryption", "transfer") or set(f["techniques"]) & _REBUILD and firm(f)]
     # a machine is on the list by its own records, not because it shares a line with another one
-    machines = sorted({h for f in hit for h in f["hosts"] if h in views and (f["kind"] != "technique" or views[h]["verdict"] in ("confirmed", "likely"))})
+    machines = sorted({h for f in hit for h in f["hosts"] if h in views})
+    # one thing that stands out on a machine where nothing else does is a question, not a reason to switch something off
+    unsure = [f for f in found if f["kind"] == "technique" and not set(f["hosts"]) & set(machines)]
+    found = [f for f in found if f not in unsure]
     dcs = [h for h in machines if (case.evidence[h].host_meta or {}).get("domain_role") in (4, 5)]
     if machines:
         add(TOGETHER, f"Take these machines off the network and leave them switched on: {', '.join(machines)}", "The records show malicious activity on them. Switched off, they lose what is only in memory.", hit,
@@ -50,8 +58,9 @@ def advise(case, register: dict) -> dict:
     add(TOGETHER, f"Lock these accounts or change their passwords, and end their sessions: {', '.join(dict.fromkeys(names))}" if names else "Lock the accounts that were used", "They were used to move between machines, to raise rights or to ask for other accounts' secrets.", used,
         "A service account stops the service that uses it. Find out first where it is used, and have the new password ready there.")
     new = [*has("T1136.001"), *[f for f in kind("admin_group_add") if f.get("account")]]
-    add(TOGETHER, "Disable the accounts that were made during the break-in, and take them out of the administrators' groups", "A new account is a way back in.", new, "Disable, do not delete: the account's own number (SID) helps to read old logs. Ask first whether one of them was set up on purpose.",
-        [e for f in has("T1136.001") for e in f["evidence"]])
+    made = list(dict.fromkeys(a.split("\\")[-1] for f in new for a in f.get("accounts", []) or [f.get("account", "")] if a))
+    add(TOGETHER, f"Disable the accounts that were made or raised during the break-in, and take them out of the administrators' groups: {', '.join(made)}", "A new account is a way back in.", new, "Disable, do not delete: the account's own number (SID) helps to read old logs. Ask first whether one of them was set up on purpose.",
+        rows(has("T1136.001")))
     dump = [f for f in found if f.get("group") == "lsass"] + [f for f in has("T1003") if f.get("group") != "lsass"]
     risk = [a for f in dump for a in f.get("at_risk", [])]
     add(TOGETHER, "Change the passwords of everyone who was logged on where passwords may have been taken from memory" + (f": {', '.join(dict.fromkeys(risk))}" if risk else ""), "On these machines, a program opened the part of Windows that holds the passwords of logged-on users.", dump,
@@ -59,10 +68,14 @@ def advise(case, register: dict) -> dict:
     roast = kind("kerberoasting")
     add(TOGETHER, "Give these service accounts new, long passwords (25 characters or more): " + ", ".join(dict.fromkeys(s for f in roast for s in f.get("services", []))), "Tickets for them were requested in bulk. A short password can be guessed from such a ticket, away from your network.", roast, "Change each one together with the service that uses it.")
     domain = [*kind("dcsync"), *has("T1003.003")]
-    add(BEFORE, "Treat every password in the domain as known: change the password of the account krbtgt twice, then those of all administrators, then everyone's", "The records show somebody taking, or asking for, the domain's own secrets. With them an attacker can make himself a valid ticket at any time.", list({f["id"]: f for f in domain}.values()),
-        "Microsoft says to wait 10 hours between the two changes of krbtgt, and longer if your tickets are valid for longer. Do this when the attacker's other ways in are closed, or he takes the new ones as well.", source=SOURCES["krbtgt"])
+    on_dc = [f for f in hit if set(f["hosts"]) & set(dcs)] if not domain else []
+    if on_dc:
+        add(BEFORE, "Treat every password in the domain as known: change the password of the account krbtgt twice, then those of all administrators, then everyone's", f"The attacker's activity is on {', '.join(dcs)}, a domain controller. Every password of the domain is stored there. No record shows that they were taken, and none can show that they were not.", on_dc,
+            "Microsoft says to wait 10 hours between the two changes of krbtgt, and longer if your tickets are valid for longer. Do this when the attacker's other ways in are closed.", source=SOURCES["krbtgt"])
+    add(BEFORE, "Treat every password in the domain as known: change the password of the account krbtgt twice, then those of all administrators, then everyone's", "The records show somebody taking, or asking for, the domain's own secrets. With them, an attacker can make valid tickets at any time.", list({f["id"]: f for f in domain}.values()),
+        "Microsoft says to wait 10 hours between the two changes of krbtgt, and longer if your tickets are valid for longer. Do this when the attacker's other ways in are closed, or the new ones are taken as well.", source=SOURCES["krbtgt"])
     stay = [f for f in found if set(f["techniques"]) & _PERSIST]
-    add(AFTER, "Remove what starts the attacker's programs by itself", "These entries start a program again after a restart or a logon.", stay, "Export each entry before you remove it. The same entry can be on machines that were not collected: search for it with `afa sweep`.", [e for f in stay for e in f["evidence"]][:20])
+    add(AFTER, "Remove what starts the attacker's programs by itself", "These entries start a program again after a restart or a logon.", stay, "Export each entry before you remove it, and check that it is not one of your own: a rule matched it. The same entry can be on machines that were not collected: search for it with `afa sweep`.", rows(stay))
     add(AFTER, f"Rebuild these machines from known good media instead of cleaning them: {', '.join(machines)}", "A program that ran with an administrator's rights can have changed anything, also where nothing was found.", hit if machines else [], "Keep the old disks or a copy until the report is accepted." + (f" For {', '.join(dcs)}, promote a new domain controller from a clean one, and never restore an old image over it." if dcs else ""))
     enc = kind("encryption")
     add(AFTER, "Keep the encrypted files and the note", "They show which program did it, and a way to decrypt them may appear later.", enc, "Do not restore over them.")
@@ -73,15 +86,16 @@ def advise(case, register: dict) -> dict:
     start = kind("entry")
     add(BEFORE, "Close the way in", "As long as it is open, everything else is undone again." + (" The start is not certain here: " + camp["root_cause"] if camp["confidence"] != "high" else " " + camp["root_cause"]), start, "VPN and mail logs settle it where these records do not. Until then, count every way in from outside as open: ask for a second factor on all of them.")
     if hit:
-        add(BEFORE, "Check a backup before you restore it", "It can hold the attacker's program, if it was made after the first activity" + (f" ({camp['entry_ts']})." if camp.get("entry_ts") else "."), hit, "Restore into a separate network first and look there.")
+        add(BEFORE, "Check a backup before you restore it", "One that was made after the attackers came in can hold their program. The earliest activity that was found is " + (f"from {camp['entry_ts']}" if camp.get("entry_ts") else "not dated") + ", and they may have been there before.", hit, "Restore into a separate network first and look there.")
     order = [TOGETHER, AFTER, BEFORE]
     steps.sort(key=lambda s: order.index(s["when"]))
     for i, s in enumerate(steps, 1):
         s["n"] = i
     first = [{"id": f["id"], "statement": f["statement"], "needs": f["needs"], "hosts": f["hosts"]} for f in live if f["level"] == "lead"]
+    first += [{"id": f["id"], "statement": f["statement"], "needs": ["whether it belongs there: nothing else on this machine speaks for an attack"], "hosts": f["hosts"]} for f in unsure]
     # what is lost when a machine is taken down now
     unsaved = [h for h in machines if from_manifest(views[h]["manifest"]).get("state") != "captured"]
     notes = [f"The memory of {', '.join(unsaved)} was not captured by AFA. If you want it, take it before these machines are switched off or rebuilt."] if unsaved else []
     if not steps:
-        notes.append("No finding stands, so there is no step to take from these records. That does not prove the machines clean.")
+        notes.append("The records give no reason to switch anything off. That does not prove the machines clean.")
     return {"count": len(steps), "steps": steps, "check_first": first, "notes": notes, "note": NOTE}

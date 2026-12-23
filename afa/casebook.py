@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from . import timeutil
 from .engagement import append
 from .exfil import staging_exfiltration
+from .livemem import live_memory
 from .lsass import lsass_dump
 from .privesc import privilege_escalation
 from .procmem import process_memory
@@ -25,9 +27,15 @@ from .ransom import encryption_activity
 from .register import read
 from .register import verify as verify_chain
 from .rootcause import build_reconstruction
+from .tools import _e as _event_line
+from .tools import map_attack
+from .volatile import volatile_state
 
 DECISIONS = {"confirmed": "confirmed", "dismissed": "set aside", "open": "needs more work"}
-SHOWN = 12              # evidence lines kept for each finding; the campaign report has all of them
+KEPT = 2000             # evidence lines kept for each finding. `records` counts all of them, and a page that shows fewer says so
+# techniques that a program's place alone is enough for: on a machine where nothing else speaks, they are leads
+_PLACE = {"T1204.002", "T1036.005", "T1071.001"}
+NOT_HERE = "Rare items and what the hunt found are leads with pages of their own (`afa stack`, `afa hunt`) and are not in this register."
 
 # what a technique means for somebody who does not know the names. Only what its rule shows, never what usually follows
 PLAIN = {
@@ -53,12 +61,34 @@ def _id(*key) -> str:
 
 
 def _digest(f: dict) -> str:
-    body = {k: f[k] for k in ("level", "confidence", "statement", "hosts", "evidence", "techniques", "needs", "caveat")}
+    body = {**{k: f[k] for k in ("level", "confidence", "statement", "hosts", "techniques", "needs", "caveat", "records")}, "evidence": sorted("; ".join(sorted(e.split("; "))) for e in f["evidence"])}         # not in the order in which folders were read
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest().upper()
+
+
+def _cause(root_cause: str, sure: bool) -> str:
+    """How it began, in the words of the root cause and without its addresses and times."""
+    m = re.match(r"Most likely root cause: (.{3,200}?)(?: \(\w+://[^)]*\)| at \d{4}-|\. |, then )", root_cause)
+    return "" if not m or not sure or "unknown" in m.group(1) else f". Most likely it began with {m.group(1)}"
 
 
 def plain(tid: str, name: str = "") -> str:
     return PLAIN.get(tid) or PLAIN.get(tid.split(".")[0]) or (name.split(":")[-1].strip() if name else tid)
+
+
+def _accounts(ev, host: str, word: str, began: str, used: set, add) -> None:
+    """Accounts that were created. It belongs to the attack only when the machine was hit and it happened after the attack began, or when an account of the attack made it. Helpdesks create accounts every day."""
+    mine, other = [], []
+    for e in ev.events:
+        if e.get("event_id") == 4720:
+            after = bool(began and e.get("ts")) and timeutil.key(e["ts"]) >= timeutil.key(began)
+            by = str(e.get("subject_user") or "").split("\\")[-1].lower()
+            (mine if after and (word in ("confirmed", "likely") or by in used) else other).append(e)
+    for rows, level in ((mine, "finding"), (other, "lead")):
+        if rows:
+            names = list(dict.fromkeys(str(e.get("user") or "").split("\\")[-1] or "an account without a name" for e in rows))
+            add(("T1136.001", host, level), "account", level, f"{len(names)} user account(s) were created on {host}: {', '.join(names[:20])}" + (f" and {len(names) - 20} more" if len(names) > 20 else ""), f"On {host}, a new user account was created: {', '.join(names[:5])}" + (f" and {len(names) - 5} more" if len(names) > 5 else ""),
+                [host], [_event_line(e) for e in rows], timeutil.earliest([e["ts"] for e in rows if e.get("ts")]), ["T1136.001"], "medium", "The account is in the records, and it was made after the first activity. Who asked for it is not.",
+                "" if level == "finding" else "Accounts are created every day.", [] if level == "finding" else ["who asked for the account"], accounts=names, about="T1136.001")
 
 
 def find_all(case) -> list[dict]:
@@ -74,9 +104,10 @@ def find_all(case) -> list[dict]:
                 return
             fid += "X"
         if level == "lead":
-            confidence, because = "low", "The records also fit ordinary use."
+            confidence, because, techniques = "low", "The records also fit ordinary use.", ()
+        lines = list(dict.fromkeys(str(e) for e in evidence if e))
         out[fid] = {"id": fid, "kind": kind, "level": level, "ts": ts or "", "statement": statement.strip().rstrip("."), "plain": simple.strip().rstrip("."), "hosts": list(hosts), "techniques": [t for t in techniques if t],
-                    "evidence": list(dict.fromkeys(str(e) for e in evidence if e))[:SHOWN], "confidence": confidence, "because": because, "caveat": caveat, "needs": list(needs), "_key": (kind, *key), **more}
+                    "evidence": lines[:KEPT], "records": len(lines), "confidence": confidence, "because": because, "caveat": caveat, "needs": list(needs), "_key": (kind, *key), **more}
 
     # how it began
     views = {h["host"]: h for h in camp["hosts"]}
@@ -84,7 +115,7 @@ def find_all(case) -> list[dict]:
     if entry and entry.get("compromised"):
         sure = entry["verdict"] in ("confirmed", "likely")
         chain = build_reconstruction(case.evidence[entry["host"]])["chain"]
-        add(("entry",), "entry", "finding" if sure else "lead", camp["root_cause"], f"The earliest activity that was found is on {entry['host']}", [entry["host"]], [e for s in chain[:2] for e in s["evidence"]],
+        add(("entry",), "entry", "finding" if sure else "lead", camp["root_cause"], f"The earliest activity that was found is on {entry['host']}" + _cause(entry["root_cause"], sure), [entry["host"]], [e for s in chain[:2] for e in s["evidence"]],
             camp.get("entry_ts", ""), (), camp["confidence"], "As the analysis gives it for the start of the case. What was not collected is listed with the gaps.",
             needs=[] if sure else ["what the program is that ran there"])
     for host in camp.get("other_footholds", []):
@@ -94,7 +125,6 @@ def find_all(case) -> list[dict]:
             [e for s in build_reconstruction(case.evidence[host])["chain"][:2] for e in s["evidence"]], h.get("attack_start", ""), (), "medium", "The activity is recorded. The way in is not.", needs=[] if sure else ["what the program is that ran there"])
 
     # each step from machine to machine
-    covered: dict[str, set] = {}
     where: dict[tuple, str] = {}
     for s in camp["pivot_chain"]:
         if s["kind"] != "pivot":
@@ -109,7 +139,6 @@ def find_all(case) -> list[dict]:
         fid = _id("hop", s["from"], s["to"], s["account"], s.get("logon_type", ""))
         for t in ids:
             if t:
-                covered.setdefault(t, set()).add(s["to"])
                 where.setdefault((t, s["to"]), fid)
 
     # what the rules found on each host
@@ -119,13 +148,13 @@ def find_all(case) -> list[dict]:
             "medium" if i.get("caveat") else "high", "The records show the act itself." + (" What it does not settle stands beside it." if i.get("caveat") else ""), i.get("caveat", ""), i.get("needs", []), group=group,
             **{k: i[k] for k in ("account", "by", "path", "remote", "services") if k in i})
         if tid:
-            covered.setdefault(tid, set()).add(host)
             where.setdefault((tid, host), _id(i["kind"], host, i["evidence"][0] if i["evidence"] else i["statement"]))
 
     risk: dict[str, list] = {}
     for host, ev in sorted(case.evidence.items()):
         esc, exf, enc, lsa, mem = privilege_escalation(ev), staging_exfiltration(ev), encryption_activity(ev), lsass_dump(ev), process_memory(ev)
-        for group, items in (("escalation", esc["items"]), ("exfiltration", exf["items"]), ("encryption", enc["items"]), ("lsass", lsa["items"]), ("memory", mem.get("items", []))):
+        live, gone = live_memory(ev), volatile_state(ev)
+        for group, items in (("escalation", esc["items"]), ("exfiltration", exf["items"]), ("encryption", enc["items"]), ("lsass", lsa["items"]), ("memory", mem.get("items", [])), ("memory", live.get("items", [])), ("volatile", gone.get("items", []))):
             for i in items:
                 rule(host, i, group)
         if lsa["reset"] and lsa["accounts_at_risk"]:
@@ -138,18 +167,26 @@ def find_all(case) -> list[dict]:
             for i in [*h.get("findings", []), *h.get("leads", [])]:
                 rule(h["host"], i, section)
 
-    # every technique that has evidence and is not one of the above already
-    for t in camp["attack"]["techniques"]:
-        done = covered.get(t["id"], set())
-        left = [h for h in t["hosts"] if h not in done]
-        for h in done:                              # its other records go to the finding that has it
-            f = out.get(where.get((t["id"], h), ""))
-            if f:
-                f["evidence"] = list(dict.fromkeys([*f["evidence"], *[e for e in t["evidence"] if e.startswith(f"[{h}]") and not any(e.endswith(x) for x in f["evidence"])]]))[:SHOWN]
-        if left:
-            rows = [e for e in t["evidence"] if any(e.startswith(f"[{h}]") for h in left)] or t["evidence"]
-            add((t["id"],), "technique", "finding", f"{t['name']} on {', '.join(left)}", f"On {', '.join(left)}, {plain(t['id'], t['name'])}", left, rows, t["first_seen"] if len(left) == len(t["hosts"]) else timeutil.earliest([x for e in rows for x, _ in timeutil.find_all(e)]), [t["id"]],
-                "medium", "A rule matched these records. Each can be looked up.")
+    # every technique that has evidence and is not one of the above already, for each machine by itself
+    began, used = camp.get("entry_ts") or "", {f["account"].lower() for f in out.values() if f["kind"] == "hop"}
+    for host, ev in sorted(case.evidence.items()):
+        word = views[host]["verdict"]
+        for t in map_attack(ev, KEPT)["techniques"]:
+            tid, rows = t["id"], t["evidence"]
+            if have := out.get(where.get((tid, host), "")):       # its other records go to the finding that has it
+                have["evidence"] = [*have["evidence"], *[e for e in rows if not any(e.endswith(x) for x in have["evidence"])]][:KEPT]
+                have["records"] = max(have["records"], len(have["evidence"]))
+                continue
+            if tid == "T1136.001":
+                _accounts(ev, host, word, began, used, add)
+                continue
+            alone = word == "possible" and tid in _PLACE
+            add((tid, host), "technique", "lead" if alone else "finding", f"{t['name']} on {host}", f"On {host}, " + ("a program ran from a folder where installers work too" + (" and was connected to an outside address" if tid == "T1071.001" else "") if alone else plain(tid, t["name"])), [host], rows,
+                t["first_seen"], [tid], "medium", "A rule matched these records. Each can be looked up.", "Only the program's folder speaks against it." if alone else "", ["what the program is, and who installed it"] if alone else [], about=tid)
+    # what a reused account asked a domain controller for, where nobody has collected yet
+    for x in camp.get("tickets_beyond", []):
+        add((x["account"], x["service"], x["dc"]), "ticket", "lead", f"{x['account']} asked for a ticket to {x['service'].rstrip('$')}. {x['reason']}", f"The account {x['account']} may have been used on {x['service'].rstrip('$')} too", [x["dc"]], [x["evidence"]], x["ts"],
+            needs=[f"a collection of {x['service'].rstrip('$')}"], account=x["account"])
     # a compromised host used an account against another one, and nothing there answers it
     for x in camp.get("unconfirmed_lateral", []):
         if x.get("source_compromised"):
@@ -175,6 +212,27 @@ def review(folder, findings: list[dict], fid: str, decision: str, by: str, reaso
     return append(Path(folder) / "reviews.jsonl", [{"finding": f["id"], "decision": decision, "by": by.strip(), "reason": " ".join(reason.split()), "digest": f["digest"], "statement": f["statement"]}])[0]
 
 
+WHOLE = "CASE"
+
+
+def _whole(case, items: list[dict]) -> str:
+    """One hash for everything a person signs: the findings, the machines and the collections that were refused."""
+    body = [sorted(f["digest"] for f in items), sorted(case.evidence), sorted(str(r["reason"]) for r in case.campaign.get("rejected", []))]
+    return hashlib.sha256(json.dumps(body).encode("utf-8")).hexdigest().upper()
+
+
+def sign_off(folder, case, by: str, note: str = "") -> dict:
+    """A person says that the case was looked at as a whole. It holds until a finding, a machine or a review changes it."""
+    reg = register_of(case, folder)
+    if reg["problems"]:
+        raise ValueError("the list of reviews was changed after it was written")
+    if reg["to_review"]:
+        raise ValueError(f"{reg['to_review']} finding(s) or lead(s) are not reviewed yet: afa engage findings shows them")
+    if not by.strip():
+        raise ValueError("a sign-off needs the name of the person who gives it (--by)")
+    return append(Path(folder) / "reviews.jsonl", [{"finding": WHOLE, "decision": "confirmed", "by": by.strip(), "reason": " ".join(note.split()), "digest": _whole(case, reg["items"]), "statement": f"{reg['count']} finding(s) and leads on {len(case.evidence)} machine(s)"}])[0]
+
+
 def register_of(case, folder=None) -> dict:
     """The findings with what people decided about them. Without a folder, nobody has."""
     items = find_all(case)
@@ -182,17 +240,22 @@ def register_of(case, folder=None) -> dict:
     rows = read(path) if path else []
     problems = verify_chain(path)["chain_problems"] if rows else []
     last: dict[str, dict] = {}
+    signed = None
     for r in rows:
-        last[r["finding"]] = r
+        if r["finding"] == WHOLE:
+            signed = r
+        else:
+            last[r["finding"]] = r
     for f in items:
         r = last.pop(f["id"], None)
         f["review"] = {k: r[k] for k in ("decision", "by", "at", "reason")} if r else {}
         f["stale"] = bool(r) and r["digest"] != f["digest"]
         f["status"] = ("not reviewed" if not r else DECISIONS[r["decision"]] + f" by {r['by']}" + (", for an older version of it" if f["stale"] else ""))
-        # a decision about an older version does not take a finding out of the report
-        f["set_aside"] = bool(r) and r["decision"] == "dismissed" and not f["stale"]
+        # a decision about an older version, or from a list that somebody changed, does not take a finding out of the report
+        f["set_aside"] = bool(r) and r["decision"] == "dismissed" and not f["stale"] and not problems
     live = [f for f in items if not f["set_aside"]]
+    whole = _whole(case, items)
     return {"case_id": case.campaign["case_id"], "count": len(items), "items": items, "findings": sum(f["level"] == "finding" for f in live), "leads": sum(f["level"] == "lead" for f in live),
             "set_aside": len(items) - len(live), "to_review": sum(not f["review"] or f["stale"] or f["review"]["decision"] == "open" for f in items),
-            "gone": [{"id": k, "statement": r["statement"], "decision": DECISIONS[r["decision"]], "by": r["by"], "at": r["at"]} for k, r in last.items()], "problems": problems,
+            "gone": [{"id": k, "statement": r["statement"], "decision": DECISIONS[r["decision"]], "by": r["by"], "at": r["at"]} for k, r in last.items()], "problems": problems, "signed": {k: signed[k] for k in ("by", "at", "reason")} if signed and signed["digest"] == whole and not problems else {}, "not_here": NOT_HERE,
             "last_entry": rows[-1]["entry_sha256"] if rows else ""}

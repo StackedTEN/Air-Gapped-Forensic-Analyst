@@ -190,8 +190,13 @@ def create_app(source: dict | None = None):
         from .advice import advise
         from .blocklist import build
         from .casebook import register_of
-        reg = register_of(_case(), source.get("engagement"))
-        return {"register": reg, "advice": advise(_case(), reg), "blocks": build(_case(), reg), "engagement": bool(source.get("engagement"))}
+        folder, own, good = source.get("engagement"), "", None
+        if folder:                      # the same list of known good things, and the same own domain, as the commands use
+            from .engagement import UNKNOWN, scope
+            own = (scope(folder)["answers"].get("domain") or {}).get("value", "")
+            own, good = "" if own == UNKNOWN else own, Path(folder) / "known-good.txt"
+        reg = register_of(_case(), folder)
+        return {"register": reg, "advice": advise(_case(), reg), "blocks": build(_case(), reg, good if good and good.exists() else None, own), "engagement": bool(folder)}
 
     @lru_cache(maxsize=64)
     def _host_view(name: str):

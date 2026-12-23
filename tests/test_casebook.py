@@ -9,7 +9,7 @@ import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
-from test_afa import _pkg
+from test_afa import _pkg, _rehash_manifest
 from test_engagement import pdf_text
 from typer.testing import CliRunner
 
@@ -59,8 +59,9 @@ class TestFindings:
     def test_everything_the_analysis_mapped_is_in_it_once(self, sample):
         reg = casebook.register_of(sample)
         for t in sample.campaign["attack"]["techniques"]:
-            rows = by_technique(reg, t["id"])
+            rows = [f for f in reg["items"] if t["id"] in [*f["techniques"], f.get("about")]]
             assert rows and {h for f in rows for h in f["hosts"]} >= set(t["hosts"]), t["id"]
+            assert all(len([h for h in f["hosts"]]) == 1 or f["kind"] == "hop" for f in rows)
         assert len({f["id"] for f in reg["items"]}) == reg["count"]
         assert [f["dest"] for f in of(reg, "hop")] == ["DB-02", "DC-01"]
 
@@ -94,6 +95,83 @@ class TestFindings:
         assert sorted(f["statement"] for f in rows) == ["a", "b"] and len({f["id"] for f in rows}) == 2
 
 
+class TestCalibration:
+    """What is ordinary must not turn into a step, a block or a break-in."""
+
+    def _new_account(self, tmp_path, **kw):
+        return one_host(tmp_path, events=[ev(4720, user="new.employee", detail="A user account was created: new.employee", **kw)])
+
+    def test_a_new_employee_is_no_break_in(self, tmp_path):
+        case = self._new_account(tmp_path)
+        reg = casebook.register_of(case)
+        a = advise(case, reg)
+        assert [f["level"] for f in reg["items"]] == ["lead"] and not a["steps"]
+        text = to_text(casereport.readout_blocks(case, reg, a))
+        assert "do not establish a break-in" in text and "How it began" not in text and "no reason to switch anything off" in text
+
+    def test_only_accounts_made_after_it_began_belong_to_it(self, tmp_path):
+        shutil.copytree(CASE, tmp_path / "c")
+        d = tmp_path / "c" / "dc-01"
+        rows = json.loads((d / "events.json").read_text(encoding="utf-8-sig"))
+        old = next(r for r in rows if r["event_id"] == 4720)
+        (d / "events.json").write_text(json.dumps([*rows, {**old, "ts": "2026-04-20T09:00:00Z", "user": "new.employee", "detail": "A user account was created: new.employee"}]))
+        _rehash_manifest(d)
+        case = open_case(str(tmp_path / "c"))
+        reg = casebook.register_of(case)
+        rows = {tuple(f["accounts"]): f["level"] for f in of(reg, "account") if f["hosts"] == ["DC-01"]}
+        assert rows == {("svc_backup2",): "finding", ("new.employee",): "lead"}
+        assert not any("new.employee" in s["do"] for s in advise(case, reg)["steps"]) and any("svc_backup2" in s["do"] and s["do"].startswith("Disable") for s in advise(case, reg)["steps"])
+        assert casereport._key(reg)[0]["kind"] == "entry"
+
+    def test_one_odd_service_on_a_quiet_fleet(self):
+        case = open_case("examples/sample-fleet")
+        reg = casebook.register_of(case)
+        a = advise(case, reg)
+        text = " ".join(casereport.summary(case, reg))
+        assert "do not establish a break-in" in text and "APP-15" in text and not a["steps"] and a["check_first"]
+
+    def test_a_machine_that_is_only_possible_gives_leads(self, tmp_path):
+        p = "C:\\Users\\u\\AppData\\Local\\Temp\\VendorUpdate.exe"
+        case = one_host(tmp_path, processes=[{"pid": 5, "ppid": 1, "name": "VendorUpdate.exe", "path": p, "cmdline": p, "user": "u", "created": "2026-05-02T10:00:00Z", "hash": "11" * 20}],
+                        network=[{"process": "VendorUpdate.exe", "pid": 5, "local": "192.0.2.5:5000", "remote": "198.51.100.7:443", "state": "Established"}])
+        reg = casebook.register_of(case)
+        assert reg["count"] and reg["findings"] == 0 and not advise(case, reg)["steps"] and not blocklist.build(case, reg)["block"]
+        assert not any("attacker" in f["plain"] for f in reg["items"])
+
+
+class TestManyRecords:
+    def test_every_host_keeps_its_own_records_and_none_is_cut_in_silence(self, tmp_path):
+        for n in range(8):
+            evil = "C:\\Users\\Public\\svchost.exe"
+            _pkg(tmp_path / "p" / f"h{n}", f"H{n}", {"processes.json": [{"pid": 5, "ppid": 1, "name": "svchost.exe", "path": evil, "cmdline": evil, "user": "u", "created": "2026-05-02T10:00:00Z", "hash": ""}],
+                 "network.json": [{"process": "svchost.exe", "pid": 5, "local": f"192.0.2.{n + 1}:5000", "remote": f"203.0.113.{n + 1}:443", "state": "Established"}],
+                 "events.json": [ev(7045, channel="System", computer=f"H{n}", ts=f"2026-05-02T10:00:{i:02d}Z", cmdline=evil, process="svchost.exe", service_name=f"s{i}", detail=f"A new service was installed: s{i}n{n} ({evil})") for i in range(20)]})
+        case = open_case(str(tmp_path / "p"))
+        reg = casebook.register_of(case)
+        assert {x["value"] for x in blocklist.build(case, reg)["block"] if x["type"] == "ipv4"} == {f"203.0.113.{n + 1}" for n in range(8)}
+        services = [f for f in reg["items"] if "T1543.003" in f["techniques"]]
+        assert [f["hosts"] for f in services] and len(services) == 8 and all(f["records"] >= 20 for f in services)
+        text = to_text(casereport.report_blocks(case, reg, advise(case, reg), blocklist.build(case, reg))[0])
+        assert "more record(s) belong to it" in text and "more: afa engage findings --show" in text
+
+    def test_a_new_record_makes_a_review_old(self, tmp_path):
+        def build(n):
+            shutil.rmtree(tmp_path / "p", ignore_errors=True)
+            return one_host(tmp_path, events=[ev(7045, channel="System", ts=f"2026-05-02T10:00:{i:02d}Z", cmdline=f"C:\\Windows\\Temp\\v{i}.exe", process=f"v{i}.exe", service_name=f"s{i}", detail=f"A new service was installed: s{i} (C:\\Windows\\Temp\\v{i}.exe)") for i in range(n)])
+        eng.start(tmp_path / "e", "IR-TEST-02")
+        items = casebook.find_all(build(7))
+        f = next(x for x in items if "T1543.003" in x["techniques"])
+        casebook.review(tmp_path / "e", items, f["id"], "dismissed", "T", "the vendor's")
+        again = lambda n: next(x for x in casebook.register_of(build(n), tmp_path / "e")["items"] if x["id"] == f["id"])
+        assert again(7)["set_aside"] and again(8)["stale"] and not again(8)["set_aside"]
+
+    def test_the_names_of_the_folders_do_not_matter(self, tmp_path):
+        for a, b in zip(("web-01", "db-02", "dc-01"), ("a", "z", "m")):
+            shutil.copytree(f"{CASE}/{a}", tmp_path / "c" / b)
+        digests = lambda c: sorted((f["id"], f["digest"]) for f in casebook.find_all(c))
+        assert digests(open_case(str(tmp_path / "c"))) == digests(open_case(CASE))
+
+
 class TestReviews:
     def test_a_review_never_changes_the_finding(self, sample, folder):
         lead = of(casebook.register_of(sample), "attempt")[0]
@@ -116,7 +194,9 @@ class TestReviews:
                 casebook.review(folder, items, f["id"], "dismissed", "T. Example", "our own test")
         reg = casebook.register_of(sample, folder)
         a = advise(sample, reg)
-        assert reg["set_aside"] == 2 and not any("krbtgt" in s["do"] or "legal" in s["do"] for s in a["steps"])
+        assert reg["set_aside"] == 2 and not any("legal" in s["do"] for s in a["steps"])
+        # the domain controller was still hit, so its passwords count as known. The step says that no record shows them taken
+        assert "No record shows that they were taken" in next(s for s in a["steps"] if "krbtgt" in s["do"])["why"]
         assert not any("Command to send" in s for s in casereport.summary(sample, reg))
         text = to_text(casereport.report_blocks(sample, reg, a, blocklist.build(sample, reg), folder)[0])
         assert "Set aside after a review" in text and "our own test" in text
@@ -136,15 +216,19 @@ class TestReviews:
 
     def test_a_changed_list_makes_the_report_a_draft(self, sample, folder):
         items = casebook.find_all(sample)
+        with pytest.raises(ValueError):
+            casebook.sign_off(folder, sample, "T")
         for f in items:
             casebook.review(folder, items, f["id"], "confirmed", "T", "seen")
+        assert "nobody has signed" in casereport.draft(casebook.register_of(sample, folder), [])
+        casebook.sign_off(folder, sample, "T. Lead")
         reg = casebook.register_of(sample, folder)
         blocks = lambda r: casereport.report_blocks(sample, r, advise(sample, r), blocklist.build(sample, r), folder)
-        assert reg["to_review"] == 0 and blocks(reg)[1] == ""
+        assert reg["to_review"] == 0 and blocks(reg)[1] == "" and "Signed off by T. Lead" in to_text(blocks(reg)[0])
         p = folder / "reviews.jsonl"
         p.write_text(p.read_text().replace('"by": "T"', '"by": "X"', 1))
         reg = casebook.register_of(sample, folder)
-        assert reg["problems"] and blocks(reg)[1].startswith("DRAFT")
+        assert reg["problems"] and blocks(reg)[1].startswith("DRAFT") and not reg["signed"]
         with pytest.raises(ValueError):
             casebook.review(folder, items, items[0]["id"], "confirmed", "T", "x")
 
@@ -179,7 +263,9 @@ class TestAdvice:
 class TestBlocklist:
     def test_the_sample_case(self, sample):
         b = blocklist.build(sample, casebook.register_of(sample))
-        assert {x["value"] for x in b["block"]} == {"203.0.113.45", "203.0.113.77", "A94A8FE5CCB19BA61C4C0873D391E987982FBBD3", "http://cdn.example-update.test/a", "http://cdn.example-update.test/svchost.exe", "updates.example-c2.test"}
+        assert {x["value"] for x in b["block"]} == {"203.0.113.45", "203.0.113.77", "A94A8FE5CCB19BA61C4C0873D391E987982FBBD3", "DF5776BE552DCDE8B6FDD18D5624730298AF4C72F456521E2FE2EBC9DFCDA43C", "http://cdn.example-update.test/a", "http://cdn.example-update.test/svchost.exe", "updates.example-c2.test"}
+        names = {x["value"].split("\\")[-1] for x in b["search"]}
+        assert {"version.dll", "evil.sys", "svcsync.exe", "f.exe", "deploy.ps1"} <= names and "ordinary uses" in b["hold"][0]["held"][0]
         assert all(x["findings"] for x in b["block"]) and {x["type"] for x in b["search"]} == {"path", "account"}
 
     def _hold(self, sample, monkeypatch, value, kind=None, **kw):
@@ -197,6 +283,26 @@ class TestBlocklist:
     def test_what_is_held_and_why(self, sample, monkeypatch, value, why):
         assert why in self._hold(sample, monkeypatch, value, "url" if value.startswith("http") else None)
 
+    def test_sites_that_every_program_asks_for_and_scripts_of_administrators(self, tmp_path):
+        shutil.copytree(CASE, tmp_path / "c")
+        w, d = tmp_path / "c" / "web-01", tmp_path / "c" / "db-02"
+        rows = json.loads((w / "sysmon.json").read_text(encoding="utf-8-sig"))
+        q = next(r for r in rows if r["event_id"] == 22)
+        more = [{**q, "image": i, "query_name": n, "query_results": "", "detail": f"DNS query: {n} by {i}"} for i, n in (("C:\\Windows\\Temp\\VendorSetup.exe", "downloads.vendor-example.com"), ("C:\\Users\\Public\\svchost.exe", "ocsp.digicert.com"))]
+        ran = {**next(r for r in rows if r["event_id"] == 1), "image": "C:\\Windows\\Temp\\VendorSetup.exe", "command_line": "C:\\Windows\\Temp\\VendorSetup.exe /S", "original_file_name": "", "hashes": "", "sha256": "", "detail": "Process created: C:\\Windows\\Temp\\VendorSetup.exe"}
+        (w / "sysmon.json").write_text(json.dumps([*rows, ran, *more]))
+        rows = json.loads((d / "events.json").read_text(encoding="utf-8-sig"))
+        urls = ["http://10.0.0.5/wsus/fix.ps1", "http://fileserver/fix.ps1", "https://aka.ms/install-powershell.ps1", "https://tools.vendor-example.com/install.ps1"]
+        (d / "events.json").write_text(json.dumps([*rows, *[ev(4104, channel="Microsoft-Windows-PowerShell/Operational", computer="DB-02", process="powershell.exe", detail=f"ScriptBlock: IEX (New-Object Net.WebClient).DownloadString('{u}')", cmdline=f"IEX (New-Object Net.WebClient).DownloadString('{u}')") for u in urls]]))
+        _rehash_manifest(w)
+        _rehash_manifest(d)
+        case = open_case(str(tmp_path / "c"))
+        b = blocklist.build(case, casebook.register_of(case))
+        held = {x["value"]: "; ".join(x["held"]) for x in b["hold"]}
+        assert not {x["value"] for x in b["block"]} & {*urls, "downloads.vendor-example.com", "ocsp.digicert.com"} and set(urls) <= set(held)
+        assert "its folder" in held["downloads.vendor-example.com"] and "digicert.com" in held["ocsp.digicert.com"] and "Administrators fetch scripts" in held[urls[3]]
+        assert "http://cdn.example-update.test/a" in {x["value"] for x in b["block"]}
+
     def test_an_address_is_matched_whole(self, sample, monkeypatch):
         assert "no finding" in self._hold(sample, monkeypatch, "203.0.113.4") and self._hold(sample, monkeypatch, "203.0.113.45") == "BLOCK"
 
@@ -204,6 +310,8 @@ class TestBlocklist:
         good = tmp_path / "good.txt"
         good.write_text("203.0.113.45  # our partner\n")
         assert "known good" in self._hold(sample, monkeypatch, "203.0.113.45", known_good=good)
+        good.write_text("203.0.113.0/24\nexample-update.test\n")
+        assert "known good" in self._hold(sample, monkeypatch, "203.0.113.45", known_good=good) and "known good" in self._hold(sample, monkeypatch, "http://cdn.example-update.test/a", "url", known_good=good)
 
     def test_an_installer_in_a_temporary_folder_is_never_blocked(self, tmp_path):
         """The twin of the attacker's file: same folder, on a machine that really was hit by something else."""
@@ -215,7 +323,7 @@ class TestBlocklist:
         b = blocklist.build(case, casebook.register_of(case))
         held = {x["value"]: "; ".join(x["held"]) for x in b["hold"]}
         assert {"203.0.113.9", bad} <= {x["value"] for x in b["block"]}
-        assert "only thing against the file is its folder" in held[sha] and "only thing against the program" in held["198.51.100.7"]
+        assert "nothing but its folder" in held[sha] and "only thing against the program" in held["198.51.100.7"]
 
     def test_a_formula_never_reaches_a_spreadsheet(self, sample, tmp_path):
         r = {"block": [], "hold": [], "search": [{"value": v, "type": "path", "origins": [], "findings": []} for v in ("=HYPERLINK(\"http://x\")", "+1", "@x", "-1", "a\n=1", "\t=1")]}
@@ -255,7 +363,10 @@ class TestReport:
         assert "hashed again" in to_text(self._all(sample, folder, rehash=True)[0])
         f.write_text("y")
         blocks, banner = self._all(sample, folder, rehash=True)
-        assert "changed after it was written" in banner or "changed after" in to_text(blocks)
+        assert "failed" in banner and "changed after it arrived" in to_text(blocks)
+        f.unlink()
+        blocks, banner = self._all(sample, folder, rehash=True)
+        assert "failed" in banner and "not in its place" in to_text(blocks)
 
     def test_the_readout_is_short_plain_and_says_what_is_open(self, sample, folder):
         eng.answer(folder, {"cloud": "yes"})
@@ -265,7 +376,7 @@ class TestReport:
         blocks = casereport.readout_blocks(sample, reg, advise(sample, reg), eng.requests(folder), eng.scope(folder), "America/Chicago")
         text = to_text(blocks)
         assert "2026-05-02 04:10" in text and "never kept" in text and "cloud directory" in text and "not know yet" in text
-        assert len(text) < 7000 and not re.search(r"T1\d{3}|C:\\|event \d{4}", text)
+        assert len(text) < 8000 and not re.search(r"T1\d{3}|C:\\|event \d{4}", text)
         assert not any(f["statement"] in text for f in reg["items"] if f["level"] == "lead")
 
     def test_no_dash_marks_in_our_own_sentences(self, sample, folder):
@@ -285,7 +396,7 @@ class TestCliAndConsole:
         assert run("use", folder, "--packages", folder / "nothing").exit_code == 1 and not (folder / "sources.json").exists()
         assert run("use", folder, "--packages", CASE, "--esxi", "examples/sample-esxi").exit_code == 0
         r = run("findings", folder, "--out", folder / "f.json")
-        assert r.exit_code == 0 and "33 finding(s)" in r.output
+        assert r.exit_code == 0 and "44 finding(s)" in r.output
         fid = next(f["id"] for f in json.loads((folder / "f.json").read_text())["items"] if f["kind"] == "encryption")
         assert run("review", folder, fid, "confirmed", "--by", "T. Example").exit_code == 0
         assert "confirmed by T. Example" in run("findings", folder, "--show", fid).output
@@ -296,6 +407,34 @@ class TestCliAndConsole:
             r = run(name, folder, "--zone", "America/Chicago")
             assert r.exit_code == 0, r.output
             assert (folder / f"{name}.pdf").read_bytes().startswith(b"%PDF") and zipfile.ZipFile(folder / f"{name}.docx").testzip() is None
+
+    def test_the_readout_is_a_draft_when_the_report_is(self, folder):
+        run("use", folder, "--packages", CASE)
+        eng.request(folder, "VPN logs")
+        items = casebook.find_all(open_case(CASE))
+        for f in items:
+            casebook.review(folder, items, f["id"], "confirmed", "T", "seen")
+        assert run("sign-off", folder, "--by", "T").exit_code == 0
+        run("readout", folder)
+        assert "DRAFT" not in pdf_text((folder / "readout.pdf").read_bytes())
+        (folder / "requests.jsonl").write_text((folder / "requests.jsonl").read_text().replace("VPN", "vpn"))
+        run("readout", folder)
+        assert "DRAFT" in pdf_text((folder / "readout.pdf").read_bytes())
+
+    def test_what_is_excluded_is_not_on_the_list_of_targets(self, folder):
+        run("use", folder, "--packages", CASE)
+        assert run("targets", folder).exit_code == 1, "nobody said yet what must never be touched"
+        eng.answer(folder, {"exclude": "none"})
+        assert run("targets", folder).exit_code == 0 and (folder / "next" / "targets.txt").read_text() == "fs-03\n"
+        eng.answer(folder, {"exclude": "fs-*"})
+        assert "left out" in run("targets", folder).output and (folder / "next" / "targets.txt").read_text() == ""
+
+    def test_another_case_number_is_said_in_the_report(self, tmp_path):
+        eng.start(tmp_path / "e", "CASE-2")
+        run("use", tmp_path / "e", "--packages", CASE)
+        run("report", tmp_path / "e")
+        t = pdf_text((tmp_path / "e" / "report.pdf").read_bytes()).replace("\n", " ")
+        assert "Incident report, case CASE-2" in t and "under the number IR-2026-045" in t
 
     def test_a_tampered_collection_is_not_used(self, folder, tmp_path):
         shutil.copytree(CASE, tmp_path / "c")
@@ -314,8 +453,8 @@ class TestCliAndConsole:
         assert s["register"]["to_review"] == len(items) - 1 and s["advice"]["steps"] and "c_findings" in c.get("/").text
         assert TestClient(create_app({"package": f"{CASE}/db-02"})).get("/api/findings").status_code == 404
         assert case_dispatch("case_containment", {}, sample)["steps"] and case_dispatch("case_blocklist", {}, sample)["block"]
-        for q, tool in (("How do we contain this?", "case_containment"), ("What should we do now?", "case_containment"), ("What should we block?", "case_blocklist"), ("Give me the block list", "case_blocklist")):
+        for q, tool in (("How do we contain this?", "case_containment"), ("What should we do now?", "case_containment"), ("How do we evict them?", "case_containment"), ("What can the SOC block?", "case_blocklist"), ("What should we block?", "case_blocklist"), ("Give me the block list", "case_blocklist")):
             a = CaseOfflinePlanner().investigate(q, sample)
             assert a.grounded and [t.name for t in a.tool_calls] == [tool], q
-        for q in ("Was it blocked by Defender?", "Which files contained the note?", "What does the archive contain?"):
+        for q in ("Was it blocked by Defender?", "Which files contained the note?", "What does the archive contain?", "Which PowerShell script block ran on WEB-01?", "Which logons were blocked at DC-01?", "What should we do about the clock on WEB-01?", "Did they evict anyone?"):
             assert not {t.name for t in CaseOfflinePlanner().investigate(q, sample).tool_calls} & {"case_containment", "case_blocklist"}, q

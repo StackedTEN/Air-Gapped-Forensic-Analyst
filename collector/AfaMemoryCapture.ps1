@@ -9,16 +9,39 @@
 # AFA has no driver, bundles and downloads no tool, turns no protection off and works around no
 # refusal. It reads the first page of a finished dump and hashes the file. It reads nothing else in it.
 
+function Test-ThisHost([string]$server) {
+  $own = @("$env:COMPUTERNAME", 'localhost', '.', [System.Net.Dns]::GetHostName()) | Where-Object { $_ }
+  if ($own -contains $server) { return $true }
+  $mine = @(); try { $mine = @(Get-NetIPAddress -ErrorAction Stop | ForEach-Object { "$($_.IPAddress)" -replace '%.*$', '' }) } catch { }
+  $at = @(); try { $at = @([System.Net.Dns]::GetHostAddresses(($server -replace '\.ipv6-literal\.net$', '' -replace '^([0-9a-f]{0,4}-)', '$1')) | ForEach-Object { $_ }) } catch { }
+  if (-not $at.Count) { return $true }          # not known: it counts as this host
+  return [bool]@($at | Where-Object { [System.Net.IPAddress]::IsLoopback($_) -or $mine -contains ("$_" -replace '%.*$', '') }).Count
+}
+
+# 'network share', 'external drive', "the host's own disk", or '' for what cannot be used
 function Get-PlaceKind([string]$path) {
-  if ($path -match '^\\\\[^\\.?]') { return 'network share' }
+  $own = "the host's own disk"
+  if ($path -match '(^|[\\/])\.\.?([\\/]|$)' -or $path -match '^\\\\[.?]\\') { return '' }
+  if ($path -match '^\\\\([^\\]+)\\[^\\]') { if (Test-ThisHost $Matches[1]) { return $own }; return 'network share' }
   if ($path -notmatch '^[A-Za-z]:\\') { return '' }
-  try { $type = [System.IO.DriveInfo]::new($path.Substring(0, 1)).DriveType } catch { return '' }
-  if ($type -eq [System.IO.DriveType]::Network) { return 'network share' }
+  $letter = $path.Substring(0, 1)
+  try { $type = [System.IO.DriveInfo]::new($letter).DriveType } catch { return '' }
+  if ($type -eq [System.IO.DriveType]::Network) {
+    $to = ''; try { $to = "$((Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='${letter}:'" -ErrorAction Stop).ProviderName)" } catch { }
+    if ($to -match '^\\\\([^\\]+)\\' -and -not (Test-ThisHost $Matches[1])) { return 'network share' }
+    return $own
+  }
+  if ($type -ne [System.IO.DriveType]::Removable -and $type -ne [System.IO.DriveType]::Fixed) { return '' }
+  # a link on the way can lead back to the host's own disk
+  $at = $path.Substring(0, 3)
+  foreach ($part in @($path.Substring(3) -split '[\\/]' | Where-Object { $_ })) {
+    $at = [System.IO.Path]::Combine($at, $part)
+    try { if ([int][System.IO.File]::GetAttributes($at) -band 0x400) { return $own } } catch { break }      # not there yet
+  }
   if ($type -eq [System.IO.DriveType]::Removable) { return 'external drive' }
-  if ($type -ne [System.IO.DriveType]::Fixed) { return '' }
   # an external disk calls itself fixed too: how it is attached tells them apart. Not known counts as the host's own.
-  try { if ("$((Get-Partition -DriveLetter $path.Substring(0, 1) -ErrorAction Stop | Get-Disk -ErrorAction Stop).BusType)" -eq 'USB') { return 'external drive' } } catch { }
-  return "the host's own disk"
+  try { if ("$((Get-Partition -DriveLetter $letter -ErrorAction Stop | Get-Disk -ErrorAction Stop).BusType)" -eq 'USB') { return 'external drive' } } catch { }
+  return $own
 }
 
 function Get-FreeSpace([string]$path) {
@@ -46,15 +69,38 @@ function Read-KernelDumpHeader([string]$path) {
   return [ordered]@{ kind = $(if ($code -eq 0x161) { 'live kernel dump' } else { 'kernel dump' }); complete = ($want -gt 0 -and $length -ge $want); size = $length; expected_size = $want; bugcheck = ('0x{0:x}' -f $code); dump_type = [int]$type }
 }
 
-function Get-RunningDrivers { return @(Get-CimInstance Win32_SystemDriver -ErrorAction SilentlyContinue | Where-Object { "$($_.State)" -eq 'Running' } | ForEach-Object { "$($_.Name) ($($_.PathName))" } | Sort-Object -Unique) }
-
-function Get-ImageRecord([string]$path) {
-  return [ordered]@{ path = $path; size = (Get-Item -LiteralPath $path).Length; sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
+# The driver services that run now, $null when Windows does not say.
+function Get-RunningDrivers {
+  try { return ,@(Get-CimInstance Win32_SystemDriver -ErrorAction Stop | Where-Object { "$($_.State)" -eq 'Running' } | ForEach-Object { "$($_.Name) ($($_.PathName))" } | Sort-Object -Unique) } catch { return $null }
 }
+
+# What a program started and that still runs, by its own number and all below it.
+function Get-Descendants([int]$id, [datetime]$since) {
+  $all = @(); try { $all = @(Get-CimInstance Win32_Process -ErrorAction Stop) } catch { return @() }
+  $found = @(); $next = @($id)
+  while ($next.Count) {
+    $next = @($all | Where-Object { $next -contains [int]$_.ParentProcessId -and $found -notcontains [int]$_.ProcessId -and [int]$_.ProcessId -ne $id -and $_.CreationDate -and $_.CreationDate -ge $since } | ForEach-Object { [int]$_.ProcessId })
+    $found += $next
+  }
+  return $found
+}
+
+# A file's place, size and hash. A file that cannot be hashed, or that still grows, is named with the reason.
+function Get-ImageRecord([string]$path) {
+  $r = [ordered]@{ path = $path; size = [int64]0; sha256 = ''; note = '' }
+  try {
+    $a = Get-Item -LiteralPath $path -Force -ErrorAction Stop; $r.size = $a.Length
+    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash
+    $b = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+    if ($b.Length -ne $a.Length -or $b.LastWriteTimeUtc -ne $a.LastWriteTimeUtc) { $r.size = $b.Length; $r.note = 'it was still being written while it was hashed, so no hash is given' } else { $r.sha256 = $hash }
+  } catch { $r.note = "no hash was taken: $($_.Exception.Message)" }
+  return $r
+}
+function Get-FolderRecords([string]$folder) { return @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Length } | ForEach-Object { Get-ImageRecord $_.FullName }) }
 
 function Invoke-WindowsDump($rec, [string]$folder) {
   $rec.contains = "Windows' kernel memory, without the memory of programs"
-  $rec.note = "Windows writes this dump to $env:SystemRoot\Temp\StorageLogs first, moves it from there, and leaves that folder empty. It was asked for the last hour of storage logs too, because without them it makes no dump. This way cannot be told to stop when memory runs short."
+  $rec.note = "Windows writes this dump to $env:SystemRoot\Temp\StorageLogs first and moves it from there. It was asked for the last hour of storage logs too, because without them it makes no dump. This way cannot be told to stop when memory runs short."
   if (-not (Get-Command Get-StorageDiagnosticInfo -ErrorAction SilentlyContinue) -or -not (Get-Command Get-StorageSubSystem -ErrorAction SilentlyContinue)) { $rec.state = 'not available'; $rec.detail = 'this Windows has no Get-StorageDiagnosticInfo'; return }
   $now = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory -ErrorAction Stop
   $need = Get-DumpNeed $now; $free = [int64]$now.AvailableBytes
@@ -79,7 +125,7 @@ function Invoke-WindowsDump($rec, [string]$folder) {
     $rec.detail = $(if ($rec.header.complete) { 'the dump is as long as its own header says' } else { "the dump is $($rec.header.size) bytes long and its header asks for $($rec.header.expected_size). $error1 $words".Trim() })
   }
   if (Test-Path -LiteralPath $stage) { $rec.left_behind += $stage }
-  $rec.files = @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { Get-ImageRecord $_.FullName })
+  $rec.files = @(Get-FolderRecords $folder)
 }
 
 function Invoke-SuppliedTool($rec, [string]$folder, [string]$tool, [string]$sha256, [string]$arguments, [int]$seconds) {
@@ -98,24 +144,44 @@ function Invoke-SuppliedTool($rec, [string]$folder, [string]$tool, [string]$sha2
     $total = [int64](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).TotalPhysicalMemory; $rec.memory_total = $total
     $space = Get-FreeSpace $folder
     if ($space -ge 0 -and $space -lt 1.05 * $total) { $rec.state = 'not started'; $rec.detail = "too little free space: $([math]::Round($space / 1MB)) MB, and a full image takes about $([math]::Round($total / 1MB)) MB"; return }
-    $line = $arguments.Replace('{image}', "`"$image`""); $t.command_line = "`"$tool`" $line"
-    $before = @(Get-RunningDrivers)
-    $t.started_at = (Get-Date).ToUniversalTime().ToString('o')
-    try { $p = Start-Process -FilePath $tool -ArgumentList $line -WorkingDirectory $folder -PassThru -NoNewWindow -ErrorAction Stop; [void]$p.Handle }
+    $line = $arguments.Replace('"{image}"', '{image}').Replace('{image}', "`"$image`""); $t.command_line = "`"$tool`" $line"
+    $before = Get-RunningDrivers; $during = @{}
+    $nothing = Join-Path $folder 'no-input.txt'; [System.IO.File]::WriteAllText($nothing, '')      # so that a question ends it and does not hold it
+    $began = (Get-Date).AddSeconds(-2); $t.started_at = (Get-Date).ToUniversalTime().ToString('o'); $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    try { $p = Start-Process -FilePath $tool -ArgumentList $line -WorkingDirectory $folder -PassThru -NoNewWindow -RedirectStandardInput $nothing -ErrorAction Stop; [void]$p.Handle }
     catch { $rec.state = 'blocked'; $rec.detail = "Windows did not start it: $($_.Exception.Message)"; return }
-    $ended = $p.WaitForExit(1000 * $seconds)
-    if (-not $ended) { try { $p.Kill(); [void]$p.WaitForExit(30000) } catch { } }
+    $ended = $false; $below = @()
+    while ($clock.Elapsed.TotalSeconds -lt $seconds) {
+      $done = $p.WaitForExit(2000)
+      $now = Get-RunningDrivers; foreach ($d in @($now | Where-Object { $_ })) { if ($null -ne $before -and $before -notcontains $d) { $during[$d] = $true } }
+      if ($done) { $below = @(Get-Descendants $p.Id $began); if (-not $below.Count) { $ended = $true; break }; Start-Sleep -Seconds 1 }      # what it started may still write
+    }
+    if (-not $ended) {
+      $below = @(Get-Descendants $p.Id $began)
+      if (-not $p.HasExited) { try { $p.Kill(); [void]$p.WaitForExit(30000) } catch { } }
+      foreach ($id in $below) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+      Start-Sleep -Seconds 1
+      $rec.left_behind += @(Get-Descendants $p.Id $began | ForEach-Object { "a program the tool started and that still runs: number $_" })
+    }
     $t.ended_at = (Get-Date).ToUniversalTime().ToString('o'); $t.exit_code = $(if ($ended) { $p.ExitCode } else { $null })
-    $after = @(Get-RunningDrivers); if (@($after | Where-Object { $before -notcontains $_ }).Count) { Start-Sleep -Seconds 5; $after = @(Get-RunningDrivers) }
-    $rec.drivers_before = $before.Count; $rec.drivers_after = $after.Count
-    $rec.drivers_added = @($after | Where-Object { $before -notcontains $_ })
-    $rec.left_behind += @($rec.drivers_added | ForEach-Object { "a driver that was not loaded before: $_" })
-    $made = @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Length })
-    if (-not $ended) { $rec.state = 'incomplete'; $rec.detail = "it was still running after $seconds s and was ended" }
-    elseif (-not $made.Count) { $rec.state = 'failed'; $rec.detail = "it ended with code $($p.ExitCode) and wrote nothing into the folder. Windows or a security product may have refused its driver" }
+    $after = Get-RunningDrivers; if ($null -ne $after -and $null -ne $before -and @($after | Where-Object { $before -notcontains $_ }).Count) { Start-Sleep -Seconds 5; $after = Get-RunningDrivers }
+    if ($null -eq $before -or $null -eq $after) { $rec.drivers_compared = $false; $rec.left_behind += 'not known: Windows did not list its drivers, so whether the tool left one loaded was not checked' }
+    else {
+      $rec.drivers_compared = $true
+      $rec.drivers_added = @($after | Where-Object { $before -notcontains $_ }); foreach ($d in $rec.drivers_added) { $during[$d] = $true }
+      $rec.left_behind += @($rec.drivers_added | ForEach-Object { "a driver that was not running before: $_" })
+    }
+    $rec.drivers_seen = @($during.Keys | Sort-Object)
+    $rec.files = @(Get-FolderRecords $folder)
+    $made = @($rec.files | Where-Object { (Split-Path -Leaf $_.path) -like 'memory.img*' })
+    $size = [int64]0; foreach ($f in $made) { $size += $f.size }
+    $sizes = "the host has $([math]::Round($total / 1MB)) MB of memory, and $([math]::Round($size / 1MB)) MB were written"
+    if (-not $ended) { $rec.state = $(if ($made.Count) { 'incomplete' } else { 'failed' }); $rec.detail = "it was still running after $seconds s and was ended" }
+    elseif (-not $made.Count) { $rec.state = 'failed'; $rec.detail = "it ended with code $($p.ExitCode) and wrote no image where it was told to. Windows or a security product may have refused its driver" }
     elseif ($p.ExitCode) { $rec.state = 'incomplete'; $rec.detail = "it ended with code $($p.ExitCode), so what it wrote may not be whole" }
-    else { $rec.state = 'captured'; $rec.detail = "it ended with code 0. Whether the image is whole is for the tool that reads it to say: the host has $([math]::Round($total / 1MB)) MB of memory, and $([math]::Round(($made | Measure-Object Length -Sum).Sum / 1MB)) MB were written" }
-    $rec.files = @($made | ForEach-Object { Get-ImageRecord $_.FullName })
+    elseif (@($made | Where-Object { -not $_.sha256 }).Count) { $rec.state = 'incomplete'; $rec.detail = "it ended with code 0, and the image could not be hashed or was still growing" }
+    elseif ($size -lt 0.1 * $total) { $rec.state = 'incomplete'; $rec.detail = "it ended with code 0, and the image is far smaller than the memory: $sizes" }
+    else { $rec.state = 'captured'; $rec.detail = "it ended with code 0. Whether the image is whole is for the tool that reads it to say: $sizes" }
   } finally { if ($held) { $held.Dispose() } }
 }
 
@@ -123,12 +189,12 @@ function Invoke-SuppliedTool($rec, [string]$folder, [string]$tool, [string]$sha2
 function Get-CaptureObjection([string]$way, [string]$place, [bool]$hostDisk, [string]$tool, [string]$sha256, [string]$arguments, [string]$packages) {
   if (-not $place) { return '-CaptureMemory needs -MemoryPath: a folder on an external drive or a network share' }
   $kind = Get-PlaceKind $place
-  if (-not $kind) { return "-MemoryPath has to be a full path on a drive or a share; $place is neither" }
+  if (-not $kind) { return "-MemoryPath has to be a plain full path on a drive or a share; $place is neither" }
   if (($place.TrimEnd('\') + '\').StartsWith($packages.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return '-MemoryPath is inside the folder of the packages. A memory image holds passwords and never goes into a package' }
-  if ($kind -eq "the host's own disk" -and -not $hostDisk) { return "$place is on the examined host's own disk, where an image can overwrite deleted evidence. Use an external drive or a share, or accept that with -MemoryOnHostDisk" }
+  if ($kind -eq "the host's own disk" -and -not $hostDisk) { return "$place is on the examined host's own disk, or leads there or cannot be told apart from it. There an image can overwrite deleted evidence. Use an external drive or a share, or accept that with -MemoryOnHostDisk" }
   if ($way -eq 'Windows' -and -not $hostDisk) { return "Windows always writes its live dump to the host's system drive first ($env:SystemRoot\Temp\StorageLogs), wherever it goes afterwards. That can overwrite deleted evidence. Accept it with -MemoryOnHostDisk, or use -CaptureMemory Tool" }
   if ($way -eq 'Tool') {
-    if (-not $tool -or -not (Test-Path -LiteralPath $tool -PathType Leaf)) { return '-CaptureMemory Tool needs -MemoryTool: the full path of the capture program you bring' }
+    if (-not $tool -or -not (Test-Path -LiteralPath $tool -PathType Leaf) -or $tool -notmatch '\.exe$') { return '-CaptureMemory Tool needs -MemoryTool: the full path of the capture program you bring, an .exe file' }
     if ($sha256 -notmatch '^[0-9a-fA-F]{64}$') { return '-CaptureMemory Tool needs -MemoryToolSha256: the SHA-256 of that program, from where you got it' }
     if (-not $arguments.Contains('{image}')) { return "-CaptureMemory Tool needs -MemoryToolArguments with {image} where the image's path goes" }
   }
@@ -138,13 +204,17 @@ function Get-CaptureObjection([string]$way, [string]$place, [bool]$hostDisk, [st
 function Invoke-MemoryCapture([string]$way, [string]$place, [string]$name, [string]$tool, [string]$sha256, [string]$arguments, [int]$seconds) {
   $rec = [ordered]@{ way = $way; documented = $true; state = 'failed'; detail = ''; contains = ''; note = ''; order = 'before anything else was collected'; place = $place; place_kind = (Get-PlaceKind $place)
                      started_at = (Get-Date).ToUniversalTime().ToString('o'); finished_at = ''; memory_total = $null; memory_free_before = $null; memory_needed_estimate = $null
-                     header = $null; tool = $null; drivers_before = $null; drivers_after = $null; drivers_added = @(); left_behind = @(); files = @() }
+                     header = $null; tool = $null; drivers_compared = $null; drivers_added = @(); drivers_seen = @(); space_checked = $true; left_behind = @(); files = @() }
   try {
     $folder = Join-Path $place $name
     if (Test-Path -LiteralPath $folder) { throw "$folder is there already" }
     $folder = (New-Item -ItemType Directory -Path $folder -ErrorAction Stop).FullName
+    if ((Get-FreeSpace $folder) -lt 0) { $rec.space_checked = $false }
     if ($way -eq 'Windows') { Invoke-WindowsDump $rec $folder } else { $rec.documented = $null; Invoke-SuppliedTool $rec $folder $tool $sha256 $arguments $seconds }
-  } catch { $rec.state = 'failed'; $rec.detail = "$($_.Exception.Message)" }
+  } catch {
+    $rec.state = 'failed'; $rec.detail = "$($_.Exception.Message)"
+    if ($folder -and -not $rec.files.Count) { $rec.files = @(Get-FolderRecords $folder) }          # what is there is named, whatever went wrong
+  }
   $rec.finished_at = (Get-Date).ToUniversalTime().ToString('o')
   return $rec
 }

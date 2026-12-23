@@ -30,7 +30,7 @@ def test_the_capture_against_stand_ins():
 @needs_pwsh
 @pytest.mark.parametrize("args,why", [
     ("-CaptureMemory Windows", "needs -MemoryPath"), ("-CaptureMemory Windows -MemoryPath C:\\x -ComputerName a", "for the host the collector runs on"),
-    ("-CaptureMemory Other -MemoryPath C:\\x", "Windows,Tool"), ("-CaptureMemory Tool -MemoryPath \\\\nas\\x", "needs -MemoryTool"), ("-CaptureMemory Windows -MemoryPath \\\\nas\\x", "system drive first")])
+    ("-CaptureMemory Other -MemoryPath C:\\x", "Windows,Tool"), ("-CaptureMemory Tool -MemoryPath \\\\192.0.2.9\\x", "needs -MemoryTool"), ("-CaptureMemory Windows -MemoryPath \\\\192.0.2.9\\x", "system drive first")])
 def test_a_request_that_is_not_complete_starts_nothing(tmp_path, args, why):
     r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", f"& ./{COLLECTOR} {args} -OutputPath '{tmp_path}/out'"], capture_output=True, text=True, timeout=120)
     assert r.returncode != 0 and why in re.sub(r"\s+", " ", re.sub(r"\x1b\[[0-9;]*m|\n\s*\|", "", r.stdout + r.stderr)), r.stdout + r.stderr
@@ -41,7 +41,8 @@ def test_off_unless_asked_and_first_when_asked():
     code = COLLECTOR.read_text(encoding="utf-8")
     assert "[ValidateSet('Windows', 'Tool')] [string]$CaptureMemory," in code                # no default
     assert code.index("$MemoryCapture = Invoke-MemoryCapture") < code.index("$res = & $CollectCore")
-    assert "MemoryCapture" not in code[code.index("$CollectCore = {"):code.index("# ---- clock offset of a target")]      # never sent to a host
+    core = code[code.index("$CollectCore = {"):code.index("# ---- clock offset of a target")]
+    assert re.findall(r"\$?\w*MemoryCapture\w*", core) == ["$MemoryCaptureCode"] * 2      # its text, to recognize script blocks; never run there
 
 
 def test_the_script_holds_nothing_it_must_not():
@@ -94,6 +95,22 @@ class TestReadBack:
     def test_what_did_not_work_is_never_called_an_image(self, state):
         said = " ".join(t for _, t in rows(from_manifest({"memory_capture": record(state=state, files=[], tool=None)})))
         assert said.startswith("No memory image was captured") and state in said and "AFA does not read" not in said
+
+    def test_a_failure_that_left_files_says_so(self):
+        c = from_manifest({"memory_capture": record(state="failed", files=[{"path": "E:\\x", "size": 9, "sha256": "", "note": "no hash was taken: in use"}])})
+        said = " ".join(t for _, t in rows(c))
+        assert "left files that may hold memory" in said and "no hash was taken" in said and "Treat it as holding passwords" in said
+
+    def test_the_operators_own_driver_is_shown_and_not_counted(self, tmp_path):
+        from afa.loader import Evidence
+        from afa.tools import map_attack
+        c = from_manifest({"memory_capture": record(drivers_seen=["pmem (C:\\Users\\ir\\AppData\\Local\\Temp\\pmem.sys)"], tool={"started_at": "2026-05-03T00:00:00Z", "ended_at": "2026-05-03T00:09:00Z"})})
+        def ids(ts, path="\\??\\C:\\Users\\ir\\AppData\\Local\\Temp\\pmem.sys"):
+            e = {"event_id": 7045, "ts": ts, "channel": "System", "computer": "H", "process": "", "service_name": "pmem", "cmdline": path, "detail": "a service was installed", "user": "", "target": ""}
+            r = map_attack(Evidence(host_name="H", events=[e], memory_capture=c))
+            return "T1543.003" in {t["id"] for t in r["techniques"]}
+        assert not ids("2026-05-03T00:01:00Z")
+        assert ids("2026-05-02T00:01:00Z") and ids("2026-05-03T00:01:00Z", "C:\\Users\\ir\\AppData\\Local\\Temp\\other.sys")      # another time, another file
 
     def test_a_wrong_hash_is_loud_and_hostile_text_is_text(self, tmp_path):
         rec = record(detail="<script>\x1b[2J")

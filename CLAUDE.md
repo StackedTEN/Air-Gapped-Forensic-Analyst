@@ -395,6 +395,8 @@ to survive another examiner checking it. These are invariants, each with a test:
 - Writing to the host's own disk needs `-MemoryOnHostDisk`. Windows' way always does, because it stages the dump on the system drive.
 - A refusal is a state with its words, never worked around. Never turn on test signing, never touch a protection.
 - **The image never goes into a package**, and nothing in it is read but a dump's first page. `captured` for a tool means exit code 0, not a whole image.
+- A place counts as the host's own disk whenever that cannot be ruled out (`Get-PlaceKind`: a share of the host itself, a link, an unknown server).
+- The tool's own driver is ordinary only when the collector saw that very file while the tool ran (`_is_captures_own`).
 
 ### An existing Volatility 3 run (`afa/memory.py`, `afa memory`)
 

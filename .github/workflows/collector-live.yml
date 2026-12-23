@@ -349,10 +349,12 @@ jobs:
       - name: Capture both ways, check, delete (Windows PowerShell 5.1)
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'      # a refusal below is what the first run is about
           $quick = @('-Operator', 'CI', '-Days', '1', '-NoRawLogs', '-FileScanSeconds', '0', '-JournalSeconds', '0')
           try {
             # without the consent nothing may happen
             powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 @quick -CaseId CI-NO -CaptureMemory Windows -MemoryPath C:\afa-image -OutputPath .\out-no 2>&1 | Out-String | Write-Host
+            powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 @quick -CaseId CI-NO -CaptureMemory Tool -MemoryPath \\localhost\C$\afa-image -MemoryTool "$env:WINDIR\System32\cmd.exe" -MemoryToolSha256 ('0' * 64) -MemoryToolArguments '{image}' -OutputPath .\out-no 2>&1 | Out-String | Write-Host
             if ((Test-Path C:\afa-image) -or (Test-Path .\out-no)) { Write-Host 'FAIL something was written without consent'; exit 1 }
             powershell.exe -ExecutionPolicy Bypass -NoProfile -File .\collector\Invoke-AfaCollect.ps1 @quick -CaseId CI-DUMP -CaptureMemory Windows -MemoryPath C:\afa-image -MemoryOnHostDisk -OutputPath .\out-dump
             $cmd = "$env:WINDIR\System32\cmd.exe"; $sha = (Get-FileHash $cmd -Algorithm SHA256).Hash

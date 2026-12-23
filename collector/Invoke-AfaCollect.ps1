@@ -196,7 +196,8 @@ if (Test-Path -LiteralPath $ProcessMemoryPath) {
 } elseif ($ProcessMemorySeconds -gt 0) { throw "-ProcessMemorySeconds needs AfaProcessMemory.ps1 beside this script; it is not at $ProcessMemoryPath" }
 # Capturing memory is a script of its own as well, and it runs only here, never on a remote host.
 $MemoryCapturePath = Join-Path $PSScriptRoot 'AfaMemoryCapture.ps1'
-$MemoryCapture = $null; $MemoryCaptureSha256 = ''
+$MemoryCapture = $null; $MemoryCaptureSha256 = ''; $MemoryCaptureCode = ''       # its text goes along only so that its script blocks are recognized
+if (Test-Path -LiteralPath $MemoryCapturePath) { $MemoryCaptureCode = [System.IO.File]::ReadAllText($MemoryCapturePath) }
 if ($CaptureMemory) {
   if ($ComputerName -or $Sweep) { throw '-CaptureMemory is for the host the collector runs on. Run it there, without -ComputerName and -Sweep' }
   if (-not (Test-Path -LiteralPath $MemoryCapturePath)) { throw "-CaptureMemory needs AfaMemoryCapture.ps1 beside this script; it is not at $MemoryCapturePath" }
@@ -377,9 +378,9 @@ $EventTargets = @(
 # ---- the collection scriptblock; runs locally or on a remote host ----
 $CollectCore = {
   # $ExportRawLogs, not $RawLogs: PowerShell names are case-insensitive, and $rawLogs below is the list
-  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, $NoLsassRead, $SweepCheckCode)
+  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, $NoLsassRead, $SweepCheckCode, $MemoryCaptureCode)
 
-  $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)`n$LiveMemoryCode`n$ProcessMemoryCode`n$SweepCheckCode"   # this code, to recognize its own script blocks
+  $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)`n$LiveMemoryCode`n$ProcessMemoryCode`n$SweepCheckCode`n$MemoryCaptureCode"   # this code, to recognize its own script blocks
   $warnings = New-Object System.Collections.ArrayList
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
              ).IsInRole([Security.Principal.WindowsBuiltinRole]::Administrator)
@@ -3349,7 +3350,7 @@ if ($PSBoundParameters.ContainsKey('Sweep')) {
     $started = (Get-Date).ToUniversalTime().ToString('o')
     $stageName = $(if ($NoRawLogs) { '' } else { 'AFA-' + [guid]::NewGuid().ToString('N').Substring(0, 12) })
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
-      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), $stageName, '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead), $SweepCheckCode
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), $stageName, '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead), $SweepCheckCode, $MemoryCaptureCode
     if ($HostTimeoutSeconds) { Wait-Job -Job $job -Timeout ([int][math]::Min(2000000, [math]::Ceiling($sessions.Count / $ThrottleLimit) * $HostTimeoutSeconds)) | Out-Null } else { Wait-Job -Job $job | Out-Null }
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location
@@ -3386,13 +3387,13 @@ if ($PSBoundParameters.ContainsKey('Sweep')) {
     Write-Host "capturing memory first ($CaptureMemory) ..."
     $MemoryCapture = Invoke-MemoryCapture $CaptureMemory $MemoryPath ("{0}_{1}_memory_{2}" -f ($CaseId -replace '[\\/:*?"<>|]', '_'), $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd-HHmmss')) $MemoryTool $MemoryToolSha256 "$MemoryToolArguments" $MemorySeconds
     Write-Host "  memory: $($MemoryCapture.state). $($MemoryCapture.detail)"
-    foreach ($f in $MemoryCapture.files) { Write-Host "  $($f.path)  $([math]::Round($f.size / 1MB)) MB  SHA-256 $($f.sha256)" }
+    foreach ($f in $MemoryCapture.files) { Write-Host "  $($f.path)  $([math]::Round($f.size / 1MB)) MB  $(if ($f.sha256) { "SHA-256 $($f.sha256)" } else { $f.note })" }
     foreach ($x in $MemoryCapture.left_behind) { Write-Warning "  left behind: $x" }
     if ($MemoryCapture.files.Count) { Write-Host "  It can hold passwords and keys: store it encrypted. Record it in the register: python -m afa.cli intake `"$(Split-Path -Parent $MemoryCapture.files[0].path)`"" }
   }
   $dir = New-PackageDir $env:COMPUTERNAME
   $stage = if ($NoRawLogs) { '' } else { Join-Path $dir 'evtx' }
-  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode $JournalSeconds ([bool]$NoLsassRead) $SweepCheckCode
+  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode $JournalSeconds ([bool]$NoLsassRead) $SweepCheckCode $MemoryCaptureCode
   $raw = Get-LocalRawLogs $res $dir
   Write-Package $res $dir $clock $collection $raw | Out-Null
 }

@@ -435,7 +435,7 @@ def validate_memory(dump: str, tool: str, wrong: str) -> int:
     image = next((f for f in d["files"] if f["path"].lower().endswith(".dmp")), None)
     check("its hash is the recorded one", bool(image) and check_image(d, image["path"])["ok"])
     t = got["tool"]
-    check("the stand-in ran, was checked, and left no driver", t["state"] == "captured" and t["tool"]["sha256"] == t["tool"]["expected_sha256"] and t["tool"]["signature"] == "Valid" and len(t["files"]) == 1, str(t))
+    check("the stand-in ran, was checked, left no driver, and is not taken for a whole image", t["state"] == "incomplete" and "far smaller" in t["detail"] and not t["left_behind"] and t["tool"]["sha256"] == t["tool"]["expected_sha256"] and t["tool"]["signature"] == "Valid" and len(t["files"]) == 1, str(t))
     w = got["wrong"]
     check("a file with another hash is not started", w["state"] == "not started" and not w["files"] and not w["tool"].get("started_at"), str(w))
     print(f"\n{'PASS' if not FAILS else 'FAIL'}: {FAILS} failed check(s)")

@@ -224,7 +224,7 @@ class TestInACase:
         root = with_logs(tmp_path)
         a, b = open_case(str(CASE)).campaign, open_case(str(root)).campaign
         for k in ("root_cause", "confidence", "pivot_chain", "shared_indicators"):
-            assert json.dumps(a[k], default=str) == json.dumps(b[k], default=str).replace(str(root), str(CASE))
+            assert json.dumps(a[k], default=str) == json.dumps(b[k], default=str).replace(json.dumps(str(root))[1:-1], json.dumps(str(CASE))[1:-1])
 
     def test_a_changed_log_blocks_the_package(self, tmp_path):
         root = with_logs(tmp_path)

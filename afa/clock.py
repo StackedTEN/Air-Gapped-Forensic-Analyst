@@ -126,8 +126,10 @@ def corrected_evidence(ev, info: dict):
                 new["ts_host"] = row["ts"]
             rows.append(new)
         changes[attr] = rows
-    for attr in ("volatile", "file_scan", "transfer_tools", "live_memory", "process_memory", "journal"):
+    for attr in ("volatile", "file_scan", "transfer_tools", "live_memory", "process_memory", "journal", "dhcp"):
         changes[attr] = _shift_nested(getattr(ev, attr), n)
+    if ev.dns_server:
+        changes["dns_server"] = {**ev.dns_server, "rows": [{**r, "first": shift(r["first"], n), "last": shift(r["last"], n)} for r in ev.dns_server["rows"]], "days": _shift_nested(ev.dns_server["days"], n)}
     if (getattr(ev, "host_meta", None) or {}).get("boot_time"):
         changes["host_meta"] = {**ev.host_meta, "boot_time": shift(ev.host_meta["boot_time"], n)}
     return dataclasses.replace(ev, **changes)

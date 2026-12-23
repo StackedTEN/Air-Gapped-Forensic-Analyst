@@ -370,7 +370,7 @@ for ($round = 1; ; $round++) {
     Invoke-Collector ($common + @{ ComputerName = @($toCheck.Keys); Sweep = $ask; SweepSeconds = $SweepSeconds; Days = $Days; OutputPath = $OutputPath })
     foreach ($h in $toCheck.Keys) { $checked[$h] = $true }
   }
-  # 4. what to collect, in a fixed order: other hits, what the attacker reached, what reached a compromised host, account-only hits, the rest
+  # 4. what to collect, in a fixed order: other hits, what the attacker reached, what reached a compromised host, who asked DNS for an indicator, account-only hits, the rest
   $wanted = @(); $who = @{}
   if (Test-Path -LiteralPath $checks) {
     Invoke-Analyzer @('checks', $checks, '--out', (Join-Path $here 'checked.json'))
@@ -378,10 +378,10 @@ for ($round = 1; ; $round++) {
     foreach ($h in @($answer.not_reached | Where-Object { $_ })) { $silent["$($h.target)".ToLower()] = "$($h.reason)" }
     foreach ($h in @($answer.hosts | Where-Object { $_ })) { $who["$($h.target)".ToLower()] = $h }
     foreach ($h in @($answer.hosts | Where-Object { $_ -and $_.state -eq 'hit' })) {
-      $wanted += @{ host = "$($h.target)".ToLower(); place = $(if ($h.accounts_only) { 4 } else { 1 }); why = "the light check found $(@($h.values | Select-Object -First 5) -join ', ')$(if ($h.accounts_only) { ' (accounts only)' })" }
+      $wanted += @{ host = "$($h.target)".ToLower(); place = $(if ($h.accounts_only) { 5 } else { 1 }); why = "the light check found $(@($h.values | Select-Object -First 5) -join ', ')$(if ($h.accounts_only) { ' (accounts only)' })" }
     }
   }
-  foreach ($h in $named.Keys) { $wanted += @{ host = $h; place = @(0, 2, 3, 5)[$named[$h].tier]; why = "$($named[$h].why). $($named[$h].record)" } }
+  foreach ($h in $named.Keys) { $wanted += @{ host = $h; place = @(0, 2, 3, 4, 6)[$named[$h].tier]; why = "$($named[$h].why). $($named[$h].record)" } }
   $collect = [ordered]@{}; $left = @()
   # one machine under two names is collected once: it gave the same name, domain and an address in common
   $sameAs = { param($h)
@@ -390,7 +390,7 @@ for ($round = 1; ; $round++) {
       if ($o.host -eq $me.computer -and "$($o.domain)" -eq "$($me.domain)" -and @(@($o.ips) | Where-Object { @($me.ips) -contains $_ }).Count) { return $o.at }
     }
     return '' }
-  foreach ($place in 1..5) {
+  foreach ($place in 1..6) {
     foreach ($w in @($wanted | Where-Object { $_.place -eq $place })) {
       $h = $w.host
       if ($collect.Contains($h) -or $tried.ContainsKey($h) -or (& $isCollected $h) -or @($left | Where-Object { $_.host -eq $h }).Count) { continue }

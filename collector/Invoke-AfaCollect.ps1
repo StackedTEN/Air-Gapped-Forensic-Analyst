@@ -1972,7 +1972,7 @@ $CollectCore = {
     domain = $(if ($cs) { "$($cs.Domain)" } else { '' })
     domain_joined = $(if ($cs) { [bool]$cs.PartOfDomain } else { $null })
     domain_role = $(if ($cs) { [int]$cs.DomainRole } else { $null })   # 4/5 = domain controller
-    netbios_domain = ''
+    netbios_domain = ''; time_zone = ''; utc_offsets = @(); short_date = ''
     ips = @(); profiles = @()
   }
   if ($cs -and $cs.PartOfDomain) {
@@ -2612,6 +2612,53 @@ $CollectCore = {
     if ($c.state -ne 'absent') { [void]$rawFiles.Add($entry) }
   }
 
+  # ---- a DHCP and a DNS server's own text logs (v2.16) ----
+  # They say which machine held an address and which client asked for a name. Copied whole and
+  # read by the analyzer. DHCP writes one file for each day of the week. DNS debug logging is off
+  # by default, and the collector never turns it on.
+  foreach ($s in @(@{ source = 'DHCP server log'; key = 'DHCPServer'; value = 'DhcpLogFilePath'; folder = 'System32\dhcp'; pre = 'dhcp-' }, @{ source = 'DNS server log'; key = 'DNS'; value = 'LogFilePath'; folder = 'System32\dns'; pre = 'dns-' })) {
+    try { $settings = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.key)\Parameters" -ErrorAction Stop }
+    catch { $state = Get-FailureState $_; Add-Source $s.source $s.key $state 0 $(if ($state -eq 'absent') { 'this host is no such server' } else { "$($_.Exception.Message)" }); continue }
+    if (-not $ExportRawLogs) { Add-Source $s.source $s.key 'skipped' 0 '-NoRawLogs: raw files were not copied'; continue }
+    if (-not $fileStage) { Add-Source $s.source $s.key 'failed' 0 'there was no folder to copy it into; see the warnings'; continue }
+    $where = [Environment]::ExpandEnvironmentVariables("$($settings.($s.value))"); $only = 'DhcpSrvLog-*.log'
+    if ($s.key -eq 'DNS') {
+      if (-not $where) { $where = Join-Path $env:WINDIR 'System32\dns\dns.log' } elseif ($where -notmatch '^[A-Za-z]:\\') { $where = Join-Path $env:WINDIR "System32\$where" }
+      $only = [System.IO.Path]::GetFileNameWithoutExtension($where) + '*' + [System.IO.Path]::GetExtension($where); $where = Split-Path -Parent $where
+    } elseif (-not $where) { $where = Join-Path $env:WINDIR $s.folder }
+    if ($where -notmatch '^[A-Za-z]:\\') { Add-Source $s.source $where 'skipped' 0 'it is written to another machine, which is not contacted'; continue }
+    try { $found = @(Get-ChildItem -LiteralPath $where -Filter $only -File -Force -ErrorAction Stop | Sort-Object LastWriteTimeUtc -Descending) }
+    catch { Add-Source $s.source $where (Get-FailureState $_) 0 "$($_.Exception.Message)"; continue }
+    if (-not $found.Count) { Add-Source $s.source $where 'off' 0 'no log file is there: this server does not write one'; continue }
+    $room = 512MB; $n = 0; $lost = @()
+    foreach ($f in $found) {
+      if ($f.Length -gt $room) { $lost += "$($f.Name) ($([math]::Round($f.Length / 1MB)) MB) is over the limit of 512 MB for all"; continue }
+      $file = "$($s.pre)$($f.Name)"; $dest = Join-Path $fileStage $file
+      $c = Copy-SourceFile $f.FullName $dest
+      if ($c.state -ne 'read') { $lost += "$($f.Name): $($c.state) $($c.detail)"; continue }
+      $size = (Get-Item -LiteralPath $dest).Length; $room -= $size; $n++
+      [void]$rawFiles.Add([ordered]@{ source = $s.source; path = $f.FullName; file = $file; size = $size; source_sha256 = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash; exported_at = (Get-Date).ToUniversalTime().ToString('o')
+                                      method = $c.method; note = $c.detail; error = ''; last_written = [System.IO.File]::GetLastWriteTimeUtc($f.FullName).ToString('o') })
+    }
+    Add-Source $s.source $where $(if ($lost.Count -and $n) { 'partial' } elseif ($lost.Count) { 'failed' } else { 'read' }) $n ($lost -join '; ')
+  }
+  # the zone and the date format such a log is written in: when this host's clock changed against
+  # UTC over the last 400 days, and the date pattern of the account the services run as
+  try {
+    $zone = [System.TimeZoneInfo]::Local; $host_info.time_zone = $zone.Id
+    $at = (Get-Date).ToUniversalTime().Date.AddDays(-400); $was = $null; $list = @()
+    while ($at -le (Get-Date).ToUniversalTime().AddDays(1)) {
+      $now = [int]$zone.GetUtcOffset($at).TotalMinutes
+      if ($now -ne $was) {
+        $from = $at; if ($null -ne $was) { while ([int]$zone.GetUtcOffset($from.AddMinutes(-15)).TotalMinutes -eq $now) { $from = $from.AddMinutes(-15) } }
+        $list += [ordered]@{ from = $from.ToString('o'); minutes = $now }; $was = $now
+      }
+      $at = $at.AddDays(1)
+    }
+    $host_info.utc_offsets = $list
+    $host_info.short_date = "$((Get-ItemProperty -LiteralPath 'Registry::HKEY_USERS\S-1-5-18\Control Panel\International' -ErrorAction Stop).sShortDate)"
+  } catch { }
+
   # ---- the change journal of each fixed drive (v2.14) ----
   $journals = New-Object System.Collections.ArrayList
   if ($JournalSeconds -le 0) { Add-Source 'change journal' 'fixed drives' 'skipped' 0 '-JournalSeconds 0' }
@@ -2867,6 +2914,7 @@ function New-RawRecord($r, [string]$folder = 'evtx') {
   if ($folder -ne 'evtx') {   # a copied file, not an event log: where it was and how it was read
     $e.Remove('channel')
     $e.source = "$($r.source)"; $e.path = "$($r.path)"; $e.method = "$($r.method)"; $e.note = "$($r.note)"
+    if ($r.last_written) { $e.last_written = "$($r.last_written)" }
   }
   return $e
 }

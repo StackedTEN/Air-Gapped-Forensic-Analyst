@@ -852,6 +852,16 @@ def _say_targets(r: dict) -> str:
     return " ".join(out + [x for x in (r["quiet"], r["note"]) if x] + ["What this cannot show: " + " ".join(r["limits"])])
 
 
+def _say_name_records(r: dict) -> str:
+    out = [f"{x['server']}: {x['ip']} {x['what']} to {x['name'] or 'a machine without a name'} ({x['mac'] or 'no MAC'}) at {x['ts'] or x['date'] + ' ' + x['clock'] + ' as written'} [{x['file']} line {x['line']}, {x['package']}]." for x in r["leases"][-10:]]
+    out += [f"{x['server']}: {x['client']} asked for {x['name']}, {x['count']} time(s), first {x['first'] or x['written'] + ' as written'} [{x['file']} line {x['line']}, {x['package']}]." for x in r["asked"][:10]]
+    if r["lease_count"] > 10 or r["asked_count"] > 10:
+        out.append(f"In all: {r['lease_count']} lease record(s) and {r['asked_count']} client and name pair(s).")
+    if not out and r["servers"]:
+        out.append(f"The DHCP and DNS server logs of {', '.join(r['servers'])} hold no record of {r['address'] or r['name']}.")
+    return " ".join(out + r["notes"] + ["What this cannot show: " + " ".join(r["limits"])])
+
+
 def _say_volatile(r: dict) -> str:
     said = _say_live_memory(r)
     if not r["present"]:
@@ -1044,6 +1054,13 @@ class CaseOfflinePlanner:
         ind = self._indicator(q, case)
         lateral = _has(ql, _LATERAL)
 
+        if re.search(r"\bdhcp\b|\bleases?\b|\bdns (?:server|debug)|\basked (?:the )?dns\b", ql):
+            from .nameservers import _address
+            held = {str(r["name"]).lower().split(".")[0] for ev in case.evidence.values() for r in (ev.dhcp or {}).get("rows", []) if r["name"]}
+            said = re.search(r"(?<![\w.-])(?:[a-z0-9_-]{1,63}\.){1,8}[a-z]{2,24}(?![\w-])", ql)
+            what = {"address": ind} if ind and _address(ind) else {"name": said.group(0)} if said else next(({"name": w} for w in re.findall(r"[\w-]{2,63}", ql) if w in held), {})
+            if what:
+                return [("case_name_records", what)] + ([("case_find_indicator", {"value": ind})] if ind else [])
         if ind:
             plan = [("case_find_indicator", {"value": ind})]
             return plan + [("case_lateral_movement", {})] if lateral else plan
@@ -1207,6 +1224,8 @@ class CaseOfflinePlanner:
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]
+            elif c.name == "case_name_records":
+                parts.append(_say_name_records(r))
             elif c.name == "case_targets":
                 parts.append(_say_targets(r))
             elif c.name == "case_hunt":

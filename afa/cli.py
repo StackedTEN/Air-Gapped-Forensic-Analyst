@@ -378,15 +378,17 @@ def targets(packages: str = _CASE_PKGS,
     """Which hosts to collect next: every machine the case's records name that has no package, each with
     the record that names it. Contacts nothing. With --out, also writes the list for the collector's
     -ComputerName and the case's indicators for the sweep."""
-    from .case_tools import case_targets, seed_indicators
+    from .case_tools import seed_indicators
     from .intel import parse_intel
     from .report import render_targets_terminal
     from .targets import write_files
     case = _open_case_or_exit(packages)
-    result = case_targets(case)
+    from .targets import find_targets
+    given = (parse_intel(str(iocs)) if iocs else []) + (parse_intel(list(ioc)) if ioc else [])
+    result = find_targets(case, [i["value"] for i in given if i["type"] == "domain"])
     typer.echo("\n" + render_targets_terminal(result, top) + "\n")
     if out:
-        seed = seed_indicators(case, (parse_intel(str(iocs)) if iocs else []) + (parse_intel(list(ioc)) if ioc else []), True)
+        seed = seed_indicators(case, given, True)
         left = write_files(out, result, seed)
         typer.echo(f"  wrote targets.txt, targets.json and indicators.txt ({len(seed) - len(left)} indicators) -> {out}")
         if left:

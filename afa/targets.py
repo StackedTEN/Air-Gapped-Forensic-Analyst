@@ -19,13 +19,16 @@ import re
 
 from . import coverage as _coverage
 from . import timeutil
+from .nameservers import _problems, asked_for, holder
 from .lateral import ADMIN_PORTS, RDP_CLIENT_LOG, is_local_address, norm_ip, split_endpoint
 
 SHOWN = 8           # records shown per target
 _NAME = re.compile(r"(?=.{1,253}\Z)(?=.*[a-z])[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_](?:[a-z0-9_-]{0,62}))*", re.I | re.A)
-REACHED, CAME, NAMED = 1, 2, 3
+REACHED, CAME, ASKED, NAMED = 1, 2, 3, 4
+MANY = 25           # clients asking for one name: more than that, and the name is most likely an ordinary site
 WHY = {REACHED: "reached from a compromised host after its compromise, or an account the attack path used was used there",
        CAME: "it reached a compromised host",
+       ASKED: "it asked a DNS server of this case for a name that counts as an indicator here",
        NAMED: "named in the records of a host in this case"}
 LIMITS = [
     "A target is a machine to look at, not a compromised one.",
@@ -164,8 +167,25 @@ def _mentions(ev, accounts: set[str]) -> list[dict]:
     return out
 
 
-def find_targets(case) -> dict:
-    """Machines that the case's records name and that have no package, in a fixed order, each with its records."""
+def _names(case, more) -> set[str]:
+    """Domains that are indicators here: looked up by a program this case flags, the host of a download address, or given by the analyst."""
+    if not any(ev.dns_server for ev in case.evidence.values()):
+        return set()
+    from urllib.parse import urlsplit
+    from .case_tools import gather_case_indicators
+    from .sysmon import dns_queries
+    out = {str(n) for n in more} | {str(i["query_name"]) for ev in case.evidence.values() for i in dns_queries(ev)["flagged"]}
+    for i in gather_case_indicators(case):
+        if i["type"] in ("url", "domain"):
+            try:
+                out.add((urlsplit(i["value"]).hostname or "") if "//" in i["value"] else i["value"])
+            except ValueError:
+                pass
+    return {n.lower().strip(".") for n in out if "." in n.strip(".") and not _address(n)}
+
+
+def find_targets(case, names=()) -> dict:
+    """Machines that the case's records name and that have no package, in a fixed order, each with its records. `names` are more domains to look for in DNS server logs."""
     campaign, evidence = case.campaign, case.evidence
     hosts, addresses, domains = _Hosts(evidence), {}, set()
     for h, ev in evidence.items():
@@ -189,6 +209,17 @@ def find_targets(case) -> dict:
                 since[h] = ts
 
     found = [(h, m) for h, ev in evidence.items() for m in _mentions(ev, accounts)]
+    asked, many = {}, []
+    for r in asked_for(evidence, _names(case, names)):
+        asked.setdefault(r["wanted"], []).append(r)
+    for name, rows in sorted(asked.items()):
+        if len({r["client"] for r in rows}) > MANY:
+            many.append(f"{len({r['client'] for r in rows})} clients asked for {name}. So many fit an ordinary site, so they are not listed as targets.")
+            continue
+        for r in rows:
+            if a := _address(r["client"]):
+                found.append((r["server"], {"to": False, "name": "", "address": a, "raw": "", "ts": r["last"], "account": "", "says": False, "via": "", "use": True, "acct": False, "given": "", "dns": True, "until": r["first"],
+                                            "what": f"it asked {r['server']} for {r['name']}, {r['count']} time(s)", "ref": r["ref"]}))
     went = {(h, m["address"]) for h, m in found if m["to"] and m["address"]}
     for h, m in found:
         given = m["given"]
@@ -200,6 +231,17 @@ def find_targets(case) -> dict:
             m.update(address=given, says=True)
         else:
             m["what"] += f" (the record also gives the address {given}, the target's or the one the caller came from)"
+    held: dict = {}
+    for h, m in found:                      # the lease that held the address at that moment names the machine
+        lease = holder(evidence, m["address"], m["ts"]) if m["address"] and not m["name"] else {}
+        if not _name(lease.get("name")):
+            continue
+        if owner := addresses.get(m["address"]):       # an address of a collected host: the client chose the name, so it makes no target
+            if _short(_name(lease["name"])) != _short(owner):
+                held.setdefault((m["address"], owner, lease["mac"]), []).append((timeutil.key(m["ts"]), m["ts"], lease))
+        elif not m.get("until") or holder(evidence, m["address"], m["until"]).get("mac") == lease["mac"]:
+            m["name"], m["says"] = _name(lease["name"]), False      # for this moment only
+            m["what"] += f" (the address was held by {''.join(c if c.isprintable() else '?' for c in lease['name'])[:80]} then: {lease['ref']})"
     # a name for an address, only where a record gives both
     said: dict = {}
     for h, m in found:
@@ -262,7 +304,7 @@ def find_targets(case) -> dict:
             key = address
         start, end = m["via"] and (addresses.get(m["via"]) or m["via"]) or h, h
         after = start in since and (not since[start] or not m["ts"] or (timeutil.seconds_between(m["ts"], since[start]) or 0) >= 0)
-        tier = REACHED if m["to"] and (after or m["account"] and m["account"] in accounts) or m["acct"] and m["account"] in accounts else CAME if not m["to"] and not m["use"] and end in since else NAMED
+        tier = REACHED if m["to"] and (after or m["account"] and m["account"] in accounts) or m["acct"] and m["account"] in accounts else ASKED if m.get("dns") else CAME if not m["to"] and not m["use"] and end in since else NAMED
         t = targets.setdefault(key, {"target": key if name else address, "is_address": not name, "addresses": set(), "tier": tier, "records": []})
         t["addresses"] |= {address} - {""}
         t["tier"] = min(t["tier"], tier)
@@ -285,6 +327,12 @@ def find_targets(case) -> dict:
             notes.append(f"{h}: no logon was recorded in its package, so machines that reached it are not known from it.")
         if n := sum(r["computer_accounts_counted"] for r in _coverage.event_rows(ev) if r["event_id"] in (4624, 4625)):
             notes.append(f"{h}: {n:,} logon(s) by computer accounts were counted and not kept, so the machines behind them are not known.")
+    for (address, owner, _), seen in sorted(held.items(), key=lambda x: (-len(x[1]), x[0]))[:10]:
+        lease, times = seen[0][2], sorted(seen, key=lambda x: x[0])
+        notes.append(f"{address}, now an address of {owner}, was held by {''.join(c if c.isprintable() else '?' for c in lease['name'])[:80]} at the time of {len(seen)} record(s), {times[0][1]} to {times[-1][1]} ({lease['ref']}).")
+    if len(held) > 10:
+        notes.append(f"{len(held) - 10} more such address and machine pair(s) are not shown.")
+    notes += many + [n for h, ev in sorted(evidence.items()) for n in _problems(h, ev)]
     for name, h in sorted(hosts.cut):
         notes.append(f"{name} was taken as {h}, because Windows cuts a computer's name to 15 characters.")
     for name, long in sorted(cut.items()):

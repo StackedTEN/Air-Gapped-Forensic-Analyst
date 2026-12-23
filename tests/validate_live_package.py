@@ -418,7 +418,29 @@ def validate_sweep(quiet: str, hit: str) -> int:
     return 1 if FAILS else 0
 
 
+def validate_names(folder: str) -> int:
+    """A runner that is a DNS and a DHCP server (v2.16): lines that Windows wrote, read and dated."""
+    ev, manifest = load_package(find_packages(Path(folder))[0])
+    print(f"   zone {ev.host_meta.get('time_zone')} {ev.host_meta.get('utc_offsets')} dates {ev.host_meta.get('short_date')}")
+    for s in ("DHCP server log", "DNS server log"):
+        rows = [r for r in cov.source_rows(ev) if r["source"] == s]
+        check(f"{s}: read", bool(rows) and rows[0]["state"] == "read", str(rows))
+    for name, got in (("DHCP", ev.dhcp), ("DNS", ev.dns_server)):
+        print(f"   {name}: { {k: v for k, v in got.items() if k != 'rows'} } {got.get('rows', [])[:5]}")
+        check(f"{name}: the times agree with the last write", bool(got) and got["confirmed"], str([(r["name"], r.get("last_written")) for r in ev.raw_files if "server log" in str(r.get("source"))]))
+        check(f"{name}: no line was left unread", bool(got) and not got["unread"], str(got.get("unread")))
+    asked = [r for r in ev.dns_server.get("rows", []) if r["name"] == "beacon.afa-check.example"]
+    check("the lookups are there, from this machine", bool(asked) and asked[0]["client"] == "127.0.0.1" and asked[0]["count"] >= 3, str(asked))
+    from afa import timeutil
+    gap = timeutil.seconds_between(manifest["collected_at"], asked[0]["last"]) if asked and asked[0]["last"] else None
+    check("and their time is right in UTC", gap is not None and 0 <= gap < 1800, f"{gap} s before the collection ended")
+    print(f"\n{'PASS' if not FAILS else 'FAIL'}: {FAILS} failed check(s)")
+    return 1 if FAILS else 0
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--names"]:
+        return validate_names(sys.argv[2])
     if sys.argv[1:2] == ["--sweep"]:
         return validate_sweep(*sys.argv[2:4])
     ap = argparse.ArgumentParser()

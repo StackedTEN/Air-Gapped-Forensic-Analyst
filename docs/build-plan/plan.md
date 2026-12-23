@@ -174,6 +174,8 @@ Every parser is written against the vendor's documented format, cited in the cod
 
 ### v3.1 The engagement
 
+Built on 2026-12-23.
+
 1. A scoping intake and a first collection plan.
 2. Plain-English collection runbooks for a customer's staff, including "do not reboot ESXi hosts", with the reason.
 3. Tracked evidence requests.

@@ -2,6 +2,25 @@
 
 Newest entry first.
 
+## 2026-12-23: the engagement
+
+- **One folder on the analyst's computer holds an engagement**, as readable JSON files. No database, no server, and nothing of it belongs in this repository.
+- **Word and PDF are written by AFA itself**, with the standard library. The PDF library that fits our license brings two more packages and has the same standard fonts. The price: a character those fonts do not have stands as its number in the PDF. The Word file has it.
+- **The logs are read from 30 days before the first sign.** A break-in is often older than what was noticed. 30 days is a judgment, and the collector takes up to 365.
+- **No line to copy until somebody said what must never be touched.** One plant's control system touched by mistake costs more than an hour's delay.
+- **Confidence has three words and fixed rules.** A number would look more exact than the records are.
+- **A review stands beside a finding.** If a person's word could raise a lead to a finding, the report would no longer show what the records say.
+- **One finding per machine and technique.** The first version joined all machines in one. A reviewer who set aside a false one would then have set aside the real ones with it.
+- **A sign-off is needed for a final report**, also when nothing was found, and it ends when anything behind it changes.
+- **A hop counts only from a machine that was hit.** The review found that a harmless updater on one machine, followed by an administrator's logon, led to the advice to rebuild a domain controller.
+- **A new account is not the attack's by itself.** The ATT&CK rule lists every created account. The register asks when it was made, on which machine and by whom.
+- **The block list needs more than a folder.** Updaters and installers work in the same folders. What is held back is shown with its reason, because a list that hides its doubts gets blocked whole.
+- **The list of shared services is short and kept in the code.** It cannot be complete, so both the list and the report say that an address must be looked up first.
+- **krbtgt and every password after activity on a domain controller**, also without a record that they were taken. The step says that no record shows it.
+- **`C:\Users\Public` still confirms a compromise by itself** in the root cause, as decided before. The block list asks for more. A vendor's program there would lead to the advice to isolate the machine, so a reviewer has to look first.
+- **Hunting leads and rare items stay out of the register.** There can be dozens, and they have pages of their own.
+- **The version number is 3.1.0** in the package and the report. It stood at 0.1.0 since the start.
+
 ## 2026-12-23: vCenter Server
 
 - **Events come from an export with a command the field guide gives.** It keeps the type and writes UTC. PowerCLI's plain export has neither.

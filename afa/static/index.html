@@ -328,7 +328,7 @@ const NAV_GROUPS=[
     ["services_inst","Service installs"],["tasks_inst","Scheduled tasks"],["creds","Explicit credentials"]]]
 ];
 const CAMP_NAV=[
-  ["Campaign",[["c_overview","Overview"],["c_path","Attack path"],["c_graph","Network graph"],["c_leads","Leads & attempts"],
+  ["Campaign",[["c_overview","Overview"],["c_findings","Findings and advice"],["c_path","Attack path"],["c_graph","Network graph"],["c_leads","Leads & attempts"],
     ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_hunt","Hunt without intel"],["c_targets","Hosts to collect"],["c_attack","ATT&CK rollup"],
     ["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_vcenter","vCenter Server"],["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
 ];
@@ -451,6 +451,7 @@ function show(id){
   if(id==="c_timeline") wireHostFilter();
   if(id==="c_graph") wireGraph();
   if(id==="c_rare") wireRare();
+  if(id==="c_findings") wireFindings();
   if(id==="c_hunt") wireHunt();
   if(id==="c_targets") wireTargets();
   const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
@@ -493,6 +494,25 @@ async function wireTargets(){
     ${s.outside.length?`<h2 class="sec">Outside the network, so not targets</h2><ul class="list">${s.outside.slice(0,100).map(o=>`<li>${esc(o.address)}${o.names.length?` (called itself ${esc(o.names.join(", "))})`:""}: ${o.count} record(s)</li>`).join("")}</ul>${s.outside.length>100?`<p>${s.outside.length-100} more are not shown.</p>`:""}`:""}
     ${s.unusable.length?`<h2 class="sec">Written names that are no valid machine name, left out</h2><ul class="list">${s.unusable.slice(0,100).map(u=>`<li>${esc(u.written)}: ${u.count} record(s)</li>`).join("")}</ul>`:""}
     <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
+}
+async function wireFindings(){
+  const box=$("#findings"); let s;
+  try{ const a=await fetch("/api/findings"); if(!a.ok) throw 0; s=await a.json(); }
+  catch(e){ box.textContent="Could not load the findings."; return; }
+  if(!box.isConnected) return;
+  const g=s.register, a=s.advice, b=s.blocks, live=g.items.filter(f=>!f.set_aside);
+  const item=f=>`<details class="find" id="${esc(f.id)}"><summary class="ft"><span class="tag ext">${esc(f.level)}</span> <b>${esc(f.id)}</b> ${esc(f.plain)}</summary>
+    <div class="fr">${esc(f.statement)}. ${esc(f.caveat)}</div><span class="chip">${esc(f.ts||"no time recorded")}</span><span class="chip">confidence: ${esc(f.confidence)}</span>${f.techniques.map(t=>`<span class="chip">${esc(t)}</span>`).join("")}<span class="chip">${esc(f.status)}</span>
+    ${f.review.reason?`<div class="fr">Reviewer: ${esc(f.review.reason)}</div>`:""}${f.evidence.slice(0,40).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}${f.records>40?`<div class="fr">${f.records-40} more: afa engage findings --show ${esc(f.id)}</div>`:""}${f.needs.length?`<div class="fr">To settle it: ${esc(f.needs.join("; "))}.</div>`:""}</details>`;
+  const step=x=>`<div class="find"><div class="ft"><b>${x.n}. ${esc(x.do)}</b></div><div class="fr">${esc(x.why)}${x.care?` Take care: ${esc(x.care)}`:""}</div><div class="fp">${esc(x.when)}. Rests on ${esc(x.findings.join(", "))}</div></div>`;
+  const row=x=>`<li><b>${esc(x.value)}</b> (${esc(x.type)})${x.held?`: ${esc(x.held.join("; "))}`:""}</li>`;
+  const part=(t,rows)=>`<h2 class="sec">${t}</h2>${rows.map(item).join("")||`<div class="dnone">\u2014 none</div>`}`;
+  box.innerHTML=`${g.problems.length?`<div class="callout"><span class="lab">Check failed</span><p>The list of reviews was changed after it was written: ${esc(g.problems.join("; "))}</p></div>`:""}
+    <div class="callout"><span class="lab">Read this first</span><p>${g.findings} finding(s) and ${g.leads} lead(s), ${g.to_review} still to review. A finding is something the records show. A lead also fits everyday work. A review stands beside a finding and never changes it: record one with <b>afa engage review</b>${s.engagement?"":", and open the console with --engagement to see it here"}. ${esc(g.not_here)}</p></div>
+    ${part("Findings",live.filter(f=>f.level==="finding"))}${part("Leads",live.filter(f=>f.level==="lead"))}${g.set_aside?part("Set aside after a review",g.items.filter(f=>f.set_aside)):""}
+    <h2 class="sec">What to do</h2><p class="subnote">${esc(a.note)}</p>${a.steps.map(step).join("")}${a.notes.map(n=>`<p>${esc(n)}</p>`).join("")}
+    <h2 class="sec">To block</h2><p class="subnote">${esc(b.limit)}</p><ul class="list">${b.block.map(row).join("")||"<li>nothing</li>"}</ul>
+    ${b.hold.length?`<h2 class="sec">Held back, to be looked at first</h2><ul class="list">${b.hold.map(row).join("")}</ul>`:""}`;
 }
 async function wireRare(){
   const box=$("#rare"); let s=window.__stack;
@@ -831,6 +851,7 @@ const RENDER={
   },
   c_hunt(){ return `<p class="vhead">Hunt without intel \u2014 what stands out by its timing, its numbers or its command</p><div id="hunt">Comparing the hosts\u2026</div>`; },
   c_targets(){ return `<p class="vhead">Hosts to collect \u2014 machines the records name that have no package</p><div id="targets">Reading the records\u2026</div>`; },
+  c_findings(){ return `<p class="vhead">Findings and advice \u2014 what the records show, who looked at it, and what to do</p><div id="findings">Putting the findings together\u2026</div>`; },
   c_rare(){ return `<p class="vhead">Rare items \u2014 what only one or two hosts of a kind have</p><div id="rare">Comparing the hosts\u2026</div>`; },
   c_graph(){
     return `<p class="vhead">Network graph — hosts and the indicators that connect them</p>

@@ -1519,12 +1519,14 @@ def _evidence_time(text: str, backdated: set) -> tuple:
     return (min(good) if good else None), [t for t, d in found if d in backdated]
 
 
-def map_attack(ev: Evidence) -> dict:
+def map_attack(ev: Evidence, rows: int = 5) -> dict:
     """Map observed forensic evidence to MITRE ATT&CK techniques (with provenance).
 
     Each technique also carries `first_seen`: the earliest time in its evidence,
     leaving out timestomped values (listed in `backdated` instead). Its evidence is
     listed earliest first, so the row that dates it is the first one shown.
+
+    `rows` is how many lines are kept of each technique's evidence; `count` always has them all.
 
     `ordinary` lists what also fits everyday administration (a service installed from Program Files, a
     PowerShell start with a plain command, a USB stick). It is shown, never counted as a technique.
@@ -1532,13 +1534,13 @@ def map_attack(ev: Evidence) -> dict:
     ev.__dict__["_intent"] = analyze_command_intent(ev)
     ev.__dict__["_stomped"] = detect_timestomping(ev)
     try:
-        return _map_attack(ev)
+        return _map_attack(ev, rows)
     finally:
         ev.__dict__.pop("_intent", None)
         ev.__dict__.pop("_stomped", None)
 
 
-def _map_attack(ev: Evidence) -> dict:
+def _map_attack(ev: Evidence, rows: int) -> dict:
     backdated = backdated_times(ev)
     techniques = []
     for rule in ATTACK_RULES:
@@ -1552,14 +1554,14 @@ def _map_attack(ev: Evidence) -> dict:
             dated.sort(key=lambda x: (0, x[0][0]) if x[0] else (1, _NO_TIME))
             earliest = next((f for f, _ in dated if f), None)
             techniques.append({"id": rule["id"], "name": rule["name"], "tactics": rule["tactics"],
-                               "count": len(evidence), "evidence": [s for _, s in dated][:5],
+                               "count": len(evidence), "evidence": [s for _, s in dated][:rows],
                                "first_seen": earliest[1] if earliest else "",
                                "backdated": stomped})
     ordinary = []
     for rule in ATTACK_RULES:
-        rows = rule["ordinary"](ev) if "ordinary" in rule else []
-        if rows:
-            ordinary.append({"id": rule["id"], "name": rule["name"], "count": len(rows), "why": rule["why"], "evidence": rows[:5]})
+        usual = rule["ordinary"](ev) if "ordinary" in rule else []
+        if usual:
+            ordinary.append({"id": rule["id"], "name": rule["name"], "count": len(usual), "why": rule["why"], "evidence": usual[:5]})
     tactics = [t for t in TACTIC_ORDER if any(t in tech["tactics"] for tech in techniques)]
     return {"technique_count": len(techniques), "tactics_covered": len(tactics),
             "tactics": tactics, "techniques": techniques, "ordinary": ordinary}

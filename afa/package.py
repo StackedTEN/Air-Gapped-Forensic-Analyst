@@ -76,6 +76,8 @@ def verify_package(path: str | Path) -> dict:
     root, tmp = _resolve_dir(path)
     try:
         manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8-sig"))
+        if manifest.get("kind") == "light check":
+            raise ValueError("this is the result of a light check (-Sweep), not a collection: read it with `afa checks`")
         results = []
         for entry in manifest.get("files", []):
             fp = root / entry["name"]

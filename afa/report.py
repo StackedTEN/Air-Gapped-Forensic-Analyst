@@ -983,7 +983,43 @@ def render_sweep_terminal(result: dict, case_id: str = "") -> str:
         for b in corr:
             out.append(f"  {b['host']:<10} {len(b['indicators'])} indicator(s): "
                        f"{', '.join(v[:28] for v in b['indicators'][:6])}")
+    if result.get("light"):
+        out += ["", render_checks_terminal(result["light"])]
     return "\n".join(out)
+
+
+def _printable(text, most: int = 160) -> str:
+    text = "".join(c if c.isprintable() else "?" for c in str(text))
+    return text if len(text) <= most else text[:most] + " ..."
+
+
+def render_checks_terminal(result: dict) -> str:
+    """The light checks: every host by name, with what was found or what was read."""
+    out = [f"LIGHT CHECKS  ·  {result['asked']} host(s) asked: {result['hit']} hit · {result['clean']} clean in what was read · {result['no_answer']} not reached"]
+    for h in result["hosts"]:
+        out.append(f"{'HIT  ' if h['state'] == 'hit' else 'clean'} {_printable(h['target'])}" + (f" ({_printable(h['computer'])})" if h["computer"].lower() != h["target"].lower() else "") + ("  collected in full since" if h.get("collected") else ""))
+        for x in h["hits"][:3]:
+            out.append(f"         {_printable(x['value'], 60)} in {x['source']}{' at ' + _printable(x['ts'], 40) if x['ts'] else ''}: {_printable(x['what'])}")
+        if len(h["hits"]) > 3:
+            out.append(f"         and {len(h['hits']) - 3} more row(s)")
+        for gap in h["gaps"]:
+            out.append(f"         {_printable(gap, 220)}")
+    for h in result["not_reached"]:
+        out.append(f"NOT REACHED  {_printable(h['target'])}: {_printable(h['reason'], 220)}")
+    out += [f"not used: {_printable(r['file'])} ({_printable(r['reason'])})" for r in result["rejected"]]
+    return "\n".join(out + [f"  {n}" for n in result["limits"]])
+
+
+def _checks_html(light: dict) -> str:
+    import html as _html
+    e = lambda x, n=300: _html.escape(_printable(x, n))  # noqa: E731
+    rows = "".join(f'<tr class="{"hit" if h["state"] == "hit" else "miss"}"><td class="v">{e(h["target"])}{" (collected in full since)" if h.get("collected") else ""}</td><td class="s">{"HIT" if h["state"] == "hit" else "clean in what was read"}</td><td>'
+                   + "".join(f'<div class="prov"><span class="p1">{e(x["value"])} · {e(x["source"])}</span> {e(x["what"])}</div>' for x in h["hits"][:4])
+                   + "".join(f'<div class="origin">{e(g)}</div>' for g in h["gaps"]) + "</td></tr>" for h in light["hosts"])
+    rows += "".join(f'<tr><td class="v">{e(h["target"])}</td><td class="s">not reached</td><td>{e(h["reason"])}</td></tr>' for h in light["not_reached"])
+    rows += "".join(f'<tr><td class="v">{e(r["file"])}</td><td class="s">not used</td><td>{e(r["reason"])}</td></tr>' for r in light["rejected"])
+    return (f'<h2>Hosts that only got a light check</h2><p class="corr-note">{light["asked"]} asked: {light["hit"]} hit, {light["clean"]} clean in what was read, {light["no_answer"]} not reached. {e(" ".join(light["limits"]), 2000)}</p>'
+            f'<table><thead><tr><th>Host</th><th>Result</th><th>What was found, and what was not read</th></tr></thead><tbody>{rows}</tbody></table>')
 
 
 _SWEEP_CSS = """
@@ -1087,7 +1123,7 @@ def render_sweep_html(result: dict, case_id: str = "") -> str:
             '<table><thead><tr><th>Indicator</th><th>Type</th><th>Result</th>'
             '<th>Hosts &amp; evidence</th></tr></thead><tbody>'
             + "".join(rows) + "</tbody></table>"
-            + corr_block +
+            + corr_block + (_checks_html(result["light"]) if result.get("light") else "") +
             '<footer>Every hit traces to a collected, custody-checked artifact. '
             'A clean result means the indicator was not present in what was collected, '
             "bounded by each host's collection coverage.</footer></div></body></html>")

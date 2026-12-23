@@ -71,7 +71,7 @@ Check 'targets: each one event ID, newest-first cap, 4624 and 4672 filtered at t
   ($EventTargets | Where-Object { $_.Id -eq 4624 }).Filter -like "*TargetUserSid']!='S-1-5-18'*" -and
   @($EventTargets | Where-Object { $_.Log -like '*RDPClient*' }).Count -eq 5 -and
   @($EventTargets | Where-Object { $_.Id -in 4698, 4699 -and $_.Log -eq 'Security' }).Count -eq 2 -and
-  $CollectorVersion -eq '2.16.0'
+  $CollectorVersion -eq '2.17.0'
 }
 
 Check 'v2.8 targets: DC authentication, directory, shares, Defender, inbound RDP, classic PowerShell' {

@@ -57,7 +57,7 @@ def validate(pkg: Path, args) -> None:
           "" if custody["ok"] else str([f["name"] for f in custody["files"] if not f["ok"]]))
     ev, manifest = load_package(pkg)
 
-    check("collector version is 2.16.x", str(manifest.get("collector_version", "")).startswith("2.16."),
+    check("collector version is 2.17.x", str(manifest.get("collector_version", "")).startswith("2.17."),
           manifest.get("collector_version", ""))
     # v2.8: the method is recorded (the collector's own hash and the settings it ran with)
     check("manifest records the collector's SHA-256 and its settings",
@@ -418,6 +418,30 @@ def validate_sweep(quiet: str, hit: str) -> int:
     return 1 if FAILS else 0
 
 
+def validate_memory(dump: str, tool: str, wrong: str) -> int:
+    """Both ways of capturing memory (v2.17), on this runner."""
+    from afa.capture import check_image, rows
+    got = {}
+    for name, folder in (("dump", dump), ("tool", tool), ("wrong", wrong)):
+        pkg = find_packages(Path(folder))[0]
+        ev, manifest = load_package(pkg)
+        c = got[name] = ev.memory_capture
+        print(f"-- {name}\n   " + "\n   ".join(f"{k}: {v}" for k, v in rows(c)))
+        check(f"{name}: the capture ended before the collection began", bool(c["finished_at"]) and c["finished_at"] <= manifest["host"]["collected_at"], f"{c['finished_at']} / {manifest['host']['collected_at']}")
+        check(f"{name}: no image is in the package", not [f["name"] for f in manifest["files"] if "dmp" in f["name"].lower() or "memory.img" in f["name"]])
+    d = got["dump"]
+    check("Windows made a whole live dump", d["state"] == "captured" and d["header"].get("complete") == "True" and d["header"].get("bugcheck") == "0x161", str(d))
+    check("nothing of it was left in the staging folder", not d["left_behind"] and not Path(r"C:\Windows\Temp\StorageLogs\LiveDump.dmp").exists(), str(d["left_behind"]))
+    image = next((f for f in d["files"] if f["path"].lower().endswith(".dmp")), None)
+    check("its hash is the recorded one", bool(image) and check_image(d, image["path"])["ok"])
+    t = got["tool"]
+    check("the stand-in ran, was checked, and left no driver", t["state"] == "captured" and t["tool"]["sha256"] == t["tool"]["expected_sha256"] and t["tool"]["signature"] == "Valid" and len(t["files"]) == 1, str(t))
+    w = got["wrong"]
+    check("a file with another hash is not started", w["state"] == "not started" and not w["files"] and not w["tool"].get("started_at"), str(w))
+    print(f"\n{'PASS' if not FAILS else 'FAIL'}: {FAILS} failed check(s)")
+    return 1 if FAILS else 0
+
+
 def validate_names(folder: str) -> int:
     """A runner that is a DNS and a DHCP server (v2.16): lines that Windows wrote, read and dated."""
     ev, manifest = load_package(find_packages(Path(folder))[0])
@@ -439,6 +463,8 @@ def validate_names(folder: str) -> int:
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["--memory"]:
+        return validate_memory(*sys.argv[2:5])
     if sys.argv[1:2] == ["--names"]:
         return validate_names(sys.argv[2])
     if sys.argv[1:2] == ["--sweep"]:

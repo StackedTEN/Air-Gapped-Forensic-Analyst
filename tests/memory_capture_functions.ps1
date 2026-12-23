@@ -1,0 +1,100 @@
+# Checks collector/AfaMemoryCapture.ps1 against stand-ins for Windows (v2.17). No memory is
+# captured and no tool is brought. Runs under Windows PowerShell 5.1 and PowerShell 7.
+# Output: "ok <name>" or "FAIL <name>"; exit code 1 on failure.
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..' | Join-Path -ChildPath 'collector' | Join-Path -ChildPath 'AfaMemoryCapture.ps1')
+$script:failed = 0
+function Check([string]$name, [scriptblock]$test) {
+  try { $r = & $test; if ($r -eq $true) { "ok $name" } else { $script:failed++; "FAIL ${name}: got $r" } } catch { $script:failed++; "FAIL ${name}: $($_.Exception.Message) $($_.ScriptStackTrace)" }
+}
+$work = Join-Path ([System.IO.Path]::GetTempPath()) ("afa-capture-" + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $work | Out-Null
+$env:SystemRoot = $(if ($env:SystemRoot) { $env:SystemRoot } else { $work }); $root = $env:SystemRoot
+
+$kinds = @{ 'E' = 'external drive'; 'C' = "the host's own disk"; '\' = 'network share' }
+function Get-PlaceKind([string]$path) { if ($path -like "$work*") { return 'external drive' }; $k = $kinds[$path.Substring(0, 1)]; return "$k" }
+$zero = 'A' * 64
+function Ask([string]$way, [string]$place, [bool]$own, [string]$tool, [string]$sha, [string]$line) { return (Get-CaptureObjection $way $place $own $tool $sha $line 'C:\cases\packages') }
+$tool = Join-Path $work 'tool.txt'; Set-Content -Path $tool -Value 'a stand-in'
+
+Check 'nothing starts without a place, and never into the packages' {
+  (Ask 'Windows' '' $true) -like '*needs -MemoryPath*' -and (Ask 'Windows' 'here' $true) -like '*neither*' -and (Ask 'Windows' 'C:\cases\packages\x' $true) -like '*inside the folder*' -and (Ask 'Windows' 'C:\CASES\Packages' $true) -like '*inside the folder*' -and -not (Ask 'Windows' 'C:\cases\packages2' $true)
+}
+Check "the host's own disk needs consent, and Windows' way always does" {
+  (Ask 'Tool' 'C:\x' $false $tool $zero '{image}') -like '*own disk*' -and -not (Ask 'Tool' 'C:\x' $true $tool $zero '{image}') -and -not (Ask 'Tool' '\\nas\x' $false $tool $zero '{image}') -and
+  (Ask 'Windows' 'E:\x' $false) -like '*system drive first*' -and -not (Ask 'Windows' 'E:\x' $true)
+}
+Check 'a tool needs its file, its hash and a place for the image' {
+  (Ask 'Tool' 'E:\x' $false 'E:\none.exe' $zero '{image}') -like '*needs -MemoryTool:*' -and (Ask 'Tool' 'E:\x' $false $tool 'abc' '{image}') -like '*Sha256*' -and (Ask 'Tool' 'E:\x' $false $tool $zero '-o x') -like '*{image}*'
+}
+
+# a kernel dump's first page, made up: no memory in it
+function New-Dump([string]$path, [int64]$says, [int]$length = 9000, [uint32]$code = 0x161) {
+  $b = New-Object byte[] $length
+  [System.Text.Encoding]::ASCII.GetBytes('PAGEDU64').CopyTo($b, 0); [BitConverter]::GetBytes($code).CopyTo($b, 0x38); [BitConverter]::GetBytes([uint32]6).CopyTo($b, 0xf98); [BitConverter]::GetBytes($says).CopyTo($b, 0xfa0)
+  [System.IO.File]::WriteAllBytes($path, $b)
+}
+Check 'a dump is whole only when it is as long as it says' {
+  $p = Join-Path $work 'd.dmp'; New-Dump $p 9000; $a = Read-KernelDumpHeader $p; New-Dump $p 9001; $b = Read-KernelDumpHeader $p; New-Dump $p 0; $c = Read-KernelDumpHeader $p
+  [System.IO.File]::WriteAllBytes($p, (New-Object byte[] 100)); $d = Read-KernelDumpHeader $p
+  $a.complete -and $a.kind -eq 'live kernel dump' -and $a.bugcheck -eq '0x161' -and -not $b.complete -and -not $c.complete -and $d.kind -like 'not a*' -and -not $d.complete
+}
+
+$mb = 1048576; $script:mem = @{ AvailableBytes = 9000 * $mb; PoolNonpagedBytes = 160 * $mb; PoolPagedResidentBytes = 110 * $mb; SystemCodeResidentBytes = 12 * $mb; SystemDriverResidentBytes = 95 * $mb; SystemCacheResidentBytes = 75 * $mb }
+$script:space = 50000 * $mb; $script:asked = 0; $script:make = 9000; $script:drivers = @('disk'); $script:systems = 1
+function Get-FreeSpace([string]$path) { return [int64]$script:space }
+function Get-CimInstance { [CmdletBinding()] param($ClassName)
+  if ($ClassName -like '*PerfOS*') { return [pscustomobject]$script:mem }
+  if ($ClassName -eq 'Win32_SystemDriver') { return $script:drivers | ForEach-Object { [pscustomobject]@{ Name = $_; PathName = "$_.sys"; State = 'Running' } } }
+  return [pscustomobject]@{ TotalPhysicalMemory = 16000 * $mb } }
+function Get-StorageSubSystem { [CmdletBinding()] param() 1..3 | Select-Object -First $script:systems | ForEach-Object { [pscustomobject]@{ Model = 'Windows Storage'; n = $_ } } }
+function Get-StorageDiagnosticInfo { [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$InputObject, $DestinationPath, [switch]$IncludeLiveDump, $TimeSpan)
+  process { $script:asked++; if ($script:make -lt 0) { throw 'made to fail' }; if ($script:make -eq 0) { Write-Warning 'Unable to capture diagnostic info. Primary error = 0x5'; return }
+    New-Item -ItemType Directory (Join-Path $DestinationPath 'localhost') | Out-Null; New-Dump (Join-Path (Join-Path $DestinationPath 'localhost') 'LiveDump.dmp') $script:make } }
+$n = 0
+function Capture([string]$way = 'Windows', [string]$tool = '', [string]$sha = '', [string]$line = '', [int]$seconds = 60) { $script:n++; return (Invoke-MemoryCapture $way $work "run$script:n" $tool $sha $line $seconds) }
+
+Check "Windows' own dump: captured, hashed, and said to be kernel memory only" {
+  $r = Capture
+  $r.state -eq 'captured' -and $r.files.Count -eq 1 -and $r.files[0].sha256 -eq (Get-FileHash $r.files[0].path).Hash -and $r.contains -like '*without the memory of programs*' -and $r.documented -and -not $r.left_behind.Count -and $r.note -like '*StorageLogs first*'
+}
+Check 'a dump that is too short is incomplete' { $script:make = 99999; $r = Capture; $script:make = 9000; $r.state -eq 'incomplete' }
+Check 'no dump is "not available" with Windows'' own words, and an error is "failed"' {
+  $script:make = 0; $a = Capture; $script:make = -1; $b = Capture; $script:make = 9000
+  $a.state -eq 'not available' -and $a.detail -like '*0x5*' -and $b.state -eq 'failed' -and $b.detail -like '*made to fail*'
+}
+Check 'too little memory or disk, or a cluster: Windows is not asked at all' {
+  $before = $script:asked; $script:mem.AvailableBytes = 1000 * $mb; $a = Capture; $script:mem.AvailableBytes = 9000 * $mb
+  $script:space = 3000 * $mb; $b = Capture; $script:space = 50000 * $mb; $script:systems = 2; $c = Capture; $script:systems = 1
+  $a.state -eq 'not started' -and $a.detail -like '*free memory*' -and $b.state -eq 'not started' -and $b.detail -like '*free space*' -and $c.state -eq 'not available' -and $script:asked -eq $before
+}
+
+# the way with a tool, against this very PowerShell as a harmless stand-in
+function Get-AuthenticodeSignature { [CmdletBinding()] param($LiteralPath) return [pscustomobject]@{ Status = $script:signed; SignerCertificate = [pscustomobject]@{ Subject = 'CN=Example' } } }
+$script:signed = 'Valid'; $me = (Get-Process -Id $PID).Path; $sha = (Get-FileHash -LiteralPath $me -Algorithm SHA256).Hash
+Set-Content -Path (Join-Path $work 'w.ps1') -Value 'param($p, $code = 0, $wait = 0) if ($code -ne 7) { [IO.File]::WriteAllText($p, "x" * 50) }; Start-Sleep -Seconds $wait; exit $code'
+$line = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$(Join-Path $work 'w.ps1')`" {image}"
+Check 'a tool that ends well: its hash, signer, command line and exit code are kept' {
+  $r = Capture 'Tool' $me $sha $line
+  $r.state -eq 'captured' -and $r.tool.exit_code -eq 0 -and $r.tool.signer -eq 'CN=Example' -and $r.tool.command_line -like '*memory.img*' -and $r.files.Count -eq 1 -and $r.files[0].size -eq 50 -and -not $r.drivers_added.Count -and $r.detail -like '*for the tool that reads it*'
+}
+Check 'another hash, or a file changed after signing: it is not started' {
+  $a = Capture 'Tool' $me ('0' * 64) $line; $script:signed = 'HashMismatch'; $b = Capture 'Tool' $me $sha $line; $script:signed = 'NotSigned'; $c = Capture 'Tool' $me $sha $line; $script:signed = 'Valid'
+  $a.state -eq 'not started' -and -not $a.tool.started_at -and $b.state -eq 'not started' -and -not $b.files.Count -and $c.state -eq 'captured' -and $c.tool.signature -eq 'NotSigned'
+}
+Check 'a tool that fails, writes nothing or never ends' {
+  $a = Capture 'Tool' $me $sha "$line 3"; $b = Capture 'Tool' $me $sha "$line 7"; $c = Capture 'Tool' $me $sha "$line 0 120" 8
+  $a.state -eq 'incomplete' -and $a.detail -like '*code 3*' -and $b.state -eq 'failed' -and $b.detail -like '*refused its driver*' -and $c.state -eq 'incomplete' -and $c.detail -like '*still running*' -and $null -eq $c.tool.exit_code
+}
+Check 'a driver that stays loaded is named' {
+  $real = ${function:Get-RunningDrivers}; $script:k = 0
+  function script:Get-RunningDrivers { $script:k++; if ($script:k -eq 1) { return @('disk (disk.sys)') }; return @('disk (disk.sys)', 'pmem (C:\t\pmem.sys)') }
+  $r = Capture 'Tool' $me $sha $line; Set-Item function:script:Get-RunningDrivers $real
+  $r.drivers_added -contains 'pmem (C:\t\pmem.sys)' -and "$($r.left_behind)" -like '*pmem*'
+}
+Check 'a program Windows refuses is "blocked", with its words' {
+  $no = Join-Path $work 'not-a-program.exe'; Set-Content -Path $no -Value 'text'
+  $r = Capture 'Tool' $no (Get-FileHash $no).Hash '{image}'
+  $r.state -eq 'blocked' -and $r.detail -like 'Windows did not start it:*' -and -not $r.files.Count
+}
+Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+if ($script:failed) { exit 1 }

@@ -15,7 +15,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from . import execution, journal, nameservers, sources
+from . import capture, execution, journal, nameservers, sources
 from .loader import Evidence
 from .normalize import (normalize_browser, normalize_events, normalize_mft,
                         normalize_prefetch, normalize_shimcache, normalize_sysmon,
@@ -169,6 +169,7 @@ def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]
             host_meta=manifest.get("host", {}) or {},
             source=str(path),
             host_name=(manifest.get("host", {}) or {}).get("computer", ""),
+            memory_capture=capture.from_manifest(manifest),
             raw_logs=list(manifest.get("raw_logs", []) or []),
             method=method_of(manifest),
         )

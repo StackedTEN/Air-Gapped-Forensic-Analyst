@@ -466,7 +466,8 @@ def brief(mode: str = _MODE, model: str = _MODEL,
 
 
 @app.command()
-def verify(package: Path = typer.Argument(..., help="collection package (folder or .zip)")):
+def verify(package: Path = typer.Argument(..., help="collection package (folder or .zip)"),
+           memory_image: Path = typer.Option(None, "--memory-image", exists=True, dir_okay=False, help="a memory image to compare with the one this package recorded")):
     """Verify a collection package's chain-of-custody and file integrity."""
     v = verify_package(package)
     m = v["manifest"]
@@ -476,6 +477,14 @@ def verify(package: Path = typer.Argument(..., help="collection package (folder 
     for f in v["files"]:
         mark = "OK " if f["ok"] else "BAD"
         typer.echo(f"  [{mark}] {f['name']}")
+    from .capture import check_image, from_manifest, rows
+    taken = from_manifest(m)
+    for k, text in rows(taken):
+        typer.echo(f"  {k}: {text}")
+    if memory_image:
+        r = check_image(taken, memory_image)
+        typer.secho(f"  {memory_image}: " + (f"is the image recorded as {r['recorded']}" if r["ok"] else f"is NOT an image this package recorded (its SHA-256 is {r['sha256']})"), fg=typer.colors.GREEN if r["ok"] else typer.colors.RED)
+        v["ok"] = v["ok"] and r["ok"]
     if v["ok"]:
         typer.secho("\n  integrity verified — evidence is intact.\n", fg=typer.colors.GREEN)
     else:

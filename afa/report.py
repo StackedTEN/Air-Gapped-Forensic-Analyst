@@ -225,6 +225,8 @@ def render_sources_section(ev: Evidence) -> str:
         method_rows.append(("Target staging folder",
                             f"{stage.get('target_path') or '?'} · removed after the copy: "
                             f"{'yes' if stage.get('removed') else 'NO, still on the target'}"))
+    from .capture import rows as _capture_rows
+    method_rows += _capture_rows(getattr(ev, "memory_capture", None) or {})
     meth = "".join(f'<div class="tc"><span class="tn">{esc(k)}</span><span class="tr">{esc(str(v))}</span></div>'
                    for k, v in method_rows)
     raws = "".join(

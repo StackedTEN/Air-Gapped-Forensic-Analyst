@@ -185,6 +185,14 @@ def create_app(source: dict | None = None):
         from .case_tools import case_targets
         return case_targets(_case())
 
+    def _findings_payload():
+        # read again each time: a review can be added while the console is open
+        from .advice import advise
+        from .blocklist import build
+        from .casebook import register_of
+        reg = register_of(_case(), source.get("engagement"))
+        return {"register": reg, "advice": advise(_case(), reg), "blocks": build(_case(), reg), "engagement": bool(source.get("engagement"))}
+
     @lru_cache(maxsize=64)
     def _host_view(name: str):
         case = _case()
@@ -245,6 +253,11 @@ def create_app(source: dict | None = None):
     def targets():
         _need_case()
         return _targets_payload()
+
+    @app.get("/api/findings")
+    def findings():
+        _need_case()
+        return _findings_payload()
 
     @app.get("/api/host/{name}")
     def host(name: str):

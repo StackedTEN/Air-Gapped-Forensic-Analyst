@@ -41,7 +41,7 @@ PLAIN = {
     "T1070": "traces were removed", "T1070.001": "a Windows event log was cleared", "T1070.004": "a program file was deleted", "T1070.006": "a file's dates were changed", "T1071.001": "programs were connected to an outside address that counts as the attacker's",
     "T1071.004": "a program asked for the name of a site that counts as the attacker's", "T1078.002": "a domain account was used to move between machines", "T1078.003": "a local account was used to move between machines",
     "T1098.007": "an account was made an administrator", "T1105": "a program was fetched from outside", "T1127.001": "a developer tool that is part of Windows was used to run code", "T1136.001": "a new user account was created",
-    "T1140": "a hidden command was decoded", "T1204.002": "a program from a place where users can write was run", "T1486": "files were encrypted", "T1489": "servers were stopped", "T1490": "copies that data could be restored from were removed, or a command for it was run",
+    "T1140": "a hidden command was decoded", "T1204.002": "a program from a place where users can write was run", "T1218": "a program that is part of Windows was used to run other code", "T1486": "files were encrypted", "T1489": "servers were stopped", "T1490": "copies that data could be restored from were removed, or a command for it was run",
     "T1505.003": "a web server started a command, as a hidden web page of an attacker does", "T1543.003": "a service was set up that starts a program", "T1546.003": "a hidden Windows subscription was set up that starts a program", "T1547.001": "a program was set to start with Windows",
     "T1558.003": "tickets of service accounts were requested in bulk, which lets their passwords be guessed", "T1560.001": "a command was run that packs data into an archive", "T1562.001": "a protection was switched off or changed", "T1564.004": "a file was hidden inside another one",
     "T1566.001": "an attachment in a mail or document started a program", "T1567": "a command was run that sends data to a web service", "T1567.002": "a command was run that sends data to a cloud storage", "T1569.002": "a service was used to run a program", "T1574.002": "a program was made to load a foreign library",
@@ -58,7 +58,7 @@ def _digest(f: dict) -> str:
 
 
 def plain(tid: str, name: str = "") -> str:
-    return PLAIN.get(tid) or (name.split(":")[-1].strip() if name else tid)
+    return PLAIN.get(tid) or PLAIN.get(tid.split(".")[0]) or (name.split(":")[-1].strip() if name else tid)
 
 
 def find_all(case) -> list[dict]:

@@ -804,6 +804,8 @@ _DUMP_Q = re.compile(r"\blsass\b.{0,60}\b(?:dump\w*|read|opened|stolen|protected
 
 # what a reboot erases: hidden processes, loaded drivers, programs without a file, open pipes and sessions
 _MACHINES = r"\b(?:hosts?|machines?|computers?|servers?|systems?)\b"
+_BLOCK = re.compile(r"\bblock[ -]?list|\b(?:what|which|should|can|to)\b.{0,40}\bblock(?:ed)?\b(?! (?:by|on)\b)")
+_CONTAIN = re.compile(r"\bcontainment\b|\b(?:we|to|i|you|be) contain(?:ed)?\s*(?:it|this|the (?:incident|attack\w*|breach|intrusion)|this \w+)?\s*(?:\?|$|now\b|first\b)|\bevict|\beradicat|\bget (?:him|them|the attacker) out\b|\bwhat (?:should|do|must) we do\b")
 _TARGETS = re.compile(rf"{_MACHINES}(?!.{{0,40}}\b(?:attacker|intruder|they|he|she)\b).{{0,40}}\b(?:collect(?:ed)?|check(?:ed)?|triaged?|look(?:ed)? at|investigated?|examined?)\b.{{0,20}}\bnext\b|\bnext\b.{{0,20}}{_MACHINES}.{{0,30}}\b(?:collect|check|triage)|"
                       rf"{_MACHINES}(?!.{{0,40}}\b(?:logs?|events?|sysmon|memory|srum|prefetch|journal|registry)\b).{{0,40}}(?:\bwithout a package|(?:\bnot|\bnever|n't)(?: yet)?(?: been)?(?: yet)? collected|\b(?:have|has) no package|\bneeds? (?:to be collected|collecting)|\bmissing from (?:the|this) case)|\bcollect(?:ion)? targets?\b|\bwhat (?:should|do) (?:i|we) collect next")
 _VOLATILE = re.compile(r"\bhidden (?:process|thread|driver)|\brootkits?\b|\bloaded drivers?\b|\bdrivers? (?:is|are|was|were) loaded\b|\breboot\b.{0,40}\b(?:erase|lose|lost|gone|destroy)|\b(?:erase|lose|lost|gone)\b.{0,40}\breboot|\bvolatile\b"
@@ -1068,6 +1070,10 @@ class CaseOfflinePlanner:
             kinds = [k for k in ("service", "driver", "task", "autorun", "process") if k in ql]
             args = {"kind": kinds[0]} if len(kinds) == 1 else {}
             return [("case_rare_items", {**args, **({"host": host} if host else {})})]
+        if _BLOCK.search(ql):
+            return [("case_blocklist", {})]
+        if _CONTAIN.search(ql):
+            return [("case_containment", {})]
         if _TARGETS.search(ql):
             return [("case_targets", {})]
         if _has(ql, _SWEEP):
@@ -1229,6 +1235,19 @@ class CaseOfflinePlanner:
                 parts += r["limits"]
             elif c.name == "case_name_records":
                 parts.append(_say_name_records(r))
+            elif c.name == "case_containment":
+                parts.append(r["note"])
+                parts += [f"{s['when']}: {s['do']}. {s['care']} (rests on {'; '.join(r['findings'][i]['statement'] for i in s['findings'][:2])}" + (f" and {len(s['findings']) - 2} more" if len(s["findings"]) > 2 else "") + ")" for s in r["steps"]]
+                if r["check_first"]:
+                    parts.append(f"{len(r['check_first'])} lead(s) have to be settled first and give no step: {'; '.join(x['statement'] for x in r['check_first'][:5])}.")
+                parts += r["notes"]
+            elif c.name == "case_blocklist":
+                parts.append("To block: " + ("; ".join(f"{x['value']} ({x['type']}, seen on {', '.join(x['hosts'])})" for x in r["block"][:40]) or "nothing stands well enough") + ".")
+                if r["hold"]:
+                    parts.append("Held back, to be looked at first: " + "; ".join(f"{x['value']} ({', '.join(x['held'])})" for x in r["hold"][:40]) + ".")
+                if len(r["block"]) > 40 or len(r["hold"]) > 40:
+                    parts.append("The lists are longer: `afa engage blocklist` writes all of it.")
+                parts.append(r["limit"])
             elif c.name == "case_targets":
                 parts.append(_say_targets(r))
             elif c.name == "case_hunt":

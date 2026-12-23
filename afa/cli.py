@@ -515,6 +515,7 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
                                           "campaign view and every host's own pages"),
         vol: list[Path] = _VOL, velociraptor: Path = _VELO,
         vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR, esxi: list[Path] = _ESXI, linux: list[Path] = _LINUX, linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR, vcenter: list[Path] = _VCENTER,
+        engagement: Path = typer.Option(None, "--engagement", exists=True, file_okay=False, help="with --packages: the engagement's folder, so that the Findings page shows who reviewed what"),
         mode: str = _MODE, model: str = _MODEL,
         port: int = typer.Option(8420, help="local port"),
         host: str = typer.Option("127.0.0.1", help="bind address (localhost only by default)")):
@@ -526,6 +527,9 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
     if (vpn_logs or esxi_logs or linux_hosts or vcenter_logs) and not packages:
         typer.secho("\n  --vpn, --esxi, --linux and --vcenter go with --packages: they are read beside the hosts of a case\n", fg=typer.colors.RED)
         raise typer.Exit(1)
+    if engagement and not packages:
+        typer.secho("\n  --engagement goes with --packages\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
     if packages:
         _open_case_or_exit(packages, velociraptor)   # fail fast on an empty or unreadable case
     if (vol and (packages or not package)) or (velociraptor and not (packages or package)):
@@ -533,7 +537,7 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
         raise typer.Exit(1)
     src = {"dir": evidence, "events": events, "registry": registry, "package": package,
            "prefetch": prefetch, "shimcache": shimcache, "mft": mft, "browser": browser, "wmi": wmi,
-           "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "vpn": vpn_logs, "esxi": esxi_logs, "linux": linux_hosts, "vcenter": vcenter_logs, "mode": mode, "model": model}
+           "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "vpn": vpn_logs, "esxi": esxi_logs, "linux": linux_hosts, "vcenter": vcenter_logs, "engagement": engagement, "mode": mode, "model": model}
     what = f"case at {packages}" if packages else "one host"
     typer.echo(f"\n  Air-Gapped Forensic Analyst ({what}) — http://{host}:{port}\n  (Ctrl+C to stop)\n")
     serve(src, host=host, port=port)

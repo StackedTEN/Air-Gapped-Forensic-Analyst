@@ -228,6 +228,21 @@ def case_targets(case: Case) -> dict:
     return find_targets(case)
 
 
+def case_containment(case: Case) -> dict:
+    """What to do to contain the incident: steps in a fixed order, each tied to the findings it rests on, and the leads to settle first. Advice only; AFA never acts."""
+    from .advice import advise
+    from .casebook import register_of
+    reg = register_of(case)
+    return {**advise(case, reg), "findings": {f["id"]: {"statement": f["statement"], "hosts": f["hosts"], "evidence": f["evidence"][:1]} for f in reg["items"]}}
+
+
+def case_blocklist(case: Case) -> dict:
+    """Which of the case's indicators can be blocked, which are held back for a person to look at and why, and which are only good to search for."""
+    from .blocklist import build
+    from .casebook import register_of
+    return build(case, register_of(case))
+
+
 def case_name_records(case: Case, address: str = "", name: str = "") -> dict:
     """Which machine held an address and when (DHCP server logs), and which clients asked for a name (DNS server logs), from the servers collected in this case."""
     from .nameservers import _address, records
@@ -721,6 +736,8 @@ _CASE_REGISTRY = {
     "case_hunt": (case_hunt, {
         "host": {"type": "string", "description": "limit to one host (optional)"}}),
     "case_targets": (case_targets, {}),
+    "case_containment": (case_containment, {}),
+    "case_blocklist": (case_blocklist, {}),
     "case_name_records": (case_name_records, {
         "address": {"type": "string", "description": "an IP address: which machine held it, and what it asked DNS for"},
         "name": {"type": "string", "description": "a domain: which clients asked for it; or a machine name: which addresses it held"}}),

@@ -391,7 +391,36 @@ def validate(pkg: Path, args) -> None:
             f"{len(ev.sysmon)} sysmon rows")
 
 
+def validate_sweep(quiet: str, hit: str) -> int:
+    """Two light checks of the runner itself (v2.16): before and after a harmless file and task were put there."""
+    from afa.hostcheck import load
+    before, after = load(Path(quiet) / "checks"), load(Path(hit) / "checks")
+    for name, r in (("before", before), ("after", after)):
+        for h in r["hosts"]:
+            print(f"  {name}: {h['target']} {h['state']}")
+            for s in h["sources"]:
+                print(f"    {s['source']:<34} {s['state']:<8} {s['count']:>6}  {s['detail'][:110]}  {s['back_to']}")
+            for x in h["hits"]:
+                print(f"    HIT {x['value']} in {x['source']}: {x['what'][:140]}")
+        print(f"  {name}: not reached {r['not_reached']} rejected {r['rejected']}")
+    check("without the planted indicator the host is clean in what was read", len(before["hosts"]) == 1 and before["hosts"][0]["state"] == "clean", f"{before['hosts'] and before['hosts'][0]['hits'][:3]}")
+    state = {s["source"]: s for s in (before["hosts"] or [{"sources": []}])[0]["sources"]}
+    for name in ("network connections", "DNS cache", "running processes", "services", "scheduled tasks", "run keys", "named paths", "service installs (7045)", "process starts (4688)", "logons (4624)"):
+        check(f"{name} was read", state.get(name, {}).get("state") in ("read", "partial"), str(state.get(name)))
+    check("programs were hashed", int(state.get("files of running processes", {}).get("count") or 0) >= 10, str(state.get("files of running processes")))
+    check("process starts and logons are there", all(int(state.get(n, {}).get("count") or 0) for n in ("process starts (4688)", "logons (4624)")))
+    got = {(x["value"][-24:], x["source"]) for h in after["hosts"] for x in h["hits"]}
+    check("the planted file is found by its path, and its hash is right", any(s == "named paths" and v.endswith("afa-sweep-check.txt") for v, s in got) and any(s == "named paths" and len(v) == 24 and v.isalnum() for v, s in got), str(got))
+    check("the planted task is found", ("afa-planted-task", "scheduled tasks") in got, str(got))
+    check("nothing else is", len(got) == 3, str(got))
+    check("the address that never answers is not reached, with a reason", [n["target"] for n in after["not_reached"]] == ["192.0.2.1"] and len(after["not_reached"][0]["reason"]) > 20, str(after["not_reached"]))
+    print(f"\n{'PASS' if not FAILS else 'FAIL'}: {FAILS} failed check(s)")
+    return 1 if FAILS else 0
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--sweep"]:
+        return validate_sweep(*sys.argv[2:4])
     ap = argparse.ArgumentParser()
     ap.add_argument("folder")
     ap.add_argument("--expect-winrm", action="store_true")

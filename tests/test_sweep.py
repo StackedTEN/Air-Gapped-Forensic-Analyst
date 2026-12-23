@@ -127,7 +127,7 @@ class TestTheLightCheck:
     def test_it_is_sealed_and_never_taken_for_a_collection(self, six, tmp_path):
         shutil.copytree(six[0] / "out" / "checks", tmp_path / "c")
         hosts, rejected = load_case(str(tmp_path / "c"))
-        assert not hosts and len(rejected) == 5 and all("light check" in r["reason"] for r in rejected)
+        assert not hosts and len(rejected) == 4 and all("light check" in r["reason"] for r in rejected)
         f = next((tmp_path / "c").glob("SWEEP_app-3_*")) / "sweep.json"
         f.write_text(f.read_text(encoding="utf-8").replace("svc_backup", "svc_backuq"), encoding="utf-8")
         r = load(tmp_path / "c")

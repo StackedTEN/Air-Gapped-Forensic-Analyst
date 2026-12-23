@@ -426,6 +426,14 @@ A case's own records name machines that nobody has collected: where a logon came
 python -m afa.cli targets --packages examples/sample-case/web-01 --out next     # one host in, the next hosts out
 ```
 
+Or let it run by itself, on the operator's workstation and inside a scope you set once:
+
+```powershell
+.\collector\Invoke-AfaSweep.ps1 -Packages .\afa-collections -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
+```
+
+Each round asks the hosts of the scope whether the case's indicators show on them (a light, read-only check that brings back only matching rows), collects the hosts that hit and the hosts the evidence names, and starts again. It stops when a round adds no host. No host outside the scope is contacted, and a host that did not answer is never called clean.
+
 `next/targets.txt` goes straight into the collector's `-ComputerName`. A target is a place to look, never a compromised host by itself. Read the list first: a machine that connects chooses the name it gives, so names that no machine can have are left out, and addresses outside the network are listed apart. The [field guide](docs/field-guides/v2.16.md) has the sources and their limits.
 
 ### Hunt without intel: timing, amounts and one-off commands
@@ -524,6 +532,7 @@ afa/linux.py      Linux hosts from UAC collections: logins, commands, what runs 
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have
 afa/targets.py    which hosts to collect next, from the case's own records
 afa/hunting.py    hunting without an indicator: steady connections, unusual amounts, one-off commands
+afa/hostcheck.py  the light checks of many hosts (the collector's -Sweep): hit, clean in what was read, not reached
 afa/intel.py      parse + classify an analyst's intel / IOC list for the fleet sweep
 afa/sysmon.py     Sysmon resolvers (optional): injection, side-loading, C2, persistence
 afa/sources.py    each event's record in its original log: the raw .evtx it sits in + how to see it again
@@ -537,7 +546,7 @@ afa/brief.py      a grounded executive incident brief (deterministic, or model-w
 afa/egress.py     the air-gap guard (loopback allowed; remote opt-in + warned)
 afa/report.py     terminal output + a standalone HTML investigation report
 afa/cli.py        ask · repl · report · attack · brief · rootcause · verify · gui · tools
-                  case · case-ask · case-repl · case-tools · sweep · stack · targets · hunt · gui --packages
+                  case · case-ask · case-repl · case-tools · sweep · checks · stack · targets · hunt · gui --packages
                   intake · register-verify · memory · journal · vpn · esxi
 ```
 
@@ -574,6 +583,7 @@ On the way to v3.0, beyond Windows:
 
 Shipped so far of v2.16, a sweep that picks its own hosts:
 
+- **A sweep that runs by itself.** `Invoke-AfaSweep.ps1` checks the hosts of a scope you set once for the case's indicators, collects the ones that hit and the ones the evidence names, and starts again with what they show, until a round adds no host. Each list is written, with its reasons, before a host is contacted. A host ends as hit, clean in what was read, or not reached.
 - **Which hosts to collect next.** Every machine the case's records name that has no package, each with its record, written as a list for the collector (`afa targets`, `case_targets`, the campaign report and the console).
 
 Shipped in v2.18, hunting without a model:

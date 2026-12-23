@@ -137,6 +137,16 @@ becomes what gets hunted on every host.
 - An outside address is never a target. It is outside unless private or in the /24 of a case host.
 - The analyzer contacts nothing.
 
+### The sweep that picks its own hosts (`collector/AfaSweepCheck.ps1`, `collector/Invoke-AfaSweep.ps1`, `afa/hostcheck.py`, `afa checks`)
+
+- A light check is **never a collection and never a verdict**. Its result has a manifest of its own (`kind: light check`), and `verify_package` refuses it. A host is hit, clean in what was read, or not reached.
+  The state is worked out in `hostcheck.py` from the rows and the sources, never taken from the host. A host that answered with nothing readable, a broken result and a stopped run all end as not reached.
+- The check writes nothing on the host, opens no process and contacts no other machine: a path is opened only on a fixed drive (`Test-LocalFile`). A test lists the words it may not hold.
+- Every indicator is looked for in every field. Its type only sets where a match may begin and end. `Get-IndicatorType` and `Read-Indicators` in the collector equal `afa/intel.py` (a test compares them).
+- **The scope is the fence.** `Resolve-Target` is the only way to a name that is contacted, for hosts of the scope and for targets alike. A name in a record is typed by an attacker: it counts only when the directory, the operator's list or the workstation's name service ties it to the scope. `-Exclude` wins, by name and by address.
+- Each round's lists are written before its hosts are contacted. The loop stops when a round adds no host. What was left out, not collected or outside the scope is named.
+- The loop calls the collector and the analyzer and does nothing on a host itself. The analyzer still contacts nothing.
+
 ### Evidence that holds up (`afa/sources.py`, `afa/register.py`, the collector's raw logs)
 
 v2.8 makes every finding traceable to its row in the original log, because a customer report has
@@ -405,6 +415,8 @@ Pipeline: **COLLECT → PACKAGE → ANALYZE**.
 collector/Invoke-AfaCollect.ps1   read-only live triage collector (Windows, PowerShell)
                                   → writes a collection package (artifacts + manifest)
 collector/AfaLiveMemory.ps1       the live memory tier: queries only, off unless asked for
+collector/AfaSweepCheck.ps1       the light check of -Sweep: are these indicators here? matching rows only
+collector/Invoke-AfaSweep.ps1     the loop on the operator's workstation: scope, check, collect, analyze, again
 collector/AfaProcessMemory.ps1    reads process memory to find injected or changed code, off unless asked for
 
 afa/package.py    load a collection package + verify chain-of-custody (SHA-256) before analysis
@@ -453,6 +465,7 @@ afa/vpn.py        VPN logs of five vendors: sessions, inside addresses, rejected
 afa/esxi.py       ESXi host logs: logins, commands (secrets left out), servers stopped; one finding rule, leads
 afa/linux.py      Linux hosts from UAC collections: logins, commands, cron, units, keys, accounts; leads only
 afa/targets.py    which hosts to collect next, from the case's own records; places to look, never pivots
+afa/hostcheck.py  the light checks read back: hit, clean in what was read, or not reached
 afa/hunting.py    hunting without an indicator: timing, amounts, spread, one-off commands; leads only
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have, as leads
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
@@ -476,11 +489,12 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
 tests/process_memory_functions.ps1  reading process memory against a stand-in with made-up program files
+tests/sweep_functions.ps1      the scope and the matching of the sweep, with a made-up name service
 tests/validate_live_package.py the analyzer's check of a package from a real live run (CI)
 .github/workflows/collector-live.yml  runs the collector on a Windows PS 5.1 runner, then validates it
 ```
@@ -512,7 +526,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 ### CLI commands (`afa/cli.py`)
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
-multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `stack` · `targets` · `hunt` (one host too) · `gui --packages`. The
+multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `checks` · `stack` · `targets` · `hunt` (one host too) · `gui --packages`. The
 evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. The change journal (the package's own, or a Velociraptor collection): `journal`. VPN logs: `vpn`. ESXi host logs: `esxi`. Linux hosts: `linux`.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`

@@ -2,6 +2,15 @@
 
 Newest entry first.
 
+## 2026-12-22: DHCP and DNS server logs
+
+- **The last write of a file confirms the zone and the date order.** Microsoft states neither for these logs. A guess of one hour would give an address to the wrong machine.
+- **A lease counts for eight days**, Windows' usual lease time, when nothing ended it. The log does not write how long a lease runs.
+- **Clients that asked for an indicator's domain come third**, after the machines that a compromised host touched: a lookup shows interest and no connection.
+- **More than 25 clients of one name are not listed.** A download address can be a site everyone uses. The light check still finds the hosts that hold it.
+- **These rows are not part of the indicator sweep's hits.** The DNS server would look affected, although only its clients were. They have a tool of their own.
+- **DHCPv6 logs are not read.** Their fields differ and no sample was at hand.
+
 ## 2026-12-22: the sweep that runs by itself
 
 - **The light check is a script of its own**, not part of the collection. It is small enough to send to hundreds of hosts, and its result cannot be mistaken for a package.

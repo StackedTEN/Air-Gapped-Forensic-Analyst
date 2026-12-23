@@ -131,9 +131,11 @@ becomes what gets hunted on every host.
 ### Which hosts to collect next (`afa/targets.py`, `afa targets`)
 
 - A target is a machine the records name that has no package. It is a place to look: **never a pivot**, never part of the path, no technique, no effect on any confidence.
-- Fixed order, never a score: reached from a compromised host or by the path's account, then came to a compromised host, then the rest. Each target carries its records.
+- Fixed order, never a score: reached from a compromised host or by the path's account, then came to a compromised host, then asked DNS for an indicator's domain, then the rest. Each target carries its records.
 - Names in logon records are typed by whoever connects, and the collector signs in where the list points. Only a name that `_NAME` accepts, or an address, is ever written to `targets.txt`. The rest is shown under `unusable`.
 - An address gets a name only when a record gives both, and only when all records agree. A machine that calls itself a host of the case from an address that host does not have stays a target.
+- **DHCP and DNS server logs (`afa/nameservers.py`)** carry no zone. A time counts only when the collected zone and at least one file's last write agree (`_confirm`, which also settles day and month); otherwise nothing is joined.
+  A lease names a machine only for the moment of a record, and the name was sent by the client: it goes through the same rules as a name in a logon. More than `MANY` clients of one name are an ordinary site, said and not listed. The collector never turns DNS logging on.
 - An outside address is never a target. It is outside unless private or in the /24 of a case host.
 - The analyzer contacts nothing.
 
@@ -451,7 +453,7 @@ afa/register.py   the evidence register: files the customer sends, hashed into a
 afa/clock.py      manifest clock -> per-host correction (whole seconds) + plain-English description
 afa/timeutil.py   parse / order / shift timestamps by instant (mixed precision and zones)
 afa/intel.py      parse + classify an analyst's intel / IOC list (file, block, or list) for the sweep
-afa/case_tools.py the case-level tool belt (24 tools) for grounded questions across every host,
+afa/case_tools.py the case-level tool belt (25 tools) for grounded questions across every host,
                   including the IOC sweep (analyst intel or, by default, the analysis's own
                   indicators) run across every package, with origin + corroboration + correlation
 afa/livemem.py    the live memory tier read back: mapped files, unexplained code, LSASS handles; leads
@@ -466,6 +468,7 @@ afa/esxi.py       ESXi host logs: logins, commands (secrets left out), servers s
 afa/linux.py      Linux hosts from UAC collections: logins, commands, cron, units, keys, accounts; leads only
 afa/targets.py    which hosts to collect next, from the case's own records; places to look, never pivots
 afa/hostcheck.py  the light checks read back: hit, clean in what was read, or not reached
+afa/nameservers.py  a DHCP server's leases and a DNS server's queries: who held an address then, who asked for a name
 afa/hunting.py    hunting without an indicator: timing, amounts, spread, one-off commands; leads only
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have, as leads
 afa/brief.py      grounded executive incident brief (deterministic, or model-written from tool facts)
@@ -489,7 +492,7 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -561,7 +564,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **1718 tests pass**. Across hosts, the suite proves the case is custody-checked per
+Current status: **1762 tests pass**. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

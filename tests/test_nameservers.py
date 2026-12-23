@@ -119,6 +119,24 @@ class TestLeases:
         freed = Evidence(dhcp=read_dhcp(files(tmp_path, t=(day(2, [("12", "02:00:00", "192.0.2.60", "PC-A", "AA")]) + day(3, [idle]), w["sun"])), META))
         assert who(more=freed, fri=fri, sat=sat, sun=sun) == ""                    # the other server let it go
 
+    def test_a_record_without_a_usable_time_leaves_no_answer(self, tmp_path):
+        line = "{},{},{},x,192.0.2.70,{},{},\n"
+        night = "".join(line.format(*x) for x in (("10", "11/01/26", "00:10:00", "OLD", "AA"), ("12", "11/01/26", "01:20:00", "OLD", "AA"), ("10", "11/01/26", "01:30:00", "NEW", "BB"))) + "24,11/01/26,12:00:00,x,,,,\n"
+        one = read_dhcp(files(tmp_path, n=(night, "2026-11-01T18:00:00Z")), META)
+        assert one["confirmed"] and holder({"A": Evidence(dhcp=one)}, "192.0.2.70", "2026-11-01T14:00:00Z") == {}        # the hour that came twice
+        assert holder({"A": Evidence(dhcp=one)}, "192.0.2.70", "2026-11-01T05:15:00Z") == {}
+        sure = read_dhcp(files(tmp_path, a=(line.format("10", "05/02/26", "04:00:00", "OLD", "AA") + "24,05/02/26,06:00:00,x,,,,\n", "2026-05-02T11:00:00Z")), META)
+        assert holder({"A": Evidence(dhcp=sure)}, "192.0.2.70", "2026-05-02T10:30:00Z")["name"] == "OLD"
+        other = read_dhcp(files(tmp_path, b=(line.format("10", "05/02/26", "05:00:00", "NEW", "BB"), "2026-05-09T11:00:00Z")), META)
+        assert not other["confirmed"] and holder({"A": Evidence(dhcp=sure), "B": Evidence(dhcp=other)}, "192.0.2.70", "2026-05-02T10:30:00Z") == {}
+
+    def test_a_busy_server_does_not_push_another_out_of_sight(self, tmp_path):
+        busy = "".join(f"11,05/02/26,05:{m:02}:00,x,192.0.2.71,OLD,AA,\n" for m in range(60)) + "24,05/02/26,06:30:00,x,,,,\n"
+        a = read_dhcp(files(tmp_path, a=(busy, "2026-05-02T11:30:00Z")), META)
+        b = read_dhcp(files(tmp_path, b=("10,05/02/26,04:00:00,x,192.0.2.71,NEW,BB,\n24,05/02/26,06:30:00,x,,,,\n", "2026-05-02T11:30:00Z")), META)
+        assert holder({"A": Evidence(dhcp=a), "B": Evidence(dhcp=b)}, "192.0.2.71", "2026-05-02T11:00:00Z") == {}
+        assert holder({"A": Evidence(dhcp=a)}, "192.0.2.71", "2026-05-02T11:00:00Z")["name"] == "OLD"
+
     def test_past_the_cap_the_newest_stay(self, tmp_path, monkeypatch):
         import afa.nameservers as ns
         monkeypatch.setattr(ns, "KEEP", 2)
@@ -219,6 +237,23 @@ class TestInACase:
         assert "PC-7.corp.example" in a.text and a.tool_calls[0].name == "case_name_records"
         out = CliRunner().invoke(app, ["targets", "--packages", str(root), "--ioc", "evilc2.example", "--top", "50"])
         assert out.exit_code == 0 and "asked DC-01 for beacon.evilc2.example" in out.output and "pc-7.corp.example" in out.output
+
+    def test_every_example_of_the_guide_reaches_the_tool(self, tmp_path):
+        c = open_case(str(with_logs(tmp_path)))
+        for q, want in (("Which clients asked the DNS server for evilc2.example?", "beacon.evilc2.example"), ("Which address did PC-8 have in the DHCP log?", "192.0.2.51"), ("Who had the DHCP lease for 192.0.2.50?", "PC-7")):
+            a = CaseOfflinePlanner().investigate(q, c)
+            assert a.tool_calls[0].name == "case_name_records" and want in a.text, q
+        r = case_name_records(c, name="pc-8.corp.example")
+        assert not r["leases"] and any("PC-8 without a domain" in n for n in r["notes"])
+
+    def test_a_correction_of_the_clock_moves_the_reach_too(self, tmp_path):
+        root = with_logs(tmp_path)
+        f = root / "dc-01/manifest.json"
+        m = json.loads(f.read_text(encoding="utf-8"))
+        m["clock"] = {"method": "winrm-roundtrip", "reference": "x", "offset_seconds": 3600.0, "uncertainty_seconds": 0.01}
+        f.write_text(json.dumps(m), encoding="utf-8")
+        ev = open_case(str(root)).evidence["DC-01"]
+        assert ev.dns_server["days"][0]["at"] == "2026-05-02T08:29:58Z" == ev.dns_server["rows"][0]["first"] and ev.dhcp["days"][0]["at"] == "2026-05-02T04:00:01Z"
 
     def test_nothing_else_in_the_case_changes(self, tmp_path):
         root = with_logs(tmp_path)

@@ -1054,11 +1054,15 @@ class CaseOfflinePlanner:
         ind = self._indicator(q, case)
         lateral = _has(ql, _LATERAL)
 
+        if re.search(r"\bdhcp\b|\bleases?\b|\bdns (?:server|debug)|\basked (?:the )?dns\b", ql):
+            from .nameservers import _address
+            held = {str(r["name"]).lower().split(".")[0] for ev in case.evidence.values() for r in (ev.dhcp or {}).get("rows", []) if r["name"]}
+            said = re.search(r"(?<![\w.-])(?:[a-z0-9_-]{1,63}\.){1,8}[a-z]{2,24}(?![\w-])", ql)
+            what = {"address": ind} if ind and _address(ind) else {"name": said.group(0)} if said else next(({"name": w} for w in re.findall(r"[\w-]{2,63}", ql) if w in held), {})
+            if what:
+                return [("case_name_records", what)] + ([("case_find_indicator", {"value": ind})] if ind else [])
         if ind:
             plan = [("case_find_indicator", {"value": ind})]
-            if re.search(r"\bdhcp\b|\bleases?\b|\bdns (?:server|debug)|\basked (?:the )?dns\b", ql):
-                from .nameservers import _address
-                return [("case_name_records", {"address": ind} if _address(ind) else {"name": ind})] + plan
             return plan + [("case_lateral_movement", {})] if lateral else plan
         if _has(ql, _RARE) or (_has(ql, _ODD) and _has(ql, _STACKED) and not lateral and not _has(ql, _SYSMON + _ATTACK + _CLOCK + _COVERAGE)):
             kinds = [k for k in ("service", "driver", "task", "autorun", "process") if k in ql]

@@ -230,7 +230,7 @@ WEB-01 is a DMZ web server whose clock is set an hour wrong, the way a server wi
 
 ### Ask questions across the whole case
 
-The grounding contract holds across hosts. `case-ask` sends a question to 26 deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
+The grounding contract holds across hosts. `case-ask` sends a question to 28 deterministic case tools and answers only from what they return, with the tool calls shown as provenance:
 
 ```bash
 python -m afa.cli case-ask "Where else does A94A8FE5CCB19BA61C4C0873D391E987982FBBD3 appear?" --packages examples/sample-case
@@ -256,7 +256,7 @@ python -m afa.cli case-repl --packages examples/sample-case --mode local --model
 
 On its own, DC-01's evidence shows the attacker arrived over WinRM from another machine, but not which one. The case shows it was DB-02, at 09:50, as svc_backup, and the answer says so.
 
-The case tools are `case_overview`, `case_lateral_movement`, `case_clocks`, `case_shared_indicators`, `case_find_indicator`, `case_timeline`, `case_attack`, `case_coverage`, `case_sysmon`, `case_ioc_sweep`, `case_auto_sweep`, `case_host_findings`, `case_event_source`, `case_live_memory` (what the live memory tier showed on each host, and where the same program looks the same), `case_process_memory` (the same for code changed in memory), `case_lsass` (was LSASS dumped, on every host, and where the accounts at risk were used afterwards), `case_volatile` (what a reboot would erase, on every host), `case_targets` (which hosts to collect next, with the record that names each), `case_name_records` (which machine held an address, and which clients asked for a name, from collected DHCP and DNS servers), `case_vcenter` (vCenter Server's sign-ins and changes), `case_hunt` (what stands out by timing, amounts or a one-off command), `case_host_ranking` (which host to work on first, with the reason and the record behind each place) and `case_rare_items` (what only one or two hosts have). `case_event_source` finds a record by its number on one host or across the case and returns the raw log it sits in, that file's hash and the command that shows it again. `case_sysmon` reports which hosts ran Sysmon and the injection, side-loading, C2 and persistence it caught on each, naming the hosts that ran no Sysmon rather than calling them clean. `case_auto_sweep` seeds a fleet sweep from the indicators the analysis itself surfaced, and `case_ioc_sweep` runs a whole intel list across every host at once (see below). `case_lateral_movement` returns each hop with its method, account scope and evidence, the failed attempts, the leads and the logons off the path; `case_clocks` returns each host's clock and the logon pairs that check it; `case_coverage` returns how far back each host's event log was read. `case_find_indicator` lists every host and artifact where an IP, hash, file name, account or URL appears, ordered by when it first appeared on each host. File-system times are shown per hit but never used for that ordering, because they can be timestomped. With `--mode local`, a local model gets the same 26 tools through the same agent loop. Cloud mode isn't offered for a case: cross-host questions stay on the host.
+The case tools are `case_overview`, `case_lateral_movement`, `case_clocks`, `case_shared_indicators`, `case_find_indicator`, `case_timeline`, `case_attack`, `case_coverage`, `case_sysmon`, `case_ioc_sweep`, `case_auto_sweep`, `case_host_findings`, `case_event_source`, `case_live_memory` (what the live memory tier showed on each host, and where the same program looks the same), `case_process_memory` (the same for code changed in memory), `case_lsass` (was LSASS dumped, on every host, and where the accounts at risk were used afterwards), `case_volatile` (what a reboot would erase, on every host), `case_containment` (what to do, tied to findings), `case_blocklist` (what can be blocked, and what a person has to look at first), `case_targets` (which hosts to collect next, with the record that names each), `case_name_records` (which machine held an address, and which clients asked for a name, from collected DHCP and DNS servers), `case_vcenter` (vCenter Server's sign-ins and changes), `case_hunt` (what stands out by timing, amounts or a one-off command), `case_host_ranking` (which host to work on first, with the reason and the record behind each place) and `case_rare_items` (what only one or two hosts have). `case_event_source` finds a record by its number on one host or across the case and returns the raw log it sits in, that file's hash and the command that shows it again. `case_sysmon` reports which hosts ran Sysmon and the injection, side-loading, C2 and persistence it caught on each, naming the hosts that ran no Sysmon rather than calling them clean. `case_auto_sweep` seeds a fleet sweep from the indicators the analysis itself surfaced, and `case_ioc_sweep` runs a whole intel list across every host at once (see below). `case_lateral_movement` returns each hop with its method, account scope and evidence, the failed attempts, the leads and the logons off the path; `case_clocks` returns each host's clock and the logon pairs that check it; `case_coverage` returns how far back each host's event log was read. `case_find_indicator` lists every host and artifact where an IP, hash, file name, account or URL appears, ordered by when it first appeared on each host. File-system times are shown per hit but never used for that ordering, because they can be timestomped. With `--mode local`, a local model gets the same 26 tools through the same agent loop. Cloud mode isn't offered for a case: cross-host questions stay on the host.
 
 ## MITRE ATT&CK mapping
 
@@ -447,6 +447,34 @@ python -m afa.cli hunt --package examples/sample-fleet/app-15      # one host, a
 
 There is no model and no training: fixed rules over the case's own records, so the same packages always give the same answer. Every lead shows the value, what is usual on that host and what its peers have. A lead never changes a conclusion. The sample fleet has one planted case of each kind and its everyday twin. The [field guide](docs/field-guides/v2.18.md) says what each rule needs and how to collect for a hunt.
 
+## The engagement: from the first call to the report
+
+`afa engage` carries what stands around the evidence. One folder holds the scoping answers, what was asked of the customer, what arrived, who reviewed which finding, and the documents that go out.
+
+```bash
+python -m afa.cli engage start   ir-045 --case IR-2026-045 --customer "Example Corp"
+python -m afa.cli engage scope   ir-045 --ask            # 23 questions for the first call
+python -m afa.cli engage plan    ir-045                  # what to collect first, and why in that order
+python -m afa.cli engage use     ir-045 --packages examples/sample-case --esxi examples/sample-esxi
+python -m afa.cli engage findings ir-045                 # every finding and lead, with its records and who reviewed it
+python -m afa.cli engage advice  ir-045                  # containment steps, each tied to its findings
+python -m afa.cli engage blocklist ir-045                # what to block, what to look at first and why
+python -m afa.cli engage readout ir-045 --zone America/Chicago
+python -m afa.cli engage report  ir-045 --zone America/Chicago
+```
+
+- **The first plan** puts first what is lost first, and says which answers it rests on. It comes with pages in plain English for the customer's staff, as Word and PDF: the first hour, ESXi hosts ("do not restart", and why), VPN and firewall logs, vCenter, Linux, and others.
+- **Requests** are tracked until the file is in the evidence register. "It was sent" does not close one.
+- **The findings register** has each finding with its records, a confidence by fixed rules and its review. A review never changes the finding. The report stays a draft until everything is reviewed and a person has signed off.
+- **Advice and block list** rest on findings only. Private addresses, shared services, signed files and tools with ordinary uses are held back with the reason. Machines the customer excluded are in no step.
+- **The readout** is a few pages for the people who decide. **The report** starts with the same summary and goes down to each record, the gaps, the method and the evidence register.
+
+![The first page of a readout](examples/engagement_readout.png)
+
+The console shows the findings, the advice and the block list on one page (`afa gui --packages ... --engagement ir-045`). The [field guide](docs/field-guides/v3.1.md) says what each part proves and what it does not.
+
+![Findings and advice in the console](examples/gui_findings.png)
+
 ## Quickstart (zero setup, no model, no network)
 
 ```bash
@@ -542,6 +570,10 @@ afa/intel.py      parse + classify an analyst's intel / IOC list for the fleet s
 afa/sysmon.py     Sysmon resolvers (optional): injection, side-loading, C2, persistence
 afa/sources.py    each event's record in its original log: the raw .evtx it sits in + how to see it again
 afa/register.py   the evidence register: every file the customer sends, hashed into a chained record
+afa/engagement.py scoping answers, the first plan, the customer's pages (afa/runbooks) and what was asked of whom
+afa/casebook.py   the findings register: each finding, its records, its confidence, who reviewed it
+afa/advice.py     containment advice tied to findings · afa/blocklist.py  what to block, what to hold, what to search
+afa/casereport.py the readout and the report · afa/document.py  one writer for Word, PDF, HTML and text
 afa/gui.py        local FastAPI web console (127.0.0.1, no egress) + static/ SPA
 artifacts/        synthetic Windows evidence: registry.json + events.jsonl
 afa/tools.py      the forensic tool belt — the deterministic oracle the agent must use
@@ -552,6 +584,7 @@ afa/egress.py     the air-gap guard (loopback allowed; remote opt-in + warned)
 afa/report.py     terminal output + a standalone HTML investigation report
 afa/cli.py        ask · repl · report · attack · brief · rootcause · verify · gui · tools
                   case · case-ask · case-repl · case-tools · sweep · checks · stack · targets · hunt · gui --packages
+                  engage (start · scope · plan · runbook · requests · request · receive · use · targets · findings · review · advice · blocklist · readout · sign-off · report)
                   intake · register-verify · memory · journal · vpn · esxi · vcenter · linux
 ```
 
@@ -579,6 +612,10 @@ It **is** a working pattern for private, on-host AI-assisted DFIR with provenanc
 Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways short of a full field deployment. Its event-parsing functions run under PowerShell against mock events in the suite (`tests/collector_functions.ps1`), and a GitHub Actions workflow (`.github/workflows/collector-live.yml`) runs it end to end on a real Windows Server runner under **Windows PowerShell 5.1**: it generates the artifacts the collector reads through ordinary administrative operations (a registered scheduled task, an installed service, the runner's own logons), runs the collector both locally and over a WinRM session to localhost so the fan-out and clock measurement execute, and then loads the package with the analyzer to confirm custody verifies and the 4624/4648/4697/4698 fields, the coverage record and the clock block land as the analyzer expects. (Actions is free for public repositories.) What CI cannot do is a *fanned-out* run across two or three separate lab hosts producing real cross-host 4624s; that is the remaining field check. For the record, an earlier review found the logon-source parsing had been reading the switch value instead of the event (in a PowerShell `switch`, `$_` is the value being switched on); the parsing is now a named function with its own tests. The Python analysis pipeline (ingest, custody verification, the tools, ATT&CK mapping, the agent-loop orchestration, and the brief) is exercised end to end by the test suite (`pytest -q`), including against the sample collection package. And on coverage: the deeper sources the triage set used to omit ($MFT file-system timeline, Amcache/Shimcache, prefetch, browser, WMI persistence) are now first-class, each with its own normalizer, tool, and ATT&CK/root-cause integration. A few are collected in a deliberately read-only, no-heavy-parsing way and finished offline: prefetch and a user-writable-directory file-system timeline are captured live; Amcache, SRUM and Shimcache are copied whole and parsed by the analyzer (v2.9); full $MFT is parsed offline (MFTECmd) and ingested via `--mft`; live browser history DBs are locked by the running browser, so triage captures the Downloads folder and full history is ingested from a `--browser` export. The bundled artifacts remain synthetic (all addresses are RFC 5737 / RFC 2606 documentation ranges).
 
 ## Roadmap
+
+Shipped in v3.1, the engagement:
+
+- **From the first call to the report.** A scoping intake and a first collection plan in the order in which evidence is lost, pages for the customer's staff, tracked requests, a findings register with reviews and a sign-off, containment advice, a block list that holds back what could do harm, a readout for the people who decide, and the report as Word and PDF (`afa engage`, `case_containment`, `case_blocklist`, the console's Findings page).
 
 Shipped in v3.0, beyond Windows:
 
@@ -679,8 +716,6 @@ Shipped in v2.3:
 
 What's next (the build order is in [the build plan](docs/build-plan/plan.md)):
 
-- **v3.1, the engagement.** Scoping intake and a first collection plan, plain-English collection runbooks for the customer's staff, tracked evidence requests, containment advice tied to findings, and a Word/PDF report written for both technical and non-technical readers.
-- **Engagement output (with v3.1).** An IOC block-list export for the SOC and a stakeholder timeline readout, generated from the same grounded results.
 - **A fanned-out live run ([ready to run](docs/lab-check.md), not done).** The same collector against two or three real lab hosts over WinRM, producing genuine cross-host 4624s, to confirm the fields and clock offsets end to end in the field, not just in CI.
 
 ## License

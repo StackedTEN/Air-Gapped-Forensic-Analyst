@@ -228,7 +228,7 @@ def case_targets(case: Case) -> dict:
     return find_targets(case)
 
 
-NO_REVIEWS = "Reviews, the customer's own domain and the list of known good things belong to an engagement and are not read here: `afa engage advice` and `afa engage blocklist` use them."
+NO_REVIEWS = "Reviews, the customer's own domain and the list of known good things belong to an engagement and are not read here: afa engage advice and afa engage blocklist use them."
 
 
 def case_containment(case: Case) -> dict:

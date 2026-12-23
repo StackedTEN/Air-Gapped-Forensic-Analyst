@@ -35,7 +35,7 @@ DECISIONS = {"confirmed": "confirmed", "dismissed": "set aside", "open": "needs 
 KEPT = 2000             # evidence lines kept for each finding. `records` counts all of them, and a page that shows fewer says so
 # techniques that a program's place alone is enough for: on a machine where nothing else speaks, they are leads
 _PLACE = {"T1204.002", "T1036.005", "T1071.001"}
-NOT_HERE = "Rare items and what the hunt found are leads with pages of their own (`afa stack`, `afa hunt`) and are not in this register."
+NOT_HERE = "Rare items and what the hunt found are leads with pages of their own (afa stack, afa hunt) and are not in this register."
 
 # what a technique means for somebody who does not know the names. Only what its rule shows, never what usually follows
 PLAIN = {

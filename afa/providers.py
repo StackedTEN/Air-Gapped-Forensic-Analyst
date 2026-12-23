@@ -1246,7 +1246,7 @@ class CaseOfflinePlanner:
                 if r["hold"]:
                     parts.append("Held back, to be looked at first: " + "; ".join(f"{x['value']} ({', '.join(x['held'])})" for x in r["hold"][:40]) + ".")
                 if len(r["block"]) > 40 or len(r["hold"]) > 40:
-                    parts.append("The lists are longer: `afa engage blocklist` writes all of it.")
+                    parts.append("The lists are longer: afa engage blocklist writes all of it.")
                 parts += [r["limit"], r["reviews"]]
             elif c.name == "case_targets":
                 parts.append(_say_targets(r))

@@ -55,7 +55,7 @@ def advise(case, register: dict, keep_off=()) -> dict:
             + "Machines that nobody has collected are not on this list, and that does not make them clean." + apart)
     out = [*has("T1071.001", "T1071.004", "T1105"), *kind("transfer")]
     add(TOGETHER, "Block the attacker's addresses and files at the firewall, the proxy and in the security product", "Programs of this case were connected to them.", out,
-        "Use the block list (`afa engage blocklist`). Look at what it holds back before you block that too.")
+        "Use the block list (afa engage blocklist). Look at what it holds back before you block that too.")
     used = kind("hop", "admin_group_add", "dcsync", "kerberoasting")
     names = [f["account"] for f in used if f.get("account")]
     add(TOGETHER, f"Lock these accounts or change their passwords, and end their sessions: {', '.join(dict.fromkeys(names))}" if names else "Lock the accounts that were used", "They were used to move between machines, to raise rights or to ask for other accounts' secrets.", used,
@@ -78,7 +78,7 @@ def advise(case, register: dict, keep_off=()) -> dict:
     add(BEFORE, "Treat every password in the domain as known: change the password of the account krbtgt twice, then those of all administrators, then everyone's", "The records show somebody taking, or asking for, the domain's own secrets. With them, an attacker can make valid tickets at any time.", list({f["id"]: f for f in domain}.values()),
         "Microsoft says to wait 10 hours between the two changes of krbtgt, and longer if your tickets are valid for longer. Do this when the attacker's other ways in are closed, or the new ones are taken as well.", source=SOURCES["krbtgt"])
     stay = [f for f in found if set(f["techniques"]) & _PERSIST]
-    add(AFTER, "Remove what starts the attacker's programs by itself", "These entries start a program again after a restart or a logon.", stay, "Export each entry before you remove it, and check that it is not one of your own: a rule matched it. The same entry can be on machines that were not collected: search for it with `afa sweep`.", rows(stay))
+    add(AFTER, "Remove what starts the attacker's programs by itself", "These entries start a program again after a restart or a logon.", stay, "Export each entry before you remove it, and check that it is not one of your own: a rule matched it. The same entry can be on machines that were not collected: search for it with afa sweep.", rows(stay))
     add(AFTER, f"Rebuild these machines from known good media instead of cleaning them: {', '.join(machines)}", "A program that ran with an administrator's rights can have changed anything, also where nothing was found.", hit if machines else [], "Keep the old disks or a copy until the report is accepted." + (f" For {', '.join(dcs)}, promote a new domain controller from a clean one, and never restore an old image over it." if dcs else "") + apart)
     enc = kind("encryption")
     add(AFTER, "Keep the encrypted files and the note", "They show which program did it, and a way to decrypt them may appear later.", enc, "Do not restore over them.")

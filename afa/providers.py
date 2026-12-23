@@ -1056,9 +1056,9 @@ class CaseOfflinePlanner:
 
         if ind:
             plan = [("case_find_indicator", {"value": ind})]
-            if re.search(r"\bdhcp\b|\blease[ds]?\b|\bwh(?:o|ich \w{1,20}) (?:held|had|used) (?:the )?(?:ip |address )?\d|\bdns server|\basked (?:dns )?for\b", ql):
+            if re.search(r"\bdhcp\b|\bleases?\b|\bdns (?:server|debug)|\basked (?:the )?dns\b", ql):
                 from .nameservers import _address
-                return [("case_name_records", {"address": ind} if _address(ind) else {"name": ind})]
+                return [("case_name_records", {"address": ind} if _address(ind) else {"name": ind})] + plan
             return plan + [("case_lateral_movement", {})] if lateral else plan
         if _has(ql, _RARE) or (_has(ql, _ODD) and _has(ql, _STACKED) and not lateral and not _has(ql, _SYSMON + _ATTACK + _CLOCK + _COVERAGE)):
             kinds = [k for k in ("service", "driver", "task", "autorun", "process") if k in ql]

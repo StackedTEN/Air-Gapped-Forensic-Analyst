@@ -19,7 +19,7 @@ import re
 
 from . import coverage as _coverage
 from . import timeutil
-from .nameservers import asked_for, holder, records
+from .nameservers import _problems, asked_for, holder
 from .lateral import ADMIN_PORTS, RDP_CLIENT_LOG, is_local_address, norm_ip, split_endpoint
 
 SHOWN = 8           # records shown per target
@@ -218,7 +218,7 @@ def find_targets(case, names=()) -> dict:
             continue
         for r in rows:
             if a := _address(r["client"]):
-                found.append((r["server"], {"to": False, "name": "", "address": a, "raw": "", "ts": r["last"], "account": "", "says": False, "via": "", "use": True, "acct": False, "given": "", "dns": True,
+                found.append((r["server"], {"to": False, "name": "", "address": a, "raw": "", "ts": r["last"], "account": "", "says": False, "via": "", "use": True, "acct": False, "given": "", "dns": True, "until": r["first"],
                                             "what": f"it asked {r['server']} for {r['name']}, {r['count']} time(s)", "ref": r["ref"]}))
     went = {(h, m["address"]) for h, m in found if m["to"] and m["address"]}
     for h, m in found:
@@ -231,9 +231,16 @@ def find_targets(case, names=()) -> dict:
             m.update(address=given, says=True)
         else:
             m["what"] += f" (the record also gives the address {given}, the target's or the one the caller came from)"
+    held: set = set()
     for h, m in found:                      # the lease that held the address at that moment names the machine
-        if m["address"] and not m["name"] and (lease := holder(evidence, m["address"], m["ts"])) and _name(lease["name"]):
-            m["name"] = _name(lease["name"])
+        lease = holder(evidence, m["address"], m["ts"]) if m["address"] and not m["name"] else {}
+        if not _name(lease.get("name")):
+            continue
+        if owner := addresses.get(m["address"]):       # an address of a collected host: the client chose the name, so it makes no target
+            if _short(_name(lease["name"])) != _short(owner):
+                held.add(f"{m['address']}, now an address of {owner}, was held by {''.join(c if c.isprintable() else '?' for c in lease['name'])[:80]} at {m['ts']} ({lease['ref']}).")
+        elif not m.get("until") or holder(evidence, m["address"], m["until"]).get("mac") == lease["mac"]:
+            m["name"], m["says"] = _name(lease["name"]), False      # for this moment only
             m["what"] += f" (the address was held by {''.join(c if c.isprintable() else '?' for c in lease['name'])[:80]} then: {lease['ref']})"
     # a name for an address, only where a record gives both
     said: dict = {}
@@ -320,7 +327,7 @@ def find_targets(case, names=()) -> dict:
             notes.append(f"{h}: no logon was recorded in its package, so machines that reached it are not known from it.")
         if n := sum(r["computer_accounts_counted"] for r in _coverage.event_rows(ev) if r["event_id"] in (4624, 4625)):
             notes.append(f"{h}: {n:,} logon(s) by computer accounts were counted and not kept, so the machines behind them are not known.")
-    notes += many + [n for n in records(evidence)["notes"] if not n.startswith("No package")]
+    notes += many + sorted(held)[:10] + [n for h, ev in sorted(evidence.items()) for n in _problems(h, ev)]
     for name, h in sorted(hosts.cut):
         notes.append(f"{name} was taken as {h}, because Windows cuts a computer's name to 15 characters.")
     for name, long in sorted(cut.items()):

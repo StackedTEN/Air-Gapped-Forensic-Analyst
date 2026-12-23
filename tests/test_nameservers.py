@@ -99,10 +99,41 @@ class TestLeases:
     def test_who_held_an_address_depends_on_the_moment(self, dhcp):
         ev = {"SRV": Evidence(dhcp=dhcp)}
         who = lambda ip, t: holder(ev, ip, f"2026-05-02T{t}Z").get("name", "")  # noqa: E731
-        assert who("192.0.2.50", "10:00:00") == "PC-7.corp.example" and who("192.0.2.50", "11:30:00") == "PC-9"
+        assert who("192.0.2.50", "10:00:00") == "PC-7.corp.example" and who("192.0.2.50", "11:00:00") == "PC-9"
         assert who("192.0.2.50", "08:59:00") == ""                                  # before the first lease
         assert who("192.0.2.51", "10:15:00") == "PC-8" and who("192.0.2.51", "10:30:00") == ""      # released
-        assert holder(ev, "192.0.2.50", "2026-05-20T10:00:00Z") == {} and holder(ev, "192.0.2.50", "") == {}
+        assert holder(ev, "192.0.2.50", "2026-05-02T12:30:00Z") == {} and holder(ev, "192.0.2.50", "") == {}
+
+    def test_no_name_where_the_logs_leave_room_for_another(self, tmp_path):
+        day = lambda d, rows: "".join(f"{i},05/0{d}/26,{t},x,{ip},{n},{m},\n" for i, t, ip, n, m in rows)  # noqa: E731
+        lease, idle = ("10", "09:00:00", "192.0.2.60", "PC-A", "AA"), ("24", "22:00:00", "", "", "")
+        fri, sat, sun = day(1, [lease, idle]), day(2, [("24", "01:00:00", "", "", ""), idle]), day(3, [("24", "01:00:00", "", "", ""), idle])
+        w = {"fri": "2026-05-02T03:00:00Z", "sat": "2026-05-03T03:00:00Z", "sun": "2026-05-04T03:00:00Z"}
+        def who(ts="2026-05-03T12:00:00Z", more=None, **texts):
+            ev = {"S": Evidence(dhcp=read_dhcp(files(tmp_path, **{k: (v, w[k]) for k, v in texts.items()}), META)), **({"T": more} if more else {})}
+            return holder(ev, "192.0.2.60", ts).get("name", "")
+        assert who(fri=fri, sat=sat, sun=sun) == "PC-A"
+        assert who(fri=fri, sun=sun) == ""                                         # Saturday's file is missing
+        assert who("2026-05-08T12:00:00Z", fri=fri, sat=sat, sun=sun) == ""        # after the log ends
+        assert who(fri=fri, sat=sat + day(2, [("02", "23:00:00", "", "", "")]), sun=sun) == ""        # the log was paused
+        freed = Evidence(dhcp=read_dhcp(files(tmp_path, t=(day(2, [("12", "02:00:00", "192.0.2.60", "PC-A", "AA")]) + day(3, [idle]), w["sun"])), META))
+        assert who(more=freed, fri=fri, sat=sat, sun=sun) == ""                    # the other server let it go
+
+    def test_past_the_cap_the_newest_stay(self, tmp_path, monkeypatch):
+        import afa.nameservers as ns
+        monkeypatch.setattr(ns, "KEEP", 2)
+        r = read_dhcp(files(tmp_path, sat=(DHCP, "2026-05-02T11:00:02Z")), META)
+        assert r["cut"] == 2 and holder({"S": Evidence(dhcp=r)}, "192.0.2.50", "2026-05-02T11:00:00Z")["name"] == "PC-9"
+        assert holder({"S": Evidence(dhcp=r)}, "192.0.2.50", "2026-05-02T10:00:00Z") == {}
+
+    def test_a_lease_names_one_moment_and_never_a_collected_host(self, dhcp):
+        c = case(dhcp=dhcp)
+        c.evidence["WEB"].events += [{"event_id": 5140, "ts": "2026-05-02T10:40:00Z", "channel": "Security", "computer": "WEB", "user": "x", "src_ip": "192.0.2.50", "detail": "x"},
+                                     {"event_id": 5140, "ts": "2026-05-02T10:15:00Z", "channel": "Security", "computer": "WEB", "user": "x", "src_ip": "192.0.2.51", "detail": "x"}]
+        assert {x["target"] for x in find_targets(c)["items"]} == {"pc-7.corp.example", "pc-8", "192.0.2.51"}
+        c.evidence["WEB"].host_meta["ips"] = ["192.0.2.50"]                         # the address is a collected host's: its lease name is a note
+        r = find_targets(c)
+        assert not any("pc-7" in x["target"] for x in r["items"]) and any("now an address of WEB, was held by PC-7" in n for n in r["notes"])
 
     def test_two_servers_that_disagree_settle_nothing(self, dhcp, tmp_path):
         other = read_dhcp(files(tmp_path, b=(DHCP.replace("0050560000A7", "0050560000FF"), "2026-05-02T11:00:02Z")), META)
@@ -131,7 +162,7 @@ class TestNames:
         assert dns_name("(5)a(b)c(3)com(0)") == "a(b)c.com"
 
     def test_only_a_client_that_asked_counts(self, dns):
-        assert dns["confirmed"] and dns["queries"] == 5
+        assert dns["confirmed"] and dns["queries"] == 3
         assert [(r["client"], r["name"], r["count"]) for r in dns["rows"]] == [("192.0.2.50", "beacon.evilc2.example", 2), ("192.0.2.77", "www.notevilc2.example", 1)]
         got = asked_for({"SRV": Evidence(dns_server=dns)}, ["evilc2.example"])
         assert len(got) == 1 and got[0]["first"] == "2026-05-02T09:29:58Z" and got[0]["last"] == "2026-05-02T09:39:58Z"
@@ -141,6 +172,10 @@ class TestNames:
         t = find_targets(case(dns_server=dns, dhcp=dhcp), ["evilc2.example"])["items"]
         assert t[0]["target"] == "pc-7.corp.example" and t[0]["tier"] == ASKED and any("asked SRV for beacon.evilc2.example, 2 time(s)" in r["text"] for r in t[0]["records"])
         assert not any(x["tier"] == ASKED for x in find_targets(case(dns_server=dns, dhcp=dhcp))["items"])     # nothing in this case names it
+
+    def test_a_client_that_changed_hands_within_the_hour_keeps_its_address(self, dns, tmp_path):
+        moved = read_dhcp(files(tmp_path, m=(DHCP.replace("06:00:00", "04:35:00"), "2026-05-02T10:20:02Z")), META)
+        assert {x["target"] for x in find_targets(case(dns_server=dns, dhcp=moved), ["evilc2.example"])["items"] if x["tier"] == ASKED} == {"192.0.2.50"}
 
     def test_a_name_everyone_asks_for_names_nobody(self, tmp_path):
         line = "5/2/2026 4:41:00 AM 0E70 PACKET  000001D1B80209E0 UDP Rcv 10.0.0.{}     5b47   Q [0001   D   NOERROR] A      (6)evilc2(7)example(0)\n"
@@ -153,7 +188,7 @@ class TestNames:
         bad = "5/2/2026 4:41:00 AM 0E70 PACKET " + " " * 3000 + "\n" + "5/2/2026 4:41:00 AM 0E70 PACKET  UDP Rcv 1.1.1.1 5b47   Q [" + "[" * 3000 + "\n" + "(1)a" * 900 + " PACKET \n"
         t = time.monotonic()
         r = read_dns(files(tmp_path, d=(bad * 200, "")), META)
-        assert time.monotonic() - t < 5 and r["unread"] >= 400 and not r["rows"]
+        assert time.monotonic() - t < 5 and r["unread"] >= 200 and not r["rows"]
 
 
 def with_logs(tmp_path):
@@ -196,6 +231,22 @@ class TestInACase:
         f = root / "dc-01/raw/dns-dns.log"
         f.write_text(f.read_text().replace("192.0.2.50", "192.0.2.51"))
         assert any("dc-01" in r["package"] for r in load_case(str(root))[1])
+
+    def test_a_file_that_was_lost_is_said(self, tmp_path):
+        root = with_logs(tmp_path)
+        f = root / "dc-01/manifest.json"
+        m = json.loads(f.read_text(encoding="utf-8"))
+        m["raw_files"].append({"name": "raw/dhcp-DhcpSrvLog-Fri.log", "path": "C:\\x\\DhcpSrvLog-Fri.log", "source": "DHCP server log", "sha256": "", "error": "copy failed"})
+        f.write_text(json.dumps(m), encoding="utf-8")
+        assert any("1 file(s) of its DHCP server log did not arrive" in n for n in case_name_records(open_case(str(root)), address="192.0.2.99")["notes"])
+
+    def test_a_date_beyond_time_stops_nothing(self, tmp_path):
+        assert read_dhcp(files(tmp_path, a=("10,12/31/9999,23:00:00,Assign,192.0.2.50,x,AA,\n", "2026-05-02T09:00:00Z")), META)["rows"]
+
+    def test_other_questions_go_where_they_went(self):
+        c = open_case(str(CASE))
+        for q in ("Who used 203.0.113.45?", "Which host had 203.0.113.45 in its logs?", "Which account asked for a ticket from 192.0.2.11?"):
+            assert "case_name_records" not in [t.name for t in CaseOfflinePlanner().investigate(q, c).tool_calls], q
 
     def test_without_the_logs_it_says_so(self):
         r = case_name_records(open_case(str(CASE)), name="evilc2.example")

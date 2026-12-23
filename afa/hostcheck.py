@@ -128,7 +128,7 @@ def load(folder) -> dict:
                     had.add(k)
                     hits.append(h)
         read = [s for s in last["sources"] if s["state"] in _READ]
-        if not hits and not read:
+        if not hits and not [s for s in read if s["source"] != "named paths"]:        # that a named file is not there is too little to go by
             silent[key] = "it answered, and nothing on it could be read"
             continue
         gaps = _gaps(last)

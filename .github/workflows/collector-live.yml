@@ -301,7 +301,6 @@ jobs:
           Install-WindowsFeature DNS, DHCP -IncludeManagementTools | Format-Table
           Start-Service DNS
           Set-DnsServerDiagnostics -All $true
-          Add-DnsServerPrimaryZone -Name 'afa-check.example' -ZoneFile 'afa-check.example.dns'
           Start-Service DHCPServer
           1..3 | ForEach-Object { cmd.exe /c "nslookup.exe -type=A beacon.afa-check.example 127.0.0.1 >nul 2>&1" }
           Start-Sleep -Seconds 5

@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from bisect import bisect_right
+from collections import deque
 from datetime import datetime, timedelta, timezone
 
 from . import timeutil
@@ -29,10 +31,12 @@ from . import timeutil
 GIVEN, ENDED = {"10": "leased", "11": "renewed", "20": "leased (BOOTP)"}, {"12": "released", "13": "found in use by another machine", "16": "deleted", "17": "expired", "18": "expired"}
 KEEP = 400_000                  # rows or client and name pairs kept per server; the rest is counted
 AGREES = 600                    # seconds between a file's last line and its last write that still count as the same moment
+DAY = 86400
 WEEK = 8 * 86400                # Windows' usual lease; a longer silence says nothing about who holds an address
 _DAY = re.compile(r"(\d{1,4})([/.-])(\d{1,2})\2(\d{1,4})")
 _TIME = re.compile(r"(\d{1,2})[:.](\d\d)[:.](\d\d)(?: ?(AM|PM))?", re.I)
 _QUERY = re.compile(r"(\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}) (\d{1,2}[:.]\d\d[:.]\d\d(?: [AP]M)?) +[0-9A-Fa-f]{1,8} PACKET +(?:[0-9A-Fa-f]{8,16} +)?(?:UDP|TCP) +(Rcv|Snd) +([0-9A-Fa-f:.%]{2,60}) +[0-9A-Fa-f]{4} (.) ([A-Z?]) \[[^\]]{0,60}\] +(\S{1,12}) +(\S{1,1200})\s*")
+_START = re.compile(r"(\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}) (\d{1,2}[:.]\d\d[:.]\d\d(?: [AP]M)?) ")
 _PART = re.compile(r"\((\d{1,3})\)")
 LIMITS = ["A lease shows which network card held an address. The name beside it was sent by that machine and can be made up.",
           "An address set by hand is in no DHCP log. The log keeps one file for each day of the week.",
@@ -80,7 +84,10 @@ def _utc(local: datetime | None, offsets: list) -> str:
     """The one moment a local time can mean, '' when there is none or when a clock change makes it two."""
     fits = set()
     for i, (start, minutes) in enumerate(offsets):
-        at = (local - timedelta(minutes=minutes)).replace(tzinfo=timezone.utc) if local else None
+        try:
+            at = (local - timedelta(minutes=minutes)).replace(tzinfo=timezone.utc) if local else None
+        except OverflowError:
+            return ""
         if at and at >= start and (i + 1 == len(offsets) or at < offsets[i + 1][0]):
             fits.add(at)
     return fits.pop().strftime("%Y-%m-%dT%H:%M:%SZ") if len(fits) == 1 else ""
@@ -140,67 +147,88 @@ def _confirm(last: dict, written: dict, orders: list[str], offsets: list) -> tup
     return next(iter(good.items())) if len(good) == 1 else ("", "")
 
 
+def _spans(moments: dict) -> list[dict]:
+    """First and last line of each day the log has, as moments."""
+    return sorted(({"at": a, "written": b} for a, b in moments.values() if a and b), key=lambda x: timeutil.key(x["at"]))
+
+
 def read_dhcp(files: list, meta: dict) -> dict:
-    """[(name in the package, path, last write)] -> {"rows", "files", "confirmed", ...}"""
-    rows, last, cut, unread = [], {}, 0, 0
+    """[(name in the package, path, last write)], oldest first -> {"rows", "files", "confirmed", "days", ...}. Past the cap the newest rows stay."""
+    rows, last, total, unread, days, addresses = deque(maxlen=KEEP), {}, 0, 0, {}, {}
     for name, path, _ in files:
         for n, line in _lines(path):
-            p = line.split(",")
+            p = line.split(",", 7)
             if len(p) < 7 or not p[0].strip().isdigit() or not _DAY.fullmatch(p[1].strip()):
                 unread += bool(line[:1].isdigit() and "," in line)
                 continue
-            code = p[0].strip().zfill(2)
-            last[name] = (p[1].strip(), p[2].strip())
-            if code not in GIVEN and code not in ENDED or not _address(p[4].strip()):
+            code, date, clock = p[0].strip().zfill(2), p[1].strip(), p[2].strip()
+            last[name] = (date, clock)
+            days.setdefault((name, date), [(date, clock), None])[1] = (date, clock)
+            if code == "02":
+                total += 1
+                rows.append({"date": date, "clock": clock, "id": code, "what": "log paused, the disk was full", "ip": "", "name": "", "mac": "", "file": name, "line": n, "ts": ""})
                 continue
-            if len(rows) >= KEEP:
-                cut += 1
+            if code not in GIVEN and code not in ENDED:
                 continue
-            rows.append({"date": p[1].strip(), "clock": p[2].strip(), "id": code, "what": GIVEN.get(code) or ENDED[code], "ip": _address(p[4].strip()), "name": _printable(p[5].strip()), "mac": _printable(p[6].strip(), 40), "file": name, "line": n, "ts": ""})
+            ip = addresses.setdefault(p[4], _address(p[4].strip()))
+            if ip:
+                total += 1
+                rows.append({"date": date, "clock": clock, "id": code, "what": GIVEN.get(code) or ENDED[code], "ip": ip, "name": _printable(p[5].strip()), "mac": _printable(p[6].strip(), 40), "file": name, "line": n, "ts": ""})
     offsets = _offsets(meta)
     order, by = _confirm(last, {f[0]: f[2] for f in files}, ["mdy"], offsets)
+    at = (lambda t: _utc(_local(*t, order), offsets)) if order else (lambda t: "")
     for r in rows:
-        r["ts"] = _utc(_local(r["date"], r["clock"], order), offsets) if order else ""
-    return {"rows": rows, "files": [f[0] for f in files], "confirmed": bool(order), "by": by, "cut": cut, "unread": unread, "zone": str(meta.get("time_zone") or "")}
+        r["ts"] = at((r["date"], r["clock"]))
+    return {"rows": list(rows), "files": [f[0] for f in files], "confirmed": bool(order), "by": by, "cut": total - len(rows), "unread": unread, "zone": str(meta.get("time_zone") or ""),
+            "days": _spans({k: (at(a), at(b)) for k, (a, b) in days.items()})}
 
 
 def read_dns(files: list, meta: dict) -> dict:
+    """Queries this server received, counted per client, name and hour, because an address can change hands within a day. Past the cap the newest stay."""
     pairs: dict = {}
-    last, cut, unread, lines = {}, 0, 0, 0
+    last, first, cut, unread, queries, names, addresses = {}, {}, 0, 0, 0, {}, {}
     for name, path, _ in files:
         for n, line in _lines(path):
             if " PACKET " not in line:
+                continue
+            last[name] = line
+            first.setdefault(name, line)
+            if " Rcv " not in line:
                 continue
             m = _QUERY.fullmatch(line)
             if not m:
                 unread += 1
                 continue
-            lines += 1
-            last[name] = (m.group(1), m.group(2))
-            if m.group(3) != "Rcv" or m.group(5) == "R" or m.group(6) != "Q":
+            if m.group(5) == "R" or m.group(6) != "Q":
                 continue
-            who, what = _address(m.group(4)), dns_name(m.group(8))
+            if len(names) > KEEP:
+                names.clear()
+            who, what = addresses.setdefault(m.group(4), _address(m.group(4))) if len(addresses) <= KEEP else _address(m.group(4)), names.get(m.group(8))
+            if what is None:
+                what = names[m.group(8)] = _printable(dns_name(m.group(8)))
             if not who or not what:
                 unread += 1
                 continue
-            seen = pairs.get((who, what))
-            at = (m.group(1), m.group(2), name, n)
+            queries += 1
+            date, clock = m.group(1), m.group(2)
+            key = (who, what, date, clock[:2], clock[-2:] if clock[-1] in "Mm" else "")
+            seen = pairs.get(key)
             if seen:
                 seen["count"] += 1
-                seen["to"] = at
-            elif len(pairs) >= KEEP:
+                seen["to"] = (date, clock)
+                continue
+            if len(pairs) >= KEEP:
+                del pairs[next(iter(pairs))]
                 cut += 1
-            else:
-                pairs[who, what] = {"client": who, "name": _printable(what), "count": 1, "from": at, "to": at}
+            pairs[key] = {"client": who, "name": what, "count": 1, "from": (date, clock), "to": (date, clock), "file": name, "line": n}
     offsets, mine = _offsets(meta), _order(str(meta.get("short_date") or ""))
-    order, by = _confirm(last, {f[0]: f[2] for f in files}, list(dict.fromkeys([mine] if mine else ["mdy", "dmy", "ymd"])), offsets)
-    rows = []
-    for p in pairs.values():
-        first, end = (_utc(_local(at[0], at[1], order), offsets) if order else "" for at in (p["from"], p["to"]))
-        if first and end and timeutil.key(first) > timeutil.key(end):        # the log starts over in one file, or the files were not read in time order
-            first, end, p["from"], p["to"] = end, first, p["to"], p["from"]
-        rows.append({"client": p["client"], "name": p["name"], "count": p["count"], "first": first, "last": end, "written": " ".join(p["from"][:2]), "file": p["from"][2], "line": p["from"][3]})
-    return {"rows": rows, "files": [f[0] for f in files], "confirmed": bool(order), "by": by, "cut": cut, "unread": unread, "queries": lines, "zone": str(meta.get("time_zone") or "")}
+    stamp = {k: tuple(m.groups()) for k, x in last.items() if (m := _START.match(x))}
+    order, by = _confirm(stamp, {f[0]: f[2] for f in files}, [mine] if mine else ["mdy", "dmy", "ymd"], offsets)
+    at = (lambda t: _utc(_local(*t, order), offsets)) if order else (lambda t: "")
+    rows = [{"client": p["client"], "name": p["name"], "count": p["count"], "first": at(p["from"]), "last": at(p["to"]), "written": " ".join(p["from"]), "file": p["file"], "line": p["line"]} for p in pairs.values()]
+    begins = {k: tuple(m.groups()) for k, x in first.items() if (m := _START.match(x))}
+    return {"rows": rows, "files": [f[0] for f in files], "confirmed": bool(order), "by": by, "cut": cut, "unread": unread, "queries": queries, "zone": str(meta.get("time_zone") or ""),
+            "days": _spans({k: (at(begins[k]), at(stamp[k])) for k in stamp if k in begins})}
 
 
 def load(root, manifest: dict, ev) -> None:
@@ -215,30 +243,63 @@ def load(root, manifest: dict, ev) -> None:
             files.sort(key=lambda f: (timeutil.key(f[2]), f[0]))
             setattr(ev, attr, read(files, ev.host_meta or {}))
             ev.parsed_files[source] = {"file": files[0][0], "parsed": True, "error": ""}
-        except (OSError, ValueError, MemoryError) as exc:
+        except Exception as exc:  # noqa: BLE001 - one damaged file never stops the rest of a package
             ev.parsed_files[source] = {"file": files[0][0], "parsed": False, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _index(evidence: dict) -> tuple[dict, dict]:
+    """Lease rows by address from every server, in the order of time, and the hours each server's log covers. Built once."""
+    first = next((ev for ev in evidence.values() if ev.dhcp), None)
+    if first is None:
+        return {}, {}
+    key = tuple(id(ev.dhcp) for ev in evidence.values())
+    if first.dhcp.get("_index", (None,))[0] != key:
+        rows, spans = {}, {}
+        for server, ev in evidence.items():
+            for r in ev.dhcp.get("rows", []) if ev.dhcp else []:
+                if t := timeutil.parse(r["ts"]):
+                    rows.setdefault(r["ip"], []).append((t, server, r["file"], r["line"], r))
+            spans[server] = [(timeutil.parse(d["at"]), timeutil.parse(d["written"])) for d in ev.dhcp.get("days", [])] if ev.dhcp else []
+        for v in rows.values():
+            v.sort(key=lambda x: x[:4])
+        first.dhcp["_index"] = (key, {k: ([x[0] for x in v], v) for k, v in rows.items()}, spans)
+    return first.dhcp["_index"][1:]
+
+
+def _covered(spans: list, start, end) -> bool:
+    """Whether a log runs from one moment to the other: it does not end before, and no whole day is missing in between."""
+    at = start
+    for a, b in spans:
+        if b < at:
+            continue
+        if (a - at).total_seconds() >= DAY:
+            return False
+        at = max(at, b)
+        if at >= end:
+            return True
+    return False
 
 
 def holder(evidence: dict, address: str, ts: str) -> dict:
     """The lease that covers this address at this moment: {name, mac, server, ts, ref}, {} when no log settles it."""
-    if not address or not timeutil.parse(ts):
+    rows, spans = _index(evidence)
+    when = timeutil.parse(ts)
+    if address not in rows or not when:
         return {}
-    found = []
-    for server, ev in evidence.items():
-        index = ev.dhcp.get("_by_ip") if ev.dhcp else None
-        if index is None and ev.dhcp:
-            index = {}
-            for r in ev.dhcp["rows"]:
-                if r["ts"]:
-                    index.setdefault(r["ip"], []).append(r)
-            for rows in index.values():
-                rows.sort(key=lambda r: (timeutil.key(r["ts"]), r["file"], r["line"]))
-            ev.dhcp["_by_ip"] = index
-        before = [r for r in (index or {}).get(address, []) if timeutil.seconds_between(ts, r["ts"]) >= 0]
-        if before and before[-1]["id"] in GIVEN and timeutil.seconds_between(ts, before[-1]["ts"]) <= WEEK:
-            r = before[-1]
-            found.append({"name": r["name"], "mac": r["mac"], "server": server, "ts": r["ts"], "ref": f"{server} {r['file']} line {r['line']}: address {r['what']} to {r['name'] or 'a machine without a name'} ({r['mac'] or 'no MAC'}) at {r['ts']}"})
-    return found[0] if found and len({f["mac"].lower() for f in found}) == 1 else {}
+    times, all_rows = rows[address]
+    before = all_rows[:bisect_right(times, when)][-50:]
+    if not before or before[-1][4]["id"] not in GIVEN or (when - before[-1][0]).total_seconds() > WEEK:
+        return {}
+    given, server, *_, r = before[-1]
+    other = {}
+    for x in before:
+        other[x[1]] = x[4]              # the last word of every server that knows this address
+    if any(x["id"] in GIVEN and x["mac"].lower() != r["mac"].lower() for x in other.values()) or not all(_covered(spans[s], given, when) for s in {x[1] for x in all_rows}):
+        return {}
+    times, paused = rows.get("", ([], []))
+    if any(x[1] == server for x in paused[bisect_right(times, given):bisect_right(times, when)]):
+        return {}
+    return {"name": r["name"], "mac": r["mac"], "server": server, "ts": r["ts"], "ref": f"{server} {r['file']} line {r['line']}: address {r['what']} to {r['name'] or 'a machine without a name'} ({r['mac'] or 'no MAC'}) at {r['ts']}"}
 
 
 def asked_for(evidence: dict, names) -> list[dict]:
@@ -254,34 +315,59 @@ def asked_for(evidence: dict, names) -> list[dict]:
     return sorted(out, key=lambda r: (not r["first"], timeutil.key(r["first"]), r["server"], r["client"], r["name"]))
 
 
+def _problems(server: str, ev) -> list[str]:
+    """What keeps a server's logs from settling a question. Nothing here is a clean result."""
+    from .coverage import source_rows
+    out = []
+    for what, got, key in (("DHCP", ev.dhcp, "DHCP server log"), ("DNS", ev.dns_server, "DNS server log")):
+        states = [r for r in source_rows(ev) if r.get("source") == key]
+        lost = [str(f.get("name") or f.get("path") or "?") for f in ev.raw_files if f.get("source") == key and (not got or f.get("name") not in got["files"])]
+        bad = [r for r in states if r["state"] not in ("read", "absent")]
+        if bad and (not got or bad[0]["state"] == "partial"):
+            out.append(f"{server}: its {what} server log was " + (f"read only in part: {bad[0].get('detail', '')}" if got else f"not read ({bad[0]['state']}{': ' + str(bad[0]['detail']) if bad[0].get('detail') else ''})") + ". Nothing found there is not a clean result.")
+        if lost:
+            out.append(f"{server}: {len(lost)} file(s) of its {what} server log did not arrive or could not be read ({_printable(', '.join(lost))}). Nothing found there is not a clean result.")
+        if not got:
+            continue
+        if not got["confirmed"]:
+            out.append(f"{server}: the times in its {what} log could not be confirmed against the time the file was last written, so they are shown as written and joined to nothing.")
+        if got["unread"]:
+            out.append(f"{server}: {got['unread']:,} line(s) of its {what} log were not understood.")
+        if got["cut"]:
+            out.append(f"{server}: {got['cut']:,} older row(s) of its {what} log were not kept.")
+        if what == "DNS" and not got["queries"]:
+            out.append(f"{server}: its DNS log holds no query from a client, so it can show nobody who asked.")
+    return out
+
+
 def records(evidence: dict, address: str = "", name: str = "", most: int = 60) -> dict:
     """Who held an address, and who asked for a name, from every collected DHCP and DNS server."""
-    from .coverage import source_state
-    leases, notes, servers = [], [], []
+    leases, notes, servers, asked = [], [], set(), {}
+    whole = name.lower()
     for server, ev in sorted(evidence.items()):
-        for what, got, key in (("DHCP", ev.dhcp, "DHCP server log"), ("DNS", ev.dns_server, "DNS server log")):
-            state = source_state(ev, key)
-            if not got:
-                if state not in ("absent", "not collected", ""):
-                    servers.append(server)
-                    notes.append(f"{server}: its {what} server log was not read ({state}). Nothing found there is not a clean result.")
-                continue
-            servers.append(server)
-            if state == "partial":
-                notes.append(f"{server}: its {what} server log was read only in part.")
-            if not got["confirmed"]:
-                notes.append(f"{server}: the times in its {what} log could not be confirmed against the time the file was last written, so they are shown as written and joined to nothing.")
-            if got["unread"]:
-                notes.append(f"{server}: {got['unread']:,} line(s) of its {what} log were not understood.")
-            if got["cut"]:
-                notes.append(f"{server}: {got['cut']:,} more row(s) of its {what} log were not kept.")
+        problems = _problems(server, ev)
+        notes += problems
+        if ev.dhcp or ev.dns_server or problems:
+            servers.add(server)
+        for what, got in (("DHCP", ev.dhcp), ("DNS", ev.dns_server)):
+            if got and got["days"]:
+                notes.append(f"{server}: its {what} log covers {got['days'][0]['at']} to {max((d['written'] for d in got['days']), key=timeutil.key)}.")
         for r in ev.dhcp.get("rows", []) if ev.dhcp else []:
-            if address and r["ip"] == address or name and r["name"].lower().split(".")[0] == name.lower().split(".")[0]:
+            own = r["name"].lower().rstrip(".")
+            if address and r["ip"] == address or whole and own and (own == whole or ("." not in own or "." not in whole) and own.split(".")[0] == whole.split(".")[0] and "." not in whole):
                 leases.append({**r, "server": server})
     leases.sort(key=lambda r: (not r["ts"], timeutil.key(r["ts"]), r["server"], r["file"], r["line"]))
-    asked = asked_for(evidence, [name]) if name else []
+    rows = asked_for(evidence, [name]) if name else []
     if address:
-        asked += [{**r, "server": s, "wanted": "", "ref": f"{s} {r['file']} line {r['line']}"} for s, ev in evidence.items() for r in (ev.dns_server.get("rows", []) if ev.dns_server else []) if r["client"] == address]
+        rows += [{**r, "server": s, "wanted": "", "ref": f"{s} {r['file']} line {r['line']}"} for s, ev in evidence.items() for r in (ev.dns_server.get("rows", []) if ev.dns_server else []) if r["client"] == address]
+    for r in rows:                              # one line for a client and a name, from its hours
+        k = (r["server"], r["client"], r["name"])
+        if k not in asked:
+            asked[k] = dict(r)
+            continue
+        asked[k]["count"] += r["count"]
+        asked[k]["last"] = max(asked[k]["last"], r["last"], key=timeutil.key)
+    found = list(asked.values())
     if not servers:
         notes.append("No package in this case holds a DHCP or DNS server log. Collect the servers that give out the addresses and answer the names.")
-    return {"address": address, "name": name, "servers": sorted(set(servers)), "lease_count": len(leases), "leases": leases[-most:], "asked_count": len(asked), "asked": asked[:most], "notes": notes, "limits": LIMITS}
+    return {"address": address, "name": name, "servers": sorted(servers), "lease_count": len(leases), "leases": leases[-most:], "asked_count": len(found), "asked": found[:most], "notes": notes, "limits": LIMITS}

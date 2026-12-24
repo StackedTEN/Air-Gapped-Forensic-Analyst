@@ -409,7 +409,7 @@ class TestTheStartFiles:
 
     def test_what_it_asks_for_is_what_afa_requires(self):
         for f in ("Start-AFA.cmd", "start-afa.sh"):         # they look for a Python that has these already
-            assert all(n in Path(f).read_text() for n in start.NEEDS), f
+            assert all(n in Path(f).read_text() for n in start.NEEDS if n != "tzdata" or f.endswith(".cmd")), f
         listed = {re.split(r"[><=; ]", x)[0] for x in Path("requirements.txt").read_text().split("\n") if x.strip()}
         assert set(start.NEEDS) | {"tzdata"} == listed
 

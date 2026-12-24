@@ -9,6 +9,17 @@ from .loader import Evidence
 from .models import Answer
 from .timeutil import duration as _dur
 
+# one row of a report, in the host's and in the campaign's
+_ROW_CSS = """  /* name, text, record. The record stands under the text: beside it, one long line would squeeze the text to a letter's width */
+  .tc { display:grid; grid-template-columns:170px minmax(0,1fr); gap:3px 14px; align-items:baseline; font-size:13px; line-height:1.55;
+    padding:9px 14px; background:var(--ink); border:1px solid var(--line); border-left:3px solid var(--gold); border-radius:8px; }
+  .tc > * { overflow-wrap:anywhere; min-width:0; }
+  .prov + .sub, .tc + .sub { margin-top:18px; }
+  .tn { color:var(--gold); font-weight:600; } .ta { color:var(--text-soft); }
+  .tr { grid-column:2; color:var(--teal); font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11.5px; }
+  @media (max-width:640px) { .tc { grid-template-columns:minmax(0,1fr); } .tr { grid-column:1; } }
+"""
+
 
 def render_terminal(ans: Answer) -> None:
     try:
@@ -337,7 +348,7 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
             '<section class="attack-wrap"><div class="attack-head">'
             '<h2>MITRE ATT&amp;CK</h2>'
             f'<span class="attack-meta">{attack_map["technique_count"]} techniques · '
-            f'{attack_map["tactics_covered"]} tactics — every cell traceable to evidence</span></div>'
+            f'{attack_map["tactics_covered"]} tactics, each with its evidence</span></div>'
             f'<div class="matrix">{"".join(cols)}</div>{_ordinary_html(attack_map)}</section>'
         )
 
@@ -345,16 +356,9 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
     from . import sysmon as _sm
     if _sm.present(ev):
         f = _sm.sysmon_findings(ev)
-        labels = {"injection": "Process injection", "lsass_access": "LSASS memory access",
-                  "tampering": "Process tampering", "sideloads": "DLL side-loading",
-                  "drivers": "Unsigned driver load", "network_c2": "C2 network connection",
-                  "dns_c2": "C2 DNS query", "timestomp": "Timestomp (attributed)",
-                  "wmi": "WMI subscription persistence", "named_pipes": "Lateral named pipe",
-                  "raw_access": "Raw disk access", "ads": "NTFS alternate data stream",
-                  "masquerade": "Masquerade"}
         rows = "".join(
             f'<div class="tc"><span class="tn">{html.escape(i.get("technique",""))}</span>'
-            f'<span class="ta">{html.escape(labels.get(i["kind"], i["kind"]))}</span>'
+            f'<span class="ta">{html.escape(_sm.NAMES.get(i["kind"], i["kind"].replace("_", " ")))}</span>'
             f'<span class="tr">{html.escape(i.get("provenance") or i.get("detail",""))}</span></div>'
             for i in f["items"]
         )
@@ -362,8 +366,8 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
         sysmon_html = (
             '<section class="attack-wrap"><div class="attack-head">'
             '<h2>Sysmon findings</h2>'
-            f'<span class="attack-meta">{f["count"]} finding(s) — image-load / in-memory telemetry '
-            'built-in auditing cannot record, each traceable to a Sysmon event</span></div>'
+            f'<span class="attack-meta">{f["count"]} finding(s) of image loads and memory that Windows\' own auditing cannot record, each with its Sysmon event'
+            '</span></div>'
             f'<div class="prov">{body}</div></section>'
         )
 
@@ -379,13 +383,13 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
     return f"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Investigation — {html.escape(ev.host)}</title>
+<title>Investigation of {html.escape(ev.host)}</title>
 <style>
   :root {{ --ink:#f7f2e8; --ink2:#efe7d7; --line:#dccfb9; --paper:#2a2016; --muted:#65574a;
     --faint:#7d6e5a; --ember:#b4441d; --gold:#8a6110; --teal:#1d7466; --text-soft:#3b3025; }}
   * {{ box-sizing:border-box; }}
   body {{ margin:0; background:radial-gradient(900px 500px at 82% -10%, rgba(29,116,102,.08), transparent 60%), var(--ink);
-    color:var(--paper); font-family:"Spline Sans",system-ui,sans-serif; line-height:1.55; -webkit-font-smoothing:antialiased; }}
+    color:var(--paper); font-family:"Spline Sans",system-ui,sans-serif; line-height:1.55; -webkit-font-smoothing:antialiased; overflow-wrap:break-word; }}
   .wrap {{ max-width:920px; margin:0 auto; padding:46px 24px 80px; }}
   .kicker {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; letter-spacing:.22em;
     text-transform:uppercase; color:var(--ember); margin:0 0 10px; }}
@@ -405,13 +409,7 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
     text-transform:uppercase; color:var(--faint); margin-bottom:10px; }}
   .grounded {{ color:var(--teal); }} .ungrounded {{ color:var(--ember); }}
   .prov {{ display:flex; flex-direction:column; gap:6px; }}
-  .tc {{ display:grid; grid-template-columns:160px 1fr auto; gap:12px; align-items:baseline;
-    font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; padding:8px 12px; background:var(--ink);
-    border:1px solid var(--line); border-left:3px solid var(--gold); border-radius:8px; }}
-  .tn {{ color:var(--gold); }} .ta {{ color:var(--muted); word-break:break-word; }}
-  .tr {{ color:var(--teal); white-space:nowrap; }}
-  @media (max-width:640px) {{ .tc {{ grid-template-columns:1fr; }} .tr {{ white-space:normal; }} }}
-  .rc-wrap {{ margin-bottom:30px; }}
+{_ROW_CSS}  .rc-wrap {{ margin-bottom:30px; }}
   .rc-callout {{ border:1px solid rgba(180,68,29,.35); background:rgba(180,68,29,.08);
     border-radius:14px; padding:18px 22px; margin-bottom:22px; }}
   .rc-label {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:11px; letter-spacing:.14em;
@@ -469,13 +467,13 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
   footer {{ margin-top:44px; color:var(--faint); font-size:12px; font-family:"JetBrains Mono",ui-monospace,monospace; }}
 </style></head>
 <body><div class="wrap">
-  <p class="kicker">Judgment in the loop · local LLM</p>
-  <h1>Investigation — {html.escape(ev.host)}</h1>
-  <p class="sub">An AI analyst answered each question by calling deterministic forensic tools.
-  Every claim is traceable to a tool result below — the model orchestrates, the evidence decides.</p>
+  <p class="kicker">Investigation of one host</p>
+  <h1>{html.escape(ev.host)}</h1>
+  <p class="sub">{"Fixed rules answered each question with forensic tools. No model was used." if "offline" in provider else "A model chose which forensic tools to ask and worded the answers."}
+  Every statement can be traced to a tool's result below.</p>
   <div class="meta">
     {egress_badge}
-    <span class="badge">provider · {html.escape(provider)}</span>
+    <span class="badge">{"answered by fixed rules" if "offline" in provider else "answered by " + html.escape(provider)}</span>
     <span class="badge">{len(ev.events)} events · {len(ev.registry)} registry rows</span>
   </div>
   {rootcause_html}
@@ -719,7 +717,7 @@ def render_case_html(campaign: dict) -> str:
     rank_html = ""
     if ranking.get("items"):
         rows = "".join(
-            f'<div class="trow"><span class="tts">{r["rank"]}</span><span class="thost">{esc(r["host"])}</span>'
+            f'<div class="trow rank"><span class="tts">{r["rank"]}</span><span class="thost">{esc(r["host"])}</span>'
             f'<span class="tdetail"><b>{esc(r["why"])}</b>'
             + "".join(f'<br>{esc(x["ts"])} {esc(x["text"])}' + (f'<br><span class="tsrc">{esc(x["evidence"])}</span>'
                                                                 if x["evidence"] and x["evidence"] != x["text"] else "")
@@ -795,13 +793,13 @@ def render_case_html(campaign: dict) -> str:
     return f"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Campaign — case {esc(campaign['case_id'])}</title>
+<title>Campaign, case {esc(campaign['case_id'])}</title>
 <style>
   :root {{ --ink:#f7f2e8; --ink2:#efe7d7; --line:#dccfb9; --paper:#2a2016; --muted:#65574a;
     --faint:#7d6e5a; --ember:#b4441d; --gold:#8a6110; --teal:#1d7466; --text-soft:#3b3025; }}
   * {{ box-sizing:border-box; }}
   body {{ margin:0; background:radial-gradient(900px 500px at 82% -10%, rgba(29,116,102,.08), transparent 60%), var(--ink);
-    color:var(--paper); font-family:"Spline Sans",system-ui,sans-serif; line-height:1.55; -webkit-font-smoothing:antialiased; }}
+    color:var(--paper); font-family:"Spline Sans",system-ui,sans-serif; line-height:1.55; -webkit-font-smoothing:antialiased; overflow-wrap:break-word; }}
   .wrap {{ max-width:980px; margin:0 auto; padding:46px 24px 80px; }}
   .kicker {{ font-family:"JetBrains Mono",ui-monospace,monospace; font-size:12px; letter-spacing:.22em;
     text-transform:uppercase; color:var(--ember); margin:0 0 10px; }}
@@ -857,8 +855,10 @@ def render_case_html(campaign: dict) -> str:
   .chip {{ display:inline-block; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10.5px;
     color:var(--gold); border:1px solid rgba(138,97,16,.32); border-radius:6px; padding:2px 7px; margin:2px 5px 0 0; }}
   .timeline {{ border:1px solid var(--line); border-radius:12px; overflow:hidden; }}
-  .trow {{ display:grid; grid-template-columns:185px 80px 50px 1fr; gap:10px; padding:7px 12px;
+  .trow {{ display:grid; grid-template-columns:185px 80px 50px minmax(0,1fr); gap:10px; padding:7px 12px;
     font-size:12px; border-bottom:1px solid var(--line); align-items:baseline; }}
+  .trow.rank {{ grid-template-columns:20px 90px minmax(0,1fr); font-size:12.5px; line-height:1.6; }}
+  .trow > *, .pbody, .pstep > *, .crow > *, .ckrow > * {{ min-width:0; overflow-wrap:anywhere; }}
   .trow:last-child {{ border-bottom:none; }}
   .tts {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:var(--faint); }}
   .thost {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:var(--ember); }}
@@ -873,14 +873,14 @@ def render_case_html(campaign: dict) -> str:
   .tname {{ font-size:11.5px; color:#3b3025; margin:3px 0 6px; }}
   .hchip {{ display:inline-block; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10px;
     color:var(--teal); border:1px solid rgba(29,116,102,.3); border-radius:6px; padding:1px 6px; margin:2px 4px 0 0; }}
-  .crow {{ display:grid; grid-template-columns:24px 110px 1fr auto; gap:10px; padding:8px 12px; font-size:12px;
+  .crow {{ display:grid; grid-template-columns:24px 110px minmax(0,1fr) auto; gap:10px; padding:8px 12px; font-size:12px;
     border:1px solid var(--line); border-radius:8px; margin-bottom:6px; align-items:baseline; }}
   .crow.cok {{ border-left:3px solid var(--teal); }} .crow.cbad {{ border-left:3px solid var(--ember); }}
   .cmark {{ font-weight:700; }} .cok .cmark {{ color:var(--teal); }} .cbad .cmark {{ color:var(--ember); }}
   .chost {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:#1f170f; }}
   .cpkg {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:var(--muted); word-break:break-all; }}
   .cfiles {{ font-family:"JetBrains Mono",ui-monospace,monospace; color:var(--faint); }}
-  .ckrow {{ display:grid; grid-template-columns:110px 1fr; gap:10px; padding:9px 12px; font-size:12.5px;
+  .ckrow {{ display:grid; grid-template-columns:110px minmax(0,1fr); gap:10px; padding:9px 12px; font-size:12.5px;
     border:1px solid var(--line); border-radius:8px; margin-bottom:6px; align-items:baseline; }}
   .ckrow.cok {{ border-left:3px solid var(--teal); }} .ckrow.cwarn {{ border-left:3px solid var(--gold); }}
   .cktext {{ color:var(--text-soft); }}
@@ -895,14 +895,16 @@ def render_case_html(campaign: dict) -> str:
   .cprov {{ display:block; font-family:"JetBrains Mono",ui-monospace,monospace; font-size:10.5px;
     color:var(--faint); word-break:break-word; }}
   .thc {{ display:block; font-size:10px; color:var(--faint); }}
+{_ROW_CSS}  .prov {{ display:flex; flex-direction:column; gap:6px; }}
+  @media (max-width:640px) {{ .trow, .trow.rank, .crow, .ckrow {{ grid-template-columns:minmax(0,1fr); gap:2px; }} .legend {{ flex-wrap:wrap; }} .lhosts {{ flex:1 1 100%; }} }}
   footer {{ margin-top:44px; color:var(--faint); font-size:12px; font-family:"JetBrains Mono",ui-monospace,monospace; }}
 </style></head>
 <body><div class="wrap">
   <p class="kicker">Cross-host correlation · deterministic · air-gapped</p>
-  <h1>Campaign — case {esc(campaign['case_id'])}</h1>
+  <h1>Campaign, case {esc(campaign['case_id'])}</h1>
   <p class="sub">{campaign['host_count']} host(s) correlated from verified collection packages.
-  Every edge, timeline entry, and finding traces to a specific event or artifact in a named package —
-  no model is involved, and the evidence never left the host.</p>
+  Every edge, timeline entry, and finding traces to a specific event or artifact in a named package.
+  No model is involved, and nothing was sent out.</p>
   <div class="meta">
     <span class="badge ok">air-gapped · no egress</span>
     <span class="badge">{campaign['host_count']} hosts</span>
@@ -1068,6 +1070,8 @@ _SWEEP_CSS = """
     padding:3px 8px; border-radius:6px; border:1px solid var(--line); margin:0 5px 5px 0;
     background:var(--ink2); }
   footer { margin-top:28px; color:var(--faint); font-size:12px; }
+  @media (max-width:640px) { table, tbody, tr, td { display:block; width:auto; } thead { display:none; } tr { border-bottom:1px solid var(--line); padding:8px 0; }
+    td { border:0; padding:3px 0; overflow-wrap:anywhere; } }
 """
 
 
@@ -1091,7 +1095,7 @@ def render_sweep_html(result: dict, case_id: str = "") -> str:
                      if c.get("corroborated") else "")
             state = f"HIT · {r['host_count']}{badge}"
         else:
-            cell = "—"
+            cell = "not in what was collected"
             state = "clean"
         rows.append(
             f'<tr class="{cls}"><td class="v">{_html.escape(r["value"])} {label}{origins}</td>'

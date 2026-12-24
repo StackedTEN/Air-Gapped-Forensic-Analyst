@@ -616,7 +616,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **2354 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
+Current status: **2359 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and
@@ -671,6 +671,7 @@ normalizer, add the test that proves it finds the real artifact **and** stays qu
 - **What is open is one `View`** (`gui.py`) and it never changes: opening or adding something makes a new one. The page sends `X-AFA-Opened` with every question, and `_view()` gives no answer to a page of what was open before. A new route takes its view from `_view`, `_need_case` or `_press`, never from anywhere else.
 - **Every request that starts, writes, opens or lists goes through `gate.py`** (`_press`). `tests/test_start_page.py` takes the POST routes from the app and tries each without the token, from another origin, name and computer, and under `--view-only`. What takes longer than a click goes through `work.py`.
 - **Adding evidence (`adding.py`) goes in one order:** register, check, read, then `sources.json`. `sources.json` is written only from what is open and only when it still names the same (`_still`), because it is written whole. What cannot be used stays in the register, does not settle its request and changes nothing. A host that drops out on the way stops the addition.
+- **A web report is measured, not only written.** `tests/test_report_layout.py` opens each one in a browser on a laptop and a phone and fails on text that is squeezed or runs out of its box. In a row, the record stands under the text and never beside it. Look at a new or changed report before you merge it.
 - **Results are written by `results.py`** for the page and the command alike. Nothing is replaced without `replace`, and all files of one result move or none. A result is shown with `Content-Security-Policy: sandbox`, never with the console's rights.
 - **A review carries the digest and a sign-off the `state` that was on the screen.** Both are compared under `register.LOCK`. Hash files outside that lock.
 - **`afa/console_map.py` names every command and its page.** A new command without a row there fails a test. Change a row's state in the change that builds the page.

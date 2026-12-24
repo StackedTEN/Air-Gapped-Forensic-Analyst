@@ -80,6 +80,18 @@ class TestStopping:
         assert "esxi" not in desk.get("/api/evidence").json()["sources"]
 
 
+    def test_a_plan_is_stopped_before_it_asks_for_anything(self, tmp_path):
+        from afa import results
+        from afa.work import Stopped
+        eng.start(tmp_path / "e", "IR-1")
+
+        def no(text=""):
+            raise Stopped
+        with pytest.raises(Stopped):
+            results.write("plan", results.Desk(engagement=tmp_path / "e"), tmp_path / "e", say=no)
+        assert eng.requests(tmp_path / "e")["count"] == 0 and [p.name for p in (tmp_path / "e").iterdir()] == ["scope.json"]
+
+
 class TestTheList:
     def test_work_and_collections_with_who_and_how(self, tmp_path):
         runs, seen = by_hand(tmp_path)
@@ -106,6 +118,7 @@ class Ollama(BaseHTTPRequestHandler):
     """Stands in for a model on this computer: it asks for one tool, then answers."""
 
     asked: list = []
+    elsewhere = ""
 
     def _say(self, body):
         data = json.dumps(body).encode()
@@ -115,10 +128,16 @@ class Ollama(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        self._say({"models": [{"name": "small:1b"}, {"name": "large:8b"}, {}, 3]})
+        self._say({"models": [{"name": "small:1b"}, {"name": "large:8b"}, {}, 3, {"name": "huge:120b-cloud"}, {"name": "alias:latest", "remote_model": "huge:120b", "remote_host": "https://models.example"}]})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.elsewhere:
+            self.send_response(307)
+            self.send_header("Location", self.elsewhere)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.asked.append(body["model"])
         self._say({"message": {"role": "assistant", "content": "The model says so."}} if any(m["role"] == "tool" for m in body["messages"]) else
                   {"message": {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": body["tools"][0]["function"]["name"], "arguments": {}}}]}})
@@ -175,6 +194,29 @@ class TestWhoAnswers:
         ollama.server_close()
         r = c.post("/api/ask", json={"question": "What happened?"})
         assert r.status_code == 409 and "did not answer" in r.json()["detail"]
+
+    @pytest.mark.parametrize("model", ["huge:120b-cloud", "alias:latest", "alias", "not-listed:cloud"])
+    def test_a_model_that_only_looks_local_gets_nothing(self, ollama, model):
+        """Ollama lists the models of its cloud beside its own and hands the questions on."""
+        c = self.page()
+        assert not {"huge:120b-cloud", "alias:latest"} & set(c.get("/api/answerer").json()["models"])
+        assert c.post("/api/answerer", json={"mode": "local", "model": model}).status_code == 409
+        r = self.page(mode="local", model=model).post("/api/ask", json={"question": "What happened?"})      # chosen at the start
+        assert r.status_code == 409 and "does not run on this computer" in r.json()["detail"] and Ollama.asked == []
+
+    def test_a_redirect_is_not_followed(self, ollama, monkeypatch):
+        got = []
+
+        class Other(Ollama):
+            def do_POST(self):
+                got.append(1)
+                self._say({})
+        other = HTTPServer(("127.0.0.1", 0), Other)
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        monkeypatch.setattr(Ollama, "elsewhere", f"http://127.0.0.1:{other.server_port}/api/chat")
+        r = self.page(mode="local", model="small:1b").post("/api/ask", json={"question": "What happened?"})
+        other.shutdown()
+        assert r.status_code == 409 and "points somewhere else" in r.json()["detail"] and not got
 
     def test_the_page_never_switches_the_cloud_on(self):
         c = self.page()

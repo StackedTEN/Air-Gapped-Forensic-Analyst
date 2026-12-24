@@ -293,6 +293,7 @@ def write(kind: str, d: Desk, home: Path, replace: bool = False, say=lambda text
         names = [f"{n}{k}" for n in ("plan", "for-the-customer/what-we-need", *(f"for-the-customer/{r}" for r in eng.make_plan(eng._load(d.engagement))["runbooks"])) for k in (".docx", ".pdf")]
         if old := sorted(n for n in names if (home / n).exists()):
             raise Exists(old)
+    say()                                                   # making the plan adds its requests, so that one is stopped here or not at all
     with tempfile.TemporaryDirectory(prefix=".afa-", dir=home) as both:      # on the same drive, so that moving is one step
         tmp, aside = Path(both) / "new", Path(both) / "old"
         tmp.mkdir()
@@ -301,7 +302,8 @@ def write(kind: str, d: Desk, home: Path, replace: bool = False, say=lambda text
         there = [n for n in made if (home / n).exists()]
         if there and not replace:
             raise Exists(there)
-        say()                                               # the last moment to stop: from here on it is all or nothing
+        if kind != "plan":
+            say()                                           # the last moment to stop: from here on it is all or nothing
         moved: list[tuple[Path, Path]] = []                 # all of them, or none: a new report beside an old one would mislead
         try:
             for n in made:

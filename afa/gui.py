@@ -28,6 +28,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from . import adding, collecting, opening, results
 from .brief import build_brief, render_brief
+from .capture import from_manifest
+from .capture import rows as capture_rows
 from .execution import amcache_entries, execution_evidence, srum_usage
 from .exfil import staging_exfiltration
 from .gate import LOOPBACK, Gate, loopback_name
@@ -129,7 +131,7 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
                       "encryption": encryption_activity(ev), "toolkit": attacker_toolkit(ev)},
         "journal": file_journal(ev),
         "lsass": lsass_dump(ev), "hunt": hunt_host(ev),
-        "memory": {"live": live_memory(ev), "code": process_memory(ev), "lsa": lsa_packages(ev), "image": memory_analysis(ev), "volatile": volatile_state(ev)},
+        "memory": {"capture": capture_rows(from_manifest(manifest or {})), "live": live_memory(ev), "code": process_memory(ev), "lsa": lsa_packages(ev), "image": memory_analysis(ev), "volatile": volatile_state(ev)},
         "execution": {"blind_spots": ran["blind_spots"], "total": ran["count"], "ran": ran["ran_count"],
                       "amcache_total": len(ev.amcache), "amcache_note": amcache_entries(ev)["note"],
                       "srum": {k: srum[k] for k in ("covers", "limits", "note", "ran_count")}},
@@ -683,7 +685,7 @@ def create_app(source: dict | None = None):
         image = _said(opening._folder, body.get("image")) if body.get("image") else None
 
         def do(say):
-            from .capture import check_image, from_manifest
+            from .capture import check_image
             if image and not image.is_file():
                 raise ValueError(f"{image} is not a file")
             out, taken = [], []
@@ -711,7 +713,7 @@ def create_app(source: dict | None = None):
         gate.here(request, "Collecting")
         line = _view(request).asked_host(host)
         going = next((r for r in map(runs.state, list(runs._live)) if r["state"] in collecting.OPEN), None)
-        if going and runs._live[going["id"]]["job"]["case_id"] != line["case_id"]:       # said, and not followed on this case's pages
+        if going and line["case_id"] not in {h["case_id"] for h in going["hosts"]}:       # said, and not followed on this case's pages
             going = {"other_case": True, "host": going["host"]}
         return {"token": runs.token, "why_not": runs.why_not(), "target": line["target"], "here": runs.on_this_computer(line["host"]),
                 "limits": collecting.NUMBERS, "finished": runs.finished(line["host"], line["case_id"]), "running": going}
@@ -828,7 +830,7 @@ def create_app(source: dict | None = None):
             raise HTTPException(status_code=404, detail="nothing is open yet")
         try:
             return _answer(view, question, mode, model, payload)
-        except Exception as e:              # a model that stopped, or one that is not there
+        except Exception as e:              # a model that stopped, one that is not there, or one that is not on this computer
             if mode == "offline":
                 raise
             raise HTTPException(status_code=409, detail=f"The model did not answer: {e}. The fixed rules always do: choose them above.") from e

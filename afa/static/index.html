@@ -730,7 +730,10 @@ function collectOptions(){
   if($("#co-full")) Object.assign(options,{profile:on("co-full")?"full":"quick",hash_all:on("co-hash"),no_raw_logs:on("co-noraw")});
   return {options,capture:way?{way,place:v("ci-place"),host_disk:on("ci-disk"),tool:v("ci-exe"),sha256:v("ci-sha").trim(),arguments:v("ci-args")}:null};
 }
-const eachHost=r=>(r.hosts||[]).length>1?r.hosts.map(h=>`<p><b>${esc(h.host)}</b>: ${h.state==="done"?"collected":h.state==="failed"?`not collected. ${esc(h.detail)}`:h.detail?esc(h.detail):"not finished yet"}</p>`).join(""):"";
+const eachHost=r=>((r.hosts||[]).length>1?r.hosts.map(h=>`<p><b>${esc(h.host)}</b>: ${h.state==="done"?"collected":h.state==="failed"?`not collected. ${esc(h.detail)}`:h.detail?esc(h.detail):"not finished yet"}${h.state==="done"&&(h.left||[]).length?`. ${esc(h.left.join(" "))}`:""}</p>`).join(""):(r.hosts||[]).filter(h=>h.state==="done").flatMap(h=>h.left||[]).map(x=>`<p>${esc(x)}</p>`).join(""))
+  +(r.image||[]).map(([k,t])=>`<p><b>${esc(k)}:</b> ${esc(t)}</p>`).join("");
+// a run that needs reading before anything else opens: a host is missing, something stayed behind, or there was a memory image
+const needsReading=r=>(r.hosts||[]).some(h=>h.state!=="done"||(h.left||[]).length)||(r.image||[]).length>0;
 const stopRun=r=>r.can_stop===false?"":`<div class="acts"><button class="btn quiet" data-stoprun="${esc(r.id)}"${r.stopping?" disabled":""}>${r.stopping?"Stopping":"Stop"}</button></div>`;
 document.addEventListener("click",async e=>{ const b=e.target.closest("[data-stoprun]"); if(!b) return; b.disabled=true; b.textContent="Stopping"; try{ await press(`/api/collect/${encodeURIComponent(b.dataset.stoprun)}/stop`); }catch(x){ b.insertAdjacentHTML("afterend",`<span class="subnote" style="margin:0">${esc(x.message)}</span>`); } });
 const OPENRUN=["starting","account","running"];
@@ -745,7 +748,7 @@ function follow(r){
 const onItsPage=()=>RUN&&CASE&&CASE.host===RUN.host&&!!$("#cm-box");
 async function ended(){
   if(RUN.told) return; RUN.told=true;
-  if(RUN.state==="done"&&onItsPage()&&!(RUN.hosts||[]).some(h=>h.state!=="done")) await showRun(RUN.id,RUN.host);   // still waiting on that page: open the result there
+  if(RUN.state==="done"&&onItsPage()&&!needsReading(RUN)) await showRun(RUN.id,RUN.host);   // still waiting on that page: open the result there
 }
 function drawRun(){
   const chip=$("#runchip"), r=RUN; if(!r){ return; }
@@ -762,8 +765,9 @@ function drawRun(){
     const hint={starting:r.local?"Windows may ask whether the collector may run as administrator.":"",account:"Type it into the window that Windows opened. If you do not see it, it is behind this one.",
       running:`Reading memory takes up to ${Math.ceil(r.memory_seconds/60)} minutes, and the logs and files take their time besides. Keep the collector's window open. You can use the other pages meanwhile.`}[r.state];
     say.innerHTML=`<div class="runbox"><b><i class="spin"></i>${what} <span class="t">${clockOf(r.seconds)}</span></b><p>${esc(hint)}</p>${eachHost(r)}${log}${r.state==="account"?"":stopRun(r)}</div>`;
-  }else if(r.state==="done"&&(r.hosts||[]).some(h=>h.state!=="done")){      // some came, some did not: said here, and nobody is taken away from it
-    say.innerHTML=`<div class="runbox bad"><b>Not every host was collected</b>${eachHost(r)}<p>Each host's Memory page shows its new collection.</p>${log}</div>`;
+  }else if(r.state==="done"&&needsReading(r)){      // said here, and nobody is taken away from it
+    const all=(r.hosts||[]).every(h=>h.state==="done");
+    say.innerHTML=`<div class="runbox${all?"":" bad"}"><b>${all?"Collected. Read this first":"Not every host was collected"}</b>${eachHost(r)}<p>Each host's Memory page shows its new collection.</p>${log}</div>`;
     if(box.redraw&&go) go.disabled=false;
   }else if(r.state==="failed"){
     say.innerHTML=`<div class="runbox bad"><b>Nothing was collected from ${esc((r.hosts||[]).length>1?`these ${r.hosts.length} hosts`:r.host)}.</b>${(r.hosts||[]).length>1?eachHost(r):`<p>${esc(r.detail)}</p>`}${/session|WinRM|connect/i.test(r.detail)?`<p>The host has to be on, reachable, and have Windows remoting (WinRM) switched on. Outside a domain, your workstation also has to list it in TrustedHosts.</p>`:""}${log}</div>`;
@@ -783,7 +787,7 @@ async function showFirst(){
 }
 async function openRun(){
   if(!RUN) return;
-  if(RUN.state==="done"&&!(RUN.hosts||[]).some(h=>h.state!=="done")){ await showRun(RUN.id,RUN.host); return; }
+  if(RUN.state==="done"&&!needsReading(RUN)){ await showRun(RUN.id,RUN.host); return; }
   if(MODE==="case"&&HOSTVIEW) campaignHome("s_runs"); else show("s_runs");
 }
 // ---- opening a case, and what else is pressed: the token comes with /api/console, only for this computer's own page ----
@@ -1336,7 +1340,7 @@ const RENDER={
       <p class="subnote" style="margin-top:14px">${esc((j.limits||[]).join(" "))} ${f.sha256?`SHA-256 of ${esc(f.file)}: ${esc(f.sha256)}`:""}</p>`
       +table("Programs and archives in places users can write, and event logs",rows,[["ts","Time"],["what","What happened"],["path","Path"],["source","Source"]]); },
   memory(){
-    const m=CASE.memory||{}, v=m.live||{}, k=m.image||{};
+    const m=CASE.memory||{}, v=m.live||{}, k=m.image||{}, taken=(m.capture||[]).length?`<h2 class="sec">Memory image</h2>${m.capture.map(([a,b])=>`<div class="line"><div class="w"><b>${esc(a)}</b><small>${esc(b)}</small></div></div>`).join("")}`:"";
     const rows=(l)=>(l||[]).map(i=>`<div class="find"><div class="ft"><span class="tag ${i.level==="finding"?"ext":"susp"}">${esc(i.level)}</span> ${esc(i.statement)}</div><div class="fr">${esc(i.caveat||"")}${(i.needs||[]).length?" It still needs: "+esc(i.needs.join("; "))+".":""}</div>${[...(i.evidence||[]),...(i.support||[])].slice(0,8).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("");
     const lim=(l)=>(l||[]).length?`<p class="subnote" style="margin-top:14px">What this cannot show: ${esc(l.join(" "))}</p>`:"";
     const live=v.present?`<div class="callout"><span class="lab">How it was read</span><p>${esc(v.note)} ${esc(v.quiet)}</p></div>${rows(v.items)}
@@ -1370,7 +1374,7 @@ const RENDER={
       ["Memory mapped",v.present?`${v.processes_read} of ${v.processes_listed}`:"No",v.present?"processes":"not collected yet"],["Memory read",c.present?`${c.processes_read} of ${c.processes_listed}`:"No",c.present?"processes":"not collected yet"]]);
     return `<header class="vhead"><h1>Memory</h1><p>findings and leads; executable memory alone is never a finding</p></header>
       ${tiles}${found.length?`<div class="callout"><span class="lab">What stands out</span>${found.map(i=>`<p>${esc(i.statement)}</p>`).join("")}</div>`:""}
-      ${collectBox()}
+      ${collectBox()}${taken}
       <h2 class="sec">Was LSASS dumped?</h2>${dump}
       <h2 class="sec">What a reboot erases</h2>${gone}
       <h2 class="sec">At collection, from Windows itself</h2>${live}<h2 class="sec">Code in process memory, compared with the files on disk</h2>${code}<h2 class="sec">What Windows is told to load into LSASS</h2>${lsa}<h2 class="sec">In a memory image, from Volatility 3</h2>${image}`; },

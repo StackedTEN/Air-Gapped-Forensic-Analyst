@@ -13,7 +13,7 @@ if ($env:AFA_TEST_FAILS) { Write-Warning "  could not open a session: [$Computer
 if ($env:AFA_TEST_THROWS) { throw 'a broken collector' }
 Write-Host "collecting from 1 host(s), up to 16 at a time ..."
 $until = [DateTime]::UtcNow.AddMilliseconds([int]"0$env:AFA_TEST_WAIT")
-while ([DateTime]::UtcNow -lt $until) { if ($StopFile -and (Test-Path -LiteralPath $StopFile)) { Write-Warning "  ${ComputerName}: given up, it was stopped by the operator"; return }; Start-Sleep -Milliseconds 100 }
+while ([DateTime]::UtcNow -lt $until) { if ($StopFile -and (Test-Path -LiteralPath $StopFile)) { Write-Warning "  ${ComputerName}: given up, it was stopped by the operator"; if ($env:AFA_TEST_LEAVES) { Write-Warning "  ${ComputerName}: copies of its logs may still be in %SystemRoot%\Temp\AFA-0123456789ab. Delete that folder there." }; return }; Start-Sleep -Milliseconds 100 }
 if ($env:AFA_TEST_PACKAGES) {       # several hosts: a package for each folder named, and a warning for the rest
   $n = 0
   foreach ($p in $env:AFA_TEST_PACKAGES -split '\|') { $n++; Copy-Item -Recurse -LiteralPath $p -Destination (Join-Path $OutputPath "IR_package_$n") }

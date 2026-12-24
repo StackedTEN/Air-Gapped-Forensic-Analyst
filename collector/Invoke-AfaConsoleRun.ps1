@@ -71,6 +71,8 @@ try {
     [void]$watch.AddScript({
       param($stop, $state)
       while (-not [System.IO.File]::Exists($stop)) { Start-Sleep -Milliseconds 400 }
+      $last = ''; try { $last = [System.IO.File]::ReadAllText($state) } catch { }
+      if ($last -match '"state":\s*"(done|failed)"') { return }        # it ended by itself in the meantime, and that stands
       [System.IO.File]::WriteAllText($state, '{"state": "failed", "detail": "Stopped from the console. What it had collected so far is not used."}')
       [Environment]::Exit(1)
     }).AddArgument($stop).AddArgument((Join-Path $folder 'state.json'))
@@ -87,7 +89,11 @@ try {
   }
   $made = @(Get-ChildItem -LiteralPath $folder -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') })
   if ($made.Count) { Set-State 'done' $made[0].Name; exit 0 }
-  if (Test-Path -LiteralPath $stop) { Set-State 'failed' 'Stopped from the console, before a host was finished.'; exit 1 }
+  if (Test-Path -LiteralPath $stop) {
+    # what may still lie on a host is said with it, never dropped
+    $left = @($troubles | Where-Object { $_ -match 'Delete that folder|staging folder' })
+    Set-State 'failed' ((@('Stopped from the console, before a host was finished.') + $left) -join ' '); exit 1
+  }
   Set-State 'failed' $(if ($troubles.Count) { (@($troubles) | Select-Object -First 3) -join ' ' } else { 'The collector ended without a package.' })
   exit 1
 } catch {

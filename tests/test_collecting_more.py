@@ -87,6 +87,51 @@ class TestSeveralHosts:
         assert s["state"] == "done" and [(h["host"], h["state"]) for h in s["hosts"]] == [("DB-02", "done"), ("DC-01", "failed")] and "refused" in s["hosts"][1]["detail"]
         assert runs.package(run, "DB-02") and runs.package(run, "DC-01") is None and [r["id"] for r in Runs(tmp_path / "out").finished("DB-02", "IR-1")] == [run]
 
+    def test_the_same_is_said_after_the_console_was_started_again(self, tmp_path, package):  # noqa: F811
+        runs, seen = by_hand(tmp_path)
+        run = runs.start(LINE, "map", others=[DC], local=False)["id"]
+        shutil.copytree(package, seen[0][0].parent / "p1")
+        say(seen[0][0], "done", "p1")
+        later, = Runs(tmp_path / "out").earlier()
+        assert later["state"] == "done" and [(h["host"], h["state"]) for h in later["hosts"]] == [("DB-02", "done"), ("DC-01", "failed")]
+        m = seen[0][0].parent / "p1" / "manifest.json"
+        m.write_text(m.read_text().replace("DB-02", "XX-02"))
+        assert Runs(tmp_path / "out").earlier()[0]["state"] == "failed" == runs.state(run)["state"]
+
+    def test_each_host_keeps_the_case_it_came_from(self, tmp_path, package):  # noqa: F811
+        runs, seen = by_hand(tmp_path)
+        run = runs.start({**LINE, "host": "WEB-01", "target": "WEB-01"}, "map", others=[{**LINE, "case_id": "IR-20260502-101500"}], local=False)["id"]
+        shutil.copytree(package, seen[0][0].parent / "p1")
+        say(seen[0][0], "done", "p1")
+        assert runs.package(run, "DB-02", "IR-20260502-101500") and runs.package(run, "DB-02", "IR-1") is None
+        assert [r["id"] for r in runs.finished("DB-02", "IR-20260502-101500")] == [run]
+
+    def test_names_that_cannot_be_told_apart(self, tmp_path, package):  # noqa: F811
+        runs, seen = by_hand(tmp_path)
+        with pytest.raises(Refused, match="same short name"):
+            runs.start({**LINE, "host": "DB-02.a.example"}, "map", others=[{**LINE, "host": "DB-02.b.example"}], local=False)
+        run = runs.start({**LINE, "target": "DB-02.other.example"}, "map", local=False)["id"]        # the package is from corp.example
+        shutil.copytree(package, seen[0][0].parent / "p1")
+        say(seen[0][0], "done", "p1")
+        assert runs.state(run)["state"] == "failed" and "not of other.example" in runs.state(run)["detail"]
+
+    def test_a_reason_goes_to_its_own_host(self, tmp_path):
+        runs, seen = by_hand(tmp_path)
+        run = runs.start({**LINE, "host": "web-1", "target": "web-1"}, "map", others=[{**LINE, "host": "web-10", "target": "web-10"}], local=False)["id"]
+        (seen[0][0].parent / "run.log").write_text("WARNING:   web-10 failed: refused\n")
+        say(seen[0][0], "failed", "x")
+        assert [h["detail"] for h in runs.state(run)["hosts"]] == ["No package came from it.", "web-10 failed: refused"]
+
+    def test_what_may_still_lie_on_a_host_is_said(self, tmp_path, package):  # noqa: F811
+        runs, seen = by_hand(tmp_path)
+        run = runs.start(LINE, "map", others=[DC], local=False)["id"]
+        shutil.copytree(package, seen[0][0].parent / "p1")
+        (seen[0][0].parent / "run.log").write_text("WARNING:   DC-01.corp.example: given up, it was stopped by the operator\nWARNING:   DC-01.corp.example: copies of its logs may still be in %SystemRoot%\\Temp\\AFA-0123456789ab. Delete that folder there.\n"
+                                                   "WARNING:   DB-02.corp.example: the staging folder C:\\Windows\\Temp\\AFA-0123456789ab is still on the target\n")
+        say(seen[0][0], "done", "p1")
+        one, two = runs.state(run)["hosts"]
+        assert one["state"] == "done" and "still on the target" in one["left"][0] and "stopped by the operator" in two["detail"] and "Delete that folder there" in two["detail"]
+
     def test_only_strangers_answered(self, tmp_path, package):  # noqa: F811
         runs, seen = by_hand(tmp_path)
         run = runs.start({**LINE, "host": "WEB-01"}, "map", others=[DC], local=False)["id"]
@@ -110,6 +155,22 @@ class TestTheImage:
         with pytest.raises(Refused, match="driver"):
             runs.stop(run)
         assert runs.state(run)["can_stop"] is False and not (seen[0][0].parent / "stop").exists() and json.loads(seen[0][0].read_text())["capture"]["sha256"] == "a" * 64
+
+
+    def test_how_the_image_went_is_on_the_page(self, tmp_path, package):  # noqa: F811
+        runs, seen = by_hand(tmp_path)
+        run = runs.start(LINE, "none", local=True, capture=IMAGE)["id"]
+        shutil.copytree(package, seen[0][0].parent / "p1")
+        say(seen[0][0], "done", "p1")
+        assert "do not count on one" in runs.state(run)["image"][0][1]
+        p = seen[0][0].parent / "p1" / "manifest.json"
+        m = json.loads(p.read_text())
+        m["memory_capture"] = {"way": "Tool", "state": "refused", "detail": "the driver was blocked", "order": "before the collection", "left_behind": ["a service named x"]}
+        p.write_text(json.dumps(m))
+        said = json.dumps(runs.state(run)["image"])
+        assert "No memory image was captured" in said and "he driver was blocked" in said and "a service named x" in said
+        c = TestClient(create_app({"package": seen[0][0].parent / "p1", "runs": runs}))
+        assert c.get("/api/case").json()["memory"]["capture"][0][0] == "Memory capture"
 
 
 @needs_shell
@@ -139,6 +200,16 @@ class TestTheRunner:
         assert self.given(s)["names"] == ["DB-02.corp.example", "WEB-01.corp.example", "DC-01.corp.example"]
         assert [(h["host"], h["state"]) for h in s["hosts"]] == [("DB-02", "done"), ("WEB-01", "done"), ("DC-01", "failed")] and "could not open a session" in s["hosts"][2]["detail"]
         assert all(runs.package(s["id"], h) for h in ("DB-02", "WEB-01"))
+
+    def test_a_folder_that_stayed_on_the_host_is_said_after_a_stop(self, tmp_path, monkeypatch, package):  # noqa: F811
+        runs = by_script(tmp_path, monkeypatch, package, wait=60000, AFA_TEST_LEAVES=1)
+        run = runs.start(LINE, "map", False, local=False)["id"]
+        until = time.monotonic() + 60
+        while not (tmp_path / "out" / run / "given-more.json").exists() and time.monotonic() < until:
+            time.sleep(0.1)
+        runs.stop(run)
+        s = end(runs, run)
+        assert s["state"] == "failed" and "Stopped from the console" in s["detail"] and "Delete that folder there" in s["detail"]
 
     @pytest.mark.parametrize("local", [False, True])
     def test_stop_ends_it_soon_and_is_no_result(self, tmp_path, monkeypatch, package, local):  # noqa: F811

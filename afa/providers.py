@@ -1441,14 +1441,26 @@ def _straight():
     return s
 
 
-def local_models(host: str = "http://localhost:11434") -> list[str]:
-    """The models that an Ollama on this computer has. An empty list when none answers."""
+def _here(r):
+    """An answer from the address that was asked. A redirect would send the same words somewhere else."""
+    if 300 <= r.status_code < 400:
+        raise RuntimeError("the model's address points somewhere else, and nothing is sent there")
+    r.raise_for_status()
+    return r
+
+
+def _tags(host: str) -> dict[str, bool]:
+    """Every model Ollama lists, and whether it runs on this computer. Ollama also lists models of its cloud and hands
+    each question on to them: they name a remote host or model, or end in "cloud"."""
     assert_local(host)
+    rows = _here(_straight().get(f"{host.rstrip('/')}/api/tags", timeout=5, allow_redirects=False)).json().get("models") or []
+    return {str(m["name"]): not (m.get("remote_host") or m.get("remote_model") or str(m["name"]).lower().endswith(("-cloud", ":cloud"))) for m in rows if isinstance(m, dict) and m.get("name")}
+
+
+def local_models(host: str = "http://localhost:11434") -> list[str]:
+    """The models that run on this computer. An empty list when no Ollama answers."""
     try:
-        r = _straight().get(f"{host.rstrip('/')}/api/tags", timeout=2)
-        r.raise_for_status()
-        rows = r.json().get("models") or []
-        return sorted({str(m["name"]) for m in rows if isinstance(m, dict) and m.get("name")})
+        return sorted(n for n, here in _tags(host).items() if here)
     except Exception:           # not there, not answering, or something else on that port
         return []
 
@@ -1459,17 +1471,23 @@ class LocalOllamaProvider:
         self.host = host.rstrip("/")
         self.max_steps = max_steps
         self.name = f"ollama:{model}"
+        self._checked = False
         assert_local(self.host)  # localhost only; never trips egress
 
     def _chat(self, messages, tools):
         # local-only HTTP; lazy import keeps offline mode dep-free. No proxy: this computer's settings may name
         # one for every address, and then the evidence in these messages would go to it.
-        resp = _straight().post(
+        if not self._checked:
+            known = _tags(self.host)
+            name = next((n for n in (self.model, f"{self.model}:latest") if n in known), "")
+            if name and not known[name] or self.model.lower().endswith(("-cloud", ":cloud")):
+                raise EgressBlocked(f"{self.model} does not run on this computer: Ollama would send every question on to its cloud")
+            self._checked = True
+        resp = _here(_straight().post(
             f"{self.host}/api/chat",
             json={"model": self.model, "messages": messages, "tools": tools, "stream": False},
-            timeout=120,
-        )
-        resp.raise_for_status()
+            timeout=120, allow_redirects=False,
+        ))
         return resp.json().get("message", {})
 
     def investigate(self, question: str, ev: Evidence) -> Answer:

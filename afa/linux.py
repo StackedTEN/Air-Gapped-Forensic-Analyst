@@ -56,7 +56,7 @@ KINDS = [(k, re.compile(p)) for k, p in (
     ("history", r"(?:.{1,300}/)?\.(?:bash|zsh|sh|ash|ksh)_history|" + _USERS + r"/\.history"),
     ("cron", r"etc/(?:crontab|anacrontab|cron\.d/[^/]{1,128})|var/spool/cron/(?:crontabs/|tabs/)?[^/]{1,128}"),
     ("unit", r"(?:(?:etc|usr/lib|lib|run|usr/local/lib)/systemd/(?:system|user)|" + _USERS + r"/\.config/systemd/user)/(?:[^/]{1,200}/)?[^/]{1,200}\.(?:service|timer|conf)"),
-    ("script", r"etc/cron\.(?:hourly|daily|weekly|monthly)/[^/]{1,128}|var/spool/(?:at|cron/atjobs)/[^/]{1,128}|etc/init\.d/[^/]{1,128}"),
+    ("script", r"etc/cron\.(?:hourly|daily|weekly|monthly)/[^/]{1,128}|var/spool/(?:at|cron/atjobs)/[^/]{1,128}|etc/(?:rc\.d/)?init\.d/[^/]{1,128}"),
     ("startup", r"etc/(?:rc\.local|rc\.d/rc\.local|profile|bash\.bashrc|bashrc|zsh/zshrc|zshrc|profile\.d/[^/]{1,128}\.sh)|" + _USERS + r"/\.(?:bashrc|bash_profile|bash_login|profile|zshrc)"),
     ("keys", _USERS + r"/\.ssh/authorized_keys2?"), ("passwd", r"etc/passwd"), ("preload", r"etc/ld\.so\.preload"),
     ("hostname", r"etc/hostname"), ("timezone", r"etc/timezone"))]
@@ -185,15 +185,15 @@ def _unzipped(src: str, data: bytes, notes: list[str]) -> bytes:
     return out
 
 
-_HOME = {k: re.compile(r"/[^\n]{1,1000}/" + p) for k, p in (("history", r"\.(?:(?:bash|zsh|sh|ash|ksh)_)?history"), ("startup", r"\.(?:bashrc|bash_profile|bash_login|profile|zshrc)"),
+_HOME = {k: re.compile(r"(?:/[^\n]{1,1000})?/" + p) for k, p in (("history", r"\.(?:(?:bash|zsh|sh|ash|ksh)_)?history"), ("startup", r"\.(?:bashrc|bash_profile|bash_login|profile|zshrc)"),
          ("keys", r"\.ssh/authorized_keys2?"), ("unit", r"\.config/systemd/user/(?:[^/\n]{1,200}/)?[^/\n]{1,200}\.(?:service|timer|conf)"))}
-_PLACES = re.compile(r"/(?:usr/lib|lib|etc|run|usr/share|usr/local/lib)/systemd/|/dev/null$")
+_PLACES = re.compile(r"/(?:usr/lib|lib|etc|run|usr/local/lib)/systemd/(?:system|user)/|/dev/null$")
 
 
 def _of_ours(path: str) -> tuple[str, str]:
-    """_kind for a file of our own collector, which also reads homes outside /home (the folder is in /etc/passwd)."""
-    kind, src = _kind(path)
-    return (kind, src) if kind else next(((k, _clean(path)) for k, rx in _HOME.items() if rx.fullmatch(path)), ("", _clean(path)))
+    """(kind, path to show) for a file of our own collector. It gives whole paths, and reads homes outside /home too (the folder is in /etc/passwd)."""
+    kind = "" if ".." in path.split("/") else next((k for k, rx in KINDS if path[:1] == "/" and rx.fullmatch(path[1:])), "") or next((k for k, rx in _HOME.items() if rx.fullmatch(path)), "")
+    return kind, _clean(path)
 
 
 class _Member(tarfile.TarInfo):
@@ -496,7 +496,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         for name, state, detail, data in linuxlive.sections(p, notes):
             where, _, path = name.partition(":")
             if where == "live" and not only:
-                live[path] = (state, detail, data) if path != "odd" else (live.get("odd", (0,))[0] + 1, "", b"")
+                live[path] = (state, detail, live[path][2] + data if path in ("odd", "more") and path in live else data)
                 if path == "journal" and data.strip():
                     yield "auth", JOURNAL, data
             elif where == "file":
@@ -613,7 +613,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                     r["facts"].append(("history switched off", f"{src} is a link to {_show(to) or 'another file'}, so no typed command is kept there", f"{src} -> {_show(to)}"))
                 elif not _of_ours(src)[0] and not re.search(r"/\.(?:ssh|config)(?:/|$)", src):
                     pass                             # a link of a kind that is not read
-                elif not (_kind(src)[0] == "unit" and _PLACES.match(posixpath.normpath(posixpath.join(posixpath.dirname(src), to)))) and src != "/etc/init.d":      # an enabled unit is a link to a packaged one
+                elif not (_of_ours(src)[0] == "unit" and _PLACES.match(posixpath.normpath(posixpath.join(posixpath.dirname(src), to)))) and src != "/etc/init.d":      # an enabled unit is a link to a packaged one
                     r["notes"].append(f"{src} is a link to {_show(to) or 'another file'} and was not followed.")
     except broken as exc:
         r["notes"].append(f"{_clean(p.name)} could not be read to its end ({type(exc).__name__}). What it holds after the {len(r['files'])} file(s) that were read is not known.")
@@ -704,31 +704,43 @@ def _local(e: dict) -> int | None:
         return None
 
 
-def _once(rows: list[dict]) -> list[dict]:
-    """The journal and auth.log write the same record each. A journal row that the text log has too, within a second, is left out; of rejected logins only what the text log does not have is added."""
-    have: Counter = Counter()
-    key = lambda e: (e["what"], e["user"], e["ip"], e["how"], e["text"])     # noqa: E731
+def _once(rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The journal and auth.log write the same record each: (rows, logins that only the journal has while auth.log was being written). A row that both have counts once and takes the time of the one that gives a year and a zone.
+    Rejected logins are one row for each address and minute in both, so of those only what the text log does not have is added."""
+    have: dict[tuple, list[dict]] = {}
+    times = []
+
+    def key(e, by=0):
+        at = _local(e)
+        return e["what"], e["user"], e["ip"], e["how"], e["text"], at // 60 if at is not None and e["what"] == "failed" else at if at is None else at + by
     for e in rows:
-        if not e["source"].startswith(JOURNAL) and "/btmp" not in e["source"] and e["what"] in ("login", "command", "account", "failed"):
-            have[key(e) if e["what"] == "failed" else (*key(e), _local(e))] += e["n"]
-    out = []
+        if not e["source"].startswith(JOURNAL) and re.match(r"/var/log/(?:auth|secure)", e["source"]):
+            if (at := _local(e)) is not None:
+                times.append(at)
+            if e["what"] in ("login", "command", "account", "failed"):
+                have.setdefault(key(e), []).append(e)
+    out, lone = [], []
+    left = {id(e): e["n"] for same in have.values() for e in same}
     for e in rows:
-        if e["source"].startswith(JOURNAL):
-            if e["what"] == "failed":
-                n = min(have[key(e)], e["n"])
-                have[key(e)] -= n
-                if n == e["n"]:
-                    continue
-                e = {**e, "n": e["n"] - n}
-            elif (at := _local(e)) is not None and (k := next((k for d in (0, -1, 1) if have[k := (*key(e), at + d)] > 0), None)):
-                have[k] -= 1
+        if e["source"].startswith(JOURNAL) and e["what"] in ("login", "command", "account", "failed") and _local(e) is not None:
+            n = e["n"]
+            for by in (0, -1, 1) if e["what"] != "failed" else (0,):
+                for text in have.get(key(e, by), ()):
+                    if n and left[id(text)]:
+                        took = min(n, left[id(text)])
+                        n, left[id(text)] = n - took, left[id(text)] - took
+                        text["ts"] = text["ts"] or e["ts"]
+            if not n:
                 continue
+            e = {**e, "n": n}
+            if e["what"] == "login" and times and min(times) <= _local(e) <= max(times):
+                lone.append(e)
         out.append(e)
-    return out
+    return out, lone
 
 
 def assess(r: dict) -> dict:
-    r["rows"] = _once(r["rows"])
+    r["rows"], lone = _once(r["rows"])
     rows, leads, by, shown = r.pop("rows"), list(r["live"].pop("leads", [])), {}, []
     commands = [e for e in rows if e["what"] == "command"]
     for e in commands:
@@ -748,6 +760,9 @@ def assess(r: dict) -> dict:
         leads.append(_lead("runs by itself", "", f"{x['path']} on {r['host']} {'; '.join(x['words'])}", [f"{x['text']} [{x['source']}]"], "", ["when the file was written, and by which account"]))
     for kind, text, evidence in r.pop("facts")[:KEEP]:
         leads.append(_lead(kind, "", f"{text}, on {r['host']}", [evidence], "Some appliances and monitoring tools are set up this way.", ["when it was set, and by which account"]))
+    if lone:
+        leads.append(_lead("missing in a log", lone[0]["ts"], f"{len(lone)} login(s) to {r['host']} are in the systemd journal and not in the text log, which has records from before and after", [_cite({**e, "text": f"logged in by {e['how']} from {e['ip'] or 'an address not recorded'}"}) for e in lone[:5]],
+                           "The program that writes the text log also leaves out lines when it is flooded or restarted.", ["the same time in a log kept on another machine", "who could write to the text log"]))
     changes = [e for e in rows if e["what"] == "account"]
     made = [e for e in changes if e.get("much")]
     if made:
@@ -766,7 +781,7 @@ def assess(r: dict) -> dict:
             guessed.add((x["user"], x["ip"]))
             leads.append(_lead("guessed login", x["times"][0], f"{x['user']} logged in to {r['host']} from {x['ip']} after {before} rejected logins from that address", [f"{x['times'][0]} {x['how']} [{x['source']}]"],
                                "Someone who mistypes, or a program with an old password, leaves the same trace.", ["whether the user knows this login", "who holds that address"]))
-    order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "runs from memory", "lists disagree", "runs as its owner", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login"])}
+    order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "runs from memory", "lists disagree", "runs as its owner", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login", "missing in a log"])}
     order |= {"program removed": 20, "library forced into a program": 21}
     leads.sort(key=lambda i: order.get(i["kind"], 10))
     if len(shown) > KEEP or len(changes) > KEEP or len(r["starts"]) > KEEP:

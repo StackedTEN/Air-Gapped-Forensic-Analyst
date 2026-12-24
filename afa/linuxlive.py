@@ -70,7 +70,10 @@ def sections_of(f, notes: list[str]):
                 held += line[1:] + (b"\n" if code == "text" else b"")
             else:
                 full = True
-        elif line[:2] == b"S " and not name and seen < MAX_SECTIONS:
+        elif line[:2] == b"S " and not name:
+            if seen == MAX_SECTIONS:
+                notes.append(f"The collection has more than {MAX_SECTIONS:,} parts. What comes after that was not read.")
+                return
             code, _, name = line[2:].decode("utf-8", "replace").partition(" ")
             held, full, seen = bytearray(), False, seen + 1
         elif line[:2] == b"E " and name:
@@ -164,7 +167,7 @@ def _own(procs: list[dict], me: int) -> set[int]:
 
 def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     """`given`: the live sections by name, each (state, detail, bytes). `show` prints a command without what may be a secret (linux._show)."""
-    text = {k: v[2].decode("utf-8", "replace") for k, v in given.items() if k != "odd"}
+    text = {k: v[2].decode("utf-8", "replace") for k, v in given.items()}
     about = dict(x.partition(" ")[::2] for x in _rows(text.get("host", "")))
     num = lambda k: int(v) if (v := about.get(k, "").split(".")[0].split(" ")[0]) and _number(v) else 0     # noqa: E731
     procs = _processes(text.get("processes", ""))
@@ -182,23 +185,24 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     found: dict[tuple, list] = {}             # one lead for a program, however many of its processes run
 
     def lead(kind, p, what, value, caveat, needs):
-        found.setdefault((kind, what, value, p["uid"]), []).append((p, caveat, needs))
+        found.setdefault((kind, what, value, p["uid"]), []).append((p, caveat, needs))        # by what it really is; masked only when it is shown
     replaced = 0
     for p in procs:
         exe, gone = p["exe"].removesuffix(" (deleted)"), p["exe"].endswith(" (deleted)")
         if exe.startswith("/memfd:"):
             lead("runs from memory", p, "from memory only, without a file", _plain(exe[7:], 60) or "no name", "Container runtimes and some installers do this too.", ["what started it", "the program itself, while it still runs"])
         elif _ODD.search(exe):
-            lead("odd place", p, "from a folder where that is unusual" + (", and that file was deleted" if gone else ""), show(exe), "Installers and build tools run from such folders too.", ["what the program is, and who put it there"])
+            lead("odd place", p, "from a folder where that is unusual" + (", and that file was deleted" if gone else ""), exe, "Installers and build tools run from such folders too.", ["what the program is, and who put it there"])
         elif gone and p["there"] == "no":
-            lead("program removed", p, "from a file that is no longer there", show(exe), "An update that moved to a new folder, or a container that was replaced, leaves this too.", ["whether a package was updated or removed since it started"])
+            lead("program removed", p, "from a file that is no longer there", exe, "An update that moved to a new folder, or a container that was replaced, leaves this too.", ["whether a package was updated or removed since it started"])
         elif gone:
             replaced += 1
         for e in p["env"]:
             name, _, value = e.partition("=")
             if value and (_ODD.search(value) or name in ("LD_PRELOAD", "LD_AUDIT")):
-                lead("library forced into a program", p, f"with {name} set to", show(value), "Monitoring tools, memory libraries such as jemalloc, sandboxes and some language runtimes set it too.", ["what the library is, and who set it"])
+                lead("library forced into a program", p, f"with {name} set to", value, "Monitoring tools, memory libraries such as jemalloc, sandboxes and some language runtimes set it too.", ["what the library is, and who set it"])
     for (kind, what, value, uid), same in found.items():
+        value = value if kind == "runs from memory" else show(value)
         p, caveat, needs = min(same, key=lambda x: (x[0]["started"] or "9", x[0]["pid"]))
         says = f"{who(p)} runs {what}: {value}" if len(same) == 1 else f"{len(same)} processes of account {uid or '?'} run {what}: {value}. The first is {who(p)}"
         leads.append(item(kind, "", "lead", p["started"], says, [f"{who(q)}: {show(q['cmd']) or 'no command line'} [/proc/{q['pid']}]" for q, _, _ in same[:5]], caveat, needs))
@@ -246,8 +250,10 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
         notes.append("This host keeps its journal in memory only, so it begins at the last start of the machine.")
     if "logins" in about:
         notes.append("This host writes its logins to /var/log/messages, which is not read. Only the journal, wtmp and btmp say who logged in here.")
-    if odd := given.get("odd", (0,))[0] + sum(x == "//odd" for x in _rows(text.get("suid", ""))):
+    if odd := sum(int(x.removeprefix("//odd ")) for k in ("odd", "suid") for x in _rows(text.get(k, "")) if _number(x.removeprefix("//odd "))):
         notes.append(f"{odd} file(s) with a line break in their name were not read. Nobody names a file like that by accident.")
+    if more := [x for x in _rows(text.get("more", "")) if x]:
+        notes.append(f"More than 100 unit files lie in a home folder, and only the first 100 were read: {_plain(', '.join(more))}. No ordinary account has that many.")
     end = dict(x.partition(" ")[::2] for x in _rows(text.get("end", "")))
     if end.get("older_logs", "0").strip() not in ("0", ""):
         notes.append(f"{_plain(end['older_logs'].strip(), 9)} older log file(s) lie on the host and were not collected, because they are from before the {_plain(about.get('days', '?'), 5)} days that were asked for.")

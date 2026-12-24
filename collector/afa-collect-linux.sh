@@ -48,14 +48,17 @@ through() {
 # The second argument is "home" for what an ordinary account can put there: less of it, and no second name of another file
 one_file() {
   case "$1" in
-    //odd) begin text live:odd; finish read ''; return ;;
+    '//odd '*) begin text live:odd; echo "|${1#//odd }"; finish read ''; return ;;
+    '//more '*) begin text live:more; printf '%s\n' "${1#//more }" | lines; finish read ''; return ;;
     /etc/shadow*|/etc/gshadow*|/proc/*|/sys/*|/dev/*|*/../*|[!/]*|*"$NL"*) return ;;
   esac
   if [ -L "$1" ]; then begin text "file:$1"; readlink "$1" | clean | lines; finish link 'a link, not followed'; return; fi
   [ -f "$1" ] || return
   most=$MOST
   if [ "$2" = home ]; then
-    if [ "$most" -gt 33554432 ]; then most=33554432; fi
+    limit=1048576
+    case "$1" in *history) limit=33554432 ;; esac
+    if [ "$most" -gt "$limit" ]; then most=$limit; fi
     if [ -z "$(find "$1" -prune -links 1)" ]; then begin text "file:$1"; finish denied 'it is a second name of another file, so it was not read'; return; fi
   fi
   if [ ! -r "$1" ]; then begin text "file:$1"; finish denied 'it may not be read'; return; fi
@@ -71,7 +74,7 @@ each_file() { while IFS= read -r f; do one_file "$f" "$1"; done; }
 # find, with every name on one line: a name with a line break in it could pass for two, so it is counted and left out
 names() {
   find "$@" ! -path "*$NL*" | sort
-  find "$@" -path "*$NL*" -exec echo //odd \;
+  find "$@" -path "*$NL*" -exec sh -c 'echo "//odd $#"' sh {} +
 }
 
 # ---- what is gone after a restart, in the order in which it goes ----
@@ -110,14 +113,19 @@ home() {
     if [ ! -L "$1/.ssh" ] && { [ -e "$1/.ssh/$n" ] || [ -L "$1/.ssh/$n" ]; }; then printf '%s\n' "$1/.ssh/$n"; fi
   done
   if [ -d "$1/.config/systemd/user" ] && [ ! -L "$1/.config" ] && [ ! -L "$1/.config/systemd" ] && [ ! -L "$1/.config/systemd/user" ]; then
-    names "$1/.config/systemd/user" \( -type f -o -type l \) \( -name '*.service' -o -name '*.timer' -o -name '*.conf' \)
+    names "$1/.config/systemd/user" \( -type f -o -type l \) \( -name '*.service' -o -name '*.timer' -o -name '*.conf' \) |
+      awk -v "home=$1" 'NR <= 100 || /^\/\/odd / { print; next } !more { more = 1; print "//more " home }'
   fi
 }
 homes() {
-  { cut -d: -f6 /etc/passwd; for h in /home/*; do case "$h" in *"$NL"*) echo //odd ;; *) printf '%s\n' "$h" ;; esac; done; } | sort -u | while IFS= read -r h; do
+  echo /root                    # first: an account with a full home must not push it out
+  { cut -d: -f6 /etc/passwd; for h in /home/*; do case "$h" in *"$NL"*) echo '//odd 1' ;; *) printf '%s\n' "$h" ;; esac; done; } | sort -u | grep -vx /root
+}
+files_at_home() {
+  homes | while IFS= read -r h; do
     case "$h" in
-      //odd) echo //odd ;;
-      */../*|*/..|/|/proc*|/sys*|/dev*|/etc*|/bin*|/sbin*|/usr*|[!/]*) ;;
+      '//odd '*) printf '%s\n' "$h" ;;
+      */../*|*/..|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|[!/]*) ;;
       *) home "${h%/}" ;;
     esac
   done
@@ -172,13 +180,17 @@ main() {
   lib=/lib/systemd/system
   if [ -L /lib ]; then lib=; fi                # one folder with two names
   names /etc/systemd/system /etc/systemd/user /run/systemd/system /usr/local/lib/systemd /usr/lib/systemd/system $lib \( -type f -o -type l \) \( -name '*.service' -o -name '*.timer' -o -name '*.conf' \) | each_file
-  homes | each_file home
-
   # ---- programs that run with their owner's rights ----
   begin text live:suid
-  for m in / /tmp /var/tmp /dev/shm /home /run /var /opt /srv; do find "$m" -xdev -type f -perm -4000 ! -path "*$NL*"; done | sort -u | lines
-  for m in / /tmp /var/tmp /dev/shm /home /run /var /opt /srv; do find "$m" -xdev -type f -perm -4000 -path "*$NL*" -exec echo '|//odd' \;; done
+  for m in / /tmp /var/tmp /dev/shm /home /run /var /opt /srv; do
+    if [ "$m" = / ] || awk -v "m=$m" '$2 == m { found = 1 } END { exit !found }' /proc/mounts; then      # once for each file system
+      find "$m" -xdev -type f -perm -4000 \( -path "*$NL*" -exec sh -c 'echo "//odd $#"' sh {} + -o ! -path "*$NL*" -print \)
+    fi
+  done | sort | lines
   finish read 'the root file system and the folders where files are usually written; other file systems were not searched'
+
+  # ---- the homes come last: an ordinary account can fill its own ----
+  files_at_home | each_file home
 
   begin text live:end
   echo "|older_logs $left"

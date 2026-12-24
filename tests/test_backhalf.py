@@ -299,11 +299,13 @@ class TestWorkOrder:
         assert "not a score" in r["note"] and not re.search(r"\d+\s?%", json.dumps(r["items"]))
 
     def test_a_host_with_nothing_is_last_and_says_so(self, tmp_path):
+        import hashlib
         import shutil
         shutil.copytree(CASE_DIR, tmp_path / "c")
         quiet = tmp_path / "c" / "app-09"
         quiet.mkdir()
-        (quiet / "manifest.json").write_text(json.dumps({"host": {"computer": "APP-09"}, "files": []}))
+        (quiet / "users.json").write_text("[]")
+        (quiet / "manifest.json").write_text(json.dumps({"host": {"computer": "APP-09"}, "files": [{"name": "users.json", "sha256": hashlib.sha256(b"[]").hexdigest()}]}))
         last = correlate_case(tmp_path / "c")["host_ranking"]["items"][-1]
         assert last["host"] == "APP-09" and last["place"] == "nothing" and "in what was collected" in last["why"]
 

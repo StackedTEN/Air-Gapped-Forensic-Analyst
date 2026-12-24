@@ -120,7 +120,9 @@ class TestLooking:
         (tmp_path / "check").mkdir()
         (tmp_path / "check" / "manifest.json").write_text('{"kind": "light check", "files": []}')
         with zipfile.ZipFile(tmp_path / "pkg.zip", "w") as z:
-            z.writestr("a\\manifest.json", "{}")
+            z.writestr("a\\manifest.json", '{"files": [{"name": "x", "sha256": "0"}]}')
+        with zipfile.ZipFile(tmp_path / "browser-extension.zip", "w") as z:
+            z.writestr("manifest.json", '{"manifest_version": 3}')
         with zipfile.ZipFile(tmp_path / "photos.zip", "w") as z:
             z.writestr("a.jpg", "")
         shutil.copytree(CASE, tmp_path / "whole")
@@ -141,11 +143,31 @@ class TestLooking:
         d = opening.look(tmp_path)
         assert len(d["folders"]) == 3 and d["more"] == 2
 
-    @pytest.mark.parametrize("bad", ["", None, "relative/path", "a\0b", "/no/such/folder/here", ["x"]])
+    @pytest.mark.parametrize("bad", ["", None, "relative/path", "~nobody-by-this-name/x", "a\0b", "/no/such/folder/here", ["x"]])
     def test_what_is_no_folder_is_said(self, bad):
         c = client()
         r = c.post("/api/folder", json={"path": bad}, headers=token(c))
         assert r.status_code == 409 and r.json()["detail"]
+
+    def test_zips_that_were_not_looked_into_are_counted(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(opening, "PEEK", 1)
+        for n in "abc":
+            shutil.make_archive(str(tmp_path / n), "zip", PKG)
+        d = opening.look(tmp_path)
+        assert d["packages"] == 1 and d["not_looked_into"] == 2
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+    def test_a_pipe_that_calls_itself_a_zip_holds_nothing_up(self, tmp_path):
+        os.mkfifo(tmp_path / "x.zip")
+        (tmp_path / "in").mkdir()
+        os.mkfifo(tmp_path / "in" / "x.zip")
+        assert opening.look(tmp_path)["is"] == ""
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such folder names")
+    def test_a_name_that_ends_with_a_space_can_be_entered(self, tmp_path):
+        (tmp_path / "odd ").mkdir()
+        c = client()
+        assert c.post("/api/folder", json={"path": opening.look(tmp_path)["folders"][0]["path"]}, headers=token(c)).status_code == 200
 
     @pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid"), reason="names that are no text exist on Linux only")
     def test_a_name_that_is_no_text_is_counted_and_does_no_harm(self, tmp_path):
@@ -167,8 +189,8 @@ class TestOpening:
         job = finish(c, c.post("/api/open", json={"path": str(Path(CASE).resolve())}, headers=token(c)))
         assert job["state"] == "done" and job["result"]["kind"] == "case"
         assert c.get("/api/mode").json()["mode"] == "case" and c.get("/api/campaign").json()["host_count"] == 3
-        by_command = TestClient(create_app({"packages": CASE})).get("/api/campaign").json()
-        same = lambda d: json.dumps(d).replace(json.dumps(str(Path(CASE).resolve()) + os.sep)[1:-1], json.dumps(CASE + os.sep)[1:-1])
+        by_command = TestClient(create_app({"packages": str(Path(CASE))})).get("/api/campaign").json()
+        same = lambda d: json.dumps(d).replace(json.dumps(str(Path(CASE).resolve()) + os.sep)[1:-1], json.dumps(str(Path(CASE)) + os.sep)[1:-1])
         assert same(c.get("/api/campaign").json()) == same(by_command)
 
     def test_one_package_opens_as_a_case_of_one_host(self, tmp_path):
@@ -203,6 +225,31 @@ class TestOpening:
         c = client()
         assert finish(c, c.post("/api/open", json={"path": str(tmp_path / "thing")}, headers=token(c)))["state"] == "failed"
         assert c.get("/api/mode").json()["mode"] == "start"
+
+    def test_a_manifest_that_names_no_files_is_no_package(self, tmp_path):
+        from afa.package import verify_package
+        (tmp_path / "x").mkdir()
+        for text in ('{"manifest_version": 3}', '{"files": []}', "[]"):
+            (tmp_path / "x" / "manifest.json").write_text(text)
+            with pytest.raises(ValueError, match="names no files"):
+                verify_package(tmp_path / "x")
+            assert opening.look(tmp_path)["is"] == ""
+
+    def test_a_collection_of_another_case_is_not_shown_in_this_one(self, tmp_path):
+        run = tmp_path / "out" / "console-1"
+        shutil.copytree(PKG, run / "pkg")
+        (run / "state.json").write_text('{"state": "done", "detail": "pkg"}')
+        c = client({"package": PKG, "out": tmp_path / "out"})
+        for case_id, there in (("OTHER-CASE", 404), (json.loads((Path(PKG) / "manifest.json").read_text())["case_id"], 200)):
+            (run / "job.json").write_text(json.dumps({"host": "WEB-03", "case_id": case_id}))
+            assert c.get("/api/collect/console-1/host/WEB-03").status_code == there
+
+    def test_one_that_still_runs_for_another_case_is_said_and_not_followed(self, tmp_path):
+        from test_collecting import LINE, by_hand
+        runs, _ = by_hand(tmp_path)
+        c = client({"package": PKG, "runs": runs})
+        runs.start({**LINE, "host": "WEB-03", "target": "WEB-03"}, "map")
+        assert c.get("/api/collect?host=WEB-03").json()["running"] == {"other_case": True, "host": "WEB-03"}
 
     def test_an_engagement_brings_its_case_and_its_logs(self, tmp_path):
         eng.start(tmp_path / "ir", "IR-1", "Example Corp")
@@ -242,6 +289,31 @@ class TestOpening:
         for text in ("{", "3", '[1, {"path": 3}]', '{"a": 1}'):
             (tmp_path / "state" / "recent.json").write_text(text)
             assert opening.recent() == []
+
+
+class TestServing:
+    def test_on_this_computer_only_no_other_name_reads_anything(self):
+        app = create_app({"packages": CASE, "loopback": True})
+        for name, code in (("evil.example", 403), ("evil.example:8420", 403), ("127.0.0.1:8420", 200), ("localhost", 200), ("[::1]:8420", 200)):
+            assert TestClient(app).get("/api/campaign", headers={"Host": name}).status_code == code, name
+
+    @pytest.mark.parametrize("host, says", [("127.0.0.1", "http://127.0.0.1:"), ("0.0.0.0", "http://127.0.0.1:")])
+    def test_the_address_can_be_opened_and_stopping_is_no_fault(self, monkeypatch, capsys, host, says):
+        import uvicorn
+        import webbrowser
+        from afa.gui import serve
+        opened = []
+
+        def stop(self, sockets):
+            sockets[0].close()
+            raise KeyboardInterrupt
+        monkeypatch.setattr(uvicorn.Server, "run", stop)
+        monkeypatch.setattr(webbrowser, "open", opened.append)
+        serve({"start": True}, host=host, port=0, open_page=True)
+        until = time.monotonic() + 5
+        while not opened and time.monotonic() < until:
+            time.sleep(0.01)
+        assert opened[0].startswith(says) and opened[0] in capsys.readouterr().out
 
 
 class TestWork:
@@ -316,7 +388,20 @@ class TestTheStartFiles:
         monkeypatch.setattr(start.subprocess, "call", lambda a, **k: ran.append((a, k)) or 0)
         assert start.main(["--port", "0"], ask=lambda _: "y") == 0
         (args, kw), = ran
-        assert args == [str(start.own_python()), "-m", "afa.cli", "gui", "--open", "--port", "0"] and kw["cwd"] == start.HERE
+        assert args[0] == str(start.own_python()) and args[-2:] == ["--port", "0"] and args[args.index("--out") + 1] == str(start.HERE / "afa-collections")
+        assert kw["env"]["PYTHONPATH"].split(os.pathsep)[0] == str(start.HERE)
+
+    def test_a_half_made_folder_is_made_again(self, monkeypatch, tmp_path):
+        python = start.own_python(tmp_path)
+        python.parent.mkdir(parents=True)
+        python.write_text("")
+        ran = []
+
+        def call(a, **k):
+            ran.append(a)
+            return 1 if "--version" in a and not any("--clear" in x for x in ran) else 0
+        monkeypatch.setattr(start.subprocess, "call", call)
+        assert start.put_in(tmp_path) and [a for a in ran if "--clear" in a][0][0] != str(python) and "-r" in ran[-1]
 
     def test_an_old_python_is_named(self, monkeypatch, capsys):
         monkeypatch.setattr(start.sys, "version_info", (3, 9, 1))
@@ -328,16 +413,20 @@ class TestTheStartFiles:
 
     @pytest.mark.skipif(sys.platform == "win32", reason="the Windows workflow starts Start-AFA.cmd")
     @pytest.mark.parametrize("file", ["start-afa.sh", "Start-AFA.command"])
-    def test_it_brings_up_the_start_page(self, file, tmp_path):
+    def test_it_brings_up_the_page_from_any_folder(self, file, tmp_path):
         import urllib.request
+        # a folder with everything in its name that a shell could trip over
+        home = tmp_path / "AFA (1) & Co! $x"
+        home.symlink_to(Path.cwd(), target_is_directory=True)
+        shutil.copytree(CASE, tmp_path / "my case")
         bin_ = tmp_path / "bin"
         bin_.mkdir()
         (bin_ / "python3").symlink_to(sys.executable)
         env = {**os.environ, "PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "BROWSER": "true", "PYTHONPATH": os.pathsep.join(p for p in sys.path if "site-packages" in p)}
-        p = subprocess.Popen([str(Path(file).resolve()), "--port", "0"], cwd=tmp_path, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        p = subprocess.Popen([str(home / file), "--port", "0", "--packages", "my case"], cwd=tmp_path, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, start_new_session=True)
         try:
             address = next(m[0] for line in p.stdout if (m := re.search(r"http://127\.0\.0\.1:\d+/", line)))
-            assert json.load(urllib.request.urlopen(address + "api/mode", timeout=30))["mode"] == "start"
+            assert json.load(urllib.request.urlopen(address + "api/mode", timeout=30))["mode"] == "case"
         finally:
             os.killpg(p.pid, 15)
             p.wait(20)

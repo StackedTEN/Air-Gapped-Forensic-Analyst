@@ -20,9 +20,12 @@ The whole product runs as a local web app — `afa gui` binds to `127.0.0.1`, se
 
 ```bash
 pip install -r requirements.txt
+python -m afa.cli gui                                        # the start page: open a case, a package or an engagement, or begin one
 python -m afa.cli gui --package examples/sample-collection   # one host, then open http://127.0.0.1:8420
 python -m afa.cli gui --packages examples/sample-case        # a whole case (see below)
 ```
+
+Without a command line, double-click `Start-AFA.cmd` on Windows, `Start-AFA.command` on a Mac or `start-afa.sh` on Linux. It finds Python, says in plain words what is missing, asks before it downloads anything, and opens the start page in the browser. Only the console's own page on the same computer can open something, and `--view-only` switches that off.
 
 ![The local analyst console — root cause, attack chain, IOCs, custody](examples/gui_overview.png)
 

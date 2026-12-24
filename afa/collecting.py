@@ -192,14 +192,14 @@ class Runs:
             return f"The machine that answered calls itself {said or 'nothing'}, not {job.get('host')}. Its package is in {folder} and is not shown as this host."
         return ""
 
-    def package(self, run: str, host: str) -> Path | None:
-        """The finished package of this run, if it is this host's."""
+    def package(self, run: str, host: str, case_id: str | None = None) -> Path | None:
+        """The finished package of this run, if it is this host's and, when a case is named, this case's."""
         if not run.startswith("console-") or any(c in run for c in "/\\:") or ".." in run:
             return None
         folder = self.out / run
         job, s = _json(folder / "job.json"), _json(folder / "state.json")
         name = str(s.get("detail") or "")
-        if s.get("state") != "done" or job.get("host") != host or not name or Path(name).name != name or self._wrong(folder, name, job):
+        if s.get("state") != "done" or job.get("host") != host or case_id is not None and job.get("case_id") != case_id or not name or Path(name).name != name or self._wrong(folder, name, job):
             return None
         return folder / name
 

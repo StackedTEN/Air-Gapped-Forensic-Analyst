@@ -1,7 +1,7 @@
 """The console's start page: what lies in a folder of this computer, and opening it.
 
 A browser cannot hand a path over, so the console lists folders itself: names only, never what is in a file. The one thing it
-looks into is whether a folder or a .zip is a collection package (its manifest.json) or an engagement (its scope.json).
+looks into is whether a folder or a .zip is a collection package (it reads the manifest.json) or an engagement (it has a scope.json).
 
 What was opened lately is remembered in one small file of the person who is signed in, and a button clears it. It holds paths
 and case numbers, nothing from the evidence.
@@ -27,26 +27,37 @@ KEYS = ("packages", "velociraptor", "vpn", "vpn_zone", "vpn_year", "esxi", "linu
 
 # ---- what a folder is ----------------------------------------------------------------
 
+def _ours(raw: bytes) -> bool:
+    """Is this a collection's manifest? Many programs call a file of theirs manifest.json."""
+    try:
+        m = json.loads(raw.decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(m, dict) and isinstance(m.get("files"), list) and bool(m["files"]) and m.get("kind") != "light check"
+
+
 def _is_package(folder: Path) -> bool:
     p = folder / "manifest.json"
     try:
-        if not p.is_file():
-            return False
-        if p.stat().st_size > MANIFEST_MOST:
-            return True
-        m = json.loads(p.read_text(encoding="utf-8-sig"))
-        return isinstance(m, dict) and isinstance(m.get("files"), list) and m.get("kind") != "light check"
-    except (OSError, ValueError, RecursionError):
+        return p.is_file() and p.stat().st_size <= MANIFEST_MOST and _ours(p.read_bytes())
+    except OSError:
         return False
 
 
 def _zip_is_package(path: Path) -> bool:
     try:
+        if not path.is_file():              # a pipe of that name would never end
+            return False
         with zipfile.ZipFile(path) as z:
-            names = [n.replace("\\", "/") for n in z.namelist()]
-    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError):
+            for i in z.infolist():
+                n = i.filename.replace("\\", "/")
+                if (n == "manifest.json" or n.endswith("/manifest.json") and n.count("/") == 1) and i.file_size <= MANIFEST_MOST:
+                    with z.open(i) as f:
+                        if _ours(f.read(MANIFEST_MOST + 1)):
+                            return True
+    except Exception:                       # a damaged .zip fails in many ways, and none of them is a package
         return False
-    return any(n == "manifest.json" or n.endswith("/manifest.json") and n.count("/") == 1 for n in names)
+    return False
 
 
 def _is_engagement(folder: Path) -> bool:
@@ -97,10 +108,13 @@ def places() -> list[dict]:
 
 
 def _folder(path) -> Path:
-    text = str(path or "").strip().strip('"')
-    if not text or "\0" in text:
+    text = str(path or "")
+    if not text.strip() or "\0" in text:
         raise ValueError("say which folder")
-    p = Path(text).expanduser()
+    try:
+        p = Path(text).expanduser()
+    except RuntimeError as exc:             # "~somebody" whom this computer does not know
+        raise ValueError(f"there is no folder {text}") from exc
     if not p.is_absolute():
         raise ValueError("write the whole path of the folder")
     return Path(os.path.abspath(p))
@@ -113,7 +127,7 @@ def look(path, files: bool = False) -> dict:
         raise ValueError(f"there is no folder {p}")
     if not p.is_dir():
         raise ValueError(f"{p} is a file, not a folder")
-    folders, plain, zips, hidden = [], [], 0, 0
+    folders, plain, zips, hidden, unread = [], [], 0, 0, 0
     try:
         with os.scandir(p) as it:
             entries = sorted(it, key=lambda e: e.name.lower())
@@ -132,6 +146,7 @@ def look(path, files: bool = False) -> dict:
             folders.append((e.name, full))
         elif e.name.lower().endswith(".zip"):
             zips += 1
+            unread += zips > PEEK
             plain.append({"name": e.name, "path": str(full), "is": "package" if zips <= PEEK and _zip_is_package(full) else ""})
         elif files:
             plain.append({"name": e.name, "path": str(full), "is": ""})
@@ -141,7 +156,7 @@ def look(path, files: bool = False) -> dict:
     packages = sum(r["is"] == "package" for r in rows) + sum(f["is"] == "package" and not (Path(f["path"]).with_suffix("") / "manifest.json").exists() for f in plain)
     kind = "engagement" if _is_engagement(p) else "package" if _is_package(p) else "case" if packages else ""
     return {"path": str(p), "name": p.name or str(p), "parent": str(p.parent) if p.parent != p else "", "is": kind, "packages": packages, "folders": rows, "files": plain[:ROWS],
-            "more": max(len(folders) - ROWS, 0) + max(len(plain) - ROWS, 0), "hidden": hidden}
+            "more": max(len(folders) - ROWS, 0) + max(len(plain) - ROWS, 0), "hidden": hidden, "not_looked_into": unread}
 
 
 # ---- opening -------------------------------------------------------------------------
@@ -243,7 +258,7 @@ def recent() -> list[dict]:
 
 
 def remember(path, kind: str, case_id: str) -> None:
-    p, row = _memory(), {"path": str(_folder(path)), "kind": kind, "case_id": case_id, "at": eng.now_utc()}
+    p, row = _memory(), {"path": str(_folder(path)), "kind": kind, "case_id": str(case_id or ""), "at": eng.now_utc()}
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         rows = [row] + [r for r in recent() if r["path"] != row["path"]]

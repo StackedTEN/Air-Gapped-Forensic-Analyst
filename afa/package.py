@@ -76,10 +76,12 @@ def verify_package(path: str | Path) -> dict:
     root, tmp = _resolve_dir(path)
     try:
         manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8-sig"))
-        if manifest.get("kind") == "light check":
+        if isinstance(manifest, dict) and manifest.get("kind") == "light check":
             raise ValueError("this is the result of a light check (-Sweep), not a collection: read it with `afa checks`")
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list) or not manifest["files"]:
+            raise ValueError("its manifest.json names no files, so it is not a collection package")      # nothing checked is not the same as nothing changed
         results = []
-        for entry in manifest.get("files", []):
+        for entry in manifest["files"]:
             fp = root / entry["name"]
             actual = _sha256(fp) if fp.exists() else None
             results.append({"name": entry["name"], "expected": entry["sha256"],

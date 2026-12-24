@@ -658,12 +658,12 @@ async function wireCollect(){
   let s=null, bad="";
   try{ s=await apiJson("/api/collect?host="+encodeURIComponent(c.host)); }catch(e){ bad=e.message; }
   if(!box.isConnected) return;
-  if(s&&s.running&&!RUN) follow(s.running);
+  if(s&&s.running&&!s.running.other_case&&!RUN) follow(s.running);
   const old=((s&&s.finished)||[]);
   $("#cm-runs").innerHTML=old.length?`<div class="runs">${old.map(r=>`<div><span>Collected with this button: ${esc(when(r.started_at))}</span>${CASE.run&&CASE.run.id===r.id?"<b>shown now</b>":`<button data-run="${esc(r.id)}">Show it</button>`}</div>`).join("")}</div>`:"";
   $("#cm-runs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>showRun(b.dataset.run,c.host)));
   if(!go) return;
-  const why=bad||s.why_not, map=$("#cm-map"), read=$("#cm-read"), skip=$("#cm-skip"), ask=$("#cm-ask");
+  const why=bad||s.why_not||(s.running&&s.running.other_case?`A collection from ${s.running.host} of another case is still running. One at a time.`:""), map=$("#cm-map"), read=$("#cm-read"), skip=$("#cm-skip"), ask=$("#cm-ask");
   $("#cm-who").hidden=!s||s.here;
   if(s&&s.here) go.textContent="Collect memory from this computer";
   const check=()=>!map.checked?"":!read.checked?"map":skip.checked?"read_not_lsass":"read";
@@ -761,7 +761,7 @@ function picker(el,want,onPick){
       :`<span>${chosen.size?`${chosen.size} file(s) chosen`:d.is?what:"Choose files, or take the whole folder."}</span><button class="btn quiet" data-take="1">${chosen.size?"Take these files":"Take this folder"}</button>`;
     el.innerHTML=`<div class="picker"><div class="at">${d.parent?`<button class="btn quiet" data-go="${esc(d.parent)}">Up</button>`:""}<b>${esc(d.path)}</b></div>
       <div class="rows">${rows.join("")||`<div class="none">There is no folder in here${want==="files"?" and no file":""}.</div>`}</div>
-      ${d.more||d.hidden?`<div class="none">${d.more?`${d.more} more are not shown. `:""}${d.hidden?`${d.hidden} hidden or unreadable name(s) are left out.`:""}</div>`:""}
+      ${d.more||d.hidden||d.not_looked_into?`<div class="none">${d.more?`${d.more} more are not shown. `:""}${d.hidden?`${d.hidden} hidden or unreadable name(s) are left out. `:""}${d.not_looked_into?`${d.not_looked_into} .zip file(s) were not looked into, so there may be more packages.`:""}</div>`:""}
       <div class="foot">${foot}</div></div>`;
     el.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.go)));
     el.querySelectorAll("[data-file]").forEach(b=>b.addEventListener("click",()=>{
@@ -788,7 +788,7 @@ async function wireStart(){
   box.innerHTML=`${c.recent.length?`<section class="panel" id="lately"><h2>Opened lately</h2>${c.recent.map(r=>`<div class="line"><div class="w"><b>${esc(r.case_id)}</b><small>${esc(kinds[r.kind]||"")}, ${esc(when(r.at))}<br>${esc(r.path)}</small></div><button class="btn quiet" data-open="${esc(r.path)}">Open</button></div>`).join("")}
       <button class="linkbtn" id="forget">Clear this list</button></section>`:""}
     <div id="start-say" aria-live="polite"></div>
-    <section class="panel"><h2>Open what is on this computer</h2><p>Go to the folder with the packages, to one package, or to an engagement. The console shows names only and reads nothing until you open it.</p>
+    <section class="panel"><h2>Open what is on this computer</h2><p>Go to the folder with the packages, to one package, or to an engagement. The console lists names, and looks into a folder or .zip only to tell whether it is a package. It reads the evidence when you open it.</p>
       ${placesHtml(c.places)}<div id="start-pick"></div><div style="height:12px"></div>${typed("start-path","the whole path of a folder or a .zip")}
       ${c.sample?`<div class="acts"><button class="btn quiet" data-open="${esc(c.sample)}">Look at the sample case</button><span class="subnote" style="margin:0">Three made-up hosts, to see what AFA shows.</span></div>`:""}</section>
     <section class="panel"><h2>Begin a new engagement</h2><p>An engagement is a folder that keeps the customer's answers, the plan, what arrived with its hashes, and who reviewed what. Evidence can come later.</p>
@@ -801,7 +801,7 @@ async function wireStart(){
   const open=async p=>{ say.scrollIntoView({block:"center"}); try{ await follow_work(await press("/api/open",{path:p}),say); freshPage(); }catch(e){ wrong(say,e.message,"It was not opened."); } };
   box.querySelectorAll("[data-open]").forEach(b=>b.addEventListener("click",()=>open(b.dataset.open)));
   const path=$("#start-path"), go=picker($("#start-pick"),"open",l=>open(l[0]));
-  wirePlaces(box.querySelectorAll(".panel")[c.recent.length?1:0],p=>/\.zip$/i.test(p)?open(p):go(p),path);
+  wirePlaces(box.querySelectorAll(".panel")[c.recent.length?1:0],p=>{ p=p.trim().replace(/^"(.*)"$/,"$1"); return /\.zip$/i.test(p)?open(p):go(p); },path);
   if($("#forget")) $("#forget").addEventListener("click",async()=>{ try{ await press("/api/forget"); $("#lately").remove(); }catch(e){ wrong(say,e.message); } });
   let where=""; const num=$("#new-case"), begin=$("#new-go"), ready=()=>{ begin.disabled=!where||!num.value.trim(); };
   const pickNew=picker($("#new-pick"),"folder",l=>{ where=l[0]; $("#new-where").textContent=`In ${where}`; $("#new-pick").innerHTML=""; ready(); });

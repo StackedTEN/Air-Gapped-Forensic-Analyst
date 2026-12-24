@@ -22,13 +22,13 @@ from functools import cached_property, lru_cache
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from . import collecting, opening
 from .brief import build_brief, render_brief
 from .execution import amcache_entries, execution_evidence, srum_usage
 from .exfil import staging_exfiltration
-from .gate import Gate
+from .gate import LOOPBACK, Gate, loopback_name
 from .hunting import hunt_host
 from .journal import file_journal
 from .livemem import live_memory
@@ -250,6 +250,13 @@ def create_app(source: dict | None = None):
     source = source or {}
     app = FastAPI(title="Air-Gapped Forensic Analyst", docs_url=None, redoc_url=None)
     console = {"view": View(source)}          # replaced as a whole, never changed
+
+    if source.get("loopback"):                 # a web page that points its own name at this computer reads nothing either
+        @app.middleware("http")
+        async def _names(request: Request, call_next):
+            if not loopback_name(request.headers.get("host", "")):
+                return JSONResponse({"detail": "This console answers only to its own address."}, status_code=403)
+            return await call_next(request)
     runs = source.get("runs") or collecting.Runs(source.get("out") or Path.cwd() / "afa-collections", source.get("collect", True))
     gate, work = Gate(runs.token, runs.allowed), Work()
 
@@ -335,10 +342,7 @@ def create_app(source: dict | None = None):
 
     # ---- collecting memory at the push of a button (collecting.py says what guards it) ----
     @lru_cache(maxsize=8)
-    def _collected(run: str, host: str):
-        path = runs.package(run, host)
-        if path is None:
-            return None
+    def _collected(run: str, path: Path):
         v = verify_package(path)
         ev, manifest = load_package(path, verify=False)     # a broken seal is shown, not hidden
         return {**host_payload(ev, manifest, {"ok": v["ok"], "files": v["files"]}), "run": {"id": run, "folder": str(path.parent), "collected_at": manifest.get("collected_at", "")}}
@@ -347,8 +351,11 @@ def create_app(source: dict | None = None):
     def collect_state(request: Request, host: str):
         gate.here(request, "Collecting")
         line = _view(request).asked_host(host)
+        going = next((r for r in map(runs.state, list(runs._live)) if r["state"] in collecting.OPEN), None)
+        if going and runs._live[going["id"]]["job"]["case_id"] != line["case_id"]:       # said, and not followed on this case's pages
+            going = {"other_case": True, "host": going["host"]}
         return {"token": runs.token, "why_not": runs.why_not(), "target": line["target"], "here": runs.on_this_computer(line["host"]),
-                "finished": runs.finished(line["host"], line["case_id"]), "running": next((r for r in map(runs.state, list(runs._live)) if r["state"] in collecting.OPEN), None)}
+                "finished": runs.finished(line["host"], line["case_id"]), "running": going}
 
     @app.post("/api/collect")
     def collect_start(request: Request, body: dict = Body(...)):
@@ -369,10 +376,10 @@ def create_app(source: dict | None = None):
     def collect_result(request: Request, run: str, name: str):
         gate.here(request, "Collecting")
         line = _view(request).asked_host(name)
-        payload = _collected(run, line["host"])
-        if payload is None:
+        path = runs.package(run, line["host"], line["case_id"])
+        if path is None:
             raise HTTPException(status_code=404, detail="That collection has no package of this host.")
-        return {**payload, "collect_memory": line}
+        return {**_collected(run, path), "collect_memory": line}
 
     # ---- routes -----------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
@@ -487,10 +494,14 @@ def serve(source: dict | None = None, host: str = "127.0.0.1", port: int = 8420,
         sock.bind((host, 0))                # started by a double click: any free port will do
     sock.listen(128)                        # from here on the address answers, so the browser cannot come too early
     port = sock.getsockname()[1]
-    address = f"http://{f'[{host}]' if ':' in host else host}:{port}/"
+    here = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)       # "every address" is none that a browser can open
+    address = f"http://{f'[{here}]' if ':' in here else here}:{port}/"
     print(f"\n  Air-Gapped Forensic Analyst: {address}\n  Close this window, or press Ctrl+C in it, to stop.\n", flush=True)
     if open_page:
         import threading
         import webbrowser
         threading.Thread(target=webbrowser.open, args=(address,), daemon=True).start()     # a browser in a terminal would not come back
-    uvicorn.Server(uvicorn.Config(create_app(source), log_level="warning")).run(sockets=[sock])
+    try:
+        uvicorn.Server(uvicorn.Config(create_app({**(source or {}), "loopback": host.lower() in LOOPBACK}), log_level="warning")).run(sockets=[sock])
+    except KeyboardInterrupt:               # how a person stops it
+        pass

@@ -47,7 +47,7 @@ MAP: list[tuple[str, str, str, str]] = [
     ("engage request", "", "later", ""),
     ("engage receive", "", "later", ""),
     ("engage use", "s_start", "part", "for an engagement that is open already"),
-    ("engage findings", "c_findings", "yes", ""),
+    ("engage findings", "c_findings", "part", "the register as a file"),
     ("engage review", "", "later", ""),
     ("engage sign-off", "", "later", ""),
     ("engage targets", "c_targets", "part", "without the machines the customer excluded"),

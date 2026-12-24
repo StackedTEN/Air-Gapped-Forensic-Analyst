@@ -1,7 +1,7 @@
 #!/bin/sh
 # Starts the Air-Gapped Forensic Analyst and opens its page in the browser. Close the window to stop it.
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
-for python in "$here/.venv/bin/python" python3 python3.13 python3.12 python3.11 python3.10 python; do
+for python in "$here/.venv/bin/python" python3 python3.14 python3.13 python3.12 python3.11 python3.10 python; do
     if "$python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1; then
         "$python" "$here/afa/start.py" "$@"
         end=$?

@@ -19,15 +19,20 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
 VIEW_ONLY = "This console was started with --view-only, so it only shows what is open."
 
 
+def loopback_name(host: str) -> bool:
+    """Is the Host header a name of this computer itself?"""
+    name = host.rsplit(":", 1)[0] if host.count(":") == 1 or host.startswith("[") and not host.endswith("]") else host
+    return name.lower() in LOOPBACK
+
+
 class Gate:
     def __init__(self, token: str, allowed: bool = True):
         self.token, self.allowed = token, allowed
 
     def here(self, request: Request, what: str = "This") -> None:
         host = request.headers.get("host", "")
-        name = host.rsplit(":", 1)[0] if host.count(":") == 1 or host.startswith("[") and not host.endswith("]") else host
         origin, peer = request.headers.get("origin"), request.client.host if request.client else ""
-        if peer not in ("127.0.0.1", "::1") or name.lower() not in LOOPBACK or (origin is not None and origin.lower() != f"http://{host}".lower()):
+        if peer not in ("127.0.0.1", "::1") or not loopback_name(host) or (origin is not None and origin.lower() != f"http://{host}".lower()):
             raise HTTPException(status_code=403, detail=f"{what} works only from the computer on which the console runs.")
 
     def press(self, request: Request, what: str = "This") -> None:

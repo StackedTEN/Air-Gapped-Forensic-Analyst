@@ -168,6 +168,71 @@ class TestWhatIsRefused:
         assert c.post("/api/engage", json={"folder": str(tmp_path), "case": "IR-2"}).status_code == 409
 
 
+class TestNothingGetsLost:
+    """The list of evidence is written anew with each addition, so it must never be written from less than there is."""
+
+    def again(self, folder):
+        from afa.opening import open_path
+        c = TestClient(create_app(open_path(folder)), base_url=HERE, client=("127.0.0.1", 5000))
+        c.headers["X-AFA-Token"] = c.get("/api/console").json()["token"]
+        c.post("/api/person", json={"name": "A"})
+        c.folder = folder
+        return c
+
+    def test_logs_that_came_before_the_first_package_survive_a_restart(self, tmp_path):
+        eng.start(tmp_path / "ir", "IR-1")
+        assert add(self.again(tmp_path / "ir"), "esxi", ESXI)["state"] == "done"
+        c = self.again(tmp_path / "ir")
+        assert c.get("/api/evidence").json()["sources"] == {"esxi": [str(ESXI)]}
+        assert add(c, "packages", CASE)["state"] == "done" and c.get("/api/campaign").json()["esxi"]["hosts"]
+
+    def test_nothing_is_added_while_the_evidence_cannot_be_read(self, desk, tmp_path):
+        (tmp_path / "in").rename(tmp_path / "away")
+        c, before = self.again(desk.folder), (desk.folder / "sources.json").read_bytes()
+        assert c.get("/api/evidence").json()["problem"] and "could not be read" in add(c, "packages", CASE / "db-02")["detail"]
+        assert (desk.folder / "sources.json").read_bytes() == before and not entries(desk)
+
+    def test_what_is_open_has_to_be_what_the_engagement_names(self, desk):
+        adding.write_sources(desk.folder, {"packages": "/somewhere/else", "esxi": ["/x"]})        # by `afa engage use`, or in another window
+        before = (desk.folder / "sources.json").read_bytes()
+        assert "names other evidence" in add(desk, "esxi", ESXI)["detail"] and (desk.folder / "sources.json").read_bytes() == before and not entries(desk)
+
+    def test_a_host_that_fails_its_check_now_is_said(self, desk, tmp_path):
+        (tmp_path / "in" / "dc-01" / "users.json").write_text("[]")
+        job = add(desk, "esxi", ESXI)
+        assert job["state"] == "failed" and "DC-01 was in this case" in job["detail"] and desk.get("/api/campaign").json()["host_count"] == 2
+        c = self.again(desk.folder)                                       # opened after the change: it is left out, and the check says so
+        r = finish(c, c.post("/api/verify", json={}))["result"]
+        assert not r["ok"] and [p["left_out"] for p in r["packages"] if "left_out" in p][0].startswith("chain-of-custody")
+
+
+class TestWhatIsOnlyRecorded:
+    def test_what_afa_does_not_read_settles_its_request(self, desk, tmp_path):
+        rid = eng.request(desk.folder, "sign-in logs of the cloud directory")["id"]
+        (tmp_path / "signins.csv").write_text("a,b\n")
+        opened = desk.get("/api/mode").json()["opened"]
+        assert add(desk, "other", tmp_path / "signins.csv", request=rid)["result"] == {"entries": "#1", "recorded": 1, "only_recorded": True}
+        assert eng.requests(desk.folder)["items"][0]["state"] == "received" and desk.get("/api/mode").json()["opened"] == opened
+        assert "other" not in json.loads((desk.folder / "sources.json").read_text())
+
+    def test_what_was_open_before_the_register_can_go_into_it(self, desk):
+        assert desk.get("/api/evidence").json()["unrecorded"]
+        assert finish(desk, desk.post("/api/evidence/record", json={}))["result"]["recorded"] > 10
+        assert desk.get("/api/evidence").json()["unrecorded"] == [] and entries(desk)[0]["package_custody"]["ok"] is True
+        assert finish(desk, desk.post("/api/evidence/record", json={}))["result"]["recorded"] == 0
+
+    def test_hashing_holds_nobody_up(self, desk, monkeypatch):
+        import threading
+        from afa import register as reg
+        hold, real = threading.Event(), reg._sha256
+        monkeypatch.setattr(reg, "_sha256", lambda p: hold.wait(20) and real(p) or real(p))
+        r = desk.post("/api/evidence", json={"kind": "esxi", "paths": [str(ESXI)]})
+        began = time.monotonic()
+        assert desk.post("/api/scope", json={"answers": {"exclude": "none"}}).status_code == 200 and time.monotonic() - began < 5
+        hold.set()
+        assert finish(desk, r)["state"] == "done" and verify(desk.folder / "evidence-register.jsonl")["ok"]
+
+
 class TestTheRegisterCheck:
     def test_it_hashes_every_file_again(self, desk, tmp_path):
         shutil.copytree(ESXI, tmp_path / "esx")

@@ -439,8 +439,9 @@ def request(folder, what: str, why: str = "", runbook_name: str = "", key: str =
         raise ValueError("say what is asked for")
     if runbook_name:
         runbook(runbook_name)
-    n = len({e["id"] for e in read(Path(folder) / "requests.jsonl")}) + 1
-    return append(Path(folder) / "requests.jsonl", [{"action": "open", "id": f"R-{n:02d}", "what": what, "why": why, "runbook": runbook_name, "key": key, "by": by}])[0]
+    with LOCK:                              # two at once would get the same number
+        n = len({e["id"] for e in read(Path(folder) / "requests.jsonl")}) + 1
+        return append(Path(folder) / "requests.jsonl", [{"action": "open", "id": f"R-{n:02d}", "what": what, "why": why, "runbook": runbook_name, "key": key, "by": by}])[0]
 
 
 def request_from_plan(folder, plan: dict, by: str = "") -> list[dict]:

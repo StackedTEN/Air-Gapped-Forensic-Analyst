@@ -401,6 +401,8 @@ def create_app(source: dict | None = None):
         if folder:
             from .engagement import requests
             out["register"] = _said(adding.register, folder)
+            out["unrecorded"] = _said(adding.unrecorded, folder, view.spec)
+            out["problem"] = view.source.get("problem", "")
             out["requests"] = [{"id": r["id"], "what": r["what"]} for r in _said(requests, folder)["items"] if r["state"] in ("open", "asked", "part")]
         return out
 
@@ -414,16 +416,28 @@ def create_app(source: dict | None = None):
         view = _engaged(request, "Adding evidence")
         if not person["name"]:
             raise HTTPException(status_code=409, detail="Say who you are first: the name stands in the register.")
+        if view.source.get("problem"):
+            raise HTTPException(status_code=409, detail="The case behind this engagement could not be read, so nothing is added to it. Connect its evidence and open the engagement again.")
         kind, opts = str(body.get("kind") or ""), {k: str(body.get(k) or "")[:500] for k in ("from", "via", "note", "zone", "year", "host", "request")}
         if kind == "volatility":
             opts["host"] = view.case.resolve_host(opts["host"]) if view.mode == "case" else ""
         _said(adding.look, view.source["engagement"], view.spec, kind, body.get("paths"))
 
         def do(say):
-            got = adding.add(view.source["engagement"], view.spec, kind, body.get("paths"), {**opts, "part": body.get("part") is True, "by": person["name"]}, say)
+            got = adding.add(view.source["engagement"], view.spec, kind, body.get("paths"), {**opts, "part": body.get("part") is True, "by": person["name"]}, say, sorted(view.case.evidence) if view.mode == "case" else ())
+            if got.get("only_recorded"):
+                return {"entries": got["entries"], "recorded": got["recorded"], "only_recorded": True}
             _show(got)
             return {"entries": got["entries"], "recorded": got["recorded"], "open": bool(got.get("case"))}
         return _begin("Adding evidence", do)
+
+    @app.post("/api/evidence/record")
+    def evidence_record(request: Request, body: dict = Body(...)):
+        """What the case rests on already, into the register."""
+        view = _engaged(request, "Recording evidence")
+        if not person["name"]:
+            raise HTTPException(status_code=409, detail="Say who you are first: the name stands in the register.")
+        return _begin("Recording what is open", lambda say: {"recorded": len(adding.record(view.source["engagement"], view.spec, person["name"], say))})
 
     @app.post("/api/engage")
     def engage(request: Request, body: dict = Body(...)):
@@ -543,7 +557,7 @@ def create_app(source: dict | None = None):
                 raise ValueError("There is no evidence to sign off yet.")
             if body.get("understood") is not True:
                 raise ValueError("Read what a sign-off means, and say that you did.")
-            return sign_off(folder, view.case, person["name"], str(body.get("note") or "")[:2000])
+            return sign_off(folder, view.case, person["name"], str(body.get("note") or "")[:2000], str(body.get("state") or ""))
         return _write(request, "Signing off", do)
 
     # ---- results as files (results.py) ----
@@ -574,14 +588,13 @@ def create_app(source: dict | None = None):
                 name = ev.host
         given = _said(_indicators, body)
         d = results.Desk(case=view.case if view.mode == "case" else None, engagement=Path(folder) if folder else None, host=name, evidence=ev, zone=str(body.get("zone") or "").strip()[:60], rehash=body.get("rehash") is True,
-                         by=person["name"], indicators=given, from_analysis=body.get("from_analysis") is not False, checks=view.source.get("checks") or [])
+                         by=person["name"], indicators=given, from_analysis=body.get("from_analysis") is not False, checks=view.source.get("checks") or [], page=str(body.get("page") or ""))
         home = Path(folder) if folder else _said(opening._folder, body.get("folder"))
 
         def do(say):
             say("Writing it")
             try:
-                with LOCK:
-                    names = results.write(kind, d, home, body.get("replace") is True)
+                names = results.write(kind, d, home, body.get("replace") is True)
             except results.Exists as e:
                 return {"exists": e.names}
             out = []
@@ -595,9 +608,12 @@ def create_app(source: dict | None = None):
         return _begin(results.TITLES.get(kind, "Writing"), do)
 
     @app.get("/api/results/file")
-    def results_file(request: Request, name: str = "", key: str = Query("", alias="from")):
+    def results_file(request: Request, name: str = "", opened: str = "", key: str = Query("", alias="from")):
         gate.here(request, "The files")
-        folder = _view(request).source.get("engagement")
+        view = _view(request)
+        if opened != view.id:                   # a link cannot send the header, so it carries the name of its page's case
+            raise HTTPException(status_code=409, detail="Something else was opened in this console since that page was loaded. Load the page again.")
+        folder = view.source.get("engagement")
         path = written.get(key) if key else Path(folder) / name if folder and name in {f["name"] for f in results.there(Path(folder))} else None
         if path is None or not path.is_file():
             raise HTTPException(status_code=404, detail="That file is not here.")
@@ -642,6 +658,8 @@ def create_app(source: dict | None = None):
                 v = verify_package(path)
                 out.append({"host": host, "ok": v["ok"], "files": len(v["files"]), "bad": [f["name"] for f in v["files"] if not f["ok"]]})
                 taken += [{**f, "path": f"{f['path']}, taken from {host}"} for f in from_manifest(v["manifest"]).get("files", [])]
+            for r in view.case.campaign["rejected"] if view.mode == "case" else []:
+                out.append({"host": Path(r["package"]).name, "ok": False, "files": 0, "bad": [], "left_out": r["reason"]})
             if image:
                 say(f"Hashing {image.name}")
             return {"packages": out, "ok": all(r["ok"] for r in out), "image": check_image({"files": taken}, image) if image else None}

@@ -220,9 +220,9 @@ def open_path(path, say=lambda text: None) -> dict:
         s = eng.scope(p)
         got = {"kind": "engagement", "engagement": p, "case_id": s["case_id"]}
         try:
-            spec = sources_of(p)
-            if spec.get("packages"):
-                got.update(read_case(spec, say))
+            got["spec"] = sources_of(p)
+            if got["spec"].get("packages"):
+                got.update(read_case(got["spec"], say))
         except (OSError, ValueError) as exc:        # the evidence may lie on a drive that is not connected: the engagement still opens
             got["problem"] = f"The case behind this engagement could not be read: {exc}"
         return got

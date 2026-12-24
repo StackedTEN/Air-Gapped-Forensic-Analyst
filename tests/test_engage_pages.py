@@ -92,7 +92,18 @@ class TestRequests:
         assert whole.post("/api/requests", json={"id": "R-02", "action": "unavailable", "note": "it was never switched on"}).status_code == 200
         r = {x["id"]: x for x in whole.get("/api/requests").json()["items"]}
         assert r["R-01"]["overdue"] and r["R-01"]["asked_of"] == "J. Doe" and r["R-02"]["state"] == "unavailable"
-        assert write(whole, "plan", replace=True)["state"] == "done" and whole.get("/api/requests").json()["count"] == len(r)
+        assert write(whole, "plan")["result"]["exists"] and write(whole, "plan", replace=True)["state"] == "done" and whole.get("/api/requests").json()["count"] == len(r)
+
+    def test_leave_them_makes_no_request_either(self, whole):
+        (whole.folder / "plan.pdf").write_text("mine")
+        assert write(whole, "plan")["result"] == {"exists": ["plan.pdf"]} and whole.get("/api/requests").json()["count"] == 0
+
+    def test_a_request_can_name_its_page(self, whole):
+        assert whole.post("/api/requests", json={"what": "x", "runbook": "nope"}).status_code == 409
+        whole.post("/api/requests", json={"what": "x", "runbook": "vpn-firewall"})
+        assert whole.get("/api/requests").json()["items"][0]["runbook"] == "vpn-firewall"
+        assert [f["name"] for f in write(whole, "page", page="vpn-firewall")["result"]["files"]] == ["for-the-customer/vpn-firewall.docx", "for-the-customer/vpn-firewall.pdf"]
+        assert write(whole, "page", page="../x")["state"] == "failed"
 
     def test_a_word_that_something_came_settles_nothing(self, whole):
         whole.post("/api/requests", json={"what": "the proxy log"})
@@ -114,13 +125,28 @@ class TestReviews:
 
     def test_nothing_is_signed_unread(self, whole):
         assert "say that you did" in whole.post("/api/sign-off", json={}).json()["detail"]
-        assert "not reviewed yet" in whole.post("/api/sign-off", json={"understood": True}).json()["detail"]
+        state = lambda: whole.get("/api/findings").json()["register"]["state"]     # noqa: E731
+        assert "not reviewed yet" in whole.post("/api/sign-off", json={"understood": True, "state": state()}).json()["detail"]
         for f in whole.get("/api/findings").json()["register"]["items"]:
             assert whole.post("/api/review", json={"finding": f["id"], "digest": f["digest"], "decision": "confirmed", "reason": "read"}).status_code == 200
         assert whole.post("/api/sign-off", json={"understood": "yes"}).status_code == 409
-        assert whole.post("/api/sign-off", json={"understood": True, "note": "done"}).status_code == 200
+        assert whole.post("/api/sign-off", json={"understood": True, "note": "done", "state": state()}).status_code == 200
         assert whole.get("/api/findings").json()["register"]["signed"]["by"] == "A. Analyst"
         assert "signed off" in " ".join(write(whole, "report")["result"]["said"])
+
+    def test_a_sign_off_is_for_what_was_on_the_screen(self, whole):
+        reg = lambda: whole.get("/api/findings").json()["register"]     # noqa: E731
+        for f in reg()["items"]:
+            whole.post("/api/review", json={"finding": f["id"], "digest": f["digest"], "decision": "confirmed", "reason": "read"})
+        old, f = reg(), reg()["items"][0]
+        whole.post("/api/review", json={"finding": f["id"], "digest": f["digest"], "decision": "dismissed", "reason": "another tab"})
+        for state in (old["state"], "", None):
+            r = whole.post("/api/sign-off", json={"understood": True, "state": state})
+            assert r.status_code == 409 and "changed since" in r.json()["detail"]
+        now = reg()["state"]
+        (whole.folder / "known-good.txt").write_text("203.0.113.45\n")
+        assert whole.post("/api/sign-off", json={"understood": True, "state": now}).status_code == 409
+        assert whole.post("/api/sign-off", json={"understood": True, "state": reg()["state"]}).status_code == 200
 
     def test_nobody_without_a_name_or_an_engagement(self, whole):
         c = at(whole.folder, name="")
@@ -185,7 +211,7 @@ class TestFiles:
             assert write(c, kind, folder=str(tmp_path))["state"] == "done"
         assert self.same(tmp_path / "results" / "DB-02-report.html", tmp_path / "r.html") and (tmp_path / "results" / "DB-02-brief.pdf").read_bytes()[:4] == b"%PDF"
         listed = c.get("/api/results").json()
-        assert len(listed["files"]) == 5 and c.get("/api/results/file", params={"name": "x", "from": listed["files"][0]["from"]}).status_code == 200
+        assert len(listed["files"]) == 5 and c.get("/api/results/file", params={"name": "x", "from": listed["files"][0]["from"], "opened": c.get("/api/mode").json()["opened"]}).status_code == 200
         assert {r["id"] for r in listed["results"]} == {"host-report", "host-attack", "host-brief"}
 
     def test_nothing_is_replaced_without_a_yes(self, whole):
@@ -195,15 +221,32 @@ class TestFiles:
         assert write(whole, "readout", replace=True)["result"]["files"] and (whole.folder / "readout.pdf").read_bytes()[:4] == b"%PDF"
         assert not [p for p in whole.folder.iterdir() if p.name.startswith(".afa-")]
 
+    def test_all_the_files_or_none(self, whole, monkeypatch):
+        import os
+        assert write(whole, "readout")["state"] == "done"
+        before = {n: (whole.folder / n).read_bytes() for n in ("readout.docx", "readout.pdf")}
+        real = os.replace
+
+        def held(a, b):                                         # as Windows does while Word has it open
+            if str(a) == str(whole.folder / "readout.pdf"):
+                raise PermissionError(13, "in use")
+            real(a, b)
+        monkeypatch.setattr(results.os, "replace", held)
+        eng.answer(whole.folder, {"decider": "somebody else"})
+        job = write(whole, "readout", replace=True, zone="America/Chicago")
+        assert job["state"] == "failed" and "close it there" in job["detail"] and {n: (whole.folder / n).read_bytes() for n in before} == before
+
     def test_only_results_are_shown_and_never_with_the_consoles_rights(self, whole, tmp_path):
         assert write(whole, "campaign")["state"] == "done"
-        r = whole.get("/api/results/file", params={"name": "results/campaign.html"})
+        now = whole.get("/api/mode").json()["opened"]
+        assert whole.get("/api/results/file", params={"name": "results/campaign.html"}).status_code == 409          # a link from another case's page
+        r = whole.get("/api/results/file", params={"name": "results/campaign.html", "opened": now})
         assert r.status_code == 200 and "sandbox" in r.headers["content-security-policy"] and "allow-scripts" not in r.headers["content-security-policy"] and r.headers["x-content-type-options"] == "nosniff"
         (tmp_path / "secret.txt").write_text("x")
         (whole.folder / "notes.txt").write_text("x")
         for n in ("scope.json", "sources.json", "notes.txt", "../secret.txt", "results/../scope.json", str(tmp_path / "secret.txt"), ""):
-            assert whole.get("/api/results/file", params={"name": n}).status_code == 404, n
-        assert whole.get("/api/results/file", params={"name": "x", "from": "f0"}).status_code == 404
+            assert whole.get("/api/results/file", params={"name": n, "opened": now}).status_code == 404, n
+        assert whole.get("/api/results/file", params={"name": "x", "from": "f0", "opened": now}).status_code == 404
         evil = TestClient(whole.app, base_url="http://evil.example", client=("127.0.0.1", 5000))
         assert evil.get("/api/results/file", params={"name": "results/campaign.html"}).status_code == 403
 

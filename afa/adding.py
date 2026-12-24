@@ -27,6 +27,7 @@ KINDS = [
     ("velociraptor", "Velociraptor collection", "Its .zip or folder. It goes beside the host it names."),
     ("volatility", "Volatility 3 output", "JSON files of one host's memory image. Say which host it was."),
     ("checks", "Light checks", "The folder checks that a sweep made."),
+    ("other", "Anything else", "DHCP, DNS or proxy logs, cloud exports, notes: AFA records them and does not read them."),
 ]
 _NAMES = {k: n for k, n, _ in KINDS}
 
@@ -79,6 +80,37 @@ def look(folder, spec: dict, kind: str, paths) -> dict:
     return {"paths": [str(p) for p in ps], "files": len(files), "bytes": sum(f.stat().st_size for f in files if f.exists())}
 
 
+def _plain(spec: dict) -> dict:
+    """A list of sources in one form, to compare two: a single path and a list of one are the same."""
+    return {k: v if isinstance(v, dict) or k.endswith(("_zone", "_year")) else sorted(map(str, _list(v))) for k, v in spec.items() if v}
+
+
+def _still(folder, spec: dict) -> None:
+    """What is open has to be what the engagement names. Otherwise adding would write over evidence that is not on the screen."""
+    if _plain(sources_of(folder)) not in ({}, _plain(spec)):
+        raise ValueError("The engagement names other evidence than what is open here, so nothing is added. Open the engagement again from the start page first")
+
+
+def paths_of(spec: dict) -> list[str]:
+    return [str(x) for k in (*KEYS, "volatility", "checks") if not k.endswith(("_zone", "_year")) for v in [spec.get(k)] for x in ([y for part in v.values() for y in _list(part)] if isinstance(v, dict) else _list(v))]
+
+
+def unrecorded(folder, spec: dict) -> list[str]:
+    """What the case rests on and the register does not have: it was open before there was an engagement."""
+    had = {str(e.get("item")) for e in read(Path(folder) / "evidence-register.jsonl")}
+    return [p for p in dict.fromkeys(paths_of(spec)) if p not in had]
+
+
+def record(folder, spec: dict, by: str, say=lambda text: None) -> list[dict]:
+    """Hash into the register what the case rests on already."""
+    reg = Path(folder) / "evidence-register.jsonl"
+    if reg.exists() and not verify_chain(reg)["ok"]:
+        raise ValueError(f"{reg.name} was changed after it was written, so nothing is added")
+    todo = unrecorded(folder, spec)
+    say(f"Hashing {len(todo)} item(s) into the evidence register")
+    return intake(todo, reg, eng.scope(folder)["case_id"], "", "", "It was part of the case before the register began", by) if todo else []
+
+
 def _merged(spec: dict, kind: str, paths: list[str], opts: dict) -> dict:
     new = {**{k: spec[k] for k in (*KEYS, "volatility", "checks") if spec.get(k)}}
     if kind == "volatility":
@@ -94,9 +126,12 @@ def _merged(spec: dict, kind: str, paths: list[str], opts: dict) -> dict:
     return new
 
 
-def _unused(kind: str, paths: list[str], got: dict) -> str:
-    """Why nothing of what was added could be used, or ''."""
+def _unused(kind: str, paths: list[str], got: dict, hosts=()) -> str:
+    """Why nothing of what was added could be used, or ''. `hosts` were in the case before."""
     case = got.get("case")
+    if gone := sorted(h for h in hosts if not case.resolve_host(h)):
+        return (f"{', '.join(gone)} was in this case and does not pass its check any more: "
+                + "; ".join(f"{Path(r['package']).name}: {r['reason']}" for r in case.campaign["rejected"][:5]) + ". The case stays as it was. Look at Chain of custody first")
     if kind == "packages":
         from .correlate import resolve_packages
         mine = {str(p) for p in resolve_packages(paths)}
@@ -148,8 +183,9 @@ def write_sources(folder, spec: dict) -> None:
     os.replace(new, p)                      # whole or not at all
 
 
-def add(folder, spec: dict, kind: str, paths, opts: dict, say=lambda text: None) -> dict:
-    """Record, check, read. Returns what the console shows next, with the register's new entries. `spec` is what is open now."""
+def add(folder, spec: dict, kind: str, paths, opts: dict, say=lambda text: None, hosts=()) -> dict:
+    """Record, check, read. Returns what the console shows next, with the register's new entries. `spec` is what is open now, `hosts` its machines."""
+    _still(folder, spec)
     seen = look(folder, spec, kind, paths)
     s, chosen, by = eng.scope(folder), seen["paths"], str(opts.get("by") or "").strip()
     rid = str(opts.get("request") or "").strip()
@@ -169,17 +205,20 @@ def add(folder, spec: dict, kind: str, paths, opts: dict, say=lambda text: None)
     try:
         say(f"Reading what was added ({_NAMES[kind]})")
         why = _alone(kind, chosen, opts)
-        new = _merged(spec, kind, chosen, opts)
+        new = _merged(spec, kind, chosen, opts) if kind != "other" else {}
         got = {}
         if not why and new.get("packages"):
             got = read_case(new, say)
-            why = _unused(kind, chosen, got)
+            why = _unused(kind, chosen, got, hosts)
+        _still(folder, spec)
     except (ValueError, OSError) as exc:
         why = str(exc)
     if rid:                                 # what cannot be used does not settle a request
         eng.set_request(folder, rid, "part" if why or opts.get("part") else "received", by, note=f"It came and could not be used: {why}" if why else "", entries=[r["seq"] for r in rows])
     if why:
         raise ValueError(f"{why.rstrip('.')}.{kept}")
+    if kind == "other":
+        return {"only_recorded": True, "entries": entries, "recorded": len(rows)}
     write_sources(folder, new)
     return {**got, "engagement": Path(folder), "spec": new, "kind": "engagement", "case_id": s["case_id"], "entries": entries, "recorded": len(rows)}
 
@@ -202,4 +241,4 @@ def register(folder, last: int = 200) -> dict:
     return {"count": len(rows), "ok": v["ok"], "problems": v["chain_problems"], "rows": [{k: r.get(k, "") for k in keep} | {"custody": (r.get("package_custody") or {}).get("ok")} for r in reversed(rows[-last:])]}
 
 
-__all__ = ["KINDS", "add", "begin_for", "look", "register", "sources_of", "write_sources"]
+__all__ = ["KINDS", "add", "begin_for", "look", "record", "register", "sources_of", "unrecorded", "write_sources"]

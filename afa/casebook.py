@@ -234,9 +234,11 @@ def _whole(case, items: list[dict], rows: list[dict], folder) -> str:
     return hashlib.sha256(json.dumps(body).encode("utf-8")).hexdigest().upper()
 
 
-def sign_off(folder, case, by: str, note: str = "") -> dict:
-    """A person says that the case was looked at as a whole. It holds until a finding, a machine or a review changes it."""
+def sign_off(folder, case, by: str, note: str = "", seen: str | None = None) -> dict:
+    """A person says that the case was looked at as a whole. It holds until a finding, a machine or a review changes it. `seen` is the state that was on the screen."""
     reg = register_of(case, folder)
+    if seen is not None and seen != reg["state"]:
+        raise ValueError("The case changed since this page was loaded: a finding, a decision, a file or the list of known good things. Load the page again and look at it once more.")
     if reg["problems"]:
         raise ValueError("the list of reviews was changed after it was written")
     if reg["to_review"]:
@@ -278,5 +280,5 @@ def register_of(case, folder=None) -> dict:
     whole = _whole(case, items, rows, folder)
     return {"case_id": case.campaign["case_id"], "count": len(items), "items": items, "findings": sum(f["level"] == "finding" for f in live), "leads": sum(f["level"] == "lead" for f in live),
             "set_aside": len(items) - len(live), "to_review": sum(not f["review"] or f["stale"] or f["review"]["decision"] == "open" for f in items),
-            "gone": [{"id": k, "statement": r["statement"], "decision": DECISIONS[r["decision"]], "by": r["by"], "at": r["at"]} for k, r in last.items()], "problems": problems, "signed": {k: signed[k] for k in ("by", "at", "reason")} if signed and signed["digest"] == whole and not problems else {}, "not_here": NOT_HERE,
+            "gone": [{"id": k, "statement": r["statement"], "decision": DECISIONS[r["decision"]], "by": r["by"], "at": r["at"]} for k, r in last.items()], "problems": problems, "state": whole, "signed": {k: signed[k] for k in ("by", "at", "reason")} if signed and signed["digest"] == whole and not problems else {}, "not_here": NOT_HERE,
             "last_entry": rows[-1]["entry_sha256"] if rows else ""}

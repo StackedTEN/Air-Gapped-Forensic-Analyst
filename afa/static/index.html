@@ -856,7 +856,7 @@ async function wireAdd(){
   const kinds=s.kinds.filter(k=>MODE==="case"||!["velociraptor","volatility","checks"].includes(k.id)), first=kinds.some(k=>k.id===ADDKIND)?ADDKIND:"packages", r=s.register;
   const used=Object.entries(s.sources).filter(([k,v])=>v&&!/_(zone|year)$/.test(k)).map(([k,v])=>{ const n=(s.kinds.find(x=>x.id===k)||{name:k}).name;
     const l=Array.isArray(v)?v:typeof v==="object"?Object.entries(v).flatMap(([h,x])=>x.map(y=>`${h}: ${y}`)):[v]; return l.length?`<div class="line"><div class="w"><b>${esc(n)}</b><small>${l.map(esc).join("<br>")}</small></div></div>`:""; }).join("");
-  box.innerHTML=`<div id="add-done">${ADDED}</div>
+  box.innerHTML=`<div id="add-done">${ADDED}</div>${s.problem?`<div class="clocknote">${esc(s.problem)} Nothing can be added until it is read again.</div>`:""}
     <section class="panel"><h2>Add to this case</h2><p>The files are hashed into the evidence register first, then checked, then the case is read again with them. They stay where they are, so keep that place.</p>
       <label class="field">What is it<select id="add-kind">${kinds.map(k=>`<option value="${k.id}"${k.id===first?" selected":""}>${esc(k.name)}</option>`).join("")}</select><small id="add-what"></small></label>
       <div class="field">Where is it<small id="add-chosen">Choose the files, or a whole folder.</small></div>${placesHtml(c.places)}<div id="add-pick"></div><div style="height:12px"></div>${typed("add-path","the whole path")}
@@ -867,7 +867,7 @@ async function wireAdd(){
         <label class="field" style="font-weight:400"><input type="checkbox" id="add-part" style="display:inline;width:18px;min-height:18px;margin:0 8px 0 0;vertical-align:-3px">More is still to come for it</label>`:""}
       <label class="field">Note<input id="add-note" maxlength="500" autocomplete="off"></label>${whoField(s.person)}
       <div class="acts"><button class="btn" id="add-go" disabled>Record it and read it</button><span class="subnote" style="margin:0" id="add-size"></span></div><div id="add-say" aria-live="polite"></div></section>
-    <section class="panel"><h2>What this case rests on</h2>${used||"<p>No evidence yet.</p>"}</section>
+    <section class="panel"><h2>What this case rests on</h2>${used||"<p>No evidence yet.</p>"}${s.unrecorded.length&&!s.problem?`<div class="clocknote" style="margin-top:14px">${s.unrecorded.length} of these is not in the evidence register, because it was open before the register began.</div><div class="acts"><button class="btn quiet" id="rec-go">Hash it into the register</button></div><div id="rec-say" aria-live="polite"></div>`:""}</section>
     <section class="panel" id="register"><h2>Evidence register</h2><p>${r.count?`${r.count} file(s), newest first. Each entry holds the hash of the one before it, so a changed or missing entry shows.`:"Nothing was recorded yet."}</p>
       ${r.count?`<div class="acts" style="margin:0 0 12px"><span class="custody ${r.ok?"ok":"bad"}">${r.ok?"\u2713 The register is whole":"\u2717 The register was changed"}</span><button class="btn quiet" id="rehash">Hash every file again</button></div><div id="rehash-say" aria-live="polite"></div>${r.problems.map(x=>`<p>${esc(x)}</p>`).join("")}
       <div style="overflow-x:auto"><table><thead><tr><th>No.</th><th>File</th><th>From</th><th>Recorded</th><th>SHA-256</th></tr></thead><tbody>${r.rows.map(e=>`<tr><td>${esc(e.seq)}</td><td>${esc(e.file)}<br><span class="subnote">${esc(size(e.size))}${e.custody===true?", package verified":e.custody===false?", PACKAGE CHECK FAILED":""}${e.note?`, ${esc(e.note)}`:""}</span></td><td>${esc([e.received_from,e.received_via].filter(Boolean).join(", ")||"not recorded")}</td><td>${esc(when(e.recorded_at))}${e.recorded_by?`<br>${esc(e.recorded_by)}`:""}</td><td><span class="hash">${esc(e.sha256)}</span></td></tr>`).join("")}</tbody></table></div>${r.count>r.rows.length?`<p>${r.count-r.rows.length} older entries are not shown.</p>`:""}`:""}</section>`;
@@ -887,8 +887,10 @@ async function wireAdd(){
   go.addEventListener("click",async()=>{ go.disabled=true;
     try{ await sayWho();
       const d=await follow_work(await press("/api/evidence",{kind:kind.value,paths,from:v("add-from"),via:v("add-via"),note:v("add-note"),zone:v("add-zone"),year:v("add-year"),host:v("add-host"),request:v("add-request"),part:!!($("#add-part")||{}).checked}),say);
-      freshPage("s_add",`${d.recorded} file(s) recorded as ${d.entries}. ${d.open?"The case was read again with them.":"They are read as soon as the first package is here."}`); }
+      freshPage("s_add",`${d.recorded} file(s) recorded as ${d.entries}. ${d.only_recorded?"AFA does not read them.":d.open?"The case was read again with them.":"They are read as soon as the first package is here."}`); }
     catch(e){ wrong(say,e.message,"It is not part of the case."); go.disabled=!paths; } });
+  const rec=$("#rec-go"); if(rec) rec.addEventListener("click",async()=>{ rec.disabled=true; const out=$("#rec-say");
+    try{ await sayWho(); const d=await follow_work(await press("/api/evidence/record"),out); freshPage("s_add",`${d.recorded} file(s) of this case are in the register now.`); }catch(e){ wrong(out,e.message,"Nothing was recorded."); rec.disabled=false; } });
   const again=$("#rehash"); if(again) again.addEventListener("click",async()=>{ again.disabled=true; const out=$("#rehash-say");
     try{ const d=await follow_work(await press("/api/register/check",{rehash:true}),out);
       out.innerHTML=`<div class="runbox${d.ok&&!d.files_missing.length?"":" bad"}"><b>${d.ok?(d.files_missing.length?"What is still there is unchanged":"Every file is unchanged"):"The check failed"}</b>${[...d.chain_problems,...d.files_changed.map(x=>`changed: ${x}`),...d.files_missing.map(x=>`not at its place any more: ${x}`)].slice(0,50).map(x=>`<p>${esc(x)}</p>`).join("")}</div>`; }
@@ -907,7 +909,7 @@ async function wireChecks(){
 function blocksHtml(l){ let n=0; return l.map(([k,x])=>{ if(k!=="num") n=0;
   return k==="title"?"":k==="h1"?`<h2 class="sec">${esc(x)}</h2>`:k==="h2"?`<h3 class="sec">${esc(x)}</h3>`:k==="li"||k==="sub"?`<ul class="list"${k==="sub"?' style="margin-left:20px"':""}><li>${esc(x)}</li></ul>`:k==="num"?`<ul class="list" style="list-style:none;padding-left:4px"><li><b>${++n}.</b> ${esc(x)}</li></ul>`
     :k==="code"?`<div class="cmd">${esc(x)}</div>`:k==="note"?`<div class="clocknote">${esc(x)}</div>`:`<p style="max-width:95ch">${esc(x)}</p>`; }).join(""); }
-const fileLink=f=>`/api/results/file?name=${encodeURIComponent(f.name)}${f.from?`&from=${encodeURIComponent(f.from)}`:""}`;
+const fileLink=f=>`/api/results/file?name=${encodeURIComponent(f.name)}${f.from?`&from=${encodeURIComponent(f.from)}`:""}&opened=${OPENED}`;
 // writes one result. Files of the same name stay unless the person says that they may go.
 async function writeResult(body,say,done){
   try{
@@ -972,13 +974,14 @@ let PAGE="";
 async function wirePages(){
   const box=$("#pages"); let l; try{ l=(await apiJson("/api/pages")).pages; }catch(e){ wrong(box,e.message,"Could not load the pages."); return; }
   if(!box.isConnected) return;
-  box.innerHTML=`<p class="subnote">First plan writes the ones this case needs as Word and PDF.</p><div class="places" style="margin-bottom:18px">${l.map(p=>`<button data-page="${esc(p.name)}">${esc(p.title)}</button>`).join("")}</div><section class="panel" id="page-text"></section>`;
-  const open=async n=>{ const out=$("#page-text"); try{ const d=await apiJson("/api/pages/"+encodeURIComponent(n)); if(out.isConnected) out.innerHTML=`<h2>${esc(l.find(x=>x.name===n).title)}</h2>${blocksHtml(d.blocks)}`; }catch(e){ wrong(out,e.message); } };
+  box.innerHTML=`<p class="subnote">First plan writes the ones this case needs as Word and PDF.</p><div class="places" style="margin-bottom:18px">${l.map(p=>`<button data-page="${esc(p.name)}">${esc(p.title)}</button>`).join("")}</div><section class="panel" id="page-text"></section>${ENGAGED?`<div class="acts"><button class="btn quiet" id="page-go">Write this page as Word and PDF</button></div><div id="page-say" aria-live="polite"></div>`:""}`;
+  let now=""; if($("#page-go")) $("#page-go").addEventListener("click",()=>writeResult({id:"page",page:now},$("#page-say")));
+  const open=async n=>{ now=n; const out=$("#page-text"); if($("#page-say")) $("#page-say").innerHTML=""; try{ const d=await apiJson("/api/pages/"+encodeURIComponent(n)); if(out.isConnected) out.innerHTML=`<h2>${esc(l.find(x=>x.name===n).title)}</h2>${blocksHtml(d.blocks)}`; }catch(e){ wrong(out,e.message); } };
   box.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>open(b.dataset.page)));
   open(l.some(x=>x.name===PAGE)?PAGE:l[0].name); PAGE="";
 }
 async function wireRequests(){
-  const box=$("#requests"); let s,c; try{ s=await apiJson("/api/requests"); c=await theConsole(); }catch(e){ wrong(box,e.message,"Could not load the requests."); return; }
+  const box=$("#requests"); let s,c,pages; try{ s=await apiJson("/api/requests"); c=await theConsole(); pages=(await apiJson("/api/pages")).pages; }catch(e){ wrong(box,e.message,"Could not load the requests."); return; }
   if(!box.isConnected) return;
   const open=r=>["open","asked","part"].includes(r.state), past=x=>`<div class="fr">${esc(when(x.at))}: ${esc({open:"noted",asked:"asked",part:"came in part",received:"received",unavailable:"cannot be had",withdrawn:"no longer needed"}[x.action]||x.action)}${x.to?` of ${esc(x.to)}`:""}${x.due?`, due ${esc(x.due)}`:""}${x.by?`, by ${esc(x.by)}`:""}${x.note?`. ${esc(x.note)}`:""}</div>`;
   const row=r=>`<div class="find" data-r="${esc(r.id)}"><div class="ft"><b>${esc(r.id)}</b> ${esc(r.what)} <span class="tag ${r.overdue?"ext":open(r)?"susp":"ok"}">${esc(r.state_text)}</span></div>${r.why?`<div class="fr">${esc(r.why)}</div>`:""}${r.asked_of||r.due?`<div class="fr">Asked: ${esc(r.asked_of||"somebody")}${r.due?`, due ${esc(r.due)}`:""}</div>`:""}
@@ -987,11 +990,11 @@ async function wireRequests(){
   box.innerHTML=`${s.problems.length?`<div class="callout"><span class="lab">Check failed</span><p>${esc(s.problems.join("; "))}</p></div>`:""}
     ${tileRow([["Waiting",String(s.waiting),"asked or still to ask"],["Overdue",String(s.overdue),"their day has passed"],["Settled",String(s.count-s.waiting),"came, cannot be had, or not needed"]])}
     ${s.items.map(row).join("")||`<div class="dnone">No request yet. The first plan makes one for each thing the customer has to send.</div>`}
-    ${c.allowed?`<section class="panel" style="margin-top:20px"><h2>Ask for something else</h2><label class="field">What you need<input id="req-what" maxlength="500" autocomplete="off"></label><label class="field">Why<input id="req-why" maxlength="500" autocomplete="off"></label>${whoField(s.person)}
+    ${c.allowed?`<section class="panel" style="margin-top:20px"><h2>Ask for something else</h2><label class="field">What you need<input id="req-what" maxlength="500" autocomplete="off"></label><label class="field">Why<input id="req-why" maxlength="500" autocomplete="off"></label><label class="field">The page that says how<select id="req-page"><option value="">none</option>${pages.map(p=>`<option value="${esc(p.name)}">${esc(p.title)}</option>`).join("")}</select></label>${whoField(s.person)}
       <div class="acts"><button class="btn" id="req-go">Add the request</button><button class="btn quiet" id="req-list">Write the list for the customer</button></div><div id="req-say" aria-live="polite"></div></section>`:""}`;
   const send=async(body,say)=>{ try{ await sayWho(); await press("/api/requests",body); if(box.isConnected) await wireRequests(); }catch(e){ wrong(say,e.message,"Nothing was changed."); } };
   if(!c.allowed) return;
-  $("#req-go").addEventListener("click",()=>send({what:$("#req-what").value,why:$("#req-why").value},$("#req-say")));
+  $("#req-go").addEventListener("click",()=>send({what:$("#req-what").value,why:$("#req-why").value,runbook:$("#req-page").value},$("#req-say")));
   $("#req-list").addEventListener("click",()=>writeResult({id:"requests"},$("#req-say")));
   box.querySelectorAll("[data-do]").forEach(b=>b.addEventListener("click",()=>{ const card=b.closest("[data-r]"), f=card.querySelector("[data-form]"), a=b.dataset.do;
     f.innerHTML=`<div style="margin-top:12px">${a==="asked"?`<label class="field">Whom<input data-k="to" maxlength="200" autocomplete="off"></label><label class="field">Until when<input data-k="due" type="date"></label>`:`<label class="field">${a==="unavailable"?"Why it cannot be had<small>The report names it as a gap.</small>":"Note"}<input data-k="note" maxlength="500" autocomplete="off"></label>`}${s.person||$("#who")?"":whoField("")}<button class="btn" data-save>Save</button><div data-say></div></div>`;
@@ -1023,7 +1026,7 @@ async function wireVerify(){
   let image=""; const say=$("#ver-say");
   wirePlaces(box,picker($("#ver-pick"),"files",l=>{ image=l[0]; $("#ver-image").textContent=image; $("#ver-pick").innerHTML=""; }));
   $("#ver-go").addEventListener("click",async()=>{ try{ const d=await follow_work(await press("/api/verify",{image}),say); if(!say.isConnected) return;
-    say.innerHTML=`<div class="runbox${d.ok&&(!d.image||d.image.ok)?"":" bad"}"><b>${d.ok?"Nothing changed since it was collected":"INTEGRITY FAILURE: do not rely on what is named here"}</b>${d.packages.map(p=>`<p>${esc(p.host)}: ${p.ok?`${p.files} files match`:`changed: ${esc(p.bad.join(", "))}`}</p>`).join("")}${d.image?`<p>${d.image.ok?`The image is the one recorded as ${esc(d.image.recorded)}.`:`The image is NOT one that these packages recorded. Its SHA-256 is ${esc(d.image.sha256)}.`}</p>`:""}</div>`; }
+    say.innerHTML=`<div class="runbox${d.ok&&(!d.image||d.image.ok)?"":" bad"}"><b>${d.ok?"Nothing changed since it was collected":"INTEGRITY FAILURE: do not rely on what is named here"}</b>${d.packages.map(p=>`<p>${esc(p.host)}: ${p.ok?`${p.files} files match`:p.left_out?`left out of the case: ${esc(p.left_out)}`:`changed: ${esc(p.bad.join(", "))}`}</p>`).join("")}${d.image?`<p>${d.image.ok?`The image is the one recorded as ${esc(d.image.recorded)}.`:`The image is NOT one that these packages recorded. Its SHA-256 is ${esc(d.image.sha256)}.`}</p>`:""}</div>`; }
     catch(e){ wrong(say,e.message); } });
 }
 async function wireTargets(){
@@ -1069,7 +1072,7 @@ async function wireFindings(){
   const decide=async(url,body,say)=>{ try{ await sayWho(); await press(url,body); }catch(e){ wrong(say,e.message,"Nothing was recorded."); return; }
     const y=window.scrollY; if(box.isConnected){ await wireFindings(); window.scrollTo(0,y); } };
   box.querySelectorAll("[data-say-it]").forEach(x=>x.addEventListener("click",()=>{ const r=x.closest(".review"); decide("/api/review",{finding:r.dataset.f,digest:r.dataset.d,decision:x.dataset.sayIt,reason:r.querySelector("[data-why]").value},r.querySelector("[data-said]")); }));
-  const ok=$("#sign-ok"); if(ok){ ok.addEventListener("change",()=>{ $("#sign-go").disabled=!ok.checked; }); $("#sign-go").addEventListener("click",()=>decide("/api/sign-off",{understood:ok.checked,note:$("#sign-note").value},$("#sign-say"))); }
+  const ok=$("#sign-ok"); if(ok){ ok.addEventListener("change",()=>{ $("#sign-go").disabled=!ok.checked; }); $("#sign-go").addEventListener("click",()=>decide("/api/sign-off",{understood:ok.checked,state:g.state,note:$("#sign-note").value},$("#sign-say"))); }
 }
 async function wireRare(){
   const box=$("#rare"); let s=window.__stack;

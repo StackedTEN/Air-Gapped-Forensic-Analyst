@@ -37,7 +37,8 @@ RESULTS = [
     ("host-attack", "Host ATT&CK map", "One host's techniques with their records, as an HTML page.", ("host",)),
     ("host-brief", "Host brief", "What happened on one host in plain English, as Word, PDF and text.", ("host",)),
 ]
-TITLES = {r[0]: r[1] for r in RESULTS}
+PAGE = ("page", "Page for the customer's staff", "One page as Word and PDF.", ())      # written from its own page, not from the list
+TITLES = {r[0]: r[1] for r in (*RESULTS, PAGE)}
 # where an engagement keeps them, so that they can be shown again later
 _PLACES = ("plan.*", "readout.*", "report.*", "for-the-customer/*", "block-list/*", "next/*", "results/*")
 SHOWN = {".html": "text/html; charset=utf-8", ".pdf": "application/pdf", ".txt": "text/plain; charset=utf-8", ".csv": "text/csv; charset=utf-8", ".json": "application/json",
@@ -58,6 +59,7 @@ class Desk:
     indicators: list = field(default_factory=list)
     from_analysis: bool = True
     checks: list = field(default_factory=list)
+    page: str = ""                      # which page for the customer's staff
     said: list = field(default_factory=list)            # what the person should read beside the files
 
 
@@ -110,7 +112,7 @@ def targets_of(case, s: dict | None) -> tuple[dict, str]:
 
 def make(kind: str, d: Desk, out: Path) -> None:
     """Write one result into `out`. ValueError says what is missing."""
-    needs = next((r[3] for r in RESULTS if r[0] == kind), None)
+    needs = next((r[3] for r in (*RESULTS, PAGE) if r[0] == kind), None)
     if needs is None:
         raise ValueError(f"no such result: {kind}")
     for n, have in (("engagement", d.engagement), ("case", d.case), ("host", d.evidence), ("checks", d.checks)):
@@ -127,6 +129,11 @@ def _plan(d: Desk, out: Path) -> None:
     for name in p["runbooks"]:
         _doc(out / "for-the-customer", name, from_markdown(eng.runbook(name)), eng.runbook_title(name), desk=d)
     _requests(d, out)
+
+
+def _page(d: Desk, out: Path) -> None:
+    from .document import from_markdown
+    _doc(out / "for-the-customer", d.page, from_markdown(eng.runbook(d.page)), eng.runbook_title(d.page), desk=d)
 
 
 def _requests(d: Desk, out: Path) -> None:
@@ -202,7 +209,8 @@ def sweep(d: Desk) -> dict:
     if d.checks:
         from copy import deepcopy
         from .hostcheck import beside
-        result["light"] = beside(deepcopy(d.checks[-1]), d.case, [r["value"] for r in result.get("results", [])])
+        each = [beside(deepcopy(c), d.case, [r["value"] for r in result.get("results", [])]) for c in d.checks]
+        result["light"] = {**each[0], **{k: sum((c[k] for c in each), type(each[0][k])()) for k in ("asked", "hit", "clean", "no_answer", "hosts", "not_reached", "rejected")}}
     return result
 
 
@@ -264,7 +272,7 @@ def _host_brief(d: Desk, out: Path) -> None:
     _put(out / "results" / f"{_name(d.host)}-brief.txt", text + "\n")
 
 
-_MAKE = {"plan": _plan, "requests": _requests, "readout": _readout, "report": _report, "blocklist": _blocklist, "targets": _targets, "campaign": _campaign, "findings": _findings, "sweep": _sweep,
+_MAKE = {"plan": _plan, "page": _page, "requests": _requests, "readout": _readout, "report": _report, "blocklist": _blocklist, "targets": _targets, "campaign": _campaign, "findings": _findings, "sweep": _sweep,
          "stack": _stack, "hunt": _hunt, "attack-map": _attack_map, "checks": _checks, "host-report": _host_report, "host-attack": _host_attack, "host-brief": _host_brief}
 
 
@@ -281,15 +289,30 @@ def write(kind: str, d: Desk, home: Path, replace: bool = False) -> list[str]:
     home = Path(home)
     if not home.is_dir():
         raise ValueError(f"there is no folder {home}")
-    with tempfile.TemporaryDirectory(prefix=".afa-", dir=home) as tmp:      # on the same drive, so that moving is one step
-        make(kind, d, Path(tmp))
-        made = sorted(p.relative_to(tmp).as_posix() for p in Path(tmp).rglob("*") if p.is_file())
+    if kind == "plan" and not replace and d.engagement:         # making it adds requests, so the question comes first
+        names = [f"{n}{k}" for n in ("plan", "for-the-customer/what-we-need", *(f"for-the-customer/{r}" for r in eng.make_plan(eng._load(d.engagement))["runbooks"])) for k in (".docx", ".pdf")]
+        if old := sorted(n for n in names if (home / n).exists()):
+            raise Exists(old)
+    with tempfile.TemporaryDirectory(prefix=".afa-", dir=home) as both:      # on the same drive, so that moving is one step
+        tmp, aside = Path(both) / "new", Path(both) / "old"
+        tmp.mkdir()
+        make(kind, d, tmp)
+        made = sorted(p.relative_to(tmp).as_posix() for p in tmp.rglob("*") if p.is_file())
         there = [n for n in made if (home / n).exists()]
         if there and not replace:
             raise Exists(there)
-        for n in made:
-            (home / n).parent.mkdir(parents=True, exist_ok=True)
-            os.replace(Path(tmp) / n, home / n)
+        moved: list[tuple[Path, Path]] = []                 # all of them, or none: a new report beside an old one would mislead
+        try:
+            for n in made:
+                (home / n).parent.mkdir(parents=True, exist_ok=True)
+                for a, b in ([(home / n, aside / n)] if n in there else []) + [(tmp / n, home / n)]:
+                    b.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(a, b)
+                    moved.append((a, b))
+        except OSError as exc:
+            for a, b in reversed(moved):
+                os.replace(b, a)
+            raise ValueError(f"{n} could not be written. If it is open in another program, close it there and do this again. Nothing was changed. ({exc.strerror or exc})") from exc
     return made
 
 

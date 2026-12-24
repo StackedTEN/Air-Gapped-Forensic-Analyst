@@ -21,10 +21,12 @@ On Windows 10 and 11 remoting is off by default. If we need some of them, switch
 
 ## If there is no way in over the network
 
-Run it on the machine itself, from a USB drive or a share, in a PowerShell window started as administrator. Copy the whole `collector` folder, not only one file. We give you the exact line with your case number. It looks like this:
+We can bring or send you a USB drive that holds everything. On each machine: put it in, double-click `Collect-this-computer.cmd`, say yes when Windows asks for administrator rights, and wait until the window says "Done". It writes to the drive only, and it stops on a machine whose name or present address is on your list of what must never be touched. If such a machine was moved to another network or is listed only by an alias, do not start it there. Then give the drive back to us. Do not mail it unencrypted.
+
+Without such a drive, run it from a share, in a PowerShell window started as administrator. Copy the whole `collector` folder, not only one file. We give you the exact line with your case number. It looks like this:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File E:\collector\Invoke-AfaCollect.ps1 -CaseId <case number> -Days 30 -OutputPath E:\afa-collections
+powershell -ExecutionPolicy Bypass -File \\<server>\<share>\collector\Invoke-AfaCollect.ps1 -CaseId <case number> -Days 30 -OutputPath \\<server>\<share>\afa-collections
 ```
 
 Then send us the `.zip` file it wrote.

@@ -43,6 +43,9 @@ on:
       - "afa/gate.py"
       - "afa/work.py"
       - "afa/opening.py"
+      - "afa/usbkit.py"
+      - "tests/live_usb_kit.py"
+      - "tests/test_usb_kit.py"
       - "afa/start.py"
       - "afa/gui.py"
       - "afa/adding.py"
@@ -389,6 +392,26 @@ jobs:
   # The console's Collect memory button, pressed in a real browser for the real collector: on this
   # computer, over WinRM with the signed-in account and with another one, and with Windows' own
   # questions for administrator rights and for an account.
+  usb-drive:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the analyzer
+        shell: pwsh
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Write a USB drive, start its file, take what it made
+        shell: pwsh
+        run: |
+          python tests/live_usb_kit.py
+          if ($LASTEXITCODE) { exit 1 }
+
   console-button:
     runs-on: windows-2022
     steps:
@@ -406,7 +429,7 @@ jobs:
 
       - name: The button's own tests (Windows PowerShell 5.1, Chromium)
         shell: pwsh
-        run: python -m pytest -q -rs tests/test_collecting.py tests/test_memory_line.py tests/test_console_navigation.py tests/test_start_page.py tests/test_collecting_more.py
+        run: python -m pytest -q -rs tests/test_collecting.py tests/test_memory_line.py tests/test_console_navigation.py tests/test_start_page.py tests/test_collecting_more.py tests/test_usb_kit.py
 
       - name: The file to double-click starts the console, on another port when its own is taken
         shell: pwsh
@@ -423,6 +446,7 @@ jobs:
           $mode = if ($address) { (Invoke-RestMethod "${address}api/mode").mode } else { 'nothing' }
           taskkill /PID $p.Id /T /F | Out-Null; $taken.Stop()
           if ($mode -ne 'start' -or $address -match ':8420/') { Write-Error "the start file did not bring up the start page: $mode at $address"; exit 1 }
+          exit 0      # taskkill reports a child that was gone already as a failure; what counts is checked above
 
       - name: A first package of this computer, without memory
         shell: powershell

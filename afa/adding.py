@@ -108,7 +108,7 @@ def record(folder, spec: dict, by: str, say=lambda text: None) -> list[dict]:
         raise ValueError(f"{reg.name} was changed after it was written, so nothing is added")
     todo = unrecorded(folder, spec)
     say(f"Hashing {len(todo)} item(s) into the evidence register")
-    return intake(todo, reg, eng.scope(folder)["case_id"], "", "", "It was part of the case before the register began", by) if todo else []
+    return intake(todo, reg, eng.scope(folder)["case_id"], "", "", "It was part of the case before the register began", by, say) if todo else []
 
 
 def _merged(spec: dict, kind: str, paths: list[str], opts: dict) -> dict:
@@ -199,8 +199,9 @@ def add(folder, spec: dict, kind: str, paths, opts: dict, say=lambda text: None,
         raise ValueError(f"no such request: {rid}")
     say(f"Hashing {seen['files']:,} file(s) into the evidence register")
     note = " ".join(x for x in (f"{rid}:" if rid else "", str(opts.get("note") or "").strip(), f"({_NAMES[kind]})") if x)
-    rows = intake(chosen, reg, s["case_id"], str(opts.get("from") or "").strip(), str(opts.get("via") or "").strip(), note, by)
+    rows = intake(chosen, reg, s["case_id"], str(opts.get("from") or "").strip(), str(opts.get("via") or "").strip(), note, by, say)
     entries = f"#{rows[0]['seq']}" + (f" to #{rows[-1]['seq']}" if len(rows) > 1 else "")
+    from .work import Stopped
     kept = f" It is recorded in the evidence register ({entries}), because it arrived, and it is not used."
     try:
         say(f"Reading what was added ({_NAMES[kind]})")
@@ -213,6 +214,8 @@ def add(folder, spec: dict, kind: str, paths, opts: dict, say=lambda text: None,
         _still(folder, spec)
     except (ValueError, OSError) as exc:
         why = str(exc)
+    except Stopped:
+        why = "It was stopped before it was read"
     if rid:                                 # what cannot be used does not settle a request
         eng.set_request(folder, rid, "part" if why or opts.get("part") else "received", by, note=f"It came and could not be used: {why}" if why else "", entries=[r["seq"] for r in rows])
     if why:

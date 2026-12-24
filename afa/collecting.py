@@ -203,6 +203,20 @@ class Runs:
             return None
         return folder / name
 
+    def earlier(self) -> list[dict]:
+        """What an earlier start of the console collected into the same folder, newest first."""
+        out = []
+        try:
+            folders = sorted((p for p in self.out.iterdir() if p.is_dir() and p.name.startswith("console-")), reverse=True)[:50]
+        except OSError:
+            return []
+        for p in folders:
+            job, s = _json(p / "job.json"), _json(p / "state.json")
+            if job:
+                out.append({"id": p.name, "host": str(job.get("host") or ""), "case_id": str(job.get("case_id") or ""), "started_at": str(job.get("started_at") or ""), "folder": str(p.resolve()),
+                            "state": str(s.get("state")) if s.get("state") in ("done", "failed") else "not finished", "detail": str(s.get("detail") or "")})
+        return out
+
     def finished(self, host: str, case_id: str) -> list[dict]:
         """Newest first: the packages the button brought for this host of this case, from this folder."""
         out = []

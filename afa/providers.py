@@ -1433,6 +1433,26 @@ def run_agent_loop(chat, question: str, ev: Evidence, provider_name: str, max_st
 # --------------------------------------------------------------------------
 # Local Ollama provider (tool-calling agent loop)
 # --------------------------------------------------------------------------
+def _straight():
+    """A session that takes nothing from the environment: no proxy and no stored login."""
+    import requests
+    s = requests.Session()
+    s.trust_env = False
+    return s
+
+
+def local_models(host: str = "http://localhost:11434") -> list[str]:
+    """The models that an Ollama on this computer has. An empty list when none answers."""
+    assert_local(host)
+    try:
+        r = _straight().get(f"{host.rstrip('/')}/api/tags", timeout=2)
+        r.raise_for_status()
+        rows = r.json().get("models") or []
+        return sorted({str(m["name"]) for m in rows if isinstance(m, dict) and m.get("name")})
+    except Exception:           # not there, not answering, or something else on that port
+        return []
+
+
 class LocalOllamaProvider:
     def __init__(self, model: str = "llama3.1", host: str = "http://localhost:11434", max_steps: int = 6):
         self.model = model
@@ -1442,8 +1462,9 @@ class LocalOllamaProvider:
         assert_local(self.host)  # localhost only; never trips egress
 
     def _chat(self, messages, tools):
-        import requests  # local-only HTTP; lazy import keeps offline mode dep-free
-        resp = requests.post(
+        # local-only HTTP; lazy import keeps offline mode dep-free. No proxy: this computer's settings may name
+        # one for every address, and then the evidence in these messages would go to it.
+        resp = _straight().post(
             f"{self.host}/api/chat",
             json={"model": self.model, "messages": messages, "tools": tools, "stream": False},
             timeout=120,

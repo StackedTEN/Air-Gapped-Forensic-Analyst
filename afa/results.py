@@ -284,7 +284,7 @@ class Exists(Exception):
         self.names = names
 
 
-def write(kind: str, d: Desk, home: Path, replace: bool = False) -> list[str]:
+def write(kind: str, d: Desk, home: Path, replace: bool = False, say=lambda text="": None) -> list[str]:
     """Make it beside its place first, then move it there. Nothing is replaced unless `replace` says so. Returns the names, below `home`."""
     home = Path(home)
     if not home.is_dir():
@@ -301,6 +301,7 @@ def write(kind: str, d: Desk, home: Path, replace: bool = False) -> list[str]:
         there = [n for n in made if (home / n).exists()]
         if there and not replace:
             raise Exists(there)
+        say()                                               # the last moment to stop: from here on it is all or nothing
         moved: list[tuple[Path, Path]] = []                 # all of them, or none: a new report beside an old one would mislead
         try:
             for n in made:

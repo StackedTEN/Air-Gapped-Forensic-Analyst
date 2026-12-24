@@ -437,9 +437,9 @@ const CAMP_NAV=[
   ["Other systems",[["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_vcenter","vCenter Server"]]],
   ["Evidence",[["c_coverage","Collection coverage"],["c_clocks","Host clocks"],["c_custody","Chain of custody"]]]
 ];
-const ENGAGE_NAV=["Engagement",[["e_home","Where it stands"],["e_scope","Questions"],["e_plan","First plan"],["e_requests","Requests"],["e_pages","Pages for the customer"],["s_add","Add evidence"],["s_results","Reports and files"]]], CONSOLE_NAV=["Console",[["s_start","Open another case"]]], HOST_NAV=["Console",[["s_results","Reports and files"],["s_start","Open another case"]]];
+const ENGAGE_NAV=["Engagement",[["e_home","Where it stands"],["e_scope","Questions"],["e_plan","First plan"],["e_requests","Requests"],["e_pages","Pages for the customer"],["s_add","Add evidence"],["s_results","Reports and files"]]], CONSOLE_NAV=["Console",[["s_runs","What runs"],["s_start","Open another case"]]], HOST_NAV=["Console",[["s_results","Reports and files"],["s_runs","What runs"],["s_start","Open another case"]]];
 // which pages there are, by what is open
-const canShow=id=>!!RENDER[id]&&(id==="s_start"||id==="s_add"&&MODE!=="start"&&MODE!=="host"||id==="s_results"&&MODE!=="start"||!id.startsWith("s_")&&((id.startsWith("e_")?ENGAGED:id.startsWith("c_")?MODE==="case":MODE==="host"||!!HOSTVIEW)));
+const canShow=id=>!!RENDER[id]&&(id==="s_start"||id==="s_runs"||id==="s_add"&&MODE!=="start"&&MODE!=="host"||id==="s_results"&&MODE!=="start"||!id.startsWith("s_")&&((id.startsWith("e_")?ENGAGED:id.startsWith("c_")?MODE==="case":MODE==="host"||!!HOSTVIEW)));
 const firstPage=()=>MODE==="start"?"s_start":MODE==="engagement"?"e_home":MODE==="case"?"c_overview":"overview";
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
   "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds","journal"];
@@ -560,7 +560,7 @@ function show(id){
     `<div class="clocknote shown"><span>You are looking at what was collected from ${esc(CASE.host)} at ${esc(when(CASE.run.collected_at))}, on that host's own clock. The case's pages and Ask still rest on the first collection.</span><button onclick="showFirst()">Back to the first collection</button></div>`:"";
   $("#main").innerHTML=`<div class="view active">${fresh}${banner}${RENDER[id]()}</div>`;
   if(id==="ask"||id==="c_ask"){
-    wireAsk();
+    wireAsk(); wireAnswerer();
     // a link can carry a question: ?q=...#c_ask runs it once when the page opens
     const q=new URLSearchParams(location.search).get("q");
     if(q&&!window.__askedFromLink){ window.__askedFromLink=true; ask(q); }
@@ -580,6 +580,7 @@ function show(id){
   if(id==="e_pages") wirePages();
   if(id==="e_requests") wireRequests();
   if(id==="s_results") wireResults();
+  if(id==="s_runs") wireRuns();
   if(id==="c_sweep") wireSweep();
   if(id==="c_custody"||id==="custody") wireVerify();
   if(id==="s_add") wireAdd();
@@ -742,7 +743,7 @@ async function showFirst(){
 async function openRun(){
   if(!RUN) return;
   if(RUN.state==="done"){ await showRun(RUN.id,RUN.host); return; }
-  if(MODE==="case"&&HOSTVIEW!==RUN.host) await openHost(RUN.host,"memory"); else if(canShow("memory")) show("memory");
+  if(MODE==="case"&&HOSTVIEW) campaignHome("s_runs"); else show("s_runs");
 }
 // ---- opening a case, and what else is pressed: the token comes with /api/console, only for this computer's own page ----
 let CON=null;
@@ -753,9 +754,9 @@ const wrong=(el,m,title)=>{ if(el&&el.isConnected) el.innerHTML=`<div class="run
 async function follow_work(job,el){
   let lost=0;
   for(;;){
-    if(el&&el.isConnected) el.innerHTML=`<div class="runbox"><b><i class="spin"></i>${esc(job.title)} <span class="t">${clockOf(job.seconds)}</span></b><p>${esc(job.step||"")}</p></div>`;
+    if(el&&el.isConnected) el.innerHTML=`<div class="runbox"><b><i class="spin"></i>${esc(job.title)} <span class="t">${clockOf(job.seconds)}</span></b><p>${esc(job.stopping?"Stopping at the next step.":job.step||"")}</p>${job.stopping?"":`<div class="acts"><button class="btn quiet" onclick="this.disabled=true;press('/api/work/${job.id}/stop').catch(()=>{})">Stop</button></div>`}</div>`;
     if(job.state==="done") return job.result;
-    if(job.state==="failed") throw new Error(job.detail);
+    if(job.state==="failed"||job.state==="stopped") throw new Error(job.detail);
     await new Promise(r=>setTimeout(r,job.seconds<3?250:1000));
     try{ job=await apiJson("/api/work/"+encodeURIComponent(job.id)); lost=0; }catch(e){ if(++lost>15) throw new Error("The console stopped answering."); }
   }
@@ -1017,6 +1018,26 @@ async function wireSweep(){
   $("#sw-go").addEventListener("click",async()=>{ $("#sw-file").disabled=true; out.innerHTML=""; try{ const r=await follow_work(await press("/api/sweep",body()),say); if(!box.isConnected) return; say.innerHTML=""; SWEPT={opened:OPENED,body:body(),r}; draw(r); $("#sw-file").disabled=false; }catch(e){ wrong(say,e.message,"Nothing was searched."); } });
   $("#sw-file").addEventListener("click",()=>{ if(!ENGAGED){ wrong(say,"Files need a place. Begin an engagement on the page Add evidence, or choose a folder on the page Reports and files.","Where to?"); return; } writeResult({id:"sweep",...SWEPT.body},say); });
   if(SWEPT&&SWEPT.opened===OPENED){ $("#sw-list").value=SWEPT.body.indicators; $("#sw-own").checked=SWEPT.body.from_analysis; draw(SWEPT.r); $("#sw-file").disabled=false; }
+}
+let RUNSTIMER=null;
+async function wireRuns(){
+  const box=$("#runs"); let s; clearTimeout(RUNSTIMER); try{ s=await apiJson("/api/runs"); await theConsole(); }catch(e){ wrong(box,e.message,"Could not load the list."); return; }
+  if(!box.isConnected) return;
+  const word={running:"running",done:"done",failed:"failed",stopped:"stopped",starting:"starting",account:"waiting for the account","not finished":"not finished"}, tag=x=>`<span class="tag ${x==="done"?"ok":["failed","not finished"].includes(x)?"ext":"susp"}">${word[x]||esc(x)}</span>`;
+  const w=s.work.map(j=>`<div class="line"><div class="w"><b>${esc(j.title)}</b> ${tag(j.state)}<small>${esc(when(j.at))}${j.by?`, ${esc(j.by)}`:""}, ${clockOf(j.seconds)}${j.state==="running"&&j.step?`. ${esc(j.step)}`:""}${j.detail?`. ${esc(j.detail)}`:""}</small></div>${j.state==="running"&&s.allowed?`<button class="btn quiet" data-stop="${esc(j.id)}"${j.stopping?" disabled":""}>${j.stopping?"Stopping":"Stop"}</button>`:""}</div>`).join("");
+  const c=[...s.collections,...s.earlier].map(r=>`<div class="line"><div class="w"><b>Collection from ${esc(r.host)}</b> ${tag(r.state)}<small>${esc(when(r.started_at))}, case ${esc(r.case_id||"without a number")}${r.seconds!==undefined?`, ${clockOf(r.seconds)}`:""}${r.detail&&r.state!=="done"?`. ${esc(r.detail)}`:""}<br>${esc(r.folder)}</small>${OPENRUN.includes(r.state)&&(r.lines||[]).length?`<div class="cmd">${r.lines.map(esc).join("\n")}</div>`:""}</div></div>`).join("");
+  box.innerHTML=`<section class="panel"><h2>Collections</h2>${c||"<p>None yet. The Memory page of a host starts one.</p>"}</section><section class="panel"><h2>Other work since this start</h2>${w||"<p>Nothing yet.</p>"}</section>`;
+  box.querySelectorAll("[data-stop]").forEach(b=>b.addEventListener("click",async()=>{ b.disabled=true; try{ await press(`/api/work/${b.dataset.stop}/stop`); }catch(e){} wireRuns(); }));
+  if([...s.work,...s.collections].some(x=>x.state==="running"||OPENRUN.includes(x.state))) RUNSTIMER=setTimeout(()=>{ if(box.isConnected) wireRuns(); },1500);
+}
+async function wireAnswerer(){
+  const box=$("#answerer"); if(!box) return; let s; try{ s=await apiJson("/api/answerer"); }catch(e){ return; }
+  if(!box.isConnected) return;
+  const now=s.mode==="offline"?"Fixed rules answer here, without any model.":s.mode==="local"?`${s.model||"A model"} answers here. It runs on this computer.`:`A model in the cloud answers questions about one host${s.model?` (${s.model})`:""}: what the tools find is sent out. The console was started that way.`;
+  const list=[["offline","","Fixed rules, no model"],...s.models.map(m=>["local",m,`${m}, on this computer`])];
+  box.innerHTML=`<div class="line" style="border:0;padding-top:0"><div class="w">${esc(now)}<small>${s.models.length?"A model only chooses which tools to ask and words the answer. The facts come from the tools.":"No local model was found. One can answer here when Ollama runs on this computer."} Cloud mode is not switched on from here, because it sends evidence out.</small></div>
+    ${s.allowed&&list.length>1?`<label class="field" style="margin:0"><select id="who-answers" aria-label="Who answers">${list.map(([m,n,t])=>`<option value="${esc(JSON.stringify([m,n]))}"${m===s.mode&&(m!=="local"||n===s.model)?" selected":""}>${esc(t)}</option>`).join("")}</select></label>`:""}</div><div id="who-say"></div>`;
+  const pick=$("#who-answers"); if(pick) pick.addEventListener("change",async()=>{ const [mode,model]=JSON.parse(pick.value); try{ await press("/api/answerer",{mode,model}); }catch(e){ wrong($("#who-say"),e.message,"It stays as it was."); return; } wireAnswerer(); });
 }
 async function wireVerify(){
   const box=$("#verify"); if(!box) return; let c; try{ c=await theConsole(); }catch(e){ return; }
@@ -1369,6 +1390,7 @@ const RENDER={
   e_plan(){ return `<header class="vhead"><h1>First plan</h1><p>in the order in which the evidence is lost</p></header><div id="plan">Working it out\u2026</div>`; },
   e_requests(){ return `<header class="vhead"><h1>Requests</h1><p>what the customer was asked for, and what came</p></header><div id="requests">Reading\u2026</div>`; },
   e_pages(){ return `<header class="vhead"><h1>Pages for the customer</h1><p>what their staff can do, in plain English</p></header><div id="pages">Reading\u2026</div>`; },
+  s_runs(){ return `<header class="vhead"><h1>What runs</h1><p>what was started here, how far it is and how it ended</p></header><div id="runs">Looking\u2026</div>`; },
   s_results(){ return `<header class="vhead"><h1>Reports and files</h1><p>what can be written, and what was</p></header><div id="results">Reading\u2026</div>`; },
   c_sweep(){ return `<header class="vhead"><h1>Sweep for indicators</h1><p>where each one is, on every host of the case</p></header><div id="sweep"></div>`; },
   s_add(){ return `<header class="vhead"><h1>Add evidence</h1><p>what arrives is hashed first, then checked, then read</p></header><div id="adding">Reading the register\u2026</div>`; },
@@ -1568,6 +1590,7 @@ const RENDER={
     const sugg=["How did the attacker move between hosts?","Which host was patient zero?","Were the host clocks in sync?"]
       .concat(c2?[`Where else does ${c2.value} appear?`]:[]).concat(other?[`What happened on ${other}?`]:[]);
     return `<header class="vhead"><h1>Ask the case</h1><p>answered only from the case tools, across every host</p></header>
+      <div id="answerer"></div>
       <div class="ask-box"><input id="q" placeholder="Ask a question about the whole case…" autocomplete="off">
         <button onclick="sendAsk()">Ask</button></div>
       <div class="suggest">${sugg.map(s=>`<button data-q="${esc(s)}" onclick="ask(this.dataset.q)">${esc(s)}</button>`).join("")}</div>
@@ -1772,6 +1795,7 @@ const RENDER={
     const sugg=["How did the attacker establish persistence?","Is there command-and-control activity?",
       "Map this incident to MITRE ATT&CK.","What programs ran?","Build a timeline of the compromise."];
     return `<header class="vhead"><h1>Ask the analyst</h1></header>
+      <div id="answerer"></div>
       <div class="ask-box"><input id="q" placeholder="Ask a question about this host…" autocomplete="off">
         <button onclick="sendAsk()">Ask</button></div>
       <div class="suggest">${sugg.map(s=>`<button onclick="ask('${esc(s).replace(/'/g,"\\'")}')">${esc(s)}</button>`).join("")}</div>
@@ -1815,12 +1839,12 @@ async function sendAsk(){
   const id="a"+Date.now();
   box.insertAdjacentHTML("afterbegin",`<div class="answer" id="${id}"><div class="q">${esc(q)}</div><div class="loading">analyzing…</div></div>`);
   try{
-    const res=await (await fetch("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify(HOSTVIEW?{question:q,host:HOSTVIEW}:{question:q})})).json();
+    const res=await apiJson("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(HOSTVIEW?{question:q,host:HOSTVIEW}:{question:q})});
     const prov=res.tool_calls.length?`<div class="prov"><span class="lbl">grounded in</span>${
-      res.tool_calls.map(t=>`<span class="chip">${esc(t.name)}</span>`).join("")}</div>`:"";
+      res.tool_calls.map(t=>`<span class="chip">${esc(t.name)}</span>`).join("")}<span class="lbl">by ${esc(res.by)}</span></div>`:`<div class="prov"><span class="lbl">by ${esc(res.by)}</span></div>`;
     $("#"+id).innerHTML=`<div class="q">${esc(q)}</div><div class="a">${esc(res.text)}</div>${prov}`;
-  }catch(e){ $("#"+id).querySelector(".loading").textContent="request failed"; }
+  }catch(e){ $("#"+id).querySelector(".loading").textContent=e.message||"request failed"; }
 }
 
 boot();

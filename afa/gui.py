@@ -292,6 +292,7 @@ def create_app(source: dict | None = None):
             return await call_next(request)
     runs = source.get("runs") or collecting.Runs(source.get("out") or Path.cwd() / "afa-collections", source.get("collect", True))
     gate, work = Gate(runs.token, runs.allowed), Work()
+    answerer = {"mode": source.get("mode") or "offline", "model": source.get("model")}      # who answers on the Ask pages
 
     def _view(request: Request) -> View:
         """What is open now. A page that still shows what was open before gets no answer: it would stand under the wrong case."""
@@ -310,12 +311,11 @@ def create_app(source: dict | None = None):
         return view
 
     def _show(got: dict) -> None:
-        kept = {k: source.get(k) for k in ("mode", "model")}
-        console["view"] = View({**kept, **got})
+        console["view"] = View(got)
 
     def _begin(title: str, do) -> dict:
         try:
-            return work.start(title, do)
+            return work.start(title, do, person["name"])
         except Busy as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
 
@@ -457,11 +457,45 @@ def create_app(source: dict | None = None):
     def register_check(request: Request, body: dict = Body(...)):
         from .register import verify
         path = Path(_engaged(request, "Checking the register").source["engagement"]) / "evidence-register.jsonl"
-        return _begin("Checking the evidence register", lambda say: verify(path, rehash=body.get("rehash") is True))
+        return _begin("Checking the evidence register", lambda say: verify(path, rehash=body.get("rehash") is True, tick=say))
 
     @app.get("/api/checks")
     def light_checks(request: Request):
         return _need_case(request).checks
+
+    # ---- one place for everything that runs ----
+    @app.get("/api/runs")
+    def everything(request: Request):
+        gate.here(request, "What runs")
+        _view(request)
+        live = [{**s, "case_id": runs._live[s["id"]]["job"]["case_id"]} for s in map(runs.state, reversed(list(runs._live)))]
+        return {"work": work.all(), "collections": live, "earlier": [e for e in runs.earlier() if e["id"] not in runs._live], "folder": str(runs.out), "allowed": gate.allowed}
+
+    @app.post("/api/work/{job}/stop")
+    def work_stop(request: Request, job: str):
+        gate.change(request, "Stopping")        # also from a page of an older case: it is the only one that may be left
+        if not (s := work.stop(job)):
+            raise HTTPException(status_code=404, detail="unknown work")
+        return s
+
+    # ---- which answerer the Ask pages use ----
+    @app.get("/api/answerer")
+    def answerer_(request: Request):
+        from .providers import local_models
+        gate.here(request, "The answerer")
+        return {**answerer, "models": local_models(), "allowed": gate.allowed}
+
+    @app.post("/api/answerer")
+    def answerer_set(request: Request, body: dict = Body(...)):
+        from .providers import local_models
+        _press(request, "Choosing who answers")
+        mode, model = str(body.get("mode") or ""), str(body.get("model") or "")
+        if mode not in ("offline", "local"):
+            raise HTTPException(status_code=409, detail="The page can choose the fixed rules or a model on this computer. Cloud mode sends evidence out, so it is only an option at the start.")
+        if mode == "local" and model not in local_models():
+            raise HTTPException(status_code=409, detail="That model is not on this computer, or Ollama is not running.")
+        answerer.update(mode=mode, model=model if mode == "local" else None)
+        return dict(answerer)
 
     # ---- the engagement, step by step (engagement.py, casebook.py) ----
     def _engagement(request: Request) -> Path:
@@ -594,7 +628,7 @@ def create_app(source: dict | None = None):
         def do(say):
             say("Writing it")
             try:
-                names = results.write(kind, d, home, body.get("replace") is True)
+                names = results.write(kind, d, home, body.get("replace") is True, say)
             except results.Exists as e:
                 return {"exists": e.names}
             out = []
@@ -774,12 +808,20 @@ def create_app(source: dict | None = None):
 
     @app.post("/api/ask")
     def ask(request: Request, payload: dict):
-        from .providers import CaseOfflinePlanner, LocalOllamaProvider, get_provider
         view = _view(request)
         question = payload.get("question", "")
-        mode, model = view.source.get("mode") or "offline", view.source.get("model")
+        mode, model = answerer["mode"], answerer["model"]
         if view.mode not in ("case", "host"):
             raise HTTPException(status_code=404, detail="nothing is open yet")
+        try:
+            return _answer(view, question, mode, model, payload)
+        except Exception as e:              # a model that stopped, or one that is not there
+            if mode == "offline":
+                raise
+            raise HTTPException(status_code=409, detail=f"The model did not answer: {e}. The fixed rules always do: choose them above.") from e
+
+    def _answer(view: View, question: str, mode: str, model: str | None, payload: dict) -> dict:
+        from .providers import CaseOfflinePlanner, LocalOllamaProvider, get_provider
         if view.mode == "case":
             case_ = view.case
             host_name = case_.resolve_host(payload.get("host") or "")
@@ -798,7 +840,7 @@ def create_app(source: dict | None = None):
         else:
             provider = get_provider(mode, model)
             ans = provider.investigate(question, view.evidence[0])
-        return {"text": ans.text, "grounded": ans.grounded,
+        return {"text": ans.text, "grounded": ans.grounded, "by": "the fixed rules" if mode == "offline" else f"{model or 'a model'}, {'on this computer' if mode == 'local' else 'in the cloud'}",
                 "tool_calls": [{"name": c.name, "args": c.args} for c in ans.tool_calls]}
 
     return app

@@ -43,6 +43,9 @@ on:
       - "afa/gate.py"
       - "afa/work.py"
       - "afa/opening.py"
+      - "afa/usbkit.py"
+      - "tests/live_usb_kit.py"
+      - "tests/test_usb_kit.py"
       - "afa/start.py"
       - "afa/gui.py"
       - "afa/adding.py"
@@ -406,7 +409,7 @@ jobs:
 
       - name: The button's own tests (Windows PowerShell 5.1, Chromium)
         shell: pwsh
-        run: python -m pytest -q -rs tests/test_collecting.py tests/test_memory_line.py tests/test_console_navigation.py tests/test_start_page.py tests/test_collecting_more.py
+        run: python -m pytest -q -rs tests/test_collecting.py tests/test_memory_line.py tests/test_console_navigation.py tests/test_start_page.py tests/test_collecting_more.py tests/test_usb_kit.py
 
       - name: The file to double-click starts the console, on another port when its own is taken
         shell: pwsh
@@ -437,6 +440,12 @@ jobs:
           Set-Item WSMan:\localhost\Client\TrustedHosts -Value 'localhost' -Force
           $first = @(Get-ChildItem .\out-first -Directory)[0].FullName
           python tests/live_console_button.py $first out-pictures
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Write a USB drive, start its file, take what it made
+        shell: pwsh
+        run: |
+          python tests/live_usb_kit.py
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Keep the pictures

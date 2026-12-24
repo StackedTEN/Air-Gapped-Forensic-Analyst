@@ -26,7 +26,7 @@ from urllib.parse import quote
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from . import adding, collecting, opening, results
+from . import adding, collecting, opening, results, usbkit
 from .brief import build_brief, render_brief
 from .capture import from_manifest
 from .capture import rows as capture_rows
@@ -476,6 +476,35 @@ def create_app(source: dict | None = None):
     @app.get("/api/checks")
     def light_checks(request: Request):
         return _need_case(request).checks
+
+    # ---- a USB drive for hosts without a way in over the network (usbkit.py) ----
+    @app.get("/api/kits")
+    def kits(request: Request):
+        folder = _engagement(request)
+        view = _view(request)
+        from .engagement import UNKNOWN, make_plan, scope
+        s = _said(scope, folder)
+        return {**_said(usbkit.status, folder, sorted(view.case.evidence) if view.mode == "case" else ()), "days": make_plan(s)["days"], "asked": (s["answers"].get("exclude") or {}).get("value", UNKNOWN) != UNKNOWN,
+                "limits": collecting.NUMBERS, "person": person["name"]}
+
+    @app.post("/api/kits")
+    def kit_write(request: Request, body: dict = Body(...)):
+        return _write(request, "Writing a drive", lambda view, folder: {"path": str(usbkit.write(folder, body.get("folder"), str(body.get("check") or ""), body.get("options"), person["name"]))})
+
+    @app.post("/api/kits/take")
+    def kit_take(request: Request, body: dict = Body(...)):
+        view = _engaged(request, "Taking what is on the drive")
+        if not person["name"]:
+            raise HTTPException(status_code=409, detail="Say who you are first: the name stands in the register.")
+        if view.source.get("problem"):
+            raise HTTPException(status_code=409, detail="The case behind this engagement could not be read, so nothing is added to it. Connect its evidence and open the engagement again.")
+
+        def do(say):
+            got = usbkit.take(view.source["engagement"], view.spec, str(body.get("path") or ""), person["name"], say, sorted(view.case.evidence) if view.mode == "case" else ())
+            taken, left = got.pop("taken"), got.pop("left")
+            _show(got)
+            return {"taken": taken, "left": left, "entries": got["entries"]}
+        return _begin("Taking what is on the drive", do)
 
     # ---- one place for everything that runs ----
     @app.get("/api/runs")

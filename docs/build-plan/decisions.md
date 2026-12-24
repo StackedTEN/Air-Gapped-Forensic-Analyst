@@ -2,6 +2,14 @@
 
 Newest entry first.
 
+## 2026-12-24: the USB drive (v3.3, item 6)
+
+- **Item 6 came before item 1.** It contacts no other machine, and it gives a new case its first host. The Collect page contacts customers' machines, and its fence should not be written at the end of a run.
+- **The exclusions are checked on the computer itself.** Only there are its names and addresses certain. A rule that cannot be read, a list that is missing and a domain that cannot be asked for all stop the run.
+- **A plain name on the list also means everything in the domain of that name.** The sweep takes it as one machine only, and the plan says so. On a drive nobody reads such a note, so the wider meaning counts.
+- **What comes back is copied first.** The case has to open again when the drive has gone. The copy is hashed before it is added, and the drive is never wiped by AFA.
+- **A folder that exists on the drive is never written over**, because it can hold collections.
+
 ## 2026-12-24: the end of v3.2 (item 10 and the rest)
 
 - **DB-02 of the sample case has no change journal of its own**: its first collection left it out, and the sample Velociraptor collection brings it. A made-up journal of its own would have said something else than that collection about the same drive.

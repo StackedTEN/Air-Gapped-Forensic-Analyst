@@ -437,7 +437,7 @@ const CAMP_NAV=[
   ["Other systems",[["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_vcenter","vCenter Server"]]],
   ["Evidence",[["c_coverage","Collection coverage"],["c_clocks","Host clocks"],["c_custody","Chain of custody"]]]
 ];
-const ENGAGE_NAV=["Engagement",[["e_home","Where it stands"],["e_scope","Questions"],["e_plan","First plan"],["e_requests","Requests"],["e_pages","Pages for the customer"],["s_add","Add evidence"],["s_results","Reports and files"]]], CONSOLE_NAV=["Console",[["s_runs","What runs"],["s_start","Open another case"]]], HOST_NAV=["Console",[["s_results","Reports and files"],["s_runs","What runs"],["s_start","Open another case"]]];
+const ENGAGE_NAV=["Engagement",[["e_home","Where it stands"],["e_scope","Questions"],["e_plan","First plan"],["e_requests","Requests"],["e_pages","Pages for the customer"],["e_usb","Collect with a USB drive"],["s_add","Add evidence"],["s_results","Reports and files"]]], CONSOLE_NAV=["Console",[["s_runs","What runs"],["s_start","Open another case"]]], HOST_NAV=["Console",[["s_results","Reports and files"],["s_runs","What runs"],["s_start","Open another case"]]];
 // which pages there are, by what is open
 const canShow=id=>!!RENDER[id]&&(id==="s_start"||id==="s_runs"||id==="s_add"&&MODE!=="start"&&MODE!=="host"||id==="s_results"&&MODE!=="start"||!id.startsWith("s_")&&((id.startsWith("e_")?ENGAGED:id.startsWith("c_")?MODE==="case":MODE==="host"||!!HOSTVIEW)));
 const firstPage=()=>MODE==="start"?"s_start":MODE==="engagement"?"e_home":MODE==="case"?"c_overview":"overview";
@@ -578,6 +578,7 @@ function show(id){
   if(id==="e_scope") wireScope();
   if(id==="e_plan") wirePlan();
   if(id==="e_pages") wirePages();
+  if(id==="e_usb") wireUsb();
   if(id==="e_requests") wireRequests();
   if(id==="s_results") wireResults();
   if(id==="s_runs") wireRuns();
@@ -1029,6 +1030,32 @@ async function wirePages(){
   box.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>open(b.dataset.page)));
   open(l.some(x=>x.name===PAGE)?PAGE:l[0].name); PAGE="";
 }
+async function wireUsb(){
+  const box=$("#usb"); let s,c; try{ s=await apiJson("/api/kits"); c=await theConsole(); }catch(e){ wrong(box,e.message,"Could not load the page."); return; }
+  if(!box.isConnected) return;
+  const tag=p=>`<span class="tag ${p.state==="new"?"susp":p.state==="not finished"?"ext":"ok"}">${esc(p.state)}</span>`, tick=(id,on,t,d)=>`<label><input type="checkbox" id="${id}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
+  const kits=s.kits.map(k=>`<div class="line"><div class="w"><b>${esc(k.path)}</b><small>written ${esc(when(k.at))}${k.by?` by ${esc(k.by)}`:""}${k.there?"":". The drive is not here now"}</small>${k.packages.map(p=>`<div style="margin-top:6px">${esc(p.host||p.name)} ${tag(p)}</div>`).join("")||(k.there?"<small>Nothing was collected with it yet.</small>":"")}</div>${k.new&&c.allowed?`<button class="btn" data-take-kit="${esc(k.path)}">Take ${k.new===1?"the new one":`the ${k.new} new ones`}</button>`:""}</div>`).join("");
+  box.innerHTML=`<div id="usb-done">${ADDED}</div>${kits?`<section class="panel"><h2>Drives of this engagement</h2><p>What is new is copied to ${esc(s.home)}, hashed again there and added to the case. The drive can go afterwards.</p>${kits}<div class="acts"><button class="btn quiet" id="usb-look">Look again</button></div><div id="take-say" aria-live="polite"></div></section>`:""}
+    ${!c.allowed?`<div class="dnone">This console was started with --view-only, so it writes no drive.</div>`:!s.asked?`<div class="clocknote">Nobody has asked the customer yet what must never be touched. The drive carries that list with it. <button class="linkbtn" onclick="show('e_scope')">Answer it first</button></div>`
+    :`<section class="panel"><h2>Write a drive</h2><p>AFA puts the collector and one file to start on it. On each computer a person double-clicks that file and says yes to Windows' question. It only reads there. A computer that the customer excluded is recognized by its own name and addresses, and nothing is collected from it.</p>
+      <div class="collect" style="border:0;margin:0"><div class="in" style="padding:0">${tick("us-map",true,"Map memory","Finds executable memory that no file explains. Up to 2 minutes more.")}${tick("us-read",false,"Read memory and compare it with the files on disk","Finds hidden programs and changed code. Of LSASS only code is read. A security product may report it, so tell the customer's SOC first. Up to 5 minutes more.")}</div></div>
+      <label class="field">Days back<small>From the plan: ${s.days}.</small><input type="number" id="us-days" min="${s.limits.days[0]}" max="${s.limits.days[1]}" value="${s.days}"></label>
+      <div class="field">The drive<small id="us-where">Choose the drive or a folder on it. It needs room for the logs of every computer, often one to four GB each.</small></div>${placesHtml(c.places)}<div id="us-pick"></div>${whoField(s.person)}
+      <div class="clocknote" style="margin-top:14px">Afterwards the drive holds the customer's logs. Use an encrypted one, keep it with you, and wipe it when everything was taken.</div>
+      <div class="acts"><button class="btn" id="us-go" disabled>Write the drive</button></div><div id="us-say" aria-live="polite"></div></section>`}`;
+  ADDED="";
+  if($("#usb-look")) $("#usb-look").addEventListener("click",()=>wireUsb());
+  box.querySelectorAll("[data-take-kit]").forEach(b=>b.addEventListener("click",async()=>{ b.disabled=true; const say=$("#take-say");
+    try{ if(!s.person&&!($("#who")&&$("#who").value.trim())) throw new Error("Write your name below first. It stands in the register."); await sayWho();
+      const d=await follow_work(await press("/api/kits/take",{path:b.dataset.takeKit}),say); freshPage("e_usb",`${d.taken.join(", ")} taken from the drive, recorded as ${d.entries}.${d.left.length?` Not taken: ${d.left.join("; ")}.`:""} The case was read again.`); }
+    catch(e){ wrong(say,e.message,"Nothing was taken."); b.disabled=false; } }));
+  const go=$("#us-go"); if(!go) return;
+  let where=""; const map=$("#us-map"), read=$("#us-read"), days=$("#us-days"); map.addEventListener("change",()=>{ read.disabled=!map.checked; });
+  wirePlaces(box,picker($("#us-pick"),"folder",l=>{ where=l[0]; $("#us-where").textContent=`Onto ${where}`; $("#us-pick").innerHTML=""; go.disabled=false; }));
+  go.addEventListener("click",async()=>{ go.disabled=true; try{ await sayWho(); const d=await press("/api/kits",{folder:where,check:!map.checked?"none":read.checked?"read":"map",options:{days:days.value===""?null:Number(days.value)}});
+      await wireUsb(); const say=$("#us-say"); say.innerHTML=`<div class="runbox"><b>The drive is ready</b><p>${esc(d.path)}</p><p>Eject it, and on each computer double-click Collect-this-computer.cmd. READ ME FIRST.txt on the drive says the same for the person who does it.</p></div>`; say.scrollIntoView({block:"nearest"}); }
+    catch(e){ wrong($("#us-say"),e.message,"Nothing was written."); go.disabled=false; } });
+}
 async function wireRequests(){
   const box=$("#requests"); let s,c,pages; try{ s=await apiJson("/api/requests"); c=await theConsole(); pages=(await apiJson("/api/pages")).pages; }catch(e){ wrong(box,e.message,"Could not load the requests."); return; }
   if(!box.isConnected) return;
@@ -1452,6 +1479,7 @@ const RENDER={
   e_scope(){ return `<header class="vhead"><h1>Questions for the customer</h1><p>the plan, the report and what may be collected rest on these answers</p></header><div id="scope">Reading\u2026</div>`; },
   e_plan(){ return `<header class="vhead"><h1>First plan</h1><p>in the order in which the evidence is lost</p></header><div id="plan">Working it out\u2026</div>`; },
   e_requests(){ return `<header class="vhead"><h1>Requests</h1><p>what the customer was asked for, and what came</p></header><div id="requests">Reading\u2026</div>`; },
+  e_usb(){ return `<header class="vhead"><h1>Collect with a USB drive</h1><p>for computers that cannot be reached over the network</p></header><div id="usb">Looking\u2026</div>`; },
   e_pages(){ return `<header class="vhead"><h1>Pages for the customer</h1><p>what their staff can do, in plain English</p></header><div id="pages">Reading\u2026</div>`; },
   s_runs(){ return `<header class="vhead"><h1>What runs</h1><p>what was started here, how far it is and how it ended</p></header><div id="runs">Looking\u2026</div>`; },
   s_results(){ return `<header class="vhead"><h1>Reports and files</h1><p>what can be written, and what was</p></header><div id="results">Reading\u2026</div>`; },

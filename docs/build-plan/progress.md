@@ -1,6 +1,18 @@
 # Progress
 
-Newest entry first. **Next: v3.3, item 1** (the Collect page). v2.9 to v3.2 are built. What needs the owner is in `owner-actions.md`.
+Newest entry first. **Next: v3.3, item 1** (the Collect page); item 6 (the USB drive) is built. v2.9 to v3.2 are built. What needs the owner is in `owner-actions.md`.
+
+## 2026-12-24: v3.3, item 6, a USB drive for hosts without a way in
+
+- **An engagement has a page "Collect with a USB drive".** It writes one folder: the collector, the choices, and one file to double-click on each computer. What the customer excluded travels along, and the computer's own name and addresses are held against it before anything is read.
+- **What comes back is taken from the same page**: copied beside the engagement, hashed again there, recorded, and added to the case. So a new case gets its first host without a command line.
+- **On Windows** the live check writes a drive, starts its file, takes the package, and tries an excluded computer.
+
+Known limits:
+
+- The drive takes no memory image and has no Stop: closing its window ends it. A run that was cut off is shown as "not finished" and never added.
+- The drive has to come back under the same drive letter. Otherwise its packages are added on the page "Add evidence".
+- A second collection of a host that is in the case stays on the drive. That is item 7.
 
 ## 2026-12-24: v3.2, the console runs the whole tool
 

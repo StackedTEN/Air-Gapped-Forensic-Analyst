@@ -1,0 +1,101 @@
+<#
+.SYNOPSIS
+  Collects from the computer it is started on, from a USB drive that the console wrote. Collect-this-computer.cmd starts it.
+
+.DESCRIPTION
+  For a host that cannot be reached over the network. settings.json beside it holds the case number, the choices made on
+  the console's page, and what the customer said must never be touched. It looks at this computer's own name and addresses
+  first: when one of them is on that list, nothing is collected.
+
+  It writes to the drive only. It contacts no other machine, changes no setting and asks for no password.
+#>
+param(
+  [Parameter(Mandatory = $true)] [string]$Settings,
+  [string]$Collector,
+  [string[]]$Names,           # the next two are for the tests: what this computer calls itself, and where it is
+  [string[]]$Addresses
+)
+$ErrorActionPreference = 'Stop'
+if (-not $Collector) { $Collector = Join-Path $PSScriptRoot 'Invoke-AfaCollect.ps1' }
+
+function Get-MyNames {
+  $own = @("$env:COMPUTERNAME", [System.Net.Dns]::GetHostName())
+  try { $p = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties(); if ($p.DomainName) { $own += "$($p.HostName).$($p.DomainName)" } } catch { }
+  $cs = Get-CimInstance Win32_ComputerSystem      # when the domain cannot be read, the run stops: *.plant.example may mean this one
+  if ($cs.PartOfDomain) { $own += "$($cs.Name).$($cs.Domain)" }
+  return @($own | Where-Object { $_ } | ForEach-Object { $_.ToLower() } | Select-Object -Unique)
+}
+function Get-MyAddresses {
+  return @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | ForEach-Object { $_.GetIPProperties().UnicastAddresses } | ForEach-Object { ("$($_.Address)" -split '%')[0] } | Select-Object -Unique)
+}
+function Get-Short([string]$name) { return ($name -split '\.')[0] }
+
+# Why this computer is on the customer's list, or ''. A rule nobody can read stops the run: it may have been meant for this one.
+function Get-Exclusion([string[]]$rules, [string[]]$names, [string[]]$addresses) {
+  foreach ($rule in $rules) {
+    $x = "$rule".Trim().TrimEnd('.').ToLower()
+    if (-not $x) { continue }
+    $ip, $bits = $x -split '/', 2
+    $net = $null
+    if ($ip -match '^[0-9a-f.:]+$' -and ($ip -match ':' -or $ip -match '^\d+(\.\d+){3}$') -and [System.Net.IPAddress]::TryParse($ip, [ref]$net)) {
+      $nb = $net.GetAddressBytes(); $most = 8 * $nb.Length
+      if ($null -eq $bits) { $bits = $most }
+      if ("$bits" -notmatch '^\d{1,3}$' -or [int]$bits -gt $most) { return "$rule cannot be read, and it may mean this computer" }
+      foreach ($a in $addresses) {
+        $mine = $null
+        if (-not [System.Net.IPAddress]::TryParse($a, [ref]$mine)) { continue }
+        if ($mine.IsIPv4MappedToIPv6) { $mine = $mine.MapToIPv4() }
+        $b = $mine.GetAddressBytes(); if ($b.Length -ne $nb.Length) { continue }
+        $same = $true
+        for ($i = 0; $i -lt $b.Length -and $same; $i++) {
+          $left = [int]$bits - 8 * $i
+          if ($left -le 0) { break }
+          $mask = $(if ($left -ge 8) { 255 } else { 256 - [int][math]::Pow(2, 8 - $left) })
+          $same = ($b[$i] -band $mask) -eq ($nb[$i] -band $mask)
+        }
+        if ($same) { return "$a is in $rule" }
+      }
+      continue
+    }
+    if ($x -notmatch '^[a-z0-9_.*?-]+$') { return "$rule cannot be read, and it may mean this computer" }
+    $wild = $x -match '[*?]'
+    $domain = @($names | Where-Object { $_ -match '\.' }).Count
+    foreach ($n in $names) {
+      $short = $n -notmatch '\.'
+      $hit = $n -like $x -or (Get-Short $n) -like $x
+      if (-not $wild) { $hit = $hit -or $n.EndsWith(".$x") -or ((Get-Short $x) -eq (Get-Short $n) -and ($short -or $x -notmatch '\.')) }
+      elseif ($short -and -not $domain -and (Get-Short $x) -ne '*') { $hit = $hit -or $n -like (Get-Short $x) }
+      if ($hit) { return "$n is meant by $rule" }
+    }
+  }
+  return ''
+}
+
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$kit = Split-Path -Parent (Resolve-Path -LiteralPath $Settings).ProviderPath
+$s = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $Settings).ProviderPath) | ConvertFrom-Json
+if (-not $Names) { $Names = Get-MyNames }
+if (-not $PSBoundParameters.ContainsKey('Addresses')) { $Addresses = Get-MyAddresses }
+$Names = @($Names | ForEach-Object { $_.ToLower() })
+if ($null -eq $s.exclude) { throw 'settings.json does not say what must never be touched, so nothing is collected. Write the drive again from the console' }
+$why = Get-Exclusion @($s.exclude) $Names $Addresses
+if ($why) {
+  Write-Host ''
+  Write-Host "  STOP. The customer said that this computer must not be touched: $why." -ForegroundColor Red
+  Write-Host '  Nothing was collected and nothing was changed. Take the drive out.'
+  exit 3
+}
+$out = Join-Path $kit 'collections'
+[void](New-Item -ItemType Directory -Force -Path $out)
+$give = @{ CaseId = "$($s.case_id)"; OutputPath = $out; CollectionProfile = "$($s.profile)"; Days = [int]$s.days; FileScanSeconds = [int]$s.file_scan_seconds; JournalSeconds = [int]$s.journal_seconds
+           MaxEvents = [int]$s.max_events; LiveMemorySeconds = [int]$s.live_memory_seconds; ProcessMemorySeconds = [int]$s.process_memory_seconds }
+foreach ($k in @{ no_lsass_read = 'NoLsassRead'; hash_all = 'HashAll'; no_raw_logs = 'NoRawLogs' }.GetEnumerator()) { if ($s.($k.Key) -eq $true) { $give[$k.Value] = $true } }
+Write-Host "  Collecting from $($Names[0]) for case $($s.case_id). It only reads. Leave this window open and the drive in place."
+$before = @(Get-ChildItem -LiteralPath $out -Directory | ForEach-Object { $_.Name })
+& $Collector @give
+$made = @(Get-ChildItem -LiteralPath $out -Directory | Where-Object { $before -notcontains $_.Name -and (Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json')) })
+Write-Host ''
+if (-not $made.Count) { Write-Host '  NOTHING WAS COLLECTED. The lines above say why.' -ForegroundColor Red; exit 1 }
+Write-Host "  Done: $($made[0].Name)" -ForegroundColor Green
+Write-Host '  Eject the drive properly. The next computer can follow with the same drive.'
+exit 0

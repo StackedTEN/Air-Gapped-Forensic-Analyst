@@ -72,7 +72,16 @@ def main(package: str, pictures: str) -> int:
             page.wait_for_selector("#cm-go:not([disabled])", timeout=60000)
             check("it says that it is for this computer", page.inner_text("#cm-go") == "Collect memory from this computer", page.inner_text("#cm-go"))
             page.click("#cm-go")
-            page.wait_for_function("() => document.querySelector('.runbox .cmd')", timeout=180000)
+            try:
+                page.wait_for_function("() => document.querySelector('.runbox .cmd')", timeout=60000)
+            except Exception:
+                page.screenshot(path=shots / "1-stuck.png")
+                check("the collector's window reports in", False, page.inner_text("#cm-say"))
+                for f in out.rglob("*"):
+                    print("      ", f, f.read_text(encoding="utf-8", errors="replace")[:1500] if f.is_file() and f.suffix in (".json", ".log") and f.parent.parent == out else "", flush=True)
+                subprocess.run([collecting.powershell(), "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'powershell|consent|conhost|python' } | Format-List ProcessId, ParentProcessId, Name, CommandLine; 'administrator: "
+                                + str(collecting.is_administrator()) + "'"], check=False)
+                return 1
             page.screenshot(path=shots / "1-running.png")
             print("       the page while it runs:", " | ".join(page.inner_text(".runbox").splitlines()), flush=True)
             page.wait_for_selector(".clocknote.shown, .runbox.bad", timeout=1500000)

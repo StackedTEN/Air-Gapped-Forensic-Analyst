@@ -318,7 +318,12 @@ To know whether code was really put into a process or changed there, the memory 
 
 It reads the start of executable memory that no file explains, and compares the code of every loaded program file with the file on disk. It only reads: there is no code to write, inject, suspend, dump or load a driver. In LSASS it reads only code and the first page of each loaded file, **never the data pages where credentials live**, and `-NoLsassRead` leaves LSASS out. No memory content is kept, only addresses, sizes, hashes and what each check found. A finding is a process whose own program was replaced in memory, or code of one of Windows' own files replaced right where a thread starts. Security products change Windows' functions too, so short jumps into an installed program are listed and not counted. On a clean Windows Server 2022 test machine it read 118 processes in about 31 seconds (37 MiB), and nothing there stood out. A security product may report it, the read of LSASS above all, so tell the customer's SOC first. Keep `collector/AfaProcessMemory.ps1` beside the other two files.
 
-You need not remember the switches: on each host's **Memory** page, the console has a "Collect memory" box. Tick what to check and where you run it, and copy the line. The console contacts no machine, so you run the line yourself. With an engagement open, a machine the customer excluded gets no line, and none does until somebody asked what must never be touched. Open the new package by itself: in a case folder, two packages of one host count as two hosts.
+**Or press the button.** On each host's **Memory** page, the console has a "Collect memory" button. Tick what to check and press it. The console starts the collector, Windows asks for the account in its own window, and the page shows how far it is and opens the result by itself. The console never sees the password. The new package goes to `afa-collections` and is shown as that host's second collection. The case's pages keep resting on the first one.
+
+- The console has to run on Windows, and the host needs WinRM. For a host that cannot be reached, the page has a line to run there by hand.
+- When the host is the computer you sit at, no network is used, and Windows asks for administrator rights instead.
+- With an engagement open, a machine the customer excluded is refused, and so is every machine until somebody asked what must never be touched.
+- Only the console's own page on the same computer can press it. `afa gui --view-only` switches it off.
 
 ```bash
 python -m afa.cli ask "Was code changed in memory?" --package examples/sample-case/web-01
@@ -576,7 +581,9 @@ afa/engagement.py scoping answers, the first plan, the customer's pages (afa/run
 afa/casebook.py   the findings register: each finding, its records, its confidence, who reviewed it
 afa/advice.py     containment advice tied to findings · afa/blocklist.py  what to block, what to hold, what to search
 afa/casereport.py the readout and the report · afa/document.py  one writer for Word, PDF, HTML and text
-afa/memory_line.py the line that collects memory from one host, for the console to show
+afa/memory_line.py what may be collected from one host, and the line to do it by hand
+afa/collecting.py the console's Collect memory button: starts the collector and follows it
+collector/Invoke-AfaConsoleRun.ps1  runs the collector for that button, in a window of its own
 afa/gui.py        local FastAPI web console (127.0.0.1, no egress) + static/ SPA
 artifacts/        synthetic Windows evidence: registry.json + events.jsonl
 afa/tools.py      the forensic tool belt — the deterministic oracle the agent must use

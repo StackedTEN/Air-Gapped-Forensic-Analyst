@@ -33,6 +33,7 @@ MAP: list[tuple[str, str, str, str]] = [
     ("vpn", "c_vpn", "yes", ""),
     ("esxi", "c_esxi", "yes", ""),
     ("linux", "c_linux", "yes", ""),
+    ("collect-linux", "s_add", "part", "the button for Linux hosts is the next step of v3.4; until then the page Add evidence takes the file that the command brings"),
     ("vcenter", "c_vcenter", "yes", ""),
     ("sweep", "c_sweep", "yes", ""),
     ("complete", "c_complete", "yes", ""),

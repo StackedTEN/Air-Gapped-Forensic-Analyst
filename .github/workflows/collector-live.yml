@@ -25,6 +25,8 @@ on:
       - "tests/live_joined.py"
       - "afa/linux.py"
       - "afa/linuxlive.py"
+      - "afa/overssh.py"
+      - "tests/test_overssh.py"
       - "tests/test_linux_collector.py"
       - "afa/regf.py"
       - "afa/ese.py"
@@ -547,10 +549,10 @@ jobs:
       - name: Install the analyzer, and two more shells
         run: |
           python -m pip install -r requirements.txt -r requirements-dev.txt
-          sudo apt-get update -q && sudo apt-get install -y -q busybox dash
+          sudo apt-get update -q && sudo apt-get install -y -q busybox dash openssh-server
 
       - name: The script's own tests, on this machine
-        run: python -m pytest -q -rs tests/test_linux_collector.py tests/test_linux.py
+        run: python -m pytest -q -rs tests/test_linux_collector.py tests/test_linux.py tests/test_overssh.py
 
       - name: As root, on a machine nobody attacked
         run: |

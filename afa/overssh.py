@@ -1,0 +1,191 @@
+"""AFA's own Linux collector over SSH, with the workstation's own `ssh` (plan, v3.4 item 2).
+
+One connection brings everything back. The script travels inside the command, `ssh -tt` gives the remote side a terminal, and what
+the script writes comes back through it. So the questions (is this the host's key, the password, sudo's password) are asked and
+answered at the operator's own terminal. AFA is not asked, sees no answer, and keeps none.
+
+What is fixed here comes before the workstation's own ssh settings: an unknown host key is asked about and a changed one ends the
+run, no port, agent or Kerberos ticket is forwarded, and no other connection is reused or left open. What a jump host in those
+settings does is up to them. AFA writes no file on the host. The host's own records show the visit: a login, and sudo's line.
+
+The host may be the attacker's. So its words are shown without control characters, on both ways that they come. The terminal's echo
+is off before anything else happens, or a password that is typed where nobody asked would land in the evidence. The stream begins at a mark
+made for this run, which the script's own shell prints, so a banner or a login script is not taken for it. Whoever controls the login
+account or root on the host still decides what comes back. It counts as whole only when the reader finds it whole.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import os
+import re
+import secrets
+import shlex
+import shutil
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from . import linuxlive
+
+SCRIPT = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-linux.sh"
+MOST = 4 << 30                                  # bytes that are taken from a host
+NEWER = ("KnownHostsCommand=none", "SessionType=default", "StdinNull=no", "ForkAfterAuthentication=no")      # an ssh that does not know one of them cannot be led astray by it either
+BEFORE = 1 << 20                                # characters that a host may say before the stream
+KEPT = ("PATH", "HOME", "USER", "LOGNAME", "TERM", "SSH_AUTH_SOCK", "SYSTEMROOT", "WINDIR", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "PROGRAMDATA", "TEMP", "TMP", "KRB5CCNAME", "KRB5_CONFIG", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA")        # what ssh gets of this side's environment: its settings can send variables along
+ASKS = "sudo on this host asks for the password of %u: "
+_TARGET = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_.-]{0,63}@)?(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,252}|[0-9A-Fa-f:]{2,45})")
+FIXED = ["-tt", "-e", "~", "-o", "StrictHostKeyChecking=ask", "-o", "UserKnownHostsFile=~/.ssh/known_hosts", "-o", "VerifyHostKeyDNS=no", "-o", "NoHostAuthenticationForLocalhost=no", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
+         "-o", "GSSAPIDelegateCredentials=no", "-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none", "-o", "BatchMode=no",
+          "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=6"]
+
+
+class Refused(Exception):
+    """The run was not started, or brought nothing."""
+
+
+def remote(script: bytes, days: int, sudo: bool = True, mark: str = "") -> str:
+    """The one command the host runs. The script is in it, so nothing is copied there. sudo gets it as its input and asks at the terminal."""
+    text = base64.b64encode(script).decode()
+    ask = f'elif command -v sudo >/dev/null; then set -- sudo -p "{ASKS}" sh -s {days}; ' if sudo else ""
+    inner = (f'PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; stty -echo -opost || {{ echo "AFA: this terminal cannot be made silent, so nothing was collected."; exit 1; }}; set -- sh -s {days}; '
+             f'if [ "$(id -u)" = 0 ]; then :; {ask}else echo "AFA: collecting without root. Much of this host cannot be read that way."; fi; '
+             f'if command -v base64 >/dev/null; then {{ echo "echo; echo {mark}"; printf %s {text} | base64 -d; }} | "$@" | cat; else echo "AFA: this host has no base64. Copy the script there and run it."; fi')
+    return f"/bin/sh -c {shlex.quote(inner)}"
+
+
+def command(target: str, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, script: bytes | None = None, mark: str = "") -> list[str]:
+    if not _TARGET.fullmatch(target or ""):
+        raise Refused("the host has to be a name or an address, with an account before it if it needs one: admin@web-01")
+    if not 1 <= days <= 3650 or not 0 <= port <= 65535:
+        raise Refused("the days go from 1 to 3650, and the port from 1 to 65535")
+    if identity and not Path(identity).is_file():
+        raise Refused(f"there is no key file {identity}")
+    return ["ssh", *FIXED, *(["-p", str(port)] if port else []), *(["-i", str(Path(identity).resolve()), "-o", "IdentitiesOnly=yes"] if identity else []), "--", target,
+            remote(script if script is not None else SCRIPT.read_bytes(), days, sudo, mark)]
+
+
+def newer(ssh: str) -> list[str]:
+    """The options of NEWER that this ssh knows. Asking it is safer than IgnoreUnknown, which would take the place of the operator's own. An ssh that cannot be asked gets them all, and says so if it does not know one."""
+    def knows(*given) -> bool:
+        try:
+            return subprocess.run([ssh, "-F", os.devnull, *given, "-G", "x"], stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    ask = knows()
+    return [x for o in NEWER if not ask or knows("-o", o) for x in ("-o", o)]
+
+
+def _shown(data: bytes) -> str:
+    """The host's own words, without anything that moves a cursor or colours a terminal. ssh has the terminal in raw mode, so a line needs both its ends."""
+    return re.sub(r"\r*\n", "\r\n", "".join(c for c in data.decode("utf-8", "replace") if c.isprintable() or c in "\r\n\t"))
+
+
+def _aloud(text: str) -> None:
+    with contextlib.suppress(OSError, ValueError):               # a console that cannot show a letter is no reason to stop
+        sys.stdout.write(text.encode(sys.stdout.encoding or "ascii", "replace").decode(sys.stdout.encoding or "ascii"))
+        sys.stdout.flush()
+
+
+def take(source, target, say, mark: str) -> str:
+    """Copies the stream from the connection into the file and gives its SHA-256. What comes before this run's mark is said, and never kept."""
+    held, begun, told, size, digest = b"", False, 0, 0, hashlib.sha256()
+    first = re.compile(rb"(?:^|[\r\n])" + mark.encode() + rb"\r?\n")
+    while data := source.read1(1 << 16):
+        if not begun:
+            held += data
+            if not (m := first.search(held)):
+                whole = b"\n" + mark.encode() + b"\r"          # the mark may come in pieces. A question must not wait
+                keep = next((n for n in range(min(len(whole), len(held)), 0, -1) if whole.startswith(held[-n:])), 0)
+                ready, held = held[:len(held) - keep], held[len(held) - keep:]
+                told += len(ready)
+                if told > BEFORE:
+                    raise Refused("the host says more and more and never starts, so the run was ended")
+                say(_shown(ready))
+                continue
+            say(_shown(held[:m.start()]))
+            data, begun = held[m.end():], True
+        size += len(data)
+        if size > MOST:
+            raise Refused(f"the host sent more than {MOST >> 30} GB, so the run was ended")
+        target.write(data)
+        digest.update(data)
+    if not begun:
+        say(_shown(held))
+        raise Refused("nothing was collected: the connection ended before the script began")
+    return digest.hexdigest().upper()
+
+
+def _keep(part: Path, out: Path) -> None:
+    """Gives the finished file its name, and never writes over another one."""
+    try:
+        os.link(part, out)
+        part.unlink()
+    except FileExistsError:
+        raise Refused(f"{out} appeared during the run. The collection is whole and lies in {part}") from None
+    except OSError:                              # a USB drive knows no second names
+        if os.path.lexists(out):
+            raise Refused(f"{out} appeared during the run. The collection is whole and lies in {part}") from None
+        part.rename(out)
+
+
+def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, say=None, extra: list[str] | None = None) -> dict:
+    """Collects one host: {file, sha256, trouble}. `trouble` is empty when the stream is whole. An unfinished one is kept under a name that says so. `extra` is for tests."""
+    say, mark = say or _aloud, "AFA-" + secrets.token_hex(16)
+    line = command(target, days, port, identity, sudo, mark=mark)
+    ssh = shutil.which("ssh")
+    if not ssh or Path(ssh).resolve().parent == Path.cwd().resolve():             # Windows also looks in the folder one stands in
+        raise Refused("this computer has no ssh. On Windows it is an optional feature called OpenSSH Client")
+    out = Path(out)
+    if out.suffix != ".afa":
+        raise Refused("the file's name has to end in .afa")
+    part = out.with_name(out.stem + "-not-finished.afa")
+    for p in (out, part):
+        if os.path.lexists(p):
+            raise Refused(f"{p} is there already, and nothing is written over")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    line[:1] = [ssh, *newer(ssh)]
+    if extra:
+        line[1:1] = extra                   # ssh takes the first value it is given
+    f = os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb")
+    digest, p, done = "", None, False
+    say("ssh asks its questions here. To break off, press Enter and then ~ and . (Ctrl+C goes to the host).\r\n")
+    try:
+        with f:
+            p = subprocess.Popen(line, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={k: v for k, v in os.environ.items() if k.upper() in KEPT})
+
+            def words():
+                said = 0
+                while data := p.stderr.read1(4096):         # to the end, or ssh would wait; shown up to a limit
+                    said += len(data)
+                    if said < BEFORE:
+                        say(_shown(data))
+            other = threading.Thread(target=words, daemon=True)
+            other.start()
+            digest = take(p.stdout, f, say, mark)
+            done = True
+    except Refused as exc:
+        raise Refused(f"{exc}. What came is in {part}" if part.stat().st_size else str(exc)) from None
+    finally:
+        if p:
+            if p.poll() is None and not done:
+                p.terminate()
+            p.stdout.close()
+            p.wait()
+            other.join(5)
+        if not part.stat().st_size:
+            part.unlink()
+    notes: list[str] = []
+    for _ in linuxlive.sections(part, notes) if linuxlive.is_stream(part) else ():
+        pass
+    trouble = [n for n in notes if re.search("cut off|damaged|no form", n)]           # that it is larger than what is read at once is no trouble of the connection
+    with part.open("rb") as f:
+        f.seek(max(0, part.stat().st_size - 100))
+        if not trouble and not (linuxlive.is_stream(part) and re.search(rb"\nZ [0-9]{1,9}\r?\n$", f.read())):
+            trouble.append("It does not begin and end like a collection.")
+    if not trouble:
+        _keep(part, out)
+    return {"file": str(part if trouble else out), "sha256": digest, "trouble": trouble}

@@ -7,9 +7,12 @@ Newest entry first. **Next: v3.3, item 1** (the Collect page); item 6 (the USB d
 - **An engagement has a page "Collect with a USB drive".** It writes one folder: the collector, the choices, and one file to double-click on each computer. What the customer excluded travels along, and the computer's own name and addresses are held against it before anything is read.
 - **What comes back is taken from the same page**: copied beside the engagement, hashed again there, recorded, and added to the case. So a new case gets its first host without a command line.
 - **On Windows** the live check writes a drive, starts its file, takes the package, and tries an excluded computer.
+- **Tests:** 2354, with PowerShell and Chromium. Two fresh reviews found 16 points: an excluded computer that was cut off or runs a Turkish Windows would have been collected, and one unreadable package held back all others. All are fixed or their limit is stated.
 
 Known limits:
 
+- Windows' question for administrator rights was not seen: GitHub's machine has them already. The line behind it was run there without the question.
+- An alias on the list, or an excluded computer that was moved to another network, cannot be known on the computer. The page and the drive say so.
 - The drive takes no memory image and has no Stop: closing its window ends it. A run that was cut off is shown as "not finished" and never added.
 - The drive has to come back under the same drive letter. Otherwise its packages are added on the page "Add evidence".
 - A second collection of a host that is in the case stays on the drive. That is item 7.

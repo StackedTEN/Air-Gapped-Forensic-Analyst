@@ -10,7 +10,8 @@ settings does is up to them. AFA writes no file on the host. The host's own reco
 
 The host may be the attacker's. So its words are shown without control characters, on both ways that they come. The terminal's echo
 is off before anything else happens, or a password that is typed where nobody asked would land in the evidence. The stream begins at a mark
-made for this run, which the script's own shell prints, and it counts as whole only when the reader finds it whole.
+made for this run, which the script's own shell prints, so a banner or a login script is not taken for it. Whoever controls the login
+account or root on the host still decides what comes back. It counts as whole only when the reader finds it whole.
 """
 
 from __future__ import annotations
@@ -32,12 +33,13 @@ from . import linuxlive
 
 SCRIPT = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-linux.sh"
 MOST = 4 << 30                                  # bytes that are taken from a host
+NEWER = ("KnownHostsCommand=none", "SessionType=default", "StdinNull=no", "ForkAfterAuthentication=no")      # an ssh that does not know one of them cannot be led astray by it either
 BEFORE = 1 << 20                                # characters that a host may say before the stream
-KEPT = ("PATH", "HOME", "USER", "LOGNAME", "TERM", "SSH_AUTH_SOCK", "SYSTEMROOT", "WINDIR", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "PROGRAMDATA", "TEMP", "TMP", "KRB5CCNAME")        # what ssh gets of this side's environment: its settings can send variables along
+KEPT = ("PATH", "HOME", "USER", "LOGNAME", "TERM", "SSH_AUTH_SOCK", "SYSTEMROOT", "WINDIR", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "PROGRAMDATA", "TEMP", "TMP", "KRB5CCNAME", "KRB5_CONFIG", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA")        # what ssh gets of this side's environment: its settings can send variables along
 ASKS = "sudo on this host asks for the password of %u: "
 _TARGET = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_.-]{0,63}@)?(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,252}|[0-9A-Fa-f:]{2,45})")
-FIXED = ["-tt", "-e", "~", "-o", "IgnoreUnknown=KnownHostsCommand,SessionType,StdinNull,ForkAfterAuthentication", "-o", "KnownHostsCommand=none", "-o", "StrictHostKeyChecking=ask", "-o", "UserKnownHostsFile=~/.ssh/known_hosts", "-o", "VerifyHostKeyDNS=no", "-o", "NoHostAuthenticationForLocalhost=no", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
-         "-o", "GSSAPIDelegateCredentials=no", "-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none", "-o", "SessionType=default", "-o", "StdinNull=no", "-o", "ForkAfterAuthentication=no", "-o", "BatchMode=no",
+FIXED = ["-tt", "-e", "~", "-o", "StrictHostKeyChecking=ask", "-o", "UserKnownHostsFile=~/.ssh/known_hosts", "-o", "VerifyHostKeyDNS=no", "-o", "NoHostAuthenticationForLocalhost=no", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
+         "-o", "GSSAPIDelegateCredentials=no", "-o", "PermitLocalCommand=no", "-o", "RemoteCommand=none", "-o", "BatchMode=no",
           "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=6"]
 
 
@@ -49,7 +51,7 @@ def remote(script: bytes, days: int, sudo: bool = True, mark: str = "") -> str:
     """The one command the host runs. The script is in it, so nothing is copied there. sudo gets it as its input and asks at the terminal."""
     text = base64.b64encode(script).decode()
     ask = f'elif command -v sudo >/dev/null; then set -- sudo -p "{ASKS}" sh -s {days}; ' if sudo else ""
-    inner = (f'stty -echo -opost 2>/dev/null; PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; set -- sh -s {days}; '
+    inner = (f'PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; stty -echo -opost || {{ echo "AFA: this terminal cannot be made silent, so nothing was collected."; exit 1; }}; set -- sh -s {days}; '
              f'if [ "$(id -u)" = 0 ]; then :; {ask}else echo "AFA: collecting without root. Much of this host cannot be read that way."; fi; '
              f'if command -v base64 >/dev/null; then {{ echo "echo; echo {mark}"; printf %s {text} | base64 -d; }} | "$@" | cat; else echo "AFA: this host has no base64. Copy the script there and run it."; fi')
     return f"/bin/sh -c {shlex.quote(inner)}"
@@ -64,6 +66,17 @@ def command(target: str, days: int = 30, port: int = 0, identity: str = "", sudo
         raise Refused(f"there is no key file {identity}")
     return ["ssh", *FIXED, *(["-p", str(port)] if port else []), *(["-i", str(Path(identity).resolve()), "-o", "IdentitiesOnly=yes"] if identity else []), "--", target,
             remote(script if script is not None else SCRIPT.read_bytes(), days, sudo, mark)]
+
+
+def newer(ssh: str) -> list[str]:
+    """The options of NEWER that this ssh knows. Asking it is safer than IgnoreUnknown, which would take the place of the operator's own. An ssh that cannot be asked gets them all, and says so if it does not know one."""
+    def knows(*given) -> bool:
+        try:
+            return subprocess.run([ssh, "-F", os.devnull, *given, "-G", "x"], stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    ask = knows()
+    return [x for o in NEWER if not ask or knows("-o", o) for x in ("-o", o)]
 
 
 def _shown(data: bytes) -> str:
@@ -134,7 +147,7 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
         if os.path.lexists(p):
             raise Refused(f"{p} is there already, and nothing is written over")
     out.parent.mkdir(parents=True, exist_ok=True)
-    line[0] = ssh
+    line[:1] = [ssh, *newer(ssh)]
     if extra:
         line[1:1] = extra                   # ssh takes the first value it is given
     f = os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb")
@@ -165,11 +178,14 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
             other.join(5)
         if not part.stat().st_size:
             part.unlink()
-    trouble: list[str] = []
-    for _ in linuxlive.sections(part, trouble) if linuxlive.is_stream(part) else ():
+    notes: list[str] = []
+    for _ in linuxlive.sections(part, notes) if linuxlive.is_stream(part) else ():
         pass
-    if not linuxlive.is_stream(part):
-        trouble.append("It does not begin like a collection.")
+    trouble = [n for n in notes if re.search("cut off|damaged|no form", n)]           # that it is larger than what is read at once is no trouble of the connection
+    with part.open("rb") as f:
+        f.seek(max(0, part.stat().st_size - 100))
+        if not trouble and not (linuxlive.is_stream(part) and re.search(rb"\nZ [0-9]{1,9}\r?\n$", f.read())):
+            trouble.append("It does not begin and end like a collection.")
     if not trouble:
         _keep(part, out)
     return {"file": str(part if trouble else out), "sha256": digest, "trouble": trouble}

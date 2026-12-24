@@ -8,7 +8,7 @@ Newest entry first. **Next for a scheduled run: v3.4, item 2** (the Collect butt
 - **The running host is read back** in the case, the page "Linux hosts" and `afa linux`: programs from memory or from odd folders, libraries forced into a program, connections with their process, two lists of modules, programs with their owner's rights. Leads only.
 - **A login counts once** when the journal and `auth.log` both hold it. One that is missing in `auth.log` is a lead.
 - **Three rounds of review found 26 points, all fixed or stated**, three of them serious: an account on the host could have made root read `/etc/shadow` into the file, a program could have rewritten its own record, and packed older logs stopped the reader.
-- **Tests:** 2590, with PowerShell and Chromium. GitHub's Linux machines (Ubuntu 22.04, 24.04 and ARM) run the script for real on every change.
+- **Tests:** 2592, with PowerShell and Chromium. GitHub's Linux machines (Ubuntu 22.04, 24.04 and ARM) run the script for real on every change.
 
 Known limits:
 

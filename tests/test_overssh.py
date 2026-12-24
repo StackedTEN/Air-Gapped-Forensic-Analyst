@@ -42,10 +42,20 @@ class TestTheCommand:
 
     def test_the_host_key_is_always_checked_and_nothing_is_forwarded(self):
         line = " ".join(overssh.command("web-01")[:-1])
-        for part in ("StrictHostKeyChecking=ask", "UserKnownHostsFile=~/.ssh/known_hosts", "ClearAllForwardings=yes", "ForwardAgent=no", "PermitLocalCommand=no", "ControlPath=none", "KnownHostsCommand=none", "GSSAPIDelegateCredentials=no", "RemoteCommand=none", "BatchMode=no"):
+        for part in ("StrictHostKeyChecking=ask", "UserKnownHostsFile=~/.ssh/known_hosts", "ClearAllForwardings=yes", "ForwardAgent=no", "PermitLocalCommand=no", "ControlPath=none", "GSSAPIDelegateCredentials=no", "RemoteCommand=none", "BatchMode=no"):
             assert part in line
         code = overssh.Path(overssh.__file__).read_text(encoding="utf-8")
         assert not re.search(r"StrictHostKeyChecking=(?:no|off|accept-new)|sshpass|SSH_ASKPASS|getpass|systemctl", code)
+
+    @real
+    def test_options_that_an_older_ssh_does_not_know(self, tmp_path):
+        assert "KnownHostsCommand=none" in overssh.newer(shutil.which("ssh"))
+        old = tmp_path / "ssh"
+        old.write_text("#!/bin/sh\ncase \"$*\" in *SessionType*|*StdinNull*) exit 255 ;; esac\n")
+        old.chmod(0o755)
+        assert overssh.newer(str(old)) == ["-o", "KnownHostsCommand=none", "-o", "ForkAfterAuthentication=no"]
+        old.write_text("#!/bin/sh\nexit 255\n")               # it cannot be asked: all of them, so that nothing is left open in silence
+        assert len(overssh.newer(str(old))) == 8
 
     def test_no_password_can_be_given(self):
         said = CliRunner().invoke(app, ["collect-linux", "--help"]).output.lower()
@@ -163,6 +173,18 @@ class TestARealServer:
         assert b"'trouble': []" in seen, seen
         kept = [x for x in (tmp_path / "t.afa").read_bytes().split(b"\n") if not x.startswith(b"|cmd ")]         # another program's command line can be this very test
         assert not any(b"S3cret" in x for x in kept)
+
+    def test_settings_of_the_workstation_do_not_weaken_it(self, server, tmp_path):
+        """A setting that would accept every host key, ones that would break the run, and one that only another ssh knows."""
+        d, port = server
+        (d / "mine").write_text("IgnoreUnknown UseKeychain\nUseKeychain yes\nKnownHostsCommand /bin/echo %H %t %K\nStrictHostKeyChecking no\nRemoteCommand id\nSessionType none\nBatchMode yes\nLogLevel ERROR\n")
+        for key, fine in (("host", True), ("other", False)):
+            extra = ["-F", str(d / "mine"), *self.known(d, port, key)]
+            if fine:
+                assert not overssh.collect(f"{getpass.getuser()}@127.0.0.1", tmp_path / "s.afa", 1, port, str(d / "me"), sudo=False, say=str, extra=extra)["trouble"]
+            else:
+                with pytest.raises(overssh.Refused):
+                    overssh.collect(f"{getpass.getuser()}@127.0.0.1", tmp_path / "o.afa", 1, port, str(d / "me"), sudo=False, say=str, extra=extra)
 
     @pytest.mark.parametrize("key", ["other", None])
     def test_a_changed_or_unknown_key_ends_it(self, server, tmp_path, key):

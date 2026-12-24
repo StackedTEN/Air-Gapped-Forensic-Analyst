@@ -2,6 +2,11 @@
 
 Newest entry first. **Next: v3.3, item 1** (the Collect page); item 6 (the USB drive) is built. v2.9 to v3.2 are built. What needs the owner is in `owner-actions.md`.
 
+## 2026-12-24, the public demo
+
+- **The demo shows v3.2** with the engagement pages, the reports and a simulated collection. It was built from `ea036ca`, and its own check passed (121 pages).
+- **For the next runs:** the scheduled task's instructions name `StackedTEN/Air-Gapped-Forensic-Analyst-Demo` since today. Add it with `add_repo`, as this repository is added, and rebuild it after a change to a page. If it is refused, write the exact words of the refusal into `owner-actions.md`.
+
 ## 2026-12-24: v3.3, item 6, a USB drive for hosts without a way in
 
 - **An engagement has a page "Collect with a USB drive".** It writes one folder: the collector, the choices, and one file to double-click on each computer. What the customer excluded travels along, and the computer's own name and addresses are held against it before anything is read.

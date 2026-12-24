@@ -601,6 +601,49 @@ def volatile(host: str) -> dict:
             "lists": {"processes_listed": 5, "threads_listed": 61, "asked_up_to": 12288, "highest_listed": 4096, "control_asked": 54, "control_answered": 54, "refused_threads": 0, "threads_not_listed_for": 0, "threads_found": 0, "wmi_compared": True, "complete": True, "seconds": 2.1, "processes": [], "threads": [], "not_in_wmi": []}}
 
 
+def journal(host: str) -> tuple[list, dict]:
+    """The change journal of C:, as collector 2.14 and later save it: the raw records, the folder list, and a row for each drive. On DB-02 it was left out
+    at the first collection, and examples/sample-velociraptor brings it."""
+    from synthetic_files import build_usn
+    if host == "DB-02":
+        return [{"drive": d, "state": "skipped", "detail": "the operator left it out (-JournalSeconds 0)", "file": "", "folders_file": ""} for d in ("C:", "D:")], {}
+    top, users, public, temp = (5, 5), (40, 1), (41, 1), (44, 1)
+    folders = [("Users", users, top), ("Public", public, users), ("Windows", (43, 1), top), ("Temp", temp, (43, 1)), ("jdoe", (45, 1), users), ("Downloads", (46, 1), (45, 1))]
+    rows, n = [], 0
+
+    def add(ts, name, ref, parent, *reason):
+        nonlocal n
+        n += 1
+        rows.append({"ts": at(host, ts), "name": name, "ref": (ref, 1), "parent": parent, "reason": reason, "usn": 81920 + 96 * n})
+    for d, day in enumerate(("04-29", "04-30", "05-01", "05-02")):      # everyday work: Windows' own temporary files
+        for h in range(0, 24 if day != "05-02" else 9, 3):
+            name = f"tmp{d}{h:02d}.tmp"
+            add(f"2026-{day}T{h:02d}:12:00Z", name, 900 + d * 24 + h, temp, "create", "close")
+            add(f"2026-{day}T{h:02d}:12:04Z", name, 900 + d * 24 + h, temp, "delete", "close")
+    if host == "WEB-01":                                   # the download and the dropper of this case, as the disk saw them
+        add("2026-05-02T09:09:58Z", "svchost.exe.crdownload", 2001, (46, 1), "create", "close")
+        add("2026-05-02T09:10:00Z", "svchost.exe.crdownload", 2001, (46, 1), "old")
+        add("2026-05-02T09:10:00Z", "svchost.exe", 2001, (46, 1), "new", "close")
+        add("2026-05-02T09:10:05Z", "svchost.exe", 2002, public, "create", "extend", "close")
+    add("2026-05-02T10:12:00Z", "tmp399.tmp", 1999, temp, "create", "close")
+    add("2026-05-02T10:12:04Z", "tmp399.tmp", 1999, temp, "delete", "close")
+    data = build_usn(rows)
+    row = {"drive": "C:", "state": "read", "detail": "", "file": "UsnJrnl_C.bin", "folders_file": "Folders_C.bin", "journal_id": "0x01dcb9a5f0c1d2e3", "first_usn": 81920, "start_usn": 81920,
+           "next_usn": 81920 + 96 * (n + 1), "reached_usn": 81920 + 96 * (n + 1), "max_size": 33554432, "bytes": len(data)}
+    return [row], {"UsnJrnl_C.bin": data, "Folders_C.bin": build_usn([{"name": a, "ref": b, "parent": c, "folder": True} for a, b, c in folders])}
+
+
+def lsass_guard(host: str) -> dict:
+    """How LSASS was protected, as collector 2.15 and later write it."""
+    cur, nt = "HKLM\\SYSTEM\\CurrentControlSet\\Control\\", "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\"
+    wer = "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps"
+    keys = [(cur + "Lsa", {"RunAsPPL": "1"} if host == "DC-01" else {}), (cur + "SecurityProviders\\WDigest", {})]
+    readers = [{"path": DROPPER, "on_disk": True, "signature": "NotSigned", "signer": "", "microsoft": False}] if host == "WEB-01" else []
+    return {"settings": [{"key": k, "state": "read", "values": v} for k, v in keys]
+            + [{"key": k, "state": "absent", "values": {}} for k in (nt + "Image File Execution Options\\lsass.exe", nt + "SilentProcessExit\\lsass.exe", nt + "SilentProcessExit", wer, wer + "\\lsass.exe")],
+            "asr_rules": [], "security_services_running": [], "readers": readers, "readers_left_out": 0}
+
+
 def back_half(host: str) -> tuple[dict, dict, list, list]:
     """(json files, raw files, sources, profiles) that collector 2.9 adds for this host."""
     from synthetic_files import build_amcache, build_shimcache, build_srum
@@ -671,7 +714,13 @@ def write_package(host: str, files: dict, dirname: str) -> None:
     files["coverage.json"] = build_coverage(host, files["events.json"], files.get("sysmon.json"))
     more, raw, sources, profiles = back_half(host)
     files.update(more)
+    drives, copied = journal(host)
+    files["journal.json"], raw = drives, {**raw, **copied}
+    sources = sources + [_src("change journal", d["drive"], d["state"], 0 if d["state"] == "skipped" else 1, d["detail"], "volume query") for d in drives]
     files["coverage.json"]["sources"] = sources
+    files["coverage.json"]["lsass_guard"] = lsass_guard(host)
+    files["coverage.json"]["audit_policy"].append({"subcategory": "Kernel Object", "guid": "{0CCE921F-69AE-11D9-BED3-505054503030}", "setting": "No Auditing", "value": "0"})
+    files["file_scan.json"]["dumps"] = {"candidates": 6, "opened": 6, "not_reached": 0, "failed": 0, "kept_elsewhere": 0, "list_full": 0, "places_refused": [], "found": []}
     os_cap, role = HOST_ROLE[host]
     entries = []
     for name, data in files.items():
@@ -687,11 +736,11 @@ def write_package(host: str, files: dict, dirname: str) -> None:
         entries.append({"name": f"raw/{name}", "sha256": sha, "count": 0, "raw": True})
         raw_files.append({"name": f"raw/{name}", "sha256": sha, "source_sha256": sha, "size": len(data), "match": True, "error": "",
                           "exported_at": "2026-05-02T10:30:20Z", "note": "synthetic (examples/synthetic_files.py)",
-                          "source": {"Amcache.hve": "amcache", "SRUDB.dat": "srum"}.get(name, "shimcache"), "method": "file read",
+                          "source": "change journal" if name.endswith("_C.bin") else {"Amcache.hve": "amcache", "SRUDB.dat": "srum"}.get(name, "shimcache"), "method": "volume query" if name.endswith("_C.bin") else "file read",
                           "path": {"Amcache.hve": "C:\\Windows\\appcompat\\Programs\\Amcache.hve",
-                                   "SRUDB.dat": "C:\\Windows\\System32\\sru\\SRUDB.dat"}.get(name, "HKLM\\...\\AppCompatCache")})
+                                   "SRUDB.dat": "C:\\Windows\\System32\\sru\\SRUDB.dat", "UsnJrnl_C.bin": "C:", "Folders_C.bin": "C: folder names"}.get(name, "HKLM\\...\\AppCompatCache")})
     manifest = {
-        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.15.0", "live_memory_sha256": "", "process_memory_sha256": "",
+        "case_id": "IR-2026-045", "operator": "T.Nelson", "collector_version": "2.17.0", "live_memory_sha256": "", "process_memory_sha256": "",
         "profile": "quick",
         "host": {"computer": host, "os": os_cap, "os_version": "10.0.20348",
                  "boot_time": at(host, "2026-05-01T22:00:00Z"), "current_user": "OPS\\ir-collector",

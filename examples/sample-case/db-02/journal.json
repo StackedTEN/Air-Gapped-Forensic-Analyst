@@ -1,0 +1,16 @@
+[
+  {
+    "drive": "C:",
+    "state": "skipped",
+    "detail": "the operator left it out (-JournalSeconds 0)",
+    "file": "",
+    "folders_file": ""
+  },
+  {
+    "drive": "D:",
+    "state": "skipped",
+    "detail": "the operator left it out (-JournalSeconds 0)",
+    "file": "",
+    "folders_file": ""
+  }
+]

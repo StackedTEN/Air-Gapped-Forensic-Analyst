@@ -236,6 +236,12 @@
       "guid": "{0CCE9211-69AE-11D9-BED3-505054503030}",
       "setting": "Success",
       "value": "1"
+    },
+    {
+      "subcategory": "Kernel Object",
+      "guid": "{0CCE921F-69AE-11D9-BED3-505054503030}",
+      "setting": "No Auditing",
+      "value": "0"
     }
   ],
   "process_command_line": true,
@@ -278,6 +284,60 @@
       "denied_items": 0,
       "method": "file read",
       "detail": ""
+    },
+    {
+      "source": "change journal",
+      "location": "C:",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "volume query",
+      "detail": ""
     }
-  ]
+  ],
+  "lsass_guard": {
+    "settings": [
+      {
+        "key": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa",
+        "state": "read",
+        "values": {
+          "RunAsPPL": "1"
+        }
+      },
+      {
+        "key": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\WDigest",
+        "state": "read",
+        "values": {}
+      },
+      {
+        "key": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\lsass.exe",
+        "state": "absent",
+        "values": {}
+      },
+      {
+        "key": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit\\lsass.exe",
+        "state": "absent",
+        "values": {}
+      },
+      {
+        "key": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit",
+        "state": "absent",
+        "values": {}
+      },
+      {
+        "key": "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps",
+        "state": "absent",
+        "values": {}
+      },
+      {
+        "key": "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps\\lsass.exe",
+        "state": "absent",
+        "values": {}
+      }
+    ],
+    "asr_rules": [],
+    "security_services_running": [],
+    "readers": [],
+    "readers_left_out": 0
+  }
 }

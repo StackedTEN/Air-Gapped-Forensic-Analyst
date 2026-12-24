@@ -1,0 +1,16 @@
+[
+  {
+    "drive": "C:",
+    "state": "read",
+    "detail": "",
+    "file": "UsnJrnl_C.bin",
+    "folders_file": "Folders_C.bin",
+    "journal_id": "0x01dcb9a5f0c1d2e3",
+    "first_usn": 81920,
+    "start_usn": 81920,
+    "next_usn": 87776,
+    "reached_usn": 87776,
+    "max_size": 33554432,
+    "bytes": 4864
+  }
+]

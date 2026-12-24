@@ -1,7 +1,7 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.15.0",
+  "collector_version": "2.17.0",
   "live_memory_sha256": "",
   "process_memory_sha256": "",
   "profile": "quick",
@@ -155,6 +155,24 @@
       "denied_items": 0,
       "method": "",
       "detail": ""
+    },
+    {
+      "source": "change journal",
+      "location": "C:",
+      "state": "skipped",
+      "count": 0,
+      "denied_items": 0,
+      "method": "volume query",
+      "detail": "the operator left it out (-JournalSeconds 0)"
+    },
+    {
+      "source": "change journal",
+      "location": "D:",
+      "state": "skipped",
+      "count": 0,
+      "denied_items": 0,
+      "method": "volume query",
+      "detail": "the operator left it out (-JournalSeconds 0)"
     }
   ],
   "raw_logs_staging": {
@@ -211,18 +229,23 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "1C2C0A856FBB0B6C3EF1F5F7177E2C1A7C67A9A3FE23867D50EA73D233302774",
+      "sha256": "1F368D5107FC73A044D6BABB1250DE481FDA90E87D04A213BFA72FBE86DAA5CE",
       "count": 1
     },
     {
       "name": "file_scan.json",
-      "sha256": "5F13D17A714E8449FF4B83981460EAE95166834B484C97D8CD5E0C2B93558D91",
+      "sha256": "220B5BFEDAE11E7F79B026902C7AB3F3C437CF508764DD918166A0C30BF71CEA",
       "count": 1
     },
     {
       "name": "transfer_tools.json",
       "sha256": "169BD6AD93DDB1BFF3234523DD5664DDF63D28293F3AA92CCFDCB1C6E4879CBC",
       "count": 1
+    },
+    {
+      "name": "journal.json",
+      "sha256": "3394BD5F83D7E4B5738A503FA7CE1382D23512E1F801536C8BBCDF155C69EB92",
+      "count": 2
     },
     {
       "name": "raw/Amcache.hve",

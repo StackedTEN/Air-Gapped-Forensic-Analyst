@@ -32,5 +32,15 @@
       "text": ""
     }
   ],
-  "extensions": []
+  "extensions": [],
+  "dumps": {
+    "candidates": 6,
+    "opened": 6,
+    "not_reached": 0,
+    "failed": 0,
+    "kept_elsewhere": 0,
+    "list_full": 0,
+    "places_refused": [],
+    "found": []
+  }
 }

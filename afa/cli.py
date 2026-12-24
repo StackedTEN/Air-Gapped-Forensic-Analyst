@@ -622,7 +622,8 @@ def journal(package: Path = typer.Option(..., "--package", help="the host's coll
         rows = _intake([velociraptor], register, note=f"Velociraptor collection, given as {ev.host}")
         typer.echo(f"  {len(rows)} file(s) recorded in {register}")
     render_terminal(_build("offline", None).investigate(question, ev))
-    if not ev.journal or ev.journal.get("error"):
+    from .journal import file_journal
+    if not file_journal(ev)["present"]:
         raise typer.Exit(1)
 
 

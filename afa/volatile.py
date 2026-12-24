@@ -30,7 +30,7 @@ LIMITS = [
     "A program file counts as newer only by the time it was created. One that was moved into place with an older time does not show.",
     "The lists of loaded files inside each process are not compared here. Volatility's ldrmodules does that from an image.",
 ]
-NOT_COLLECTED = "What a reboot erases was not collected on this host (collector 2.15 or later reads it), so nothing is said about hidden processes or drivers. That is not a clean result."
+NOT_COLLECTED = "What a reboot erases was not collected on this host, so nothing is said about hidden processes or drivers. That is not a clean result. A new collection brings it, as the host is then."
 # Windows keeps a second copy of its disk drivers, named dump_*, to write a crash dump with. They have no file of that name: the
 # original, without dump_, has to be loaded and on disk. These two have no original that is loaded (seen on Windows Server 2022).
 _CRASH_OWN = {"dump_diskdump.sys", "dump_dumpfve.sys", "dump_dumpstorport.sys"}

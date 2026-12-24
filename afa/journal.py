@@ -604,7 +604,7 @@ def attach(ev, given: dict) -> bool:
                 own["beside"] = {"file": given["file"], "host": given["host"]}
                 return True
             return False
-        given["unread"] += own["unread"]                    # drives it could not read stay said
+        given["unread"] += [x for x in own["unread"] if not any(f"journal of {d} " in x for d in theirs) or raw]      # drives that neither read stay said
         if ours:
             given["unread"].append(f"{own['file']}, the journal in the package itself, was set aside for this collection's, which covers the same drives")
     ev.journal = given
@@ -778,8 +778,8 @@ def file_journal(ev) -> dict:
         if state in ("skipped", "failed", "denied", "off", "absent", "locked"):
             why = "; ".join(f"{r.get('location')}: {r.get('state')}, {str(r.get('detail') or 'no detail').rstrip('.')}" for r in coverage.source_rows(ev) if r.get("source") == "change journal")
             return {**base, "note": f"The change journal was not read ({why}), so nothing is said about deleted and renamed files. That is not a clean result."}
-        return {**base, "note": "No file system journal is in this package (collector 2.14 or later reads it), and none was given with --velociraptor, so nothing is said about deleted "
-                                "and renamed files. That is not a clean result."}
+        return {**base, "note": "No file system journal is in this package, and none was given beside it, so nothing is said about deleted "
+                                "and renamed files. That is not a clean result. A new collection of this host brings it, or a Velociraptor collection can be added."}
     file = {k: g.get(k, "") for k in ("file", "sha256", "host", "error", "read")}
     if g.get("error"):
         return {**base, "file": file, "note": f"{g['file']} {g['error']}. Nothing is said about deleted and renamed files. That is not a clean result."}

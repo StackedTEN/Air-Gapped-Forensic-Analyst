@@ -142,7 +142,7 @@ class TestChecker:
         shutil.rmtree(case / "dc-01")
         assert lines(act, case, NOT_SEEN, "HOST-3: no package") and not lines(act, case, FAIL)
         (case / "db-02" / "events.json").write_text("[]")
-        assert lines(act, case, FAIL)[0].startswith("HOST-2: custody, 14 of 15")
+        assert lines(act, case, FAIL)[0].startswith("HOST-2: custody, 15 of 16")
 
     def test_raw_logs(self, act, case):
         pkg = case / "db-02"

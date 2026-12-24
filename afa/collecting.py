@@ -1,11 +1,8 @@
 """The console's "Collect memory" button: starts the collector for one host of the case and follows it.
 
-The console asked for nothing on a network before this. What keeps the button from being anybody else's:
+The console asked for nothing on a network before this. What keeps the button from being anybody else's: gate.py lets only
+this computer and only this page press it. On top of that:
 
-  only this computer   the request has to come from the loopback address, to a loopback name. A web page
-                       that points its own name at 127.0.0.1 is turned away by the name.
-  only this page       a token made at each start, sent as a header. Another site can neither read it nor
-                       send the header, because the console allows no other origin.
   only this case       the page names a host of the case. The machine's name, the case ID and the days
                        come from its package through `memory_line`, which lets a short list of characters
                        through, and never from the request.
@@ -34,7 +31,6 @@ from .memory_line import LIVE, PROCESS
 COLLECTOR = Path(__file__).resolve().parent.parent / "collector"
 RUNNER, NEEDS = "Invoke-AfaConsoleRun.ps1", ("Invoke-AfaCollect.ps1", "AfaLiveMemory.ps1", "AfaProcessMemory.ps1")
 CHECKS = {"map": (LIVE, 0, False), "read": (LIVE, PROCESS, False), "read_not_lsass": (LIVE, PROCESS, True)}
-LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
 OPEN = {"starting", "account", "running"}
 START_LIMIT = 180        # seconds until the window has to have said that it is there
 CLOSED = "The collector's window was closed before it was finished. What it had collected so far is not used."
@@ -196,14 +192,14 @@ class Runs:
             return f"The machine that answered calls itself {said or 'nothing'}, not {job.get('host')}. Its package is in {folder} and is not shown as this host."
         return ""
 
-    def package(self, run: str, host: str) -> Path | None:
-        """The finished package of this run, if it is this host's."""
+    def package(self, run: str, host: str, case_id: str | None = None) -> Path | None:
+        """The finished package of this run, if it is this host's and, when a case is named, this case's."""
         if not run.startswith("console-") or any(c in run for c in "/\\:") or ".." in run:
             return None
         folder = self.out / run
         job, s = _json(folder / "job.json"), _json(folder / "state.json")
         name = str(s.get("detail") or "")
-        if s.get("state") != "done" or job.get("host") != host or not name or Path(name).name != name or self._wrong(folder, name, job):
+        if s.get("state") != "done" or job.get("host") != host or case_id is not None and job.get("case_id") != case_id or not name or Path(name).name != name or self._wrong(folder, name, job):
             return None
         return folder / name
 

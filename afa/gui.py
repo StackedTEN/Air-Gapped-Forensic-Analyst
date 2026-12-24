@@ -4,8 +4,10 @@ Runs entirely on the analyst's box: FastAPI binds to 127.0.0.1, serves a
 single-page app, and exposes the same deterministic engine over JSON. No egress,
 no build step, no external assets — consistent with the air-gap posture.
 
-Two modes:
-  * one host:  `afa gui --package <pkg>` (or the bundled sample with no arguments);
+Four things can be open:
+  * nothing: `afa gui` alone shows the start page, which opens a case, a package or an engagement (opening.py);
+  * an engagement that has no evidence yet;
+  * one host:  `afa gui --package <pkg>` (or your own exports with `--events` and the like);
   * a case:    `afa gui --packages <dir|glob>` opens the campaign view (attack path
     with each hop's method, leads, unified timeline, shared indicators, ATT&CK
     rollup, host clocks, custody, questions across the case) and every host's own
@@ -14,16 +16,19 @@ Two modes:
 
 from __future__ import annotations
 
-from functools import lru_cache
+import secrets
+import sys
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
-from . import collecting
+from . import collecting, opening
 from .brief import build_brief, render_brief
 from .execution import amcache_entries, execution_evidence, srum_usage
 from .exfil import staging_exfiltration
+from .gate import LOOPBACK, Gate, loopback_name
 from .hunting import hunt_host
 from .journal import file_journal
 from .livemem import live_memory
@@ -37,6 +42,7 @@ from .privesc import privilege_escalation
 from .ransom import encryption_activity
 from .procmem import process_memory
 from .volatile import volatile_state
+from .work import Busy, Work
 from .rootcause import build_reconstruction
 from .sysmon import present as sysmon_present
 from .sysmon import sysmon_events, sysmon_findings
@@ -127,14 +133,19 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
     }
 
 
-def create_app(source: dict | None = None):
-    source = source or {}
-    case_mode = bool(source.get("packages"))
-    app = FastAPI(title="Air-Gapped Forensic Analyst", docs_url=None, redoc_url=None)
+class View:
+    """What is open: one host, a case, an engagement without evidence, or nothing. It never changes. Opening something else, or
+    adding evidence, makes a new one, and the page has to load again: it says with each question which one it is looking at."""
+
+    def __init__(self, source: dict):
+        self.source, self.id = source, secrets.token_hex(6)
+        self._host_view = lru_cache(maxsize=64)(self._read_host)     # its own, so that it goes when the view goes
+        self.mode = "case" if source.get("packages") else "engagement" if source.get("engagement") else "start" if source.get("start") else "host"
 
     # ---- one host -------------------------------------------------------
-    @lru_cache(maxsize=1)
-    def _evidence():
+    @cached_property
+    def evidence(self):
+        source = self.source
         if source.get("package"):
             ev, manifest = load_package(source["package"])
             ev.memory = source.get("memory") or {}
@@ -150,61 +161,62 @@ def create_app(source: dict | None = None):
                            wmi_path=source.get("wmi"))
         return ev, None, None
 
-    @lru_cache(maxsize=1)
-    def _single_payload():
-        ev, manifest, custody = _evidence()
+    @cached_property
+    def single(self) -> dict:
+        ev, manifest, custody = self.evidence
         return {**host_payload(ev, manifest, custody), "collect_memory": memory_lines(ev.host, manifest, "", ev.live_memory, ev.process_memory)}
 
     # ---- a case ---------------------------------------------------------
-    @lru_cache(maxsize=1)
-    def _case():
+    @cached_property
+    def case(self):
+        if self.source.get("case"):
+            return self.source["case"]
         from .correlate import open_case
-        return open_case(source["packages"], velociraptor=source.get("velociraptor"), vpn=source.get("vpn"), esxi=source.get("esxi"), linux=source.get("linux"), vcenter=source.get("vcenter"))
+        return open_case(self.source["packages"], **{k: self.source.get(k) for k in ("velociraptor", "vpn", "esxi", "linux", "vcenter")})
 
-    @lru_cache(maxsize=1)
-    def _campaign_payload():
+    @cached_property
+    def campaign(self) -> dict:
         from .report import _case_graph_svg
-        c = _case().campaign
+        c = self.case.campaign
         return {**c, "graph_svg": _case_graph_svg(c)}
 
-    @lru_cache(maxsize=1)
-    def _graph_payload():
+    @cached_property
+    def graph(self) -> dict:
         from .case_tools import build_case_graph
-        return build_case_graph(_case())
+        return build_case_graph(self.case)
 
-    @lru_cache(maxsize=1)
-    def _stack_payload():
+    @cached_property
+    def stack(self) -> dict:
         from .case_tools import case_rare_items
-        return case_rare_items(_case())
+        return case_rare_items(self.case)
 
-    @lru_cache(maxsize=1)
-    def _hunt_payload():
+    @cached_property
+    def hunt(self) -> dict:
         from .case_tools import case_hunt
-        return case_hunt(_case())
+        return case_hunt(self.case)
 
-    @lru_cache(maxsize=1)
-    def _targets_payload():
+    @cached_property
+    def targets(self) -> dict:
         from .case_tools import case_targets
-        return case_targets(_case())
+        return case_targets(self.case)
 
-    def _findings_payload():
+    def findings(self) -> dict:
         # read again each time: a review can be added while the console is open
         from .advice import advise
         from .blocklist import build
         from .casebook import register_of
-        folder, own, good, off = source.get("engagement"), "", None, []
+        folder, own, good, off = self.source.get("engagement"), "", None, []
         if folder:                      # the same list of known good things, and the same own domain, as the commands use
             from .engagement import UNKNOWN, kept_off, scope
             s = scope(folder)
-            off = kept_off(s, _case().campaign)
+            off = kept_off(s, self.case.campaign)
             own = (s["answers"].get("domain") or {}).get("value", "")
             own, good = "" if own == UNKNOWN else own, Path(folder) / "known-good.txt"
-        reg = register_of(_case(), folder)
-        return {"register": reg, "advice": advise(_case(), reg, off), "blocks": build(_case(), reg, good if good and good.exists() else None, own), "engagement": bool(folder)}
+        reg = register_of(self.case, folder)
+        return {"register": reg, "advice": advise(self.case, reg, off), "blocks": build(self.case, reg, good if good and good.exists() else None, own), "engagement": bool(folder)}
 
-    @lru_cache(maxsize=64)
-    def _host_view(name: str):
-        case = _case()
+    def _read_host(self, name: str):
+        case = self.case
         h = case.resolve_host(name)
         if not h:
             return None
@@ -214,80 +226,160 @@ def create_app(source: dict | None = None):
                             view.get("clock_text", ""),
                             corrected=bool(view.get("clock", {}).get("applied_seconds")))
 
-    def _host_page(name: str):
+    def host_page(self, name: str):
         # what must never be touched is read again each time: the answer can change while the console is open
-        payload = _host_view(name)
+        payload = self._host_view(name)
         if payload is None:
             return None
-        said, folder, ev = "", source.get("engagement"), _case().evidence[payload["host"]]
+        said, folder, ev = "", self.source.get("engagement"), self.case.evidence[payload["host"]]
         if folder:
             from .engagement import UNKNOWN, kept_off, scope
             s = scope(folder)
             asked = (s["answers"].get("exclude") or {}).get("value", UNKNOWN) != UNKNOWN
-            said = kept_off(s, _case().campaign).get(payload["host"], "") if asked else "not asked"
+            said = kept_off(s, self.case.campaign).get(payload["host"], "") if asked else "not asked"
         return {**payload, "collect_memory": memory_lines(payload["host"], payload["manifest"], said, ev.live_memory, ev.process_memory)}
 
-    def _need_case():
-        if not case_mode:
-            raise HTTPException(status_code=404, detail="not a case: start with --packages")
-
-    # ---- collecting memory at the push of a button (collecting.py says what guards it) ----
-    runs = source.get("runs") or collecting.Runs(source.get("out") or Path.cwd() / "afa-collections", source.get("collect", True))
-
-    def _only_here(request: Request, press: bool = False):
-        host = request.headers.get("host", "")
-        name = host.rsplit(":", 1)[0] if host.count(":") == 1 or host.startswith("[") and not host.endswith("]") else host
-        origin, peer = request.headers.get("origin"), request.client.host if request.client else ""
-        if peer not in ("127.0.0.1", "::1") or name.lower() not in collecting.LOOPBACK or (origin is not None and origin.lower() != f"http://{host}".lower()):
-            raise HTTPException(status_code=403, detail="Collecting works only from the computer on which the console runs.")
-        if press and not collecting.secrets.compare_digest(request.headers.get("x-afa-token", "").encode(), runs.token.encode()):
-            raise HTTPException(status_code=403, detail="This page is from an earlier start of the console. Load it again.")
-
-    def _asked_host(name: str) -> dict:
-        page = _host_page(name) if case_mode else _single_payload()
+    def asked_host(self, name: str) -> dict:
+        page = self.host_page(name) if self.mode == "case" else self.single if self.mode == "host" else None
         if page is None or name.lower() != str(page["host"]).lower():
             raise HTTPException(status_code=404, detail=f"unknown host: {name}")
         return page["collect_memory"]
 
+
+def create_app(source: dict | None = None):
+    source = source or {}
+    app = FastAPI(title="Air-Gapped Forensic Analyst", docs_url=None, redoc_url=None)
+    console = {"view": View(source)}          # replaced as a whole, never changed
+
+    if source.get("loopback"):                 # a web page that points its own name at this computer reads nothing either
+        @app.middleware("http")
+        async def _names(request: Request, call_next):
+            if not loopback_name(request.headers.get("host", "")):
+                return JSONResponse({"detail": "This console answers only to its own address."}, status_code=403)
+            return await call_next(request)
+    runs = source.get("runs") or collecting.Runs(source.get("out") or Path.cwd() / "afa-collections", source.get("collect", True))
+    gate, work = Gate(runs.token, runs.allowed), Work()
+
+    def _view(request: Request) -> View:
+        """What is open now. A page that still shows what was open before gets no answer: it would stand under the wrong case."""
+        view, seen = console["view"], request.headers.get("x-afa-opened", "")
+        if seen and seen != view.id:
+            raise HTTPException(status_code=409, detail="Something else was opened in this console since this page was loaded. Load the page again.", headers={"X-AFA-Stale": "1"})
+        return view
+
+    def _press(request: Request, what: str) -> View:
+        gate.change(request, what)
+        return _view(request)
+
+    def _need_case(request: Request) -> View:
+        if (view := _view(request)).mode != "case":
+            raise HTTPException(status_code=404, detail="not a case: open one first")
+        return view
+
+    def _show(got: dict) -> None:
+        kept = {k: source.get(k) for k in ("mode", "model")}
+        console["view"] = View({**kept, **got})
+
+    def _begin(title: str, do) -> dict:
+        try:
+            return work.start(title, do)
+        except Busy as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+
+    def _said(fn, *args):
+        """An expected failure as an answer in words."""
+        try:
+            return fn(*args)
+        except (ValueError, OSError) as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+
+    # ---- the start page: opening a case, a package or an engagement (gate.py says who may press) ----
+    @app.get("/api/console")
+    def console_state(request: Request):
+        gate.here(request, "Opening a case")
+        view = _view(request)
+        return {"token": gate.token, "allowed": gate.allowed, "mode": view.mode, "places": opening.places() if gate.allowed else [], "recent": opening.recent() if gate.allowed else [],
+                "sample": str(opening.SAMPLES) if opening.SAMPLES.is_dir() else ""}
+
+    @app.post("/api/folder")
+    def folder(request: Request, body: dict = Body(...)):
+        _press(request, "Looking into folders")
+        return _said(opening.look, body.get("path"), body.get("files") is True)
+
+    def _open(path: str, say, note: bool = True) -> dict:
+        got = opening.open_path(path, say)
+        if note:
+            opening.remember(path, got["kind"], got["case_id"])
+        _show(got)
+        return {"kind": got["kind"], "case_id": got["case_id"]}
+
+    @app.post("/api/open")
+    def open_(request: Request, body: dict = Body(...)):
+        _press(request, "Opening a case")
+        path = _said(opening._folder, body.get("path"))
+        return _begin(f"Opening {path.name or path}", lambda say: _open(str(path), say, path != opening.SAMPLES))
+
+    @app.post("/api/new")
+    def new(request: Request, body: dict = Body(...)):
+        _press(request, "Beginning an engagement")
+
+        def do(say):
+            return _open(str(opening.begin(body.get("folder"), str(body.get("case") or ""), str(body.get("customer") or ""))), say)
+        return _begin("Beginning the engagement", do)
+
+    @app.post("/api/forget")
+    def forget(request: Request):
+        _press(request, "Clearing the list")
+        _said(opening.forget)
+        return {"recent": opening.recent()}
+
+    @app.get("/api/work/{job}")
+    def follow(request: Request, job: str):
+        gate.here(request)
+        if not (s := work.state(job)):
+            raise HTTPException(status_code=404, detail="unknown work")
+        return s
+
+    # ---- collecting memory at the push of a button (collecting.py says what guards it) ----
     @lru_cache(maxsize=8)
-    def _collected(run: str, host: str):
-        path = runs.package(run, host)
-        if path is None:
-            return None
+    def _collected(run: str, path: Path):
         v = verify_package(path)
         ev, manifest = load_package(path, verify=False)     # a broken seal is shown, not hidden
         return {**host_payload(ev, manifest, {"ok": v["ok"], "files": v["files"]}), "run": {"id": run, "folder": str(path.parent), "collected_at": manifest.get("collected_at", "")}}
 
     @app.get("/api/collect")
     def collect_state(request: Request, host: str):
-        _only_here(request)
-        line = _asked_host(host)
+        gate.here(request, "Collecting")
+        line = _view(request).asked_host(host)
+        going = next((r for r in map(runs.state, list(runs._live)) if r["state"] in collecting.OPEN), None)
+        if going and runs._live[going["id"]]["job"]["case_id"] != line["case_id"]:       # said, and not followed on this case's pages
+            going = {"other_case": True, "host": going["host"]}
         return {"token": runs.token, "why_not": runs.why_not(), "target": line["target"], "here": runs.on_this_computer(line["host"]),
-                "finished": runs.finished(line["host"], line["case_id"]), "running": next((r for r in map(runs.state, list(runs._live)) if r["state"] in collecting.OPEN), None)}
+                "finished": runs.finished(line["host"], line["case_id"]), "running": going}
 
     @app.post("/api/collect")
     def collect_start(request: Request, body: dict = Body(...)):
-        _only_here(request, press=True)
+        gate.press(request, "Collecting")
         try:
-            return runs.start(_asked_host(str(body.get("host", ""))), str(body.get("check", "")), body.get("ask_account") is not False)
+            return runs.start(_view(request).asked_host(str(body.get("host", ""))), str(body.get("check", "")), body.get("ask_account") is not False)
         except collecting.Refused as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
 
     @app.get("/api/collect/{run}")
     def collect_follow(request: Request, run: str):
-        _only_here(request)
+        gate.here(request, "Collecting")
         if not (s := runs.state(run)):
             raise HTTPException(status_code=404, detail="unknown collection")
         return s
 
     @app.get("/api/collect/{run}/host/{name}")
     def collect_result(request: Request, run: str, name: str):
-        _only_here(request)
-        line = _asked_host(name)
-        payload = _collected(run, line["host"])
-        if payload is None:
+        gate.here(request, "Collecting")
+        line = _view(request).asked_host(name)
+        path = runs.package(run, line["host"], line["case_id"])
+        if path is None:
             raise HTTPException(status_code=404, detail="That collection has no package of this host.")
-        return {**payload, "collect_memory": line}
+        return {**_collected(run, path), "collect_memory": line}
 
     # ---- routes -----------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
@@ -296,87 +388,120 @@ def create_app(source: dict | None = None):
 
     @app.get("/api/mode")
     def mode():
-        if case_mode:
-            c = _case().campaign
-            return {"mode": "case", "case_id": c["case_id"], "hosts": [h["host"] for h in c["hosts"]],
-                    "entry_host": c["entry_host"]}
-        return {"mode": "host", "host": _evidence()[0].host}
+        view = console["view"]
+        out = {"mode": view.mode, "opened": view.id}
+        if view.mode == "case":
+            c = view.case.campaign
+            return {**out, "case_id": c["case_id"], "hosts": [h["host"] for h in c["hosts"]],
+                    "entry_host": c["entry_host"], "engagement": bool(view.source.get("engagement"))}
+        return {**out, "host": view.evidence[0].host} if view.mode == "host" else out
+
+    @app.get("/api/engagement")
+    def engagement(request: Request):
+        view = _view(request)
+        if not (folder := view.source.get("engagement")):
+            raise HTTPException(status_code=404, detail="no engagement is open")
+        from .engagement import requests, scope
+        s, r = _said(scope, folder), _said(requests, folder)
+        return {"case_id": s["case_id"], "customer": s["customer"], "started": s.get("started", ""), "folder": str(folder), "questions": len(s["questions"]), "open": s["open"],
+                "waiting": r["waiting"], "overdue": r["overdue"], "requests": r["count"], "problems": r["problems"], "problem": view.source.get("problem", "")}
 
     @app.get("/api/case")
-    def case():
-        if case_mode:   # the entry host's pages; /api/host/<name> for any other host
-            c = _case().campaign
-            return _host_page(c["entry_host"] or c["hosts"][0]["host"])
-        return _single_payload()
+    def case(request: Request):
+        view = _view(request)
+        if view.mode == "case":   # the entry host's pages; /api/host/<name> for any other host
+            c = view.case.campaign
+            return view.host_page(c["entry_host"] or c["hosts"][0]["host"])
+        if view.mode != "host":
+            raise HTTPException(status_code=404, detail="nothing is open yet")
+        return view.single
 
     @app.get("/api/campaign")
-    def campaign():
-        _need_case()
-        return _campaign_payload()
+    def campaign(request: Request):
+        return _need_case(request).campaign
 
     @app.get("/api/graph")
-    def graph():
-        _need_case()
-        return _graph_payload()
+    def graph(request: Request):
+        return _need_case(request).graph
 
     @app.get("/api/stack")
-    def rare():
-        _need_case()
-        return _stack_payload()
+    def rare(request: Request):
+        return _need_case(request).stack
 
     @app.get("/api/hunt")
-    def hunt():
-        _need_case()
-        return _hunt_payload()
+    def hunt(request: Request):
+        return _need_case(request).hunt
 
     @app.get("/api/targets")
-    def targets():
-        _need_case()
-        return _targets_payload()
+    def targets(request: Request):
+        return _need_case(request).targets
 
     @app.get("/api/findings")
-    def findings():
-        _need_case()
-        return _findings_payload()
+    def findings(request: Request):
+        return _need_case(request).findings()
 
     @app.get("/api/host/{name}")
-    def host(name: str):
-        _need_case()
-        payload = _host_page(name)
+    def host(request: Request, name: str):
+        payload = _need_case(request).host_page(name)
         if payload is None:
             raise HTTPException(status_code=404, detail=f"unknown host: {name}")
         return payload
 
     @app.post("/api/ask")
-    def ask(payload: dict):
+    def ask(request: Request, payload: dict):
         from .providers import CaseOfflinePlanner, LocalOllamaProvider, get_provider
+        view = _view(request)
         question = payload.get("question", "")
-        mode = source.get("mode", "offline")
-        if case_mode:
-            case_ = _case()
+        mode, model = view.source.get("mode") or "offline", view.source.get("model")
+        if view.mode not in ("case", "host"):
+            raise HTTPException(status_code=404, detail="nothing is open yet")
+        if view.mode == "case":
+            case_ = view.case
             host_name = case_.resolve_host(payload.get("host") or "")
             if mode not in ("offline", "local"):
                 return {"text": "Questions about a case run offline or against a local model; "
                                 "cloud mode is not offered for a case.", "grounded": False,
                         "tool_calls": []}
             if host_name:   # a question asked on one host's pages is about that host
-                provider = get_provider(mode, source.get("model"))
+                provider = get_provider(mode, model)
                 ans = provider.investigate(question, case_.evidence[host_name])
             elif mode == "local":
-                ans = LocalOllamaProvider(model=source.get("model") or "llama3.1").investigate_case(
+                ans = LocalOllamaProvider(model=model or "llama3.1").investigate_case(
                     question, case_)
             else:
                 ans = CaseOfflinePlanner().investigate(question, case_)
         else:
-            ev, _, _ = _evidence()
-            provider = get_provider(mode, source.get("model"))
-            ans = provider.investigate(question, ev)
+            provider = get_provider(mode, model)
+            ans = provider.investigate(question, view.evidence[0])
         return {"text": ans.text, "grounded": ans.grounded,
                 "tool_calls": [{"name": c.name, "args": c.args} for c in ans.tool_calls]}
 
     return app
 
 
-def serve(source: dict | None = None, host: str = "127.0.0.1", port: int = 8420):
+def serve(source: dict | None = None, host: str = "127.0.0.1", port: int = 8420, open_page: bool = False):
+    """Port 0 takes a free one. With `open_page` the page opens in this computer's browser once the console answers."""
+    import socket
     import uvicorn
-    uvicorn.run(create_app(source), host=host, port=port, log_level="warning")
+    sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
+    if sys.platform != "win32":             # on Windows this option would let two programs share the port
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((host, port))
+    except OSError:
+        if not open_page:
+            raise
+        sock.bind((host, 0))                # started by a double click: any free port will do
+    sock.listen(128)                        # from here on the address answers, so the browser cannot come too early
+    port = sock.getsockname()[1]
+    here = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host)       # "every address" is none that a browser can open
+    address = f"http://{f'[{here}]' if ':' in here else here}:{port}/"
+    print(f"\n  Air-Gapped Forensic Analyst: {address}\n  Close this window, or press Ctrl+C in it, to stop.\n", flush=True)
+    if open_page:
+        import threading
+        import webbrowser
+        threading.Thread(target=webbrowser.open, args=(address,), daemon=True).start()     # a browser in a terminal would not come back
+    try:
+        uvicorn.Server(uvicorn.Config(create_app({**(source or {}), "loopback": host.lower() in LOOPBACK}), log_level="warning")).run(sockets=[sock])
+    except KeyboardInterrupt:               # how a person stops it
+        pass

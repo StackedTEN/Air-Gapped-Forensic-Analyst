@@ -2,6 +2,16 @@
 
 Newest entry first.
 
+## 2026-12-24: starting without a command (v3.2, items 1 and 2)
+
+- **A single package opens as a case of one host** from the start page, not as the one-host view of `--package`. Other evidence can then come beside it, and the findings and the engagement work for it too.
+- **What is open is replaced as a whole.** A tab that still shows the case from before gets no answers and says so. Otherwise a question asked under one case's name would be answered from another.
+- **A manifest that names no files is refused**, by the command line too. Nothing checked used to count as verified, so any program's own `manifest.json` passed.
+- **On this computer only, the console answers only to its own address**, for reading too. A web page that points its name at 127.0.0.1 could read a case before.
+- **A collection that the button brought is shown only in the case it was made for.**
+- **The start files offer to download what is missing and ask first.** That is one question instead of a line to copy. AFA's parts go into `.venv` beside it.
+- **The sample case is not remembered** under "Opened lately".
+
 ## 2026-12-23: the console runs the whole tool, on every kind of host
 
 - **The owner's order:** the console controls the complete functionality, the Collect button works for Linux and the other machines too, it looks professional, and the colors stay.

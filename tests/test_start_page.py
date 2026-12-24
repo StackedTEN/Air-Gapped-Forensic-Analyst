@@ -365,7 +365,8 @@ class TestInABrowser:
             if phone:
                 page.click("#menubtn")
             page.click("#nav [data-v=s_start]")
-            page.wait_for_selector("#lately [data-open]")
+            page.wait_for_selector("#start [data-place]")
+            assert not page.query_selector("#lately")                # the sample is no case of anybody's
             assert not page.errors and not other.errors
         finally:
             server.should_exit = True

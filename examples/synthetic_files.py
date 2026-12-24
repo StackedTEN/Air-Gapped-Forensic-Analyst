@@ -281,3 +281,22 @@ def build_srum(network: list[dict] | None, usage: list[dict], state: int = 3) ->
     if network is not None:
         tables["{973F5D5C-1D90-4944-BE8E-24B94231A174}"] = (_NET, net)
     return build_ese(tables, state)
+
+
+# ---- the change journal (USN_RECORD_V2), as the collector saves it ----
+USN = {"create": 0x100, "delete": 0x200, "extend": 0x2, "overwrite": 0x1, "old": 0x1000, "new": 0x2000, "close": 0x80000000}
+
+
+def build_usn(rows: list[dict]) -> bytes:
+    """Records one after the other. A row: name, ref and parent as (number, sequence), and with `ts` (ISO, UTC) also reason (keys of USN) and usn. Without `ts` it is a folder of the folder list."""
+    from datetime import datetime, timezone
+    out = b""
+    for r in rows:
+        raw = r["name"].encode("utf-16-le")
+        when = 0
+        if r.get("ts"):
+            when = int((datetime.fromisoformat(r["ts"].replace("Z", "+00:00")) - datetime(1601, 1, 1, tzinfo=timezone.utc)).total_seconds()) * 10_000_000 + 1234567
+        size = (60 + len(raw) + 7) & ~7
+        number = lambda x: x[0] | x[1] << 48     # noqa: E731
+        out += (struct.pack("<IHHQQqqIIIIHH", size, 2, 0, number(r["ref"]), number(r["parent"]), r.get("usn", 0), when, sum(USN[k] for k in r.get("reason", ())), 0, 0, 0x10 if r.get("folder") else 0x20, len(raw), 60) + raw).ljust(size, b"\0")
+    return out

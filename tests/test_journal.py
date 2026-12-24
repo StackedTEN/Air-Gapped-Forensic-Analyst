@@ -353,13 +353,18 @@ class TestAcrossTheTool:
         assert [c.name for c in a.tool_calls] == ["file_journal"] and "C:\\Users\\Public\\enc.exe" in a.text and "What this cannot show" in a.text
         page = render_html([a], ev)
         assert "<h2>File system journal</h2>" in page and "svcsync.exe" in page
-        assert "<h2>File system journal</h2>" not in render_html([a], load_package(PKG)[0])
+        without = load_package(PKG)[0]
+        assert "-JournalSeconds 0" in render_html([a], without)
+        without.journal = {}
+        assert "<h2>File system journal</h2>" not in render_html([a], without)
         body = TestClient(create_app({"package": PKG, "journal": load(VELO)})).get("/api/case").json()
         assert body["journal"]["present"] and "change journal records 3,204" in json.dumps(body["back_half"]["encryption"])
 
     def test_in_a_case_it_goes_to_the_host_it_names_and_is_swept(self, tmp_path):
         case = open_case(CASE, velociraptor="examples/sample-velociraptor")
-        assert case.evidence["DB-02"].journal and not case.evidence["WEB-01"].journal
+        assert case.evidence["DB-02"].journal["host"] == "DB-02" and case.evidence["WEB-01"].journal.get("own")
+        note = file_journal(case.evidence["DB-02"])["note"]
+        assert "was not read" not in note                       # the package left both drives out, and the collection has both
         hits = case_find_indicator(case, "enc.exe")["items"]
         assert {h["artifact"] for h in hits} == {"Collection-DB-02.zip"} and hits[0]["host"] == "DB-02"
         stray = collection(tmp_path, [usn("a", ["CLOSE"])], host="ELSEWHERE", name="s.zip")
@@ -483,7 +488,7 @@ class TestOurOwnCollectorsJournal:
         assert "raw/UsnJrnl_C.bin" in [h["artifact"] for h in case_find_indicator(case, "evil.exe")["items"]]
         ok = CliRunner().invoke(app, ["journal", "--package", str(tmp_path / "db-02")])
         assert ok.exit_code == 0 and "evil.exe" in ok.output
-        assert CliRunner().invoke(app, ["journal", "--package", PKG]).exit_code == 1            # neither has one
+        assert CliRunner().invoke(app, ["journal", "--package", PKG]).exit_code == 1            # it was left out there, and none is given
 
     def test_changes_that_are_only_counted_still_set_the_reach(self, tmp_path):
         rows = [rec("a.txt", 0x2, at=T0 - timedelta(days=2)), rec("evil.exe", 0x200, parent=(41, 1)), rec("a.txt", 0x80000002, at=T0 + timedelta(hours=1))]

@@ -1,5 +1,9 @@
 # Owner actions
 
+- **Let the scheduled task reach the public demo.** `StackedTEN/Air-Gapped-Forensic-Analyst-Demo` was not given to this scheduled session, so the demo still shows the console from before v3.2. Cost: none. About five minutes. Deadline: none, but until then the demo looks older than the tool.
+  1. Open a new chat on claude.ai and ask Claude to add both repositories, `StackedTEN/air-gapped-forensic-analyst` and `StackedTEN/Air-Gapped-Forensic-Analyst-Demo`. A running scheduled session cannot add one itself.
+  2. In that chat, ask Claude to replace this scheduled task with a new one that has both.
+- **Try the start file once on your own Windows computer.** Cost: none. Ten minutes. Deadline: none. Double-click `Start-AFA.cmd`, open the sample case, and begin an engagement in a folder outside this repository. GitHub's Windows machine starts the file on every change, but nobody has clicked through it on a real desktop. Report what was unclear.
 - **Run the lab check (ready, not done yet).** Only you can: it needs two or three Windows hosts of your own that reach each other over WinRM. The guide is [docs/lab-check.md](../lab-check.md). Cost: none if you have somewhere to run them (the Windows Server evaluation editions are free). Allow about an hour. Deadline: none, and nothing waits on it.
   The collector is now a folder of files that belong together: copy all of `collector/`. Add `-LiveMemorySeconds 120 -ProcessMemorySeconds 300` if you want the memory checks too.
   1. Prepare each host (guide, steps 1 and 2).

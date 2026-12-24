@@ -1,7 +1,7 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.15.0",
+  "collector_version": "2.17.0",
   "live_memory_sha256": "",
   "process_memory_sha256": "",
   "profile": "quick",
@@ -46,15 +46,19 @@
       "192.0.2.40"
     ],
     "account": "OPS\\ir-collector",
-    "started_at": "2026-05-02T10:29:00Z",
-    "finished_at": "2026-05-02T10:31:00Z",
+    "started_at": "2026-05-02T10:28:00Z",
+    "finished_at": "2026-05-02T10:30:40Z",
     "parameters": {
       "profile": "quick",
       "case_id": "IR-2026-045",
       "days": 7,
       "max_events": 2000,
-      "raw_logs": false,
-      "throttle_limit": 16
+      "raw_logs": true,
+      "throttle_limit": 16,
+      "file_scan_seconds": 120,
+      "journal_seconds": 0,
+      "live_memory_seconds": 0,
+      "process_memory_seconds": 0
     }
   },
   "warnings": [],
@@ -155,6 +159,24 @@
       "denied_items": 0,
       "method": "",
       "detail": ""
+    },
+    {
+      "source": "change journal",
+      "location": "fixed drives",
+      "state": "skipped",
+      "count": 0,
+      "denied_items": 0,
+      "method": "",
+      "detail": "-JournalSeconds 0"
+    },
+    {
+      "source": "memory dump files",
+      "location": "files of 1 MiB or more, and by name",
+      "state": "read",
+      "count": 0,
+      "denied_items": 0,
+      "method": "",
+      "detail": "6 of 6 files opened for their first bytes, 0.4 s; not reached: 0, could not be opened: 0, not on this disk as a whole (cloud files, container layers) and so not opened: 0"
     }
   ],
   "raw_logs_staging": {
@@ -211,18 +233,23 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "1C2C0A856FBB0B6C3EF1F5F7177E2C1A7C67A9A3FE23867D50EA73D233302774",
+      "sha256": "42E09F8E0C9A7EDE6C23889CF47A881815F8D0AABDDF6964E16AABA6CF0A2C96",
       "count": 1
     },
     {
       "name": "file_scan.json",
-      "sha256": "5F13D17A714E8449FF4B83981460EAE95166834B484C97D8CD5E0C2B93558D91",
+      "sha256": "220B5BFEDAE11E7F79B026902C7AB3F3C437CF508764DD918166A0C30BF71CEA",
       "count": 1
     },
     {
       "name": "transfer_tools.json",
       "sha256": "169BD6AD93DDB1BFF3234523DD5664DDF63D28293F3AA92CCFDCB1C6E4879CBC",
       "count": 1
+    },
+    {
+      "name": "journal.json",
+      "sha256": "4F53CDA18C2BAA0C0354BB5F9A3ECBE5ED12AB4D8E11BA873C2F11161202B945",
+      "count": 0
     },
     {
       "name": "raw/Amcache.hve",

@@ -1,7 +1,7 @@
 {
   "case_id": "IR-2026-045",
   "operator": "T.Nelson",
-  "collector_version": "2.15.0",
+  "collector_version": "2.17.0",
   "live_memory_sha256": "",
   "process_memory_sha256": "",
   "profile": "quick",
@@ -48,14 +48,45 @@
       "case_id": "IR-2026-045",
       "days": 7,
       "max_events": 2000,
-      "raw_logs": false,
-      "throttle_limit": 16
+      "raw_logs": true,
+      "throttle_limit": 16,
+      "file_scan_seconds": 120,
+      "journal_seconds": 120,
+      "live_memory_seconds": 0,
+      "process_memory_seconds": 0
     }
   },
   "warnings": [],
   "channel_counts": {},
   "raw_logs": [],
-  "raw_files": [],
+  "raw_files": [
+    {
+      "name": "raw/UsnJrnl_C.bin",
+      "sha256": "727D0010010EF5ED7BE6A85701382CC100556AEDC1B4B2098D2B809B57E3BD5D",
+      "source_sha256": "727D0010010EF5ED7BE6A85701382CC100556AEDC1B4B2098D2B809B57E3BD5D",
+      "size": 4480,
+      "match": true,
+      "error": "",
+      "exported_at": "2026-05-02T10:30:20Z",
+      "note": "synthetic (examples/synthetic_files.py)",
+      "source": "change journal",
+      "method": "volume query",
+      "path": "C:"
+    },
+    {
+      "name": "raw/Folders_C.bin",
+      "sha256": "6C3D5A0EBC895F6AE8F397BE733B41E51F6D69507272F1E1671942E6547554B8",
+      "source_sha256": "6C3D5A0EBC895F6AE8F397BE733B41E51F6D69507272F1E1671942E6547554B8",
+      "size": 448,
+      "match": true,
+      "error": "",
+      "exported_at": "2026-05-02T10:30:20Z",
+      "note": "synthetic (examples/synthetic_files.py)",
+      "source": "change journal",
+      "method": "volume query",
+      "path": "C: folder names"
+    }
+  ],
   "sources": [
     {
       "source": "prefetch",
@@ -92,6 +123,24 @@
       "denied_items": 0,
       "method": "file read",
       "detail": ""
+    },
+    {
+      "source": "change journal",
+      "location": "C:",
+      "state": "read",
+      "count": 1,
+      "denied_items": 0,
+      "method": "volume query",
+      "detail": ""
+    },
+    {
+      "source": "memory dump files",
+      "location": "files of 1 MiB or more, and by name",
+      "state": "read",
+      "count": 0,
+      "denied_items": 0,
+      "method": "",
+      "detail": "6 of 6 files opened for their first bytes, 0.4 s; not reached: 0, could not be opened: 0, not on this disk as a whole (cloud files, container layers) and so not opened: 0"
     }
   ],
   "raw_logs_staging": {
@@ -153,18 +202,35 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "1C8B77614BFD4FE3CE82B1891E2A9E9E3B21587D2DC235E3617C3BAC6D196CBA",
+      "sha256": "077724A725876FB384E28CCB50DEC7B089C0AE70B8BE171384682D17655FA033",
       "count": 1
     },
     {
       "name": "file_scan.json",
-      "sha256": "A3FC901ADCCABA9117425CB32BF489DDBEBD498B1CF679D6B551A3781B935CB8",
+      "sha256": "3DF8DA0C20CD6A6270E13DF91E5019469DE734EB5DC038219BB3B7A125B9B2FE",
       "count": 1
     },
     {
       "name": "transfer_tools.json",
       "sha256": "4F53CDA18C2BAA0C0354BB5F9A3ECBE5ED12AB4D8E11BA873C2F11161202B945",
       "count": 0
+    },
+    {
+      "name": "journal.json",
+      "sha256": "4B721E458A149A9C2A17F6EA6BA38D264F9465D3DF96C79D52727348A5291436",
+      "count": 1
+    },
+    {
+      "name": "raw/UsnJrnl_C.bin",
+      "sha256": "727D0010010EF5ED7BE6A85701382CC100556AEDC1B4B2098D2B809B57E3BD5D",
+      "count": 0,
+      "raw": true
+    },
+    {
+      "name": "raw/Folders_C.bin",
+      "sha256": "6C3D5A0EBC895F6AE8F397BE733B41E51F6D69507272F1E1671942E6547554B8",
+      "count": 0,
+      "raw": true
     }
   ]
 }

@@ -175,6 +175,12 @@
       "guid": "{0CCE9211-69AE-11D9-BED3-505054503030}",
       "setting": "Success",
       "value": "1"
+    },
+    {
+      "subcategory": "Kernel Object",
+      "guid": "{0CCE921F-69AE-11D9-BED3-505054503030}",
+      "setting": "No Auditing",
+      "value": "0"
     }
   ],
   "process_command_line": true,
@@ -235,6 +241,67 @@
       "denied_items": 0,
       "method": "",
       "detail": ""
+    },
+    {
+      "source": "change journal",
+      "location": "fixed drives",
+      "state": "skipped",
+      "count": 0,
+      "denied_items": 0,
+      "method": "",
+      "detail": "-JournalSeconds 0"
+    },
+    {
+      "source": "memory dump files",
+      "location": "files of 1 MiB or more, and by name",
+      "state": "read",
+      "count": 0,
+      "denied_items": 0,
+      "method": "",
+      "detail": "6 of 6 files opened for their first bytes, 0.4 s; not reached: 0, could not be opened: 0, not on this disk as a whole (cloud files, container layers) and so not opened: 0"
     }
-  ]
+  ],
+  "lsass_guard": {
+    "settings": [
+      {
+        "key": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa",
+        "state": "read",
+        "values": {}
+      },
+      {
+        "key": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\WDigest",
+        "state": "read",
+        "values": {}
+      },
+      {
+        "key": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\lsass.exe",
+        "state": "absent",
+        "values": {}
+      },
+      {
+        "key": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit\\lsass.exe",
+        "state": "absent",
+        "values": {}
+      },
+      {
+        "key": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SilentProcessExit",
+        "state": "absent",
+        "values": {}
+      },
+      {
+        "key": "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps",
+        "state": "absent",
+        "values": {}
+      },
+      {
+        "key": "HKLM\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalDumps\\lsass.exe",
+        "state": "absent",
+        "values": {}
+      }
+    ],
+    "asr_rules": [],
+    "security_services_running": [],
+    "readers": [],
+    "readers_left_out": 0
+  }
 }

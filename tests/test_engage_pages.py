@@ -288,6 +288,82 @@ class TestTheRest:
         assert t["first"] == "" and name not in [x["target"] for x in t["items"]] and name in [x["target"] for x in t["left_out"]]
 
 
+    def test_the_hunt_and_the_rare_items_of_one_host(self, whole):
+        from afa.case_tools import case_hunt, case_rare_items
+        case = open_case(CASE)
+        assert whole.get("/api/hunt", params={"host": "WEB-01"}).json()["count"] == case_hunt(case, host="WEB-01")["count"]
+        assert whole.get("/api/stack", params={"kind": "service", "host": "DB-02"}).json()["items"] == json.loads(json.dumps(case_rare_items(case, kind="service", host="DB-02")["items"]))
+        for path in ("/api/hunt?host=NOPE", "/api/stack?kind=nonsense"):
+            assert whole.get(path).status_code == 404
+
+    def test_known_good_things_leave_the_block_list(self, whole):
+        blocked = [x["value"] for x in whole.get("/api/findings").json()["blocks"]["block"]]
+        assert blocked and whole.post("/api/known-good", json={"text": blocked[0]}).status_code == 200
+        assert whole.get("/api/known-good").json()["text"] == blocked[0] + "\n" and blocked[0] not in [x["value"] for x in whole.get("/api/findings").json()["blocks"]["block"]]
+        assert whole.post("/api/known-good", json={"text": ""}).json() == {"text": ""} and not (whole.folder / "known-good.txt").exists()
+
+    def test_what_is_no_known_good_thing_is_named(self, whole):
+        for bad in ("203.0.113.45,203.0.113.99", "svc_backup", "# only a comment", "10.0.0.0/8\nbackup.exe"):
+            r = whole.post("/api/known-good", json={"text": bad})
+            assert r.status_code == 409 and "one hash, address, network or site" in r.json()["detail"], bad
+        assert not (whole.folder / "known-good.txt").exists() and whole.post("/api/known-good", json={"text": "10.0.0.0/8\n2001:db8::/32\nour.example  # ours"}).status_code == 200
+
+    def test_a_change_of_that_list_ends_a_sign_off(self, whole):
+        reg = lambda: whole.get("/api/findings").json()["register"]     # noqa: E731
+        for f in reg()["items"]:
+            whole.post("/api/review", json={"finding": f["id"], "digest": f["digest"], "decision": "confirmed", "reason": "read"})
+        assert whole.post("/api/sign-off", json={"understood": True, "state": reg()["state"]}).status_code == 200 and reg()["signed"]
+        whole.post("/api/known-good", json={"text": "198.51.100.7"})
+        assert not reg()["signed"]
+
+    def test_ones_own_domains_find_more_hosts(self, whole):
+        ask = lambda text: whole.post("/api/targets", json={"indicators": text}).json()     # noqa: E731
+        assert "not a clean result" in ask("own-intel.example")["looked"] and "no domain among them" in ask("203.0.113.9")["looked"]
+        case = open_case(CASE)
+        case.evidence["DC-01"].dns_server = {"rows": [{"name": "www.own-intel.example", "client": "192.0.2.77", "first": "2026-05-02T09:00:00Z", "last": "2026-05-02T09:00:00Z", "count": 2, "ref": "dns.log line 1",
+                                                       "file": "dns.log", "line": 1, "type": "A"}], "days": [], "files": ["dns.log"], "confirmed": True, "unread": 0, "cut": 0, "queries": 1}
+        c = at(None, source={"packages": str(CASE), "case": case})
+        before = {t["target"] for t in c.get("/api/targets").json()["items"]}
+        r = c.post("/api/targets", json={"indicators": "own-intel.example"}).json()
+        assert "192.0.2.77" not in before and "192.0.2.77" in {t["target"] for t in r["items"]} and "log of DC-01" in r["looked"]
+        whole.post("/api/scope", json={"answers": {"exclude": "none"}})
+        assert write(whole, "targets", indicators="own-intel.example")["state"] == "done"
+        assert "own-intel.example" in (whole.folder / "next" / "indicators.txt").read_text()
+
+    def test_every_vpn_session_is_there(self, desk, tmp_path):  # noqa: F811
+        from test_vpn import asa_session
+        assert desk.get("/api/vpn").json() == {"count": 0, "rows": []}
+        (tmp_path / "asa.log").write_text("\n".join(asa_session()) + "\n")
+        assert finish(desk, desk.post("/api/evidence", json={"kind": "vpn", "paths": [str(tmp_path / "asa.log")], "zone": "UTC", "year": "2026"}))["state"] == "done"
+        r = desk.get("/api/vpn").json()
+        assert r["count"] == len(r["rows"]) > 0 and all(x["user"] and "asa.log line" in x["source"] for x in r["rows"])
+
+
+class TestTheLatestChoiceCounts:
+    def test_a_slow_answer_never_stands_under_another_hosts_name(self, browser):  # noqa: F811
+        server, url = _serve({"packages": str(CASE)})
+        try:
+            page = _open(browser, url, 1280)
+            held = []
+            for what, box, pick in (("hunt", "#hunt", "#hunt-host"), ("stack", "#rare", "#rare-host")):
+                page.route(re.compile(rf"/api/{what}\?.*host=WEB-01"), lambda route: held.append(route))
+                page.click(f"#nav [data-v={'c_hunt' if what == 'hunt' else 'c_rare'}]")
+                page.wait_for_selector(f"{box} .callout")
+                page.select_option(pick, "WEB-01")
+                page.wait_for_timeout(200)
+                page.select_option(pick, "DC-01")
+                page.wait_for_selector(f"{box} .callout")
+                page.evaluate("s => { document.querySelector(s).firstElementChild.id = 'drawn-for-dc'; }", box)
+                assert len(held) == 1
+                with page.expect_response(re.compile("host=WEB-01")):
+                    held.pop().continue_()
+                page.wait_for_timeout(400)
+                assert page.query_selector("#drawn-for-dc") and page.input_value(pick) == "DC-01", what        # nothing was drawn over it
+            assert not page.errors
+        finally:
+            server.should_exit = True
+
+
 class TestAWholeCaseWithTheMouse:
     def test_from_the_start_page_to_a_signed_report(self, browser, tmp_path):  # noqa: F811
         """Only clicks and typing into fields: no command, no path on a command line, no script beside the page's own."""

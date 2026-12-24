@@ -1,6 +1,6 @@
 # AFA build plan
 
-Version 2, 2026-12-23. This plan covers everything after v2.8. Everything up to v3.1 is built. v3.2 to v3.6 are the owner's order of 2026-12-23: the console runs the whole tool, and collects from Linux and the other machines too. `CLAUDE.md` is the engineering contract and wins wherever the two disagree.
+Version 2, 2026-12-23. This plan covers everything after v2.8. Everything up to v3.2 is built. v3.2 to v3.6 are the owner's order of 2026-12-23: the console runs the whole tool, and collects from Linux and the other machines too. `CLAUDE.md` is the engineering contract and wins wherever the two disagree.
 
 ## 1. Goal
 

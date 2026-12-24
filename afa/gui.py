@@ -152,6 +152,7 @@ class View:
     def __init__(self, source: dict):
         self.source, self.id = source, secrets.token_hex(6)
         self._host_view = lru_cache(maxsize=64)(self._read_host)     # its own, so that it goes when the view goes
+        self.stack, self.hunt = lru_cache(maxsize=32)(self._read_stack), lru_cache(maxsize=32)(self._read_hunt)
         self.mode = "case" if source.get("packages") else "engagement" if source.get("engagement") else "start" if source.get("start") else "host"
 
     # ---- one host -------------------------------------------------------
@@ -212,28 +213,27 @@ class View:
         from .case_tools import build_case_graph
         return build_case_graph(self.case)
 
-    @cached_property
-    def stack(self) -> dict:
+    def _read_stack(self, kind: str, host: str) -> dict:
         from .case_tools import case_rare_items
-        return case_rare_items(self.case)
+        return case_rare_items(self.case, kind=kind or None, host=host or None)
 
-    @cached_property
-    def hunt(self) -> dict:
+    def _read_hunt(self, host: str) -> dict:
         from .case_tools import case_hunt
-        return case_hunt(self.case)
+        return case_hunt(self.case, host=host or None)
 
     @cached_property
     def _targets(self) -> dict:
         from .case_tools import case_targets
         return case_targets(self.case)
 
-    def targets(self) -> dict:
-        folder = self.source.get("engagement")
+    def targets(self, domains: tuple = ()) -> dict:
+        from .targets import find_targets
+        folder, every = self.source.get("engagement"), find_targets(self.case, list(domains)) if domains else self._targets
         if not folder:
-            return self._targets
+            return every
         from .engagement import scope           # read again each time: what must not be touched can change
-        r, first = results.targets_of(self.case, scope(folder))
-        return {**self._targets, "items": r["items"], "count": r["count"], "left_out": r.get("left_out", []), "first": first}
+        r, first = results.targets_of(self.case, scope(folder), domains)
+        return {**every, "items": r["items"], "count": r["count"], "left_out": r.get("left_out", []), "first": first}
 
     def findings(self) -> dict:
         # read again each time: a review can be added while the console is open
@@ -302,6 +302,18 @@ def create_app(source: dict | None = None):
         if seen and seen != view.id:
             raise HTTPException(status_code=409, detail="Something else was opened in this console since this page was loaded. Load the page again.", headers={"X-AFA-Stale": "1"})
         return view
+
+    def _network(v: str) -> bool:
+        import ipaddress
+        try:
+            return "/" in v and bool(ipaddress.ip_network(v, strict=False))
+        except ValueError:
+            return False
+
+    def _found(r: dict) -> dict:
+        if r.get("error"):
+            raise HTTPException(status_code=404, detail=str(r["error"]))
+        return r
 
     def _press(request: Request, what: str) -> View:
         gate.change(request, what)
@@ -798,13 +810,55 @@ def create_app(source: dict | None = None):
     def graph(request: Request):
         return _need_case(request).graph
 
+    @app.post("/api/targets")
+    def targets_with(request: Request, body: dict = Body(...)):
+        """The same list, with the domains of the person's own indicators looked for as well. Writes nothing."""
+        _press(request, "Looking for hosts")
+        given = _said(_indicators, body)
+        view, domains = _need_case(request), tuple(i["value"] for i in given if i["type"] == "domain")
+        logs = sorted(h for h, ev in view.case.evidence.items() if ev.dns_server)
+        said = ("There was no domain among them, so nothing more could be looked for." if not domains else
+                f"Looked for {len(domains)} domain(s) in the DNS server log of {', '.join(logs)}." if logs else
+                "No host of this case brought a DNS server log, so nobody can say from here who asked for them. That is not a clean result.")
+        return {**_said(view.targets, domains), "looked": said}
+
+    @app.get("/api/vpn")
+    def vpn_sessions(request: Request):
+        rows = (_need_case(request).source.get("vpn") or {}).get("sessions") or []
+        keep = ("user", "vendor", "public_ip", "assigned_ip", "start", "stated", "end", "end_stated", "ended", "note")
+        return {"count": len(rows), "rows": [{**{k: s.get(k, "") for k in keep}, "source": s["sources"][0]} for s in rows[:2000]]}
+
+    @app.get("/api/known-good")
+    def known_good(request: Request):
+        p = _engagement(request) / "known-good.txt"
+        return {"text": _said(p.read_text, "utf-8") if p.exists() else ""}
+
+    @app.post("/api/known-good")
+    def known_good_set(request: Request, body: dict = Body(...)):
+        text = str(body.get("text") or "")
+
+        def do(view, folder):
+            from .intel import parse_intel
+            if len(text) > 2_000_000:
+                raise ValueError("That list is too long for the page.")
+            odd = [i["value"] for i in parse_intel(text.splitlines()) if i["type"] not in ("ipv4", "ipv6", "domain", "url", "sha256", "sha1", "md5") and not _network(i["value"])]
+            if odd or text.strip() and not parse_intel(text.splitlines()):
+                raise ValueError("Write one hash, address, network or site on a line. This is none: " + (", ".join(x[:60] for x in odd[:5]) or "the whole text"))
+            p = folder / "known-good.txt"
+            if text.strip():
+                p.write_text(text.replace("\r\n", "\n").strip() + "\n", encoding="utf-8", newline="\n")
+            else:
+                p.unlink(missing_ok=True)
+            return {"text": p.read_text("utf-8") if p.exists() else ""}
+        return _write(request, "Changing the list of known good things", do)
+
     @app.get("/api/stack")
-    def rare(request: Request):
-        return _need_case(request).stack
+    def rare(request: Request, kind: str = "", host: str = ""):
+        return _found(_need_case(request).stack(kind, host))
 
     @app.get("/api/hunt")
-    def hunt(request: Request):
-        return _need_case(request).hunt
+    def hunt(request: Request, host: str = ""):
+        return _found(_need_case(request).hunt(host))
 
     @app.get("/api/targets")
     def targets(request: Request):

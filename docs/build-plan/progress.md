@@ -1,6 +1,25 @@
 # Progress
 
-Newest entry first. **Next: v3.2, item 1** (the map of every command and its page). v2.9 to v3.1 are built. What needs the owner is in `owner-actions.md`.
+Newest entry first. **Next: v3.3, item 1** (the Collect page). v2.9 to v3.2 are built. What needs the owner is in `owner-actions.md`.
+
+## 2026-12-24: v3.2, the console runs the whole tool
+
+- **No command line is needed any more.** A double click starts AFA and opens a start page. From there a case is opened or begun, evidence is added, the customer's questions are answered, findings are reviewed and signed off, and every report is written. A browser test does a whole case that way with the mouse.
+- **What arrives is hashed first**, then checked, then the case is read again with it. What cannot be used stays in the register and changes nothing.
+- **The page and the command write the same files.** One module makes them for both, and a test compares them.
+- **The collection button** takes several hosts, the days, budgets and lists you choose, and a memory image of this computer. Stop ends the work and takes the collector's folder off the hosts first.
+- **"What runs" and "who answers" have their place.** A model can be chosen only when it runs on this computer.
+- **The sample case** shows how LSASS was protected, the search for dumps and the change journal, so the Memory page no longer reads as if half of it were missing.
+- **Fixed on the way:** a folder with any program's own `manifest.json` counted as a verified package. A web page that pointed its name at this computer could read an open case. A local model's questions followed the computer's proxy settings. All three are closed.
+- **Tests:** 2303, with PowerShell and Chromium. Four fresh reviews found more than 40 points, a dozen of them serious. All are fixed, or their limit is stated.
+
+Known limits:
+
+- Nobody has clicked through the start file on a real Windows desktop yet. GitHub's Windows machine starts it on every change.
+- The memory image button was tried with a stand-in for the collector only. The collector's own capture is tested on Windows.
+- A second collection of a host that is in the case cannot be added yet. That is v3.3.
+- A host report or brief that a model writes is only on the command line.
+- The public demo still shows the console from before v3.2: its repository was not given to this session.
 
 ## 2026-12-23, asked for by the owner: the plan goes on
 

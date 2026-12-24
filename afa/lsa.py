@@ -14,7 +14,7 @@ from .livemem import _in_windows, _low, _rows
 
 LIMITS = ["These are the packages Windows is told to load. LSASS was not asked what it has loaded, and its memory was not read.",
           "A package added while Windows was running, without a registry entry, does not show."]
-NOT_READ = "The packages LSASS loads were not collected on this host (collector 2.13 or later reads them), so nothing is said about them."
+NOT_READ = "The packages LSASS loads were not collected on this host, so nothing is said about them. A new collection of this host brings them."
 
 
 def lsa_packages(ev) -> dict:

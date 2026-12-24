@@ -206,6 +206,19 @@ class TestTheRunner:
         given = json.loads((Path(s["folder"]) / "given.json").read_text())
         assert given["computer"] == nasty and given["case_id"] == nasty and not mark.exists()
 
+    def test_it_finds_the_collector_beside_itself(self, tmp_path, monkeypatch, package):
+        """As the console starts it: without being told where the collector is."""
+        beside = tmp_path / "collector"
+        beside.mkdir()
+        shutil.copy(collecting.COLLECTOR / collecting.RUNNER, beside)
+        shutil.copy("tests/lab/stand_in_collector.ps1", beside / "Invoke-AfaCollect.ps1")
+        by_script(tmp_path, monkeypatch, package)
+        monkeypatch.setattr(collecting, "COLLECTOR", beside)
+        monkeypatch.setattr(collecting, "powershell", lambda: SHELL)
+        runs = Runs(tmp_path / "out", ready=lambda: "")
+        s = end(runs, runs.start(LINE, "map", False, local=False)["id"])
+        assert s["state"] == "done", s
+
     def test_what_the_collector_warns_of_is_the_reason(self, tmp_path, monkeypatch):
         runs = by_script(tmp_path, monkeypatch, AFA_TEST_FAILS=1)
         s = end(runs, runs.start(LINE, "read", False, local=False)["id"])

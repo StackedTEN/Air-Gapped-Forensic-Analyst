@@ -12,8 +12,10 @@
 #>
 param(
   [Parameter(Mandatory = $true)] [string]$Job,
-  [string]$Collector = (Join-Path $PSScriptRoot 'Invoke-AfaCollect.ps1')
+  [string]$Collector
 )
+# not as the parameter's default: Windows PowerShell 5.1 does not know $PSScriptRoot there yet
+if (-not $Collector) { $Collector = Join-Path $PSScriptRoot 'Invoke-AfaCollect.ps1' }
 $ErrorActionPreference = 'Stop'
 $folder = Split-Path -Parent (Resolve-Path -LiteralPath $Job).ProviderPath
 $utf8 = New-Object System.Text.UTF8Encoding($false)

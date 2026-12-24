@@ -2,6 +2,17 @@
 
 Newest entry first.
 
+## 2026-12-24: the engagement from the page (v3.2, items 3 to 6)
+
+- **Adding evidence needs an engagement**, because the register has to live somewhere. A case without one begins it on the same page.
+- **What cannot be used is recorded all the same**, because it arrived. It does not settle its request.
+- **A second package of one host is refused** until v3.3 can read two collections of one host as one.
+- **Nothing is added when `sources.json` names something else than what is open**, or when the case behind it could not be read. The file is written whole, so it would lose what is not on the screen.
+- **A sign-off is refused when anything changed since the page was loaded.** A name stands under what the person saw.
+- **Two results are new:** the ATT&CK map as CSV and a brief as Word and PDF. The command line has no options for them.
+- **Host reports from a case are on the case's clock**, those from `afa report --package` on the host's own.
+- **The page's reports answer by the fixed rules only.** A model can still write them through the command.
+
 ## 2026-12-24: starting without a command (v3.2, items 1 and 2)
 
 - **A single package opens as a case of one host** from the start page, not as the one-host view of `--package`. Other evidence can then come beside it, and the findings and the engagement work for it too.

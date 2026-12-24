@@ -82,6 +82,8 @@ def intake(paths: list[str | Path], register: str | Path, case_id: str = "", rec
         if not item.exists():
             raise FileNotFoundError(f"not found: {item}")
         custody = _package_custody(item)
+        # a folder of packages: each of them is checked by itself
+        inside = {c.name: _package_custody(c) for c in item.iterdir()} if item.is_dir() and custody is None else {}
         base = item if item.is_dir() else item.parent
         for f in _files_of(item):
             entry = {
@@ -90,7 +92,7 @@ def intake(paths: list[str | Path], register: str | Path, case_id: str = "", rec
                 "path": str(f.resolve()), "size": f.stat().st_size, "sha256": _sha256(f),
                 "received_from": received_from, "received_via": received_via, "note": note,
                 "recorded_by": recorded_by,
-                "package_custody": custody,
+                "package_custody": custody or inside.get(f.relative_to(base).parts[0]) if inside else custody,
             }
             new.append(entry)
     with LOCK:                      # hashing can take an hour. Only the chain itself has to be written by one at a time

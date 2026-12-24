@@ -212,6 +212,14 @@ def _settings(ev) -> dict[str, dict]:
     return {_low(s.get("key")).rsplit("\\currentversion\\", 1)[-1].removeprefix("hklm\\"): (s.get("values") if isinstance(s.get("values"), dict) else {}) for s in _rows(_guard(ev).get("settings"))}
 
 
+def _drives_unread(ev) -> bool:
+    """Is there a drive whose journal the package could not read, and that no collection beside it covers?"""
+    have = {str(d.get("drive")).upper() for d in _rows((ev.journal.get("journal") or {}).get("drives"))}
+    rows = [r for r in coverage.source_rows(ev) if r.get("source") == "change journal" and r.get("state") not in ("read", "absent")]
+    # a row for "fixed drives" says that none was tried, and what was given beside it is all there is
+    return any(re.fullmatch(r"[A-Za-z]:", str(r.get("location") or "")) and str(r["location"]).upper() not in have or bool(ev.journal.get("own")) for r in rows)
+
+
 def _missing(ev, search: dict) -> list[str]:
     """What this host did not record or the collection did not reach, and what it would have shown."""
     from .sysmon import present
@@ -252,7 +260,7 @@ def _missing(ev, search: dict) -> list[str]:
         out.append(f"The signatures of {_num(_guard(ev).get('readers_left_out'))} program(s) that opened LSASS were not checked.")
     if not ((getattr(ev, "journal", None) or {}).get("journal") or {}).get("records"):
         out.append("There is no change journal to show a dump that was deleted or renamed.")
-    elif ev.journal.get("own") and coverage.source_state(ev, "change journal") not in ("read", coverage.NOT_COLLECTED):
+    elif _drives_unread(ev):
         out.append("The change journal was not read whole on every drive, so a deleted dump can be missing.")
     capped = [c for c in coverage.event_rows(ev) if c["capped"] and (c["event_id"] in (4656, 4663) or c["event_id"] in (10, 11, 23, 26) and "sysmon" in _low(c["log"]))]
     if capped:

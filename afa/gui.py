@@ -303,6 +303,13 @@ def create_app(source: dict | None = None):
             raise HTTPException(status_code=409, detail="Something else was opened in this console since this page was loaded. Load the page again.", headers={"X-AFA-Stale": "1"})
         return view
 
+    def _network(v: str) -> bool:
+        import ipaddress
+        try:
+            return "/" in v and bool(ipaddress.ip_network(v, strict=False))
+        except ValueError:
+            return False
+
     def _found(r: dict) -> dict:
         if r.get("error"):
             raise HTTPException(status_code=404, detail=str(r["error"]))
@@ -808,7 +815,12 @@ def create_app(source: dict | None = None):
         """The same list, with the domains of the person's own indicators looked for as well. Writes nothing."""
         _press(request, "Looking for hosts")
         given = _said(_indicators, body)
-        return _said(_need_case(request).targets, tuple(i["value"] for i in given if i["type"] == "domain"))
+        view, domains = _need_case(request), tuple(i["value"] for i in given if i["type"] == "domain")
+        logs = sorted(h for h, ev in view.case.evidence.items() if ev.dns_server)
+        said = ("There was no domain among them, so nothing more could be looked for." if not domains else
+                f"Looked for {len(domains)} domain(s) in the DNS server log of {', '.join(logs)}." if logs else
+                "No host of this case brought a DNS server log, so nobody can say from here who asked for them. That is not a clean result.")
+        return {**_said(view.targets, domains), "looked": said}
 
     @app.get("/api/vpn")
     def vpn_sessions(request: Request):
@@ -827,8 +839,11 @@ def create_app(source: dict | None = None):
 
         def do(view, folder):
             from .intel import parse_intel
-            if len(text) > 2_000_000 or text.strip() and not parse_intel(text.splitlines()):
-                raise ValueError("That list names nothing AFA knows: write one hash, address, network or site on a line.")
+            if len(text) > 2_000_000:
+                raise ValueError("That list is too long for the page.")
+            odd = [i["value"] for i in parse_intel(text.splitlines()) if i["type"] not in ("ipv4", "ipv6", "domain", "url", "sha256", "sha1", "md5") and not _network(i["value"])]
+            if odd or text.strip() and not parse_intel(text.splitlines()):
+                raise ValueError("Write one hash, address, network or site on a line. This is none: " + (", ".join(x[:60] for x in odd[:5]) or "the whole text"))
             p = folder / "known-good.txt"
             if text.strip():
                 p.write_text(text.replace("\r\n", "\n").strip() + "\n", encoding="utf-8", newline="\n")

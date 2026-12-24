@@ -48,8 +48,12 @@
       "case_id": "IR-2026-045",
       "days": 7,
       "max_events": 2000,
-      "raw_logs": false,
-      "throttle_limit": 16
+      "raw_logs": true,
+      "throttle_limit": 16,
+      "file_scan_seconds": 120,
+      "journal_seconds": 120,
+      "live_memory_seconds": 0,
+      "process_memory_seconds": 0
     }
   },
   "warnings": [],
@@ -128,6 +132,15 @@
       "denied_items": 0,
       "method": "volume query",
       "detail": ""
+    },
+    {
+      "source": "memory dump files",
+      "location": "files of 1 MiB or more, and by name",
+      "state": "read",
+      "count": 0,
+      "denied_items": 0,
+      "method": "",
+      "detail": "6 of 6 files opened for their first bytes, 0.4 s; not reached: 0, could not be opened: 0, not on this disk as a whole (cloud files, container layers) and so not opened: 0"
     }
   ],
   "raw_logs_staging": {
@@ -189,7 +202,7 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "54E07D2F4379B7E5474C8D96577ED1B17B289E0FB0308C6D4204643879AB63FC",
+      "sha256": "077724A725876FB384E28CCB50DEC7B089C0AE70B8BE171384682D17655FA033",
       "count": 1
     },
     {

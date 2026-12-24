@@ -314,3 +314,13 @@ def test_the_sample_case_shows_a_whole_answer_and_no_line_names_a_version():
             assert not [m for m in r["missing"] if "was not read whole" in m], host
     text = "".join(Path(f"afa/{n}.py").read_text(encoding="utf-8") for n in ("lsass", "lsa", "volatile", "journal", "livemem", "procmem"))
     assert "or later reads" not in text and "or later makes" not in text
+
+
+def test_a_drive_that_nobody_read_stays_said(tmp_path):
+    """A collection beside the package covers C: only, and the package could not read D:."""
+    from afa.package import load_package
+    e = load_package("examples/sample-case/db-02")[0]
+    e.coverage["sources"] = [s for s in e.coverage["sources"] if s["source"] != "change journal"] + [{"source": "change journal", "location": d, "state": s, "detail": ""} for d, s in (("C:", "read"), ("D:", "denied"))]
+    for drives, said in ((["C:"], True), (["C:", "D:"], False)):
+        e.journal = {"journal": {"records": 5, "dumps": [], "drives": [{"drive": d} for d in drives]}}
+        assert any("not read whole on every drive" in m for m in lsass_dump(e)["missing"]) is said, drives

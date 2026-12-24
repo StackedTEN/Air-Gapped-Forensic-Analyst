@@ -636,8 +636,9 @@ function huntHtml(s){
     <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
 }
 async function wireHunt(){
-  const box=$("#hunt"), draw=async()=>{ let s; try{ s=await apiJson("/api/hunt?host="+encodeURIComponent(only("hunt-host"))); }catch(e){ box.textContent="Could not load the hunt."; return; }
-    if(box.isConnected) box.innerHTML=huntHtml(s); };
+  const box=$("#hunt"), draw=async()=>{ const host=only("hunt-host"); box.textContent="Comparing the hosts\u2026"; let s=null; try{ s=await apiJson("/api/hunt?host="+encodeURIComponent(host)); }catch(e){}
+    if(!box.isConnected||host!==only("hunt-host")) return;          // another host was chosen in the meantime
+    if(s) box.innerHTML=huntHtml(s); else box.textContent="Could not load the hunt."; };
   $("#hunt-host").addEventListener("change",draw); draw();
 }
 const only=id=>($("#"+id)||{}).value||"";
@@ -1087,7 +1088,7 @@ async function wireAnswerer(){
   const pick=$("#who-answers"); if(pick) pick.addEventListener("change",async()=>{ const [mode,model]=JSON.parse(pick.value); try{ await press("/api/answerer",{mode,model}); }catch(e){ wrong($("#who-say"),e.message,"It stays as it was."); return; } wireAnswerer(); });
 }
 async function wireVpn(){
-  const box=$("#vpn-all"); let s; try{ s=await apiJson("/api/vpn"); }catch(e){ return; }
+  const box=$("#vpn-all"); let s; try{ s=await apiJson("/api/vpn"); }catch(e){ if(box&&box.isConnected) box.textContent="Could not load the sessions."; return; }
   if(!box||!box.isConnected||!s.count) return;
   box.innerHTML=`<details class="byhand"><summary>Every session in the logs (${s.count})</summary>${s.count>s.rows.length?`<p>The first ${s.rows.length} are shown.</p>`:""}<table><thead><tr><th>Start</th><th>User</th><th>From</th><th>Inside address</th><th>Until</th><th>Source</th></tr></thead><tbody>${s.rows.map(r=>`<tr><td>${esc(r.start||r.stated+" (as written)")}</td><td>${esc(r.user)}<br>${esc(r.vendor)}</td><td>${esc(r.public_ip||"?")}</td><td>${esc(r.assigned_ip||"not in the log")}</td><td>${esc(r.end||(r.ended?r.end_stated+" (as written)":"not in the log"))}${r.note?`<br>${esc(r.note)}`:""}</td><td>${esc(r.source)}</td></tr>`).join("")}</tbody></table></details>`;
 }
@@ -1105,9 +1106,10 @@ async function wireVerify(){
 async function wireTargets(own){
   const box=$("#targets"); let s;
   if(own===undefined){ let c=null; try{ c=await theConsole(); }catch(e){}
-    if(c&&c.allowed&&$("#targets-own")){ $("#targets-own").innerHTML=`<details class="byhand" style="margin:0 0 16px"><summary>Look for your own indicators too</summary><label class="field" style="margin-top:8px">One on a line<small>A host that asked DNS for one of these domains joins the list. The file with the list gets them all.</small><textarea id="tg-list" rows="3" spellcheck="false"></textarea></label><div class="acts"><button class="btn quiet" id="tg-go">Look again</button>${ENGAGED?`<button class="btn quiet" id="tg-file">Write the lists</button>`:""}</div><div id="tg-say"></div></details>`;
+    if(c&&c.allowed&&$("#targets-own")){ $("#targets-own").innerHTML=`<details class="byhand" style="margin:0 0 16px"><summary>Look for your own indicators too</summary><label class="field" style="margin-top:8px">One on a line<small>When a DNS server's log was collected, the machines that asked it for one of these domains join the list. The file with the list gets every indicator.</small><textarea id="tg-list" rows="3" spellcheck="false"></textarea></label><div class="acts"><button class="btn quiet" id="tg-go">Look again</button>${ENGAGED?`<button class="btn quiet" id="tg-file">Write the lists</button>`:""}</div><div id="tg-say"></div></details>`;
       $("#tg-go").addEventListener("click",()=>wireTargets($("#tg-list").value)); if($("#tg-file")) $("#tg-file").addEventListener("click",()=>writeResult({id:"targets",indicators:$("#tg-list").value},$("#tg-say"))); } }
-  try{ s=own?await press("/api/targets",{indicators:own}):await apiJson("/api/targets"); }catch(e){ if(own) wrong($("#tg-say"),e.message); else box.textContent="Could not load the list."; return; }
+  if($("#tg-say")) $("#tg-say").innerHTML="";
+  try{ s=own?await press("/api/targets",{indicators:own}):await apiJson("/api/targets"); if(s.looked&&$("#tg-say")) $("#tg-say").innerHTML=`<p class="subnote" style="margin:10px 0 0">${esc(s.looked)}</p>`; }catch(e){ if(own) wrong($("#tg-say"),e.message); else box.textContent="Could not load the list."; return; }
   if(!box.isConnected) return;
   const rec=x=>`<div class="fp">${esc(x.text)} ${esc(x.evidence)}</div>`;
   const item=(t,n)=>`<div class="find"><div class="ft"><b>${n+1}. ${esc(t.target)}</b> ${t.is_address?"no name known":esc(t.addresses.join(", "))}</div>
@@ -1150,13 +1152,16 @@ async function wireFindings(){
     const y=window.scrollY; if(box.isConnected){ await wireFindings(); window.scrollTo(0,y); } };
   box.querySelectorAll("[data-say-it]").forEach(x=>x.addEventListener("click",()=>{ const r=x.closest(".review"); decide("/api/review",{finding:r.dataset.f,digest:r.dataset.d,decision:x.dataset.sayIt,reason:r.querySelector("[data-why]").value},r.querySelector("[data-said]")); }));
   const good=$("#good-box"); if(good){ good.addEventListener("toggle",async()=>{ if(good.open&&!good.dataset.read) try{ $("#good-list").value=(await apiJson("/api/known-good")).text; good.dataset.read=1; }catch(e){ wrong($("#good-say"),e.message); } });
-    $("#good-go").addEventListener("click",()=>good.dataset.read&&decide("/api/known-good",{text:$("#good-list").value},$("#good-say"))); }
+    $("#good-go").addEventListener("click",()=>good.dataset.read?decide("/api/known-good",{text:$("#good-list").value},$("#good-say")):wrong($("#good-say"),"The list as it is could not be loaded, so it is not written over. Load the page again.","Nothing was saved.")); }
   const ok=$("#sign-ok"); if(ok){ ok.addEventListener("change",()=>{ $("#sign-go").disabled=!ok.checked; }); $("#sign-go").addEventListener("click",()=>decide("/api/sign-off",{understood:ok.checked,state:g.state,note:$("#sign-note").value},$("#sign-say"))); }
 }
 async function wireRare(again){
   const box=$("#rare"); let s;
   if(!again) ["rare-host","rare-kind"].forEach(i=>$("#"+i).addEventListener("change",()=>wireRare(true)));
-  try{ s=await apiJson(`/api/stack?host=${encodeURIComponent(only("rare-host"))}&kind=${only("rare-kind")}`); }catch(e){ box.textContent="Could not load the comparison."; return; }
+  const chosen=()=>`host=${encodeURIComponent(only("rare-host"))}&kind=${only("rare-kind")}`, asked=chosen(); box.textContent="Comparing the hosts\u2026";
+  try{ s=await apiJson("/api/stack?"+asked); }catch(e){}
+  if(!box.isConnected||asked!==chosen()) return;                     // something else was chosen in the meantime
+  if(!s){ box.textContent="Could not load the comparison."; return; }
   if(!box.isConnected) return;
   const scope=s.kinds.map(k=>`<span class="chip">${esc(k.kind)}: ${k.distinct} different across ${esc(k.groups.map(g=>`${g.n} of ${g.of} ${g.role==="role not recorded"?"with no recorded role":g.role+(g.of===1?"":"s")}${g.too_small?" (too few)":""}`).join(", "))}</span>`).join("");
   const item=r=>`<div class="find"><div class="ft"><span class="tag ext">lead</span> ${esc(r.statement)}</div>

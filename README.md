@@ -637,9 +637,9 @@ Next, in this order:
 
 Shipped in v3.2, the console runs the whole tool:
 
-- **No command line needed.** AFA starts with a double click, opens or begins a case, takes evidence into it, and goes through every step of an engagement up to the signed report. Every command has its page (`afa/console_map.py`), and the page and the command write the same files.
+- **No command line needed.** AFA starts with a double click, opens or begins a case, takes evidence into it, and goes through every step of an engagement up to the signed report. What each command does has its page, and the page and the command write the same files. `afa/console_map.py` lists them, with the few that only make sense in a terminal and the two where a model can write the text only from the command line.
 - **What arrives is hashed first**, then checked, then the case is read again with it. What cannot be used stays in the register and changes nothing.
-- **The collection button** takes several hosts, every choice of the collector, and a memory image of this computer. Stop cleans up on the hosts.
+- **The collection button** takes several hosts, the window, budgets and lists you choose, and a memory image of this computer. Stop cleans up on the hosts.
 - **A local model stays local.** Questions go through no proxy and follow no redirect, and the models that Ollama would hand on to its cloud are refused.
 
 Shipped in v3.1, the engagement:

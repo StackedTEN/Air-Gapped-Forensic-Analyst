@@ -360,7 +360,7 @@ class TestReportAndConsole:
         page = render_html([], ev, map_attack(ev))
         assert "raw/SRUDB.dat" in page and "amcache: denied" in page and "Access to the path is denied." in page
         clean = load_package(f"{CASE_DIR}/db-02")[0]
-        assert "the operator left it out" in render_html([], clean, map_attack(clean))         # its change journal: not asked for is said too
+        assert "-JournalSeconds 0" in render_html([], clean, map_attack(clean))         # its change journal: not asked for is said too
         clean.coverage["sources"] = [s for s in clean.coverage["sources"] if s["state"] == "read"]
         assert "Sources that were not read in full" not in render_html([], clean, map_attack(clean))
 

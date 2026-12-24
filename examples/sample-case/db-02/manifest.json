@@ -46,15 +46,19 @@
       "192.0.2.40"
     ],
     "account": "OPS\\ir-collector",
-    "started_at": "2026-05-02T10:29:00Z",
-    "finished_at": "2026-05-02T10:31:00Z",
+    "started_at": "2026-05-02T10:28:00Z",
+    "finished_at": "2026-05-02T10:30:40Z",
     "parameters": {
       "profile": "quick",
       "case_id": "IR-2026-045",
       "days": 7,
       "max_events": 2000,
-      "raw_logs": false,
-      "throttle_limit": 16
+      "raw_logs": true,
+      "throttle_limit": 16,
+      "file_scan_seconds": 120,
+      "journal_seconds": 0,
+      "live_memory_seconds": 0,
+      "process_memory_seconds": 0
     }
   },
   "warnings": [],
@@ -158,21 +162,21 @@
     },
     {
       "source": "change journal",
-      "location": "C:",
+      "location": "fixed drives",
       "state": "skipped",
       "count": 0,
       "denied_items": 0,
-      "method": "volume query",
-      "detail": "the operator left it out (-JournalSeconds 0)"
+      "method": "",
+      "detail": "-JournalSeconds 0"
     },
     {
-      "source": "change journal",
-      "location": "D:",
-      "state": "skipped",
+      "source": "memory dump files",
+      "location": "files of 1 MiB or more, and by name",
+      "state": "read",
       "count": 0,
       "denied_items": 0,
-      "method": "volume query",
-      "detail": "the operator left it out (-JournalSeconds 0)"
+      "method": "",
+      "detail": "6 of 6 files opened for their first bytes, 0.4 s; not reached: 0, could not be opened: 0, not on this disk as a whole (cloud files, container layers) and so not opened: 0"
     }
   ],
   "raw_logs_staging": {
@@ -229,7 +233,7 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "1F368D5107FC73A044D6BABB1250DE481FDA90E87D04A213BFA72FBE86DAA5CE",
+      "sha256": "42E09F8E0C9A7EDE6C23889CF47A881815F8D0AABDDF6964E16AABA6CF0A2C96",
       "count": 1
     },
     {
@@ -244,8 +248,8 @@
     },
     {
       "name": "journal.json",
-      "sha256": "3394BD5F83D7E4B5738A503FA7CE1382D23512E1F801536C8BBCDF155C69EB92",
-      "count": 2
+      "sha256": "4F53CDA18C2BAA0C0354BB5F9A3ECBE5ED12AB4D8E11BA873C2F11161202B945",
+      "count": 0
     },
     {
       "name": "raw/Amcache.hve",

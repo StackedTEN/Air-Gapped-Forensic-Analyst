@@ -354,7 +354,7 @@ class TestAcrossTheTool:
         page = render_html([a], ev)
         assert "<h2>File system journal</h2>" in page and "svcsync.exe" in page
         without = load_package(PKG)[0]
-        assert "the operator left it out" in render_html([a], without)
+        assert "-JournalSeconds 0" in render_html([a], without)
         without.journal = {}
         assert "<h2>File system journal</h2>" not in render_html([a], without)
         body = TestClient(create_app({"package": PKG, "journal": load(VELO)})).get("/api/case").json()

@@ -606,7 +606,7 @@ def journal(host: str) -> tuple[list, dict]:
     at the first collection, and examples/sample-velociraptor brings it."""
     from synthetic_files import build_usn
     if host == "DB-02":
-        return [{"drive": d, "state": "skipped", "detail": "the operator left it out (-JournalSeconds 0)", "file": "", "folders_file": ""} for d in ("C:", "D:")], {}
+        return [], {}
     top, users, public, temp = (5, 5), (40, 1), (41, 1), (44, 1)
     folders = [("Users", users, top), ("Public", public, users), ("Windows", (43, 1), top), ("Temp", temp, (43, 1)), ("jdoe", (45, 1), users), ("Downloads", (46, 1), (45, 1))]
     rows, n = [], 0
@@ -716,7 +716,8 @@ def write_package(host: str, files: dict, dirname: str) -> None:
     files.update(more)
     drives, copied = journal(host)
     files["journal.json"], raw = drives, {**raw, **copied}
-    sources = sources + [_src("change journal", d["drive"], d["state"], 0 if d["state"] == "skipped" else 1, d["detail"], "volume query") for d in drives]
+    sources = sources + ([_src("change journal", d["drive"], d["state"], 1, d["detail"], "volume query") for d in drives] or [_src("change journal", "fixed drives", "skipped", 0, "-JournalSeconds 0")])
+    sources += [_src("memory dump files", "files of 1 MiB or more, and by name", "read", 0, "6 of 6 files opened for their first bytes, 0.4 s; not reached: 0, could not be opened: 0, not on this disk as a whole (cloud files, container layers) and so not opened: 0")]
     files["coverage.json"]["sources"] = sources
     files["coverage.json"]["lsass_guard"] = lsass_guard(host)
     files["coverage.json"]["audit_policy"].append({"subcategory": "Kernel Object", "guid": "{0CCE921F-69AE-11D9-BED3-505054503030}", "setting": "No Auditing", "value": "0"})
@@ -753,10 +754,11 @@ def write_package(host: str, files: dict, dirname: str) -> None:
         "clock": _clock(host),
         # who collected, from where: the collector's own session, set aside by the analyzer
         "collection": {"method": "winrm", "workstation": "OPS-WS-04", "workstation_ips": ["192.0.2.40"],
-                       "account": "OPS\\ir-collector", "started_at": "2026-05-02T10:29:00Z",
-                       "finished_at": "2026-05-02T10:31:00Z",
+                       "account": "OPS\\ir-collector", "started_at": "2026-05-02T10:28:00Z" if host == "DB-02" else "2026-05-02T10:29:00Z",     # db-02 in a run of its own, without its change journal
+                       "finished_at": "2026-05-02T10:30:40Z" if host == "DB-02" else "2026-05-02T10:31:00Z",
                        "parameters": {"profile": "quick", "case_id": "IR-2026-045", "days": 7,
-                                      "max_events": 2000, "raw_logs": False, "throttle_limit": 16}},
+                                      "max_events": 2000, "raw_logs": True, "throttle_limit": 16, "file_scan_seconds": 120, "journal_seconds": 0 if host == "DB-02" else 120,
+                                      "live_memory_seconds": 120 if host == "WEB-01" else 0, "process_memory_seconds": 300 if host == "WEB-01" else 0}},
         "warnings": [], "channel_counts": {},
         "raw_logs": [], "raw_files": raw_files, "sources": sources,
         "raw_logs_staging": {"mode": "off", "target_path": "", "removed": None,

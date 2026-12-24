@@ -26,31 +26,46 @@ MOST_EVENTS = 1_000_000     # of each kind, the same limit as on the page
 WINDOW, CAP, GONE = "window", "cap", "gone"
 
 
+def _what(r: dict) -> str:
+    return KEY.get((r["event_id"], "sysmon" in str(r["log"]).lower()), "")
+
+
 def key_rows(ev) -> list[dict]:
-    """The coverage rows of those records that could be read at all."""
-    return [r for r in _coverage.event_rows(ev) if (r["event_id"], "sysmon" in str(r["log"]).lower()) in KEY and not r["error"]]
+    """The coverage rows of those records, without the logs that the host does not have. `unread` marks a row that brought nothing because of an error."""
+    rows = [r for r in _coverage.event_rows(ev) if _what(r) and "not found" not in r["error"]]
+    return [{**r, "unread": bool(r["error"]) and not (r["read"] and timeutil.parse(r["complete_back_to"]))} for r in rows]
 
 
-def _held_from(ev, log: str) -> str:
-    """The oldest record that the host's own log still had at the newest collection ('' when it was not noted)."""
-    row = next((x for x in (ev.coverage or {}).get("logs") or [] if isinstance(x, dict) and str(x.get("log") or "").lower() == log.lower()), {})
-    return str(row.get("oldest_record") or "") if timeutil.parse(row.get("oldest_record")) else ""
+def _ahead(clock: dict, start: str) -> int:
+    """How many seconds the host's clock was ahead of the case's when `start` was: coverage is written in the host's own time."""
+    each = clock.get("measurements") or []
+    m = next((x for x in each if timeutil.key(x["collection"]) >= timeutil.key(start)), each[-1] if each else clock)
+    return int(m.get("applied_seconds") or 0) if clock.get("measured") else 0
 
 
-def late(ev, start: str) -> list[dict]:
-    """The records that were read whole only from a time after `start`: {what, begins, why, read}."""
-    out, at = [], timeutil.key(start)
+def late(ev, start: str, clock: dict) -> list[dict]:
+    """The records that were read whole only from a time after `start`: {what, begins, why, read, capped}. `start` and `begins` are on the case's clock."""
+    out, at, off = [], timeutil.key(start), -_ahead(clock, start)
+    noted = {str(x.get("log") or "").lower() for x in (ev.coverage or {}).get("logs") or [] if isinstance(x, dict) and timeutil.parse(x.get("oldest_record"))}
     for r in key_rows(ev):
-        held = _held_from(ev, str(r["log"]))
-        begins = r["begins"] or max((t for t in (r["complete_back_to"], held or r["oldest_read"]) if timeutil.parse(t)), key=timeutil.key, default="")
-        if not begins or timeutil.key(begins) < at:
+        if r["unread"]:
             continue
-        window = r["window_start"] if timeutil.parse(r["window_start"]) else ""
-        # a log whose own beginning was not noted, read for a window that covers the attack, and with nothing before it: it holds no more
-        gone = timeutil.key(held) >= at if held else bool(window) and timeutil.key(window) < at and bool(timeutil.parse(r["oldest_read"])) and timeutil.key(r["oldest_read"]) >= at
+        held = timeutil.shift(_coverage.held_from(ev.coverage, r), off)
+        sure = str(r["log"]).lower() in noted or r["event_id"] in (4624, 4688, 1)       # a kind that is written all the time shows where its log begins
+        back = timeutil.shift(r["complete_back_to"], off)
+        begins = timeutil.shift(r["begins"], off) or max((t for t in (back, held if sure else "") if timeutil.parse(t)), key=timeutil.key, default="")
+        if not begins or timeutil.key(begins) < at or not sure and r["complete"] and timeutil.key(back) < at:
+            continue
+        window = timeutil.shift(r["window_start"], off) if timeutil.parse(r["window_start"]) else ""
+        gone = sure and bool(timeutil.parse(held)) and timeutil.key(held) >= at and (str(r["log"]).lower() in noted or bool(window) and timeutil.key(window) < at)
         why = GONE if gone else CAP if window and timeutil.key(window) < at else WINDOW
-        out.append({"what": KEY[(r["event_id"], "sysmon" in str(r["log"]).lower())], "begins": begins, "why": why, "read": r["read"], "capped": not r["complete"]})
+        out.append({"what": _what(r), "begins": begins, "why": why, "read": r["read"], "capped": not r["complete"]})
     return out
+
+
+def unread(ev) -> list[str]:
+    """Those records that this host has and that no collection could read, with the reason."""
+    return [f"{_what(r)} ({r['error'].rstrip('.')})" for r in key_rows(ev) if r["unread"]]
 
 
 def _day(ts: str, back: int) -> str:
@@ -68,7 +83,9 @@ def again(case) -> dict:
         if not h["compromised"] or not timeutil.parse(h["attack_start"]):
             continue
         ev, start = case.evidence[h["host"]], h["attack_start"]
-        short = late(ev, start)
+        short = late(ev, start, h["clock"])
+        if closed := unread(ev):
+            cannot.append({"host": h["host"], "reason": f"its records of {' and of '.join(closed)} could not be read. It takes an account that may read them"})
         helped = [x for x in short if x["why"] != GONE]
         if lost := [x for x in short if x["why"] == GONE]:
             cannot.append({"host": h["host"], "reason": f"its log of {' and of '.join(x['what'] for x in lost)} itself begins later than the attack there ({start}), so a new collection cannot bring more. Older records are only in a backup or in a central log store"})
@@ -80,13 +97,13 @@ def again(case) -> dict:
         wanted = max((x["read"] for x in helped if x["capped"]), default=0)
         # the count was made for a shorter window: a longer one holds more in proportion
         days = window["days"] if type(window["days"]) is int and window["days"] > 0 else 0
-        made = timeutil.parse(str(ev.host_meta.get("collected_at") or "") or (h["manifest"].get("collected_at") or ""))
+        made = timeutil.parse(h["manifest"].get("collected_at"))
         asked = max(1.0, (made - timeutil.parse(since)).total_seconds() / 86400 / days) if made and days else 1.0
         events = min(MOST_EVENTS, max(had, int(wanted * ROOM * asked))) if wanted else had
         if all(x["why"] == CAP for x in helped) and events <= had:
             cannot.append({"host": h["host"], "reason": f"its log holds more records than {MOST_EVENTS:,} of one kind, which is the most a collection keeps"})
             continue
-        more.append({"host": h["host"], "target": str((ev.collection or {}).get("target") or "") or h["host"], "since": since, "max_events": events, "attack_start": start, "collections": max(1, len(ev.collections)),
+        more.append({"host": h["host"], "target": str((ev.collection or {}).get("target") or "") or h["host"], "since": since, "max_events": events, "days_before": days, "more_events": events > had, "domain": str((ev.host_meta or {}).get("domain") or ""), "ips": h["ips"], "attack_start": start, "collections": max(1, len(ev.collections)),
                      "reason": f"the attack shows there from {start}, and " + ", ".join(f"{x['what']} were read whole only from {x['begins']}" for x in helped)})
     return {"again": more, "cannot": cannot}
 

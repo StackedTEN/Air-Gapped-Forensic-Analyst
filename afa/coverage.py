@@ -51,6 +51,16 @@ def _complete_back_to(row: dict) -> str:
     return row.get("complete_since") or ""
 
 
+def held_from(cover: dict, row: dict) -> str:
+    """The oldest record that the host's own log still had, as the collection noted it. Without that note: the oldest one of any kind that was read
+    from this log, because a rare kind of record says nothing about how far the log goes back."""
+    log = str(row.get("log") or "").lower()
+    noted = next((x.get("oldest_record") for x in cover.get("logs") or [] if isinstance(x, dict) and str(x.get("log") or "").lower() == log), "")
+    if timeutil.parse(noted):
+        return str(noted)
+    return timeutil.earliest(str(r.get("oldest_read") or "") for r in cover.get("events") or [] if isinstance(r, dict) and str(r.get("log") or "").lower() == log)
+
+
 def event_rows(ev) -> list[dict]:
     """Per event ID: whether the window was fully read, and where full coverage stopped.
 

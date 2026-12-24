@@ -88,7 +88,7 @@ Windows asks for the account in a window of its own, and the console never sees 
 | Analyze | Everything collected so far is read as one case. That gives the indicators and the machines that the records name. |
 | Look | Every machine in scope is asked whether these indicators show on it. Only matching rows come back. |
 | Collect | Machines that hit, and machines that the evidence names, are collected in full. |
-| Further back | A compromised machine whose logs were read only from a point after the attack there is collected once more, for its logs, with more days and more events. If its own log begins later, that is said instead. |
+| Further back | A compromised machine whose logs were read only from a point after the attack there is collected once more, without memory, file scan and journal, with more days and more events. If its own log begins later, that is said instead. |
 | Again | With the old and the new indicators, until a round brings no new machine. |
 | Finish | Everything becomes one case with its own evidence register. The report, the readout and the block list are written, and the page **Is it complete?** opens. |
 

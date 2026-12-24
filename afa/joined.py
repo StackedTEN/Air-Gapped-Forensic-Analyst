@@ -110,6 +110,9 @@ def _fold_rows(given: list[tuple[str, list]]) -> list:
     return out
 
 
+_WHOLE = {"complete", "wmi_compared", "confirmed"}      # true only when it holds for every collection
+
+
 def _fold_items(given: list[tuple[str, list]]) -> list:
     """Findings and leads: the same statement from two collections is one item with the records of both."""
     out, place = [], {}
@@ -158,7 +161,7 @@ def fold(given: list[tuple[str, dict]]) -> dict:
         elif any(isinstance(v, dict) for v in real):
             out[k] = fold([(at, v) for at, v in have if isinstance(v, dict)])
         elif all(isinstance(v, bool) for v in values):
-            out[k] = any(values)
+            out[k] = all(values) if k in _WHOLE else any(values)
         elif all(isinstance(v, (int, float)) for v in values):
             out[k] = max(values)
         elif len({str(v) for v in real}) <= 1:
@@ -362,9 +365,8 @@ def _back_to(row: dict) -> str:
 def _begins(row: dict, cover: dict) -> str:
     """From when on an event ID was read whole. A window can ask for more days than the log still holds, so the log's own oldest record counts; without it,
     the oldest one that was read."""
-    said = _back_to(row)
-    log = next((x for x in cover.get("logs") or [] if isinstance(x, dict) and str(x.get("log") or "").lower() == str(row.get("log") or "").lower()), {})
-    held = log.get("oldest_record") if timeutil.parse(log.get("oldest_record")) else row.get("oldest_read")
+    from .coverage import held_from
+    said, held = _back_to(row), held_from(cover, row)
     return max((t for t in (said, str(held or "")) if timeutil.parse(t)), key=timeutil.key, default="")
 
 
@@ -391,7 +393,8 @@ def _join_reach(parts: list[dict], events: list[dict], sysmon: list[dict]) -> tu
         have[("sysmon", str(e.get("event_id")))] += 1
     out, notes, gaps, ends = [], [], {}, {}
     for (log, eid), given in rows.items():
-        read = [(p, r) for p, r in given if not r.get("error") and str(r.get("state") or "read") not in _UNREAD]
+        # a second pass that failed takes nothing from what the first one read in full
+        read = [(p, r) for p, r in given if not r.get("error") and str(r.get("state") or "read") not in _UNREAD or _whole_number(r.get("read")) and timeutil.parse(r.get("complete_since"))]
         if not read:
             out.append(dict(given[-1][1]))
             continue

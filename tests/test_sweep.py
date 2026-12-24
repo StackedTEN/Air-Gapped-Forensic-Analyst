@@ -229,7 +229,7 @@ def test_the_collector_reads_a_list_as_the_analyzer_does(tmp_path):
 FAKE = r"""
 param([string[]]$ComputerName, [string]$Sweep, [int]$SweepSeconds, [int]$Days, [string]$OutputPath, [string]$CaseId, [string]$Operator, [int]$ThrottleLimit, $Credential, [int]$MaxEvents, [int]$HostTimeoutSeconds, [int]$FileScanSeconds, [int]$JournalSeconds, [int]$LiveMemorySeconds, [switch]$NoEventLogFiles, [string]$StopFile)
 Add-Content -Path "$env:FAKE_LOG" -Value "$(if ($Sweep) { 'check' } elseif ($NoEventLogFiles) { 'light' } elseif ($PSBoundParameters.ContainsKey('JournalSeconds')) { if ($LiveMemorySeconds) { throw 'memory was asked for' }; "again $Days" } else { "collect$MaxEvents" }) $($ComputerName -join ',')"
-if ($PSBoundParameters.ContainsKey('JournalSeconds') -and -not $NoEventLogFiles -and -not $Sweep) { foreach ($c in $ComputerName) { Copy-Item -Recurse "$env:FAKE_CASE/$c-again" "$OutputPath/$c-$([guid]::NewGuid().ToString('N'))" }; return }
+if ($PSBoundParameters.ContainsKey('JournalSeconds') -and -not $NoEventLogFiles -and -not $Sweep) { foreach ($c in $ComputerName) { if (Test-Path "$env:FAKE_CASE/$c-again") { Copy-Item -Recurse "$env:FAKE_CASE/$c-again" "$OutputPath/$c-$([guid]::NewGuid().ToString('N'))" } }; return }
 if ($env:FAKE_STOP -and $StopFile -and -not $Sweep) { Set-Content -LiteralPath $StopFile -Value '' }
 if ($NoEventLogFiles) { foreach ($c in $ComputerName) { if (Test-Path "$env:FAKE_FLEET/$c") { Copy-Item -Recurse "$env:FAKE_FLEET/$c" "$OutputPath/$c" } }; return }
 if (-not $Sweep) { foreach ($c in $ComputerName) { if (Test-Path "$env:FAKE_CASE/$c") { Copy-Item -Recurse "$env:FAKE_CASE/$c" "$OutputPath/$c" } }; return }
@@ -249,7 +249,7 @@ ConvertTo-Json -Depth 6 @{ asked = $ComputerName; not_reached = $no; finished_at
 """
 
 
-def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False, stop=False, case=CASE, common="", put=None):
+def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False, stop=False, case=CASE, common="", put=None, name=""):
     import os
     import sys
     pk = tmp_path / "packages"
@@ -265,7 +265,7 @@ def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=Fals
         next(x for x in d["files"] if x["name"] == "events.json")["sha256"] = hashlib.sha256(f.read_bytes()).hexdigest().upper()
         m.write_text(json.dumps(d), encoding="utf-8")
     (tmp_path / "fake.ps1").write_text(FAKE.replace("if (-not $Sweep) {", "throw 'made to fail'; if (-not $Sweep) {") if broken else FAKE, encoding="utf-8")
-    env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_CASE": str(Path(case).resolve()), "FAKE_HITS": hits, "FAKE_FLEET": str((CASE.parent / "sample-fleet").resolve()), "FAKE_STOP": "1" if stop else "", "FAKE_COMMON": common}
+    env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_CASE": str(Path(case).resolve()), "FAKE_HITS": hits, "FAKE_FLEET": str((CASE.parent / "sample-fleet").resolve()), "FAKE_STOP": "1" if stop else "", "FAKE_COMMON": common, **({"COMPUTERNAME": name} if name else {})}
     r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
                         f"& ./{LOOP} -Packages '{pk}' -OutputPath '{tmp_path}/run' -Collector '{tmp_path}/fake.ps1' -Python '{sys.executable}' -CaseId T {args}"],
                        capture_output=True, text=True, timeout=timeout, env=env)
@@ -407,8 +407,8 @@ class TestFurtherBack:
         def reach(start, **more):
             return lambda f: f["coverage.json"].update(logs=[{"log": "Security", "oldest_record": oldest}], events=[
                 {"log": "Security", "event_id": 4624, "window_start": start, "oldest_read": start, "complete": True, "complete_since": "", "read": 9, "kept": 9, "error": "", "repeats": [], **more}])
-        again(CASE / "web-01", c / "web-01", "2026-05-03T00:00:00Z", reach("2026-05-02T10:00:00Z" if late else "2026-04-01T00:00:00Z", **row))
-        again(CASE / "web-01", c / "web-01-again", "2026-05-04T00:00:00Z", reach("2026-04-01T00:00:00Z" if whole else "2026-05-02T10:00:00Z", **({} if whole else row)))
+        again(CASE / "web-01", c / "web-01", "2026-05-03T00:00:00Z", reach("2026-05-02T11:00:07Z" if late else "2026-04-01T00:00:00Z", **row))
+        again(CASE / "web-01", c / "web-01-again", "2026-05-04T00:00:00Z", reach("2026-04-01T00:00:00Z" if whole else "2026-05-02T11:00:07Z", **({} if whole else row)))
         return c
 
     def test_it_goes_further_back_once_and_is_then_done(self, tmp_path):
@@ -430,7 +430,7 @@ class TestFurtherBack:
         assert len([x for x in log if x.startswith("again")]) == 2 and "2 time(s) already" in json.dumps(run["not_again"]), r.stdout + r.stderr
 
     def test_a_log_that_no_longer_reaches_back_is_not_asked_again(self, tmp_path):
-        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=self.case(tmp_path, oldest="2026-05-02T10:00:00Z"))
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=self.case(tmp_path, oldest="2026-05-02T11:00:07Z"))
         assert not [x for x in log if x.startswith("again")] and "itself begins later than the attack" in json.dumps(run["not_again"]), r.stdout + r.stderr
 
     def test_an_excluded_host_and_one_outside_the_scope_are_left_alone(self, tmp_path):
@@ -441,6 +441,32 @@ class TestFurtherBack:
             r, log, run = loop(t, args, start=(), case=c, put=c / "web-01")
             assert not [x for x in log if x.startswith("again") or x == "collect0 web-01"], r.stdout + r.stderr
             assert run["not_again"] and any(w in run["not_again"][0]["reason"] for w in ("excluded", "outside the scope", "switched off")), run["not_again"]
+
+    def test_a_machine_is_known_by_what_its_package_says(self, tmp_path):
+        """Collected once under an alias: its own name and address still hold it back."""
+        from test_joined import again
+        c = self.case(tmp_path)
+        again(c / "web-01", c / "jump-1", "2026-05-03T00:00:00Z", manifest=lambda m: m["collection"].update(target="jump-1"))
+        for n, args in enumerate(("-Exclude web-01", "-Exclude web-01.corp.example", "-Exclude 192.0.2.0/28", "")):
+            t = tmp_path / str(n)
+            t.mkdir()
+            r, log, run = loop(t, f"-Scope jump-1 {args}", start=(), case=c, put=c / "jump-1", name="" if args else "WEB-01")
+            assert not [x for x in log if x.startswith("again")] and run["not_again"], (args, r.stdout + r.stderr)
+
+    def test_one_that_brings_nothing_is_tried_twice_and_did_not_answer(self, tmp_path):
+        c = self.case(tmp_path)
+        shutil.rmtree(c / "web-01-again")
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=c)
+        assert len([x for x in log if x.startswith("again")]) == 2 and not any(x["came"] for x in run["further"]), r.stdout + r.stderr
+        assert "2 time(s) already, and no package came back" in run["not_again"][0]["reason"] and run["could_not_collect"][0]["host"] == "web-01"
+        said = {q["id"]: q for q in json.loads((tmp_path / "run/complete.json").read_text(encoding="utf-8"))["questions"]}
+        assert said["answered"]["state"] == "no" and "The investigation could not: it was collected again" in " ".join(said["reach"]["next"])
+
+    def test_stop_before_it_is_never_written_down_as_a_try(self, tmp_path):
+        c = self.case(tmp_path)
+        shutil.copytree(c / "web-01", tmp_path / "packages-start" / "web-01")
+        r, log, run = loop(tmp_path, f"-Scope web-01,db-02,dc-01 -StopFile '{tmp_path}/stop'", start=(), case=c, put=c / "web-01", stop=True)
+        assert not [x for x in log if x.startswith("again")] and run["further"] == [] and "stopped it" in json.dumps(run["not_again"]), r.stdout + r.stderr
 
     def test_whole_logs_ask_for_nothing(self, tmp_path):
         r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=self.case(tmp_path, late=False))

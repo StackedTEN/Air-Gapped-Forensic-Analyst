@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from . import coverage as _coverage
 from . import timeutil
-from .further import GONE, key_rows, late
+from .further import GONE, key_rows, late, unread
 from .lateral import norm_ip, split_endpoint
 from .targets import CAME, REACHED, find_targets
 
@@ -55,7 +55,7 @@ def _beginning(c: dict) -> tuple:
 
 
 def _reach(case, run: dict) -> tuple:
-    c, short, none, fine = case.campaign, [], [], []
+    c, short, none, fine, shut = case.campaign, [], [], [], []
     for h in c["hosts"]:
         if not h["compromised"] or not h["attack_start"]:
             continue
@@ -63,27 +63,32 @@ def _reach(case, run: dict) -> tuple:
         if not key_rows(ev):
             none.append(h["host"])
             continue
-        found = late(ev, start)
+        found, closed = late(ev, start, h["clock"]), unread(ev)
+        if closed:
+            shut.append((h["host"], closed))
         if found:
             short.append((h["host"], start, found))
-        else:
+        elif not closed:
             fine.append(h["host"])
-    if not (short or none or fine):
+    if not (short or none or fine or shut):
         return "unsure", ["No host here is compromised as far as the records show, so there is no start to reach back to."], []
     because, nxt = [], []
-    tried = {str(x.get("name") or x.get("host") or "").lower(): _plain(x.get("reason")) for x in _rows(run.get("not_again"))}
+    tried = {str(x.get("name") or x.get("host") or "").lower(): _plain(x.get("reason")) for x in _rows(run.get("not_again")) if x.get("kind") != "cannot"}
     for host, start, found in short:
         whole = _some(f"{x['what']} are whole only back to {x['begins']}" for x in found)
         because.append(f"{host}: the attack shows from {start}, and its records of {whole}.")
         again = [x for x in found if x["why"] != GONE]
         if again:
-            nxt.append(f"Collect {host} again with more days and more events kept in full." + (f" The investigation did not do it by itself: {tried[host.lower()]}." if host.lower() in tried else ""))
+            nxt.append(f"Collect {host} again with more days and more events kept in full." + (f" The investigation could not: {tried[host.lower()]}." if host.lower() in tried else ""))
         if len(again) < len(found):
             nxt.append(f"{host}'s log itself begins later than that, so a new collection cannot bring more. Older records are only in a backup of the host or in a central log store.")
+    for host, closed in shut:
+        because.append(f"{host}: its records of {_some(closed)} could not be read, so how far they go back is not known.")
+        nxt.append(f"Collect {host} again with an account that may read these logs.")
     if none:
         because.append(f"{_some(none)}: the package does not say how far back its event logs were read.")
         nxt.append(f"Collect {_some(none)} with this version of the collector.")
-    if short:
+    if short or shut:
         return "no", because, nxt
     if none:
         return "unsure", because, nxt

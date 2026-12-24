@@ -88,7 +88,10 @@ def shift(value, seconds: int):
     if not m:
         return value
     base = datetime.strptime(f"{m.group('date')}T{m.group('time')}", "%Y-%m-%dT%H:%M:%S")
-    base += timedelta(seconds=int(seconds))
+    try:
+        base += timedelta(seconds=int(seconds))
+    except OverflowError:                       # the year 1 stays where it is
+        return value
     return (base.strftime("%Y-%m-%d") + m.group("sep") + base.strftime("%H:%M:%S")
             + (m.group("frac") or "") + (m.group("zone") or ""))
 

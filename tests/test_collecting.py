@@ -349,7 +349,7 @@ class TestInABrowser:
             assert "what was collected from DB-02" in page.inner_text("#main")
             page.click(".shown button >> text=Add it to the case")
             page.wait_for_selector("#engage-this")                                           # the register lives in an engagement, which comes first
-            assert "db-02" in page.evaluate("sessionStorage.getItem('afa-add')").lower()
+            assert "ir_package_1" in page.evaluate("sessionStorage.getItem('afa-add')").lower()
             page.go_back()
             page.wait_for_selector(".view")
             page.evaluate("openHost('DB-02','memory')")

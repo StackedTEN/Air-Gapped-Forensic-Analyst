@@ -239,7 +239,7 @@ def findings(folder: Path = _FOLDER, show: str = typer.Option("", "--show", help
             typer.echo(clean(f"  {g['id']:<11} no longer in the analysis. It was {g['decision']} by {g['by']}: {g['statement'][:110]}"))
         typer.echo(f"\n  {reg['not_here']}\n  {reg['findings']} finding(s), {reg['leads']} lead(s), {reg['set_aside']} set aside, {reg['to_review']} still to review" + (f", signed off by {reg['signed']['by']}" if reg["signed"] else "") + "\n")
     if out:
-        out.write_text(json.dumps(reg, indent=1) + "\n", encoding="utf-8")
+        out.write_text(json.dumps(reg, indent=1) + "\n", encoding="utf-8", newline="\n")
     if reg["problems"]:
         raise typer.Exit(1)
 

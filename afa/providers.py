@@ -21,7 +21,7 @@ import re
 
 from . import sysmon as _sysmon
 from . import timeutil
-from .egress import EGRESS_WARNING, assert_local
+from .egress import EGRESS_WARNING, EgressBlocked, assert_local
 from .loader import Evidence
 from .models import Answer, ToolCall
 from .tools import dispatch, tool_specs

@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 GENESIS = "0" * 64
+LOCK = threading.RLock()      # two entries written at once would name the same one before them
 
 
 def _sha256(path: Path) -> str:
@@ -69,6 +71,11 @@ def _package_custody(path: Path) -> dict | None:
 def intake(paths: list[str | Path], register: str | Path, case_id: str = "", received_from: str = "",
            received_via: str = "", note: str = "", recorded_by: str = "") -> list[dict]:
     """Hash every file under `paths` and append one chained entry per file. Returns the new entries."""
+    with LOCK:
+        return _intake(paths, register, case_id, received_from, received_via, note, recorded_by)
+
+
+def _intake(paths, register, case_id, received_from, received_via, note, recorded_by) -> list[dict]:
     reg = Path(register)
     reg.parent.mkdir(parents=True, exist_ok=True)
     existing = read(reg)

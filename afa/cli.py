@@ -161,9 +161,8 @@ def report(mode: str = _MODE, model: str = _MODEL,
     """Run the standard case questions and write an HTML investigation report."""
     ev = _evidence(evidence, events, registry, package, prefetch, shimcache, mft, browser, wmi, vol, velociraptor)
     provider = _build(mode, model)
-    answers = [provider.investigate(q, ev) for q in CASE_QUESTIONS]
-    recon = build_reconstruction(ev)
-    out.write_text(render_html(answers, ev, map_attack(ev), recon=recon), encoding="utf-8")
+    from .results import host_report_html
+    out.write_text(host_report_html(ev, provider.investigate), encoding="utf-8")
     typer.echo(f"  wrote investigation report -> {out}")
 
 

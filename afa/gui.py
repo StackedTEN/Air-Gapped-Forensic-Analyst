@@ -21,11 +21,12 @@ import secrets
 import sys
 from functools import cached_property, lru_cache
 from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from . import adding, collecting, opening
+from . import adding, collecting, opening, results
 from .brief import build_brief, render_brief
 from .execution import amcache_entries, execution_evidence, srum_usage
 from .exfil import staging_exfiltration
@@ -44,6 +45,7 @@ from .ransom import encryption_activity
 from .procmem import process_memory
 from .volatile import volatile_state
 from .work import Busy, Work
+from .register import LOCK
 from .rootcause import build_reconstruction
 from .sysmon import present as sysmon_present
 from .sysmon import sysmon_events, sysmon_findings
@@ -219,9 +221,17 @@ class View:
         return case_hunt(self.case)
 
     @cached_property
-    def targets(self) -> dict:
+    def _targets(self) -> dict:
         from .case_tools import case_targets
         return case_targets(self.case)
+
+    def targets(self) -> dict:
+        folder = self.source.get("engagement")
+        if not folder:
+            return self._targets
+        from .engagement import scope           # read again each time: what must not be touched can change
+        r, first = results.targets_of(self.case, scope(folder))
+        return {**self._targets, "items": r["items"], "count": r["count"], "left_out": r.get("left_out", []), "first": first}
 
     def findings(self) -> dict:
         # read again each time: a review can be added while the console is open
@@ -439,6 +449,204 @@ def create_app(source: dict | None = None):
     def light_checks(request: Request):
         return _need_case(request).checks
 
+    # ---- the engagement, step by step (engagement.py, casebook.py) ----
+    def _engagement(request: Request) -> Path:
+        gate.here(request, "The engagement")
+        if not (folder := _view(request).source.get("engagement")):
+            raise HTTPException(status_code=404, detail="no engagement is open")
+        return Path(folder)
+
+    def _write(request: Request, what: str, fn):
+        """One change to the engagement's lists, by the person who works here."""
+        view = _engaged(request, what)
+        if not person["name"]:
+            raise HTTPException(status_code=409, detail="Say who you are first: the name stands with it.")
+
+        def once():
+            with LOCK:
+                return fn(view, Path(view.source["engagement"]))
+        return _said(once)
+
+    @app.get("/api/scope")
+    def scope_(request: Request):
+        from .engagement import scope
+        return {**_said(scope, _engagement(request)), "person": person["name"]}
+
+    @app.post("/api/scope")
+    def scope_answer(request: Request, body: dict = Body(...)):
+        from .engagement import answer, scope
+        given = body.get("answers") if isinstance(body.get("answers"), dict) else {}
+        return _write(request, "Answering", lambda view, folder: (answer(folder, {str(k): v if isinstance(v, str) else str(v) for k, v in given.items()}, person["name"]), scope(folder))[1])
+
+    @app.get("/api/plan")
+    def plan(request: Request):
+        from .engagement import make_plan, requests, runbook_title, scope
+        folder = _engagement(request)
+        p = _said(lambda: make_plan(scope(folder)))
+        have = {r["key"]: r["id"] for r in _said(requests, folder)["items"] if r["key"]}
+        return {**p, "steps": [{**s, "page": runbook_title(s["runbook"]) if s["runbook"] else "", "asked": have.get(s["key"], "")} for s in p["steps"]]}
+
+    @app.get("/api/pages")
+    def pages(request: Request):
+        from .engagement import runbook_names, runbook_title
+        _view(request)
+        return {"pages": [{"name": n, "title": runbook_title(n)} for n in runbook_names()]}
+
+    @app.get("/api/pages/{name}")
+    def page_(request: Request, name: str):
+        from .document import from_markdown
+        from .engagement import runbook, runbook_names
+        _view(request)
+        if name not in runbook_names():
+            raise HTTPException(status_code=404, detail="no such page")
+        return {"blocks": from_markdown(runbook(name))}
+
+    @app.get("/api/requests")
+    def requests_(request: Request):
+        from .engagement import requests
+        return {**_said(requests, _engagement(request)), "person": person["name"]}
+
+    @app.post("/api/requests")
+    def request_add(request: Request, body: dict = Body(...)):
+        from . import engagement as eng
+        text = lambda k: str(body.get(k) or "").strip()[:2000]     # noqa: E731
+
+        def do(view, folder):
+            if text("id"):
+                if text("action") in ("received", "part"):
+                    raise ValueError("A request is settled by files. Add them as evidence and name the request there.")
+                return eng.set_request(folder, text("id"), text("action"), person["name"], text("to"), text("due"), text("note"))
+            return eng.request(folder, text("what"), text("why"), text("runbook"), "", person["name"])
+        return _write(request, "Changing a request", do)
+
+    @app.post("/api/review")
+    def review_(request: Request, body: dict = Body(...)):
+        from .casebook import register_of, review
+        text = lambda k: str(body.get(k) or "")[:2000]     # noqa: E731
+
+        def do(view, folder):
+            if view.mode != "case":
+                raise ValueError("There is no evidence to review yet.")
+            items = register_of(view.case, folder)["items"]
+            f = next((x for x in items if x["id"] == text("finding")), None)
+            if f and f["digest"] != text("digest"):         # what the person read is what the person decides about
+                raise ValueError("This finding changed since the page was loaded. Load the page again and read it once more.")
+            return review(folder, items, text("finding"), text("decision"), person["name"], text("reason"))
+        return _write(request, "Reviewing", do)
+
+    @app.post("/api/sign-off")
+    def sign_off_(request: Request, body: dict = Body(...)):
+        from .casebook import sign_off
+
+        def do(view, folder):
+            if view.mode != "case":
+                raise ValueError("There is no evidence to sign off yet.")
+            if body.get("understood") is not True:
+                raise ValueError("Read what a sign-off means, and say that you did.")
+            return sign_off(folder, view.case, person["name"], str(body.get("note") or "")[:2000])
+        return _write(request, "Signing off", do)
+
+    # ---- results as files (results.py) ----
+    written: dict[str, Path] = {}               # what went into a folder outside an engagement, by a name of its own
+
+    @app.get("/api/results")
+    def results_(request: Request):
+        gate.here(request, "The files")
+        view = _view(request)
+        folder = view.source.get("engagement")
+        have = {"engagement": bool(folder), "case": view.mode == "case", "host": view.mode in ("case", "host"), "checks": bool(view.source.get("checks"))}
+        hosts = sorted(view.case.evidence) if view.mode == "case" else [view.evidence[0].host] if view.mode == "host" else []
+        rows = [{"id": k, "title": t, "what": w, "host": "host" in needs} for k, t, w, needs in results.RESULTS if all(have[n] for n in needs)]
+        files = [{**f, "from": ""} for f in results.there(Path(folder))] if folder else [{"name": p.name, "from": k, "size": p.stat().st_size, "at": p.stat().st_mtime} for k, p in reversed(written.items()) if p.is_file()]
+        return {"results": rows, "hosts": hosts, "folder": str(folder or ""), "files": files, "allowed": gate.allowed}
+
+    @app.post("/api/results")
+    def results_make(request: Request, body: dict = Body(...)):
+        view = _press(request, "Writing a file")
+        kind, folder, name = str(body.get("id") or ""), view.source.get("engagement"), str(body.get("host") or "")
+        ev = None
+        if kind.startswith("host-"):
+            if view.mode == "case":
+                name = view.case.resolve_host(name)
+                ev = view.case.evidence.get(name)
+            elif view.mode == "host":
+                ev = view.evidence[0]
+                name = ev.host
+        given = _said(_indicators, body)
+        d = results.Desk(case=view.case if view.mode == "case" else None, engagement=Path(folder) if folder else None, host=name, evidence=ev, zone=str(body.get("zone") or "").strip()[:60], rehash=body.get("rehash") is True,
+                         by=person["name"], indicators=given, from_analysis=body.get("from_analysis") is not False, checks=view.source.get("checks") or [])
+        home = Path(folder) if folder else _said(opening._folder, body.get("folder"))
+
+        def do(say):
+            say("Writing it")
+            try:
+                with LOCK:
+                    names = results.write(kind, d, home, body.get("replace") is True)
+            except results.Exists as e:
+                return {"exists": e.names}
+            out = []
+            for n in names:
+                key = ""
+                if not folder:
+                    key = f"f{len(written)}"
+                    written[key] = home / n
+                out.append({"name": n, "from": key})
+            return {"files": out, "folder": str(home), "said": d.said}
+        return _begin(results.TITLES.get(kind, "Writing"), do)
+
+    @app.get("/api/results/file")
+    def results_file(request: Request, name: str = "", key: str = Query("", alias="from")):
+        gate.here(request, "The files")
+        folder = _view(request).source.get("engagement")
+        path = written.get(key) if key else Path(folder) / name if folder and name in {f["name"] for f in results.there(Path(folder))} else None
+        if path is None or not path.is_file():
+            raise HTTPException(status_code=404, detail="That file is not here.")
+        # a report quotes what an attacker wrote: it is shown without scripts and without the console's own rights
+        return Response(path.read_bytes(), media_type=results.SHOWN.get(path.suffix.lower(), "application/octet-stream"), headers={
+            "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:", "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f"{'attachment' if path.suffix.lower() == '.docx' else 'inline'}; filename*=UTF-8''{quote(path.name)}"})
+
+    def _indicators(body: dict) -> list[dict]:
+        from .intel import parse_intel
+        text = str(body.get("indicators") or "")
+        if len(text) > 2_000_000:
+            raise ValueError("That list is too long for the page.")
+        return parse_intel(text.splitlines()) if text.strip() else []
+
+    @app.post("/api/sweep")
+    def sweep(request: Request, body: dict = Body(...)):
+        view = _press(request, "Sweeping")
+        if view.mode != "case":
+            raise HTTPException(status_code=409, detail="A sweep needs an open case.")
+        d = results.Desk(case=view.case, indicators=_said(_indicators, body), from_analysis=body.get("from_analysis") is not False)
+        if not d.indicators and not d.from_analysis:
+            raise HTTPException(status_code=409, detail="Give indicators, or let the sweep use what the analysis found.")
+        return _begin("Sweeping every host", lambda say: results.sweep(d))
+
+    @app.post("/api/verify")
+    def verify_(request: Request, body: dict = Body(...)):
+        """Every package of what is open, hashed again now, and a memory image held against what the packages recorded."""
+        view = _press(request, "Checking the packages")
+        if view.mode not in ("case", "host") or view.mode == "host" and not view.source.get("package"):
+            raise HTTPException(status_code=409, detail="There is no package to check.")
+        packages = dict(view.case.packages) if view.mode == "case" else {view.evidence[0].host: view.source["package"]}
+        image = _said(opening._folder, body.get("image")) if body.get("image") else None
+
+        def do(say):
+            from .capture import check_image, from_manifest
+            if image and not image.is_file():
+                raise ValueError(f"{image} is not a file")
+            out, taken = [], []
+            for host, path in packages.items():
+                say(host)
+                v = verify_package(path)
+                out.append({"host": host, "ok": v["ok"], "files": len(v["files"]), "bad": [f["name"] for f in v["files"] if not f["ok"]]})
+                taken += [{**f, "path": f"{f['path']}, taken from {host}"} for f in from_manifest(v["manifest"]).get("files", [])]
+            if image:
+                say(f"Hashing {image.name}")
+            return {"packages": out, "ok": all(r["ok"] for r in out), "image": check_image({"files": taken}, image) if image else None}
+        return _begin("Hashing every package again", do)
+
     # ---- collecting memory at the push of a button (collecting.py says what guards it) ----
     @lru_cache(maxsize=8)
     def _collected(run: str, path: Path):
@@ -533,7 +741,7 @@ def create_app(source: dict | None = None):
 
     @app.get("/api/targets")
     def targets(request: Request):
-        return _need_case(request).targets
+        return _said(_need_case(request).targets)
 
     @app.get("/api/findings")
     def findings(request: Request):

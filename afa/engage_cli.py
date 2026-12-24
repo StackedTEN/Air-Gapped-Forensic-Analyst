@@ -7,6 +7,7 @@ from pathlib import Path
 import typer
 
 from . import engagement as eng
+from .results import own_domain
 
 app = typer.Typer(add_completion=False, help="The engagement: scope, first plan, runbooks, evidence requests, findings, advice, block list and report.")
 
@@ -26,21 +27,13 @@ def _safely(fn, *args, **kw):
         raise typer.Exit(1)
 
 
-def _texts(block: tuple):
-    for x in block[1:]:
-        if isinstance(x, str):
-            yield x
-        elif isinstance(x, list):
-            yield from (str(c) for row in x for c in (row if isinstance(row, list) else [row]))
-
-
-def _write(folder: Path, name: str, blocks: list[tuple], title: str, banner: str = "", footer: str = "", kinds=(".docx", ".pdf")) -> None:
-    from .document import write
-    for k in kinds:
-        _safely(write, folder / f"{name}{k}", blocks, title, banner, footer)
-    if ".pdf" in kinds and (odd := sum(1 for b in blocks for x in _texts(b) for c in x if ord(c) > 255 and not c.encode("cp1252", "ignore") and c not in "→↔")):
-        typer.secho(f"  ! {odd} character(s) of another script stand as numbers in the PDF. The Word file has them as they are", fg=typer.colors.YELLOW)
-    typer.echo(f"  wrote {name} ({', '.join(k[1:] for k in kinds)}) -> {folder}")
+def _write(kind: str, folder: Path, **more):
+    """One result, written by the same code as the console's (results.py)."""
+    from .results import Desk, make
+    d = Desk(engagement=folder, **more)
+    _safely(make, kind, d, folder)
+    for x in d.said:
+        typer.echo(f"  {x}")
 
 
 @app.command()
@@ -88,14 +81,12 @@ def _raise(text: str):
 @app.command()
 def plan(folder: Path = _FOLDER, by: str = _BY):
     """The first collection plan, in the order in which evidence is lost. Writes it, the pages for the customer's staff, and a request for each thing they have to send."""
-    from .document import from_markdown, to_text
+    from .document import to_text
     p = _safely(lambda: eng.make_plan(eng._load(folder)))
     typer.echo("\n" + to_text(eng.plan_blocks(p)))
     new = _safely(eng.request_from_plan, folder, p, by)
-    _write(folder, "plan", eng.plan_blocks(p), f"First collection plan, case {p['case_id']}", footer=f"Case {p['case_id']}")
-    for name in p["runbooks"]:
-        _write(folder / "for-the-customer", name, from_markdown(eng.runbook(name)), eng.runbook_title(name))
-    _write(folder / "for-the-customer", "what-we-need", eng.requests_blocks(eng.requests(folder), p["case_id"]), f"What we need from you, case {p['case_id']}")
+    _write("plan", folder, by=by)
+    typer.echo(f"  wrote plan (docx, pdf) and the pages for the customer -> {folder}")
     typer.echo(f"  {len(new)} new request(s). See them with: afa engage requests {folder}\n")
 
 
@@ -118,7 +109,7 @@ def runbook(name: str = typer.Argument("", help="which one (empty: list them)"),
 @app.command()
 def requests(folder: Path = _FOLDER, out: bool = typer.Option(False, "--out", help="write the list for the customer again, as Word and PDF")):
     """What was asked of the customer, and what became of it."""
-    s, r = _safely(eng.scope, folder), _safely(eng.requests, folder)
+    _, r = _safely(eng.scope, folder), _safely(eng.requests, folder)
     typer.echo()
     for x in r["items"]:
         typer.secho(f"  {x['id']}  {x['state_text']:<28} {x['what']}", fg=typer.colors.RED if x["overdue"] else None)
@@ -132,7 +123,8 @@ def requests(folder: Path = _FOLDER, out: bool = typer.Option(False, "--out", he
         typer.secho(f"  ! {p}", fg=typer.colors.RED)
     typer.echo(f"\n  {r['count']} request(s), {r['waiting']} still waiting, {r['overdue']} overdue\n")
     if out:
-        _write(folder / "for-the-customer", "what-we-need", eng.requests_blocks(r, s["case_id"]), f"What we need from you, case {s['case_id']}")
+        _write("requests", folder)
+        typer.echo(f"  wrote what-we-need (docx, pdf) -> {folder / 'for-the-customer'}")
     if r["problems"]:
         raise typer.Exit(1)
 
@@ -276,24 +268,19 @@ def sign_off(folder: Path = _FOLDER, by: str = typer.Option(..., "--by", help="y
 @app.command()
 def targets(folder: Path = _FOLDER):
     """Which machines to collect next, without the ones that must never be touched. Writes next/targets.txt for the collector and next/indicators.txt for the sweep."""
-    from .case_tools import seed_indicators
     from .document import clean
-    from .targets import find_targets, write_files
+    from .results import targets_of
     s, case, _ = _register(folder)
-    rules = (s["answers"].get("exclude") or {}).get("value", eng.UNKNOWN)
-    if rules == eng.UNKNOWN:
-        _safely(_raise, "first answer what must never be touched: afa engage scope <folder> --set exclude=... ('none' is an answer too)")
-    r = find_targets(case)
-    keep, out = [], []
+    r, first = targets_of(case, s)
+    if first:
+        _safely(_raise, f"{first} afa engage scope <folder> --set exclude=...")
     for t in r["items"]:
-        said = eng.off_limits(t["target"], t["addresses"], rules)
-        (out if said else keep).append((t, "excluded" if said == "yes" else "cannot be told from an excluded one here"))
-    write_files(folder / "next", {**r, "items": [t for t, _ in keep], "count": len(keep), "left_out": [{"target": t["target"], "why": why} for t, why in out]}, seed_indicators(case, None, True))
-    for t, _ in keep:
         typer.echo(clean(f"  {t['target']}: {t['why']}"))
-    for t, why in out:
-        typer.secho(clean(f"  left out: {t['target']} ({why})"), fg=typer.colors.YELLOW)
-    typer.echo(f"\n  {len(keep)} machine(s) -> {folder / 'next' / 'targets.txt'}. Read the list before you collect from it: names in it come from log records.\n")
+    for t in r["left_out"]:
+        typer.secho(clean(f"  left out: {t['target']} ({t['why']})"), fg=typer.colors.YELLOW)
+    from .results import Desk, make
+    _safely(make, "targets", Desk(case=case, engagement=folder), folder)
+    typer.echo(f"\n  {r['count']} machine(s) -> {folder / 'next' / 'targets.txt'}. Read the list before you collect from it: names in it come from log records.\n")
 
 
 @app.command()
@@ -337,24 +324,20 @@ def _known_good(folder: Path, given: Path | None) -> Path | None:
     return kept if kept.exists() else None
 
 
-def _own_domain(s: dict) -> str:
-    v = (s["answers"].get("domain") or {}).get("value", "")
-    return "" if v == eng.UNKNOWN else v
-
-
 @app.command()
 def blocklist(folder: Path = _FOLDER, known_good: Path = _GOOD):
     """What the SOC can block, what a person has to look at first and why, and what to search for."""
-    from .blocklist import build, write
+    from .blocklist import build
     from .document import clean
     s, case, reg = _register(folder)
-    b = build(case, reg, _known_good(folder, known_good), _own_domain(s))
+    b = build(case, reg, _known_good(folder, known_good), own_domain(s))
     typer.echo()
     for word, rows in (("BLOCK", b["block"]), ("HELD", b["hold"]), ("search", b["search"])):
         for x in rows:
             typer.echo(clean(f"  {word:<7}{x['type']:<9}{x['value']}" + (f"\n         {'; '.join(x['held'])}" if x.get("held") else "")))
-    _safely(write, folder / "block-list", b)
-    typer.echo(f"\n  {b['limit']}\n  wrote block.csv, held-for-review.csv, search.csv and plain lists -> {folder / 'block-list'}\n")
+    typer.echo()
+    _write("blocklist", folder, case=case)
+    typer.echo(f"  wrote block.csv, held-for-review.csv, search.csv and plain lists -> {folder / 'block-list'}\n")
 
 
 _ZONE = typer.Option("", "--zone", help="the time zone for the readers, e.g. America/Chicago (empty: UTC)")
@@ -363,22 +346,13 @@ _ZONE = typer.Option("", "--zone", help="the time zone for the readers, e.g. Ame
 @app.command()
 def readout(folder: Path = _FOLDER, zone: str = _ZONE):
     """A few pages for the people who decide: what happened, what is open, what to decide. As Word and PDF."""
-    from .advice import advise
-    from .casereport import checks, draft, readout_blocks
-    s, case, reg = _register(folder)
-    req = _safely(eng.requests, folder)
-    blocks = _safely(readout_blocks, case, reg, advise(case, reg, eng.kept_off(s, case.campaign)), req, s, zone)
-    _write(folder, "readout", blocks, f"Where we stand, case {s['case_id']}", draft(reg, checks(folder, reg, req)[0]), f"Case {s['case_id']}, confidential")
+    _write("readout", folder, case=_register(folder)[1], zone=zone)
+    typer.echo(f"  wrote readout (docx, pdf) -> {folder}")
 
 
 @app.command()
 def report(folder: Path = _FOLDER, zone: str = _ZONE, known_good: Path = _GOOD, rehash: bool = typer.Option(False, "--rehash", help="hash every file that arrived again, and say so")):
     """The report as Word and PDF: a summary in plain English first, then every finding with its records, the advice, the gaps, the method and the evidence register."""
-    from .advice import advise
-    from .blocklist import build
-    from .casereport import report_blocks
-    good = _known_good(folder, known_good)          # first, because a sign-off covers this list too
-    s, case, reg = _register(folder)
-    blocks, banner = _safely(report_blocks, case, reg, advise(case, reg, eng.kept_off(s, case.campaign)), build(case, reg, good, _own_domain(s)), folder, _safely(eng.requests, folder), s, zone, "", rehash)
-    _write(folder, "report", blocks, f"Incident report, case {s['case_id']}", banner, f"Case {s['case_id']}, confidential")
-    typer.echo(f"  {banner or 'every finding was reviewed, and the case is signed off'}\n")
+    _known_good(folder, known_good)          # first, because a sign-off covers this list too
+    _write("report", folder, case=_register(folder)[1], zone=zone, rehash=rehash)
+    typer.echo(f"  wrote report (docx, pdf) -> {folder}\n")

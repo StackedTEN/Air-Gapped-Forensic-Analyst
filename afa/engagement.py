@@ -21,7 +21,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from .register import GENESIS, _entry_hash, read
+from .register import GENESIS, LOCK, _entry_hash, read
 from .register import verify as verify_chain
 from .targets import _valid
 
@@ -383,6 +383,11 @@ STATES = {"open": "not asked yet", "asked": "asked", "part": "came in part", "re
 def append(path, rows: list[dict]) -> list[dict]:
     """Add rows to a chained list (the evidence register's own form). A list whose chain is broken takes no new row.
     The chain shows a row that was changed, moved or taken out. It cannot show that the last rows are gone: the report prints the last row's hash for that."""
+    with LOCK:
+        return _append(path, rows)
+
+
+def _append(path, rows: list[dict]) -> list[dict]:
     p = Path(path)
     if p.exists() and not (check := verify_chain(p))["ok"]:
         raise ValueError(f"{p.name} was changed after it was written, so nothing is added: {check['chain_problems'][0]}")

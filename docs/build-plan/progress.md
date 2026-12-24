@@ -8,13 +8,13 @@ Newest entry first. **Next for a scheduled run: v3.4, item 2** (the Collect butt
 - **The running host is read back** in the case, the page "Linux hosts" and `afa linux`: programs from memory or from odd folders, libraries forced into a program, connections with their process, two lists of modules, programs with their owner's rights. Leads only.
 - **A login counts once** when the journal and `auth.log` both hold it. One that is missing in `auth.log` is a lead.
 - **Three rounds of review found 26 points, all fixed or stated**, three of them serious: an account on the host could have made root read `/etc/shadow` into the file, a program could have rewritten its own record, and packed older logs stopped the reader.
-- **Tests:** 2588, with PowerShell and Chromium. GitHub's Linux machines (Ubuntu 22.04, 24.04 and ARM) run the script for real on every change.
+- **Tests:** 2590, with PowerShell and Chromium. GitHub's Linux machines (Ubuntu 22.04, 24.04 and ARM) run the script for real on every change.
 
 Known limits:
 
 - Not run yet on Red Hat, SUSE, Amazon Linux or a real server. bash, dash and busybox were tested.
 - Not collected yet: `audit.log`, `/var/log/messages`, who is logged in, containers by name, changed files of packages, and the memory checks.
-- **`afa collect-linux admin@web-01 --out web-01.afa`** runs it over SSH from a Linux workstation, with one connection and nothing written on the host. Not tried from Windows or macOS yet. The console has no button for it yet.
+- **`afa collect-linux admin@web-01 --out web-01.afa`** runs it over SSH from a Linux workstation, with one connection and no file written on the host. A review of it found 13 points, among them a typed password that would have landed in the file; all fixed or stated. Not tried from Windows or macOS yet. The console has no button for it yet.
 
 ## 2026-12-24: v3.3 is complete (items 4 to 6)
 

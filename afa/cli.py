@@ -744,7 +744,7 @@ def collect_linux(host: str = typer.Argument(..., help="the host, with the accou
                   port: int = typer.Option(0, "--port", help="another port than the usual one"),
                   identity: str = typer.Option("", "--identity", help="a private key file for ssh to use"),
                   no_sudo: bool = typer.Option(False, "--no-sudo", help="collect as this account only, without root")):
-    """Collect one Linux host over SSH with AFA's own script. ssh and sudo ask for their passwords here in the terminal; AFA does not see them. Nothing is written on the host."""
+    """Collect one Linux host over SSH with AFA's own script. ssh and sudo ask for their passwords here in the terminal; AFA does not see them. AFA writes no file on the host; its own login and sudo records show the visit. An engagement's list of machines that must not be touched is not read here: check it yourself."""
     from .overssh import Refused, collect
     try:
         got = collect(host, out, days, port, identity, not no_sudo)
@@ -752,8 +752,8 @@ def collect_linux(host: str = typer.Argument(..., help="the host, with the accou
         typer.secho(f"  {exc}", fg=typer.colors.RED)
         raise typer.Exit(1) from None
     typer.echo(f"\n  {got['file']}\n  SHA-256 {got['sha256']}")
-    if not got["whole"]:
-        typer.secho("  The connection ended before the script did, so a part of the host is missing.", fg=typer.colors.RED)
+    if got["trouble"]:
+        typer.secho("  Not whole. " + " ".join(got["trouble"]), fg=typer.colors.RED)
         raise typer.Exit(1)
     typer.echo(f"  Read it: python -m afa.cli linux {got['file']}")
 

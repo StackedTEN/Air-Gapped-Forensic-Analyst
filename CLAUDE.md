@@ -375,8 +375,8 @@ to survive another examiner checking it. These are invariants, each with a test:
 ### Over SSH (`afa/overssh.py`, `afa collect-linux`)
 
 - The workstation's own `ssh`, one connection, `-tt`. The script is inside the command, so nothing is copied to the host, and sudo gets it as its input and asks at the terminal. AFA reads only what comes back.
-- **AFA never sees, takes or passes on a password**: no option, no `SSH_ASKPASS`, no `sshpass`. Host keys are always checked (`FIXED` comes before any setting of the workstation). A name goes through `_TARGET` and stands behind `--`.
-- What the host says before the stream is shown without control characters. A stream that broke off is kept as `-not-finished`, and nothing is written over.
+- **AFA never sees, takes or passes on a password**: no option, no `SSH_ASKPASS`, no `sshpass`. Host keys are always checked (`FIXED` comes before any setting of the workstation, `KnownHostsCommand` included). The terminal's echo goes off first of all: what is typed during the stream must never land in it, and a test types. A name goes through `_TARGET` and stands behind `--`.
+- The host may be the attacker's. Its words come by stdout and stderr and both go through `_shown`. The stream begins at this run's own random mark, and is whole only when `linuxlive.sections` has nothing to say about it. A stream that broke off is kept as `-not-finished`, and nothing is written over.
 - `tests/test_overssh.py` starts a real sshd for this account. Keep it that way: the terminal in between once looked like a risk for the bytes, and the test compares a file's hash.
 
 ### Linux hosts, ours or UAC's (`afa/linux.py`, `afa linux`, `case --linux`)
@@ -675,7 +675,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **2588 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
+Current status: **2590 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

@@ -18,6 +18,7 @@ from afa.cli import app
 
 SSHD = shutil.which("sshd", path=os.environ.get("PATH", "") + ":/usr/sbin")
 real = pytest.mark.skipif(not sys.platform.startswith("linux") or not SSHD or not shutil.which("ssh"), reason="needs a Linux machine with sshd")
+MARK = "AFA-0123456789abcdef"
 WHOLE = b"AFA-LINUX 1 1.0.0\r\nS text live:end\r\nE read \r\nZ 1\r\n"
 
 
@@ -41,7 +42,7 @@ class TestTheCommand:
 
     def test_the_host_key_is_always_checked_and_nothing_is_forwarded(self):
         line = " ".join(overssh.command("web-01")[:-1])
-        for part in ("StrictHostKeyChecking=ask", "UserKnownHostsFile=~/.ssh/known_hosts", "ClearAllForwardings=yes", "ForwardAgent=no", "PermitLocalCommand=no", "ControlPath=none"):
+        for part in ("StrictHostKeyChecking=ask", "UserKnownHostsFile=~/.ssh/known_hosts", "ClearAllForwardings=yes", "ForwardAgent=no", "PermitLocalCommand=no", "ControlPath=none", "KnownHostsCommand=none", "GSSAPIDelegateCredentials=no", "RemoteCommand=none", "BatchMode=no"):
             assert part in line
         code = overssh.Path(overssh.__file__).read_text(encoding="utf-8")
         assert not re.search(r"StrictHostKeyChecking=(?:no|off|accept-new)|sshpass|SSH_ASKPASS|getpass|systemctl", code)
@@ -62,28 +63,37 @@ class TestTheCommand:
 class TestWhatComesBack:
     def test_the_words_before_it_are_shown_and_not_kept(self):
         out, said = io.BytesIO(), []
-        whole, digest = overssh.take(Pieces(b"Warning: AFA-LIN\x1b[2J\x07sudo asks: \r\n" + WHOLE), out, said.append)
-        assert whole and out.getvalue() == WHOLE and "".join(said) == "Warning: AFA-LIN[2Jsudo asks: \r\n" and len(digest) == 64
+        digest = overssh.take(Pieces(b"AFA-LINUX 1 x\r\nS text file:/etc/hostname\r\nWarning: AFA-0\x1b[2J\x07sudo asks: \n\n" + MARK.encode() + b"\n" + WHOLE), out, said.append, MARK)
+        assert out.getvalue() == WHOLE and "".join(said).endswith("Warning: AFA-0[2Jsudo asks: \r\n") and len(digest) == 64
 
     def test_a_question_is_shown_at_once(self):
         class Waits:
-            left = [b"sudo asks for the password: ", WHOLE]
+            left = [b"sudo asks for the password: ", b"\n" + MARK.encode() + b"\n" + WHOLE]
 
             def read1(self, n):
                 return self.left.pop(0) if self.left else b""
         said = []
-        overssh.take(Waits(), io.BytesIO(), said.append)
+        overssh.take(Waits(), io.BytesIO(), said.append, MARK)
         assert said[0] == "sudo asks for the password: "
 
-    def test_a_connection_that_breaks_off(self):
-        assert not overssh.take(Pieces(WHOLE[:-6]), io.BytesIO(), str)[0]
+    def test_a_connection_that_never_begins(self):
         with pytest.raises(overssh.Refused):
-            overssh.take(Pieces(b"Permission denied"), io.BytesIO(), str)
+            overssh.take(Pieces(b"Permission denied"), io.BytesIO(), str, MARK)
 
     def test_a_host_that_never_stops(self, monkeypatch):
         monkeypatch.setattr(overssh, "MOST", 20)
+        with pytest.raises(overssh.Refused, match="more than"):
+            overssh.take(Pieces(b"\n" + MARK.encode() + b"\n" + WHOLE), io.BytesIO(), str, MARK)
+        monkeypatch.setattr(overssh, "BEFORE", 1000)
+        with pytest.raises(overssh.Refused, match="never starts"):
+            overssh.take(Pieces(b"la " * 1000), io.BytesIO(), str, MARK)
+
+    def test_nothing_is_written_over(self, tmp_path):
+        (tmp_path / "a").write_text("new")
+        (tmp_path / "b.afa").write_text("old")
         with pytest.raises(overssh.Refused):
-            overssh.take(Pieces(WHOLE), io.BytesIO(), str)
+            overssh._keep(tmp_path / "a", tmp_path / "b.afa")
+        assert (tmp_path / "b.afa").read_text() == "old" and (tmp_path / "a").exists()
 
 
 @real
@@ -118,7 +128,7 @@ class TestARealServer:
     def test_it_brings_the_whole_host(self, server, tmp_path):
         d, port = server
         got = overssh.collect(f"{getpass.getuser()}@127.0.0.1", tmp_path / "me.afa", 1, port, str(d / "me"), sudo=False, say=str, extra=self.known(d, port, "host"))
-        assert got["whole"] and got["file"] == str(tmp_path / "me.afa") and (tmp_path / "me.afa").stat().st_mode & 0o77 == 0
+        assert not got["trouble"] and got["file"] == str(tmp_path / "me.afa") and (tmp_path / "me.afa").stat().st_mode & 0o77 == 0
         h, = linux.load(got["file"])
         assert not any("cut off" in n or "no form that is read" in n for n in h["notes"]) and h["live"]["processes"] > 1
         passwd, = [f for f in h["files"] if f["name"] == "/etc/passwd"]
@@ -126,6 +136,33 @@ class TestARealServer:
         assert passwd["sha256"] == hashlib.sha256(open("/etc/passwd", "rb").read()).hexdigest().upper()      # the terminal in between changed nothing
         with pytest.raises(overssh.Refused):            # and nothing is written over
             overssh.collect("web-01", tmp_path / "me.afa")
+
+    def test_what_is_typed_meanwhile_is_not_in_the_file(self, server, tmp_path):
+        """An operator who expects sudo to ask types the password although nobody asked."""
+        import pty
+        import select
+        d, port = server
+        code = f"from afa.overssh import *\nprint(collect({getpass.getuser() + '@127.0.0.1'!r}, {str(tmp_path / 't.afa')!r}, 1, {port}, {str(d / 'me')!r}, False, extra={self.known(d, port, 'host')!r}))"
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.chdir(overssh.Path(overssh.__file__).parent.parent)
+            os.execv(sys.executable, [sys.executable, "-c", code])
+        seen, end = b"", time.time() + 100
+        while time.time() < end:
+            if select.select([fd], [], [], 0.2)[0]:
+                try:
+                    seen += os.read(fd, 65536)
+                except OSError:
+                    break
+            elif b"without root" in seen or (tmp_path / "t-not-finished.afa").exists():
+                try:
+                    os.write(fd, b"MyS3cretPw\r")
+                except OSError:
+                    break
+        os.waitpid(pid, 0)
+        assert b"'trouble': []" in seen, seen
+        kept = [x for x in (tmp_path / "t.afa").read_bytes().split(b"\n") if not x.startswith(b"|cmd ")]         # another program's command line can be this very test
+        assert not any(b"S3cret" in x for x in kept)
 
     @pytest.mark.parametrize("key", ["other", None])
     def test_a_changed_or_unknown_key_ends_it(self, server, tmp_path, key):

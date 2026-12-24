@@ -481,7 +481,7 @@ It reads Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. A logon t
 
 ### Linux hosts: one script that needs nothing installed
 
-`collector/afa-collect-linux.sh` is a single shell script. AFA can run it over SSH, so that nothing is written on the host, or you copy it there:
+`collector/afa-collect-linux.sh` is a single shell script. AFA can run it over SSH and writes no file on the host, or you copy it there:
 
 ```bash
 python -m afa.cli collect-linux admin@web-01 --out web-01.afa   # over SSH, the last 30 days of the logs
@@ -491,7 +491,7 @@ python -m afa.cli linux web-01.afa --linux-year 2026
 python -m afa.cli case --packages <packages> --linux <folder of collections> --linux-year 2026
 ```
 
-Over SSH it uses your own `ssh` and one connection. The password, a key's passphrase and sudo's password are asked for in your terminal, and AFA does not see them. An unknown host key is shown and asked about, and a changed one ends the run. This was tested against a real SSH server from Linux. From a Windows workstation it has not been tried yet. The script only reads, and everything goes into the one output. It takes first what a restart erases: processes with their program, account and start, connections with their process, and loaded modules. Then come the logs and the systemd journal, what starts by itself, accounts, keys that open an account, shell histories and programs with their owner's rights. It does not read `/etc/shadow`, private keys, or the environment of a process beyond the three variables that load code. Command lines and histories are in the file as they were typed, so handle it as evidence. The console has no button for it yet: that is the next step of v3.4. The [field guide](docs/field-guides/v3.4-linux.md) says what each part proves.
+Over SSH it uses your own `ssh` and one connection. The password, a key's passphrase and sudo's password are asked for in your terminal, and AFA does not see them. An unknown host key is shown and asked about, and a changed one ends the run. The host's own records show the visit: a login, and a line from sudo. The command does not read an engagement's list of machines that must not be touched, so check that yourself. This was tested against a real SSH server from Linux. From a Windows workstation it has not been tried yet. The script only reads, and everything goes into the one output. It takes first what a restart erases: processes with their program, account and start, connections with their process, and loaded modules. Then come the logs and the systemd journal, what starts by itself, accounts, keys that open an account, shell histories and programs with their owner's rights. It does not read `/etc/shadow`, private keys, or the environment of a process beyond the three variables that load code. Command lines and histories are in the file as they were typed, so handle it as evidence. The console has no button for it yet: that is the next step of v3.4. The [field guide](docs/field-guides/v3.4-linux.md) says what each part proves.
 
 From the running host AFA lists what stands out: a program that runs from memory only, from a temporary or hidden folder, or with a library forced into it, a module that is in one list and not in the other, and a program in such a folder that runs with its owner's rights.
 

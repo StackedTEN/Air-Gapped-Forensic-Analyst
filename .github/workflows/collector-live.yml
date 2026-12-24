@@ -560,7 +560,7 @@ jobs:
           python - <<'EOF'
           from afa import linux
           h, = linux.load("host.afa")
-          assert not any("cut off" in n or "no form that is read" in n or "did not show" in n for n in h["notes"]), h["notes"]
+          assert not any("cut off" in n or "no form that is read" in n or "did not show their program" in n for n in h["notes"]), h["notes"]
           assert h["live"]["processes"] > 50 and h["live"]["connections"] and h["logins"] is not None
           print(len(h["leads"]), "lead(s) on a clean machine:", *[i["statement"] for i in h["leads"]], sep="\n")
           EOF

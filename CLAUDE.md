@@ -365,7 +365,10 @@ to survive another examiner checking it. These are invariants, each with a test:
 - One POSIX script that only reads and writes one stream to its output, nothing on the host. It attaches to no process and reads no memory. A test lists every command it can run and every place a redirection leads to: a new command goes there with a thought.
 - Never `/etc/shadow`, a private key, or a process's environment beyond `LD_PRELOAD`, `LD_LIBRARY_PATH` and `LD_AUDIT`.
 - Every line from the host stands behind a `|` or is encoded, so that no file name, command or log line can look like the stream's own. A name goes on a stream line only after the check for line breaks. The reader says when the last line is missing.
+- **An account on the host prepares its own home folder.** Every list of files goes through `names()`, which leaves out names with a line break, and every file through `one_file`, which refuses `/proc`, `/sys`, `/dev` and `/etc/shadow`, follows no link and reads no second name of a file from a home. No here-documents: an older bash writes them to `/tmp`.
+- The reader splits at line feeds only (`_rows`, never `splitlines`), takes each key of a process once, and drops the rest of a line that is too long.
 - A source ends in a state (`read`, `partial`, `denied`, `absent`, `link`), and what is not `read` is said beside the answer.
+- The journal and the text logs hold the same records: `_once()` in `linux.py` counts each once and keeps what only the journal has.
 - **Leads and facts only.** A program whose file was replaced is a count, because every update does that. Lists are called different only when both were read.
 - Everything it shows of a command goes through `linux._show`.
 
@@ -664,7 +667,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **2516 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
+Current status: **2560 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

@@ -18,15 +18,17 @@ import binascii
 import io
 import re
 import struct
+from collections import defaultdict
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from pathlib import Path
 
 from .findings import item
 
 MAGIC = b"AFA-LINUX 1 "
-MAX_LINE, MAX_SECTIONS, SHOWN = 1 << 20, 200_000, 500
+MAX_LINE, MAX_SECTIONS, SHOWN = 1 << 20, 20_000, 500
+MAX_SECTION, MAX_ALL = 400 << 20, 2 << 30          # bytes of the text of one section, and of all together
 LIMIT = "What the kernel itself hides, or a library that is loaded into every program, cannot be seen from the running host."
-_ODD = re.compile(r"/(?:tmp|var/tmp|dev/shm)/|/\.[^/]{1,200}/[^/]*$")
+_ODD = re.compile(r"(?:^|[:\s])/(?:tmp|var/tmp|dev/shm)/|/\.[^/:]{1,200}/[^/:]*(?:$|:)")
 _STATES = {"01": "open", "02": "being opened", "0A": "listening"}
 
 
@@ -46,39 +48,59 @@ def sections(path, notes: list[str]):
 def sections_of(f, notes: list[str]):
     """(name, state, detail, bytes) of every section. What was read before a stream breaks off is kept, and the break is said."""
     name = code = ""
-    held: list[bytes] = []
-    seen, odd, ended = 0, 0, False
+    held, full = bytearray(), False
+    seen, odd, ended, size, long = 0, 0, False, 0, 0
 
     def data() -> bytes:
         if code == "base64":
-            return base64.b64decode(b"".join(held), validate=True)
+            return base64.b64decode(bytes(held), validate=True)
         if code == "hex":
-            return binascii.unhexlify(b"".join(b"".join(x.split()) for x in held))
-        return b"".join(x + b"\n" for x in held)
+            return bytes.fromhex(held.decode("ascii"))
+        return bytes(held)
     f = io.BytesIO(f) if isinstance(f, bytes) else f
     f.readline(200)
     while raw := f.readline(MAX_LINE):
+        if len(raw) == MAX_LINE and not raw.endswith(b"\n"):      # the rest of a long line is no line of its own: it stands behind no "|"
+            long += 1
+            while (more := f.readline(MAX_LINE)) and not more.endswith(b"\n"):
+                pass
         line = raw.rstrip(b"\r\n")
         if line[:1] == b"|" and name:
-            held.append(line[1:])
+            if len(held) < MAX_SECTION:
+                held += line[1:] + (b"\n" if code == "text" else b"")
+            else:
+                full = True
         elif line[:2] == b"S " and not name and seen < MAX_SECTIONS:
             code, _, name = line[2:].decode("utf-8", "replace").partition(" ")
-            held, seen = [], seen + 1
+            held, full, seen = bytearray(), False, seen + 1
         elif line[:2] == b"E " and name:
             state, _, detail = line[2:].decode("utf-8", "replace").partition(" ")
+            if full:
+                state, detail = "partial", "it is larger than what is read here"
+            size += len(held)
+            if size > MAX_ALL:
+                notes.append(f"The collection holds more than {MAX_ALL >> 20:,} MB. What comes after {_plain(name)} was not read.")
+                return
             try:
                 yield name, state, detail, data()
             except (binascii.Error, ValueError):
                 notes.append(f"{_plain(name)} is damaged in the collection and was not used.")
             name = ""
-        elif m := re.fullmatch(rb"Z (\d{1,9})", line):
+        elif m := re.fullmatch(rb"Z ([0-9]{1,9})", line):
             ended = int(m[1]) == seen and not name
         elif line:
             odd += 1
+    if long:
+        notes.append(f"{long:,} line(s) of the collection are longer than {MAX_LINE:,} characters. Only the start of those was read.")
     if odd:
         notes.append(f"{odd:,} line(s) of the collection are in no form that is read here.")
     if not ended:
         notes.append("The collection ends before its last line, so it was cut off or changed. What is missing after that is not known.")
+
+
+def _rows(text: str) -> list[str]:
+    """Lines that end in a line feed and nowhere else: str.splitlines() also breaks at characters that a program can put into its own name."""
+    return text.split("\n")
 
 
 def _plain(v: str, most: int = 300) -> str:
@@ -102,13 +124,19 @@ def _number(v: str) -> bool:
 
 
 def _processes(text: str) -> list[dict]:
-    out, p = [], None
-    for line in text.splitlines():
+    out, p, had = [], None, set()
+    for line in _rows(text):
         key, _, value = line.partition(" ")
         if key == "P" and _number(value):
-            p = {"pid": int(value), "ppid": 0, "name": "", "exe": "", "cmd": "", "uid": "", "env": [], "sockets": [], "ticks": 0}
+            p, had = {"pid": int(value), "ppid": 0, "name": "", "exe": "", "there": "", "cmd": "", "uid": "", "env": [], "sockets": [], "ticks": 0}, set()
             out.append(p)
         elif p is None:
+            continue
+        elif key == "env" and len(p["env"]) < 5:
+            p["env"].append(value)
+        elif key == "sockets" and len(p["sockets"]) < 50_000:
+            p["sockets"] += value.split()
+        elif key in had:
             continue
         elif key == "stat":             # the name may hold a bracket: it ends at the last one
             head, _, tail = value.rpartition(")")
@@ -116,28 +144,28 @@ def _processes(text: str) -> list[dict]:
             p["name"] = _plain(head.partition("(")[2], 64)
             if len(rest) > 19 and _number(rest[1]) and _number(rest[19]):
                 p["ppid"], p["ticks"] = int(rest[1]), int(rest[19])
-        elif key in ("exe", "cmd", "uid"):
+        elif key in ("exe", "cmd", "uid", "there"):
             p[key] = value.strip()
-        elif key == "env" and len(p["env"]) < 5:
-            p["env"].append(value)
-        elif key == "sockets":
-            p["sockets"] = value.split()[:20000]
+        had.add(key)
     return out
 
 
 def _own(procs: list[dict], me: int) -> set[int]:
     """The collector itself, and what it had started."""
-    own, more = {me}, True
-    while more:
-        new = {p["pid"] for p in procs if p["ppid"] in own} - own
-        own, more = own | new, bool(new)
-    return own if me else set()
+    below, own, todo = defaultdict(list), set(), [me] if me else []
+    for p in procs:
+        below[p["ppid"]].append(p["pid"])
+    while todo:
+        if (n := todo.pop()) not in own:
+            own.add(n)
+            todo += below[n]
+    return own
 
 
 def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     """`given`: the live sections by name, each (state, detail, bytes). `show` prints a command without what may be a secret (linux._show)."""
-    text = {k: v[2].decode("utf-8", "replace") for k, v in given.items() if k != "utmp"}
-    about = dict(x.partition(" ")[::2] for x in text.get("host", "").splitlines())
+    text = {k: v[2].decode("utf-8", "replace") for k, v in given.items() if k != "odd"}
+    about = dict(x.partition(" ")[::2] for x in _rows(text.get("host", "")))
     num = lambda k: int(v) if (v := about.get(k, "").split(".")[0].split(" ")[0]) and _number(v) else 0     # noqa: E731
     procs = _processes(text.get("processes", ""))
     own = _own(procs, num("self"))
@@ -151,29 +179,38 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     def who(p):
         return f"{p['name'] or 'a process without a name'} ({p['pid']}), account {p['uid'] or '?'}" + (f", started {p['started']}" if p["started"] else "")
 
-    def lead(kind, p, statement, caveat, needs):
-        leads.append(item(kind, "", "lead", p["started"], statement, [f"{who(p)}: {show(p['cmd']) or 'no command line'} [/proc/{p['pid']}]"], caveat, needs))
+    found: dict[tuple, list] = {}             # one lead for a program, however many of its processes run
+
+    def lead(kind, p, what, value, caveat, needs):
+        found.setdefault((kind, what, value, p["uid"]), []).append((p, caveat, needs))
     replaced = 0
     for p in procs:
         exe, gone = p["exe"].removesuffix(" (deleted)"), p["exe"].endswith(" (deleted)")
         if exe.startswith("/memfd:"):
-            lead("runs from memory", p, f"{who(p)} runs from memory only: its program has no file ({_plain(exe[7:], 60) or 'no name'})", "Container runtimes and some installers do this too.", ["what started it", "the program itself, while it still runs"])
+            lead("runs from memory", p, "from memory only, without a file", _plain(exe[7:], 60) or "no name", "Container runtimes and some installers do this too.", ["what started it", "the program itself, while it still runs"])
         elif _ODD.search(exe):
-            lead("odd place", p, f"{who(p)} runs from {show(exe)}" + (", and that file was deleted" if gone else ""), "Installers and build tools run from such folders too.", ["what the program is, and who put it there"])
+            lead("odd place", p, "from a folder where that is unusual" + (", and that file was deleted" if gone else ""), show(exe), "Installers and build tools run from such folders too.", ["what the program is, and who put it there"])
+        elif gone and p["there"] == "no":
+            lead("program removed", p, "from a file that is no longer there", show(exe), "An update that moved to a new folder, or a container that was replaced, leaves this too.", ["whether a package was updated or removed since it started"])
         elif gone:
             replaced += 1
         for e in p["env"]:
             name, _, value = e.partition("=")
             if value and (_ODD.search(value) or name in ("LD_PRELOAD", "LD_AUDIT")):
-                lead("library forced into a program", p, f"{who(p)} was started with {name}={show(value)}", "Monitoring tools, sandboxes and some language runtimes set it too.", ["what the library is, and who set it"])
+                lead("library forced into a program", p, f"with {name} set to", show(value), "Monitoring tools, memory libraries such as jemalloc, sandboxes and some language runtimes set it too.", ["what the library is, and who set it"])
+    for (kind, what, value, uid), same in found.items():
+        p, caveat, needs = min(same, key=lambda x: (x[0]["started"] or "9", x[0]["pid"]))
+        says = f"{who(p)} runs {what}: {value}" if len(same) == 1 else f"{len(same)} processes of account {uid or '?'} run {what}: {value}. The first is {who(p)}"
+        leads.append(item(kind, "", "lead", p["started"], says, [f"{who(q)}: {show(q['cmd']) or 'no command line'} [/proc/{q['pid']}]" for q, _, _ in same[:5]], caveat, needs))
     if replaced:
-        facts.append(f"{replaced} program(s) run from a file that was replaced or removed since they started, as after an update without a restart.")
+        facts.append(f"{replaced} program(s) run from a file that was replaced since they started, as after an update without a restart.")
     # connections, with the process that holds them
     holder = {s: p for p in procs for s in p["sockets"]}
     links, bad = [], 0
     for t in ("tcp", "tcp6", "udp", "udp6"):
-        for line in text.get(t, "").splitlines()[1:]:
-            f = line.split()
+        for line in _rows(text.get(t, ""))[1:]:
+            if not (f := line.split()):
+                continue
             try:
                 (a, ap), (b, bp) = _socket(f[1]), _socket(f[2])
                 state, inode = f[3], f[9]
@@ -191,22 +228,30 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     if lost := sum(not x["pid"] for x in links):
         notes.append(f"The process of {lost} connection(s) is not known: it ended, belongs to the kernel, or did not show its files.")
     # two lists of the loaded modules
-    first, second = ({x.split()[0] for x in text.get(k, "").splitlines() if x.split()} for k in ("modules", "sysmodules"))
+    first, second = ({x.split()[0] for x in _rows(text.get(k, "")) if x.split()} for k in ("modules", "sysmodules"))
     if given.get("modules", ("",))[0] == given.get("sysmodules", ("",))[0] == "read" and first and second:
         for m, where, other in [(m, "/proc/modules", "/sys/module") for m in sorted(first - second)] + [(m, "/sys/module", "/proc/modules") for m in sorted(second - first)]:
             leads.append(item("lists disagree", "", "lead", "", f"The kernel module {_plain(m, 80)} is in {where} and not in {other}", [f"{_plain(m, 80)} [{where}]"], "A module that is loaded or removed at that moment is in one of them only.", ["the same two lists once more"]))
         facts.append(f"{len(first)} kernel module(s), read from two lists.")
+    said = {"processes": "The processes", "journal": "The systemd journal", "modules": "The list of kernel modules", "sysmodules": "The second list of kernel modules", "suid": "The search for programs with their owner's rights",
+            "tcp": "The TCP connections", "tcp6": "The TCP connections over IPv6", "udp": "The UDP connections", "udp6": "The UDP connections over IPv6", "host": "The host"}
     for k, (state, detail, _) in given.items():
-        if state in ("denied", "partial"):
-            notes.append(f"{_plain(k)} was read only in part: {_plain(detail) or state}. Nothing found there is not a clean result.")
-    if num("odd_names"):
-        notes.append(f"{num('odd_names')} file(s) with a line break in their name were left out.")
-    end = dict(x.partition(" ")[::2] for x in text.get("end", "").splitlines())
-    if end.get("odd_names", "0") not in ("0", ""):
-        notes.append(f"{_plain(end['odd_names'], 9)} file(s) with a line break in their name were not read. Nobody names a file like that by accident.")
+        if k in said and state != "read" and not (k in ("tcp6", "udp6") and state == "absent"):         # a host without IPv6 has no such list
+            notes.append(f"{said[k]}: {'not there' if state == 'absent' else 'not read' if state == 'denied' else 'read only in part'}{', ' + _plain(detail) if detail else ''}. Nothing found there is not a clean result.")
+        elif k == "suid" and detail:
+            notes.append(f"{said[k]} covered {_plain(detail)}.")
+    if lost := [v for k, v in said.items() if k not in given and k not in ("tcp6", "udp6")]:
+        notes.append(f"Not in the collection: {'; '.join(lost)}. Nothing is said about what they would show.")
+    if given.get("journal", ("",))[0] in ("read", "partial") and "journal" in about:
+        notes.append("This host keeps its journal in memory only, so it begins at the last start of the machine.")
+    if "logins" in about:
+        notes.append("This host writes its logins to /var/log/messages, which is not read. Only the journal, wtmp and btmp say who logged in here.")
+    if odd := given.get("odd", (0,))[0] + sum(x == "//odd" for x in _rows(text.get("suid", ""))):
+        notes.append(f"{odd} file(s) with a line break in their name were not read. Nobody names a file like that by accident.")
+    end = dict(x.partition(" ")[::2] for x in _rows(text.get("end", "")))
     if end.get("older_logs", "0").strip() not in ("0", ""):
         notes.append(f"{_plain(end['older_logs'].strip(), 9)} older log file(s) lie on the host and were not collected, because they are from before the {_plain(about.get('days', '?'), 5)} days that were asked for.")
-    suid = [x for x in text.get("suid", "").splitlines() if _ODD.search(x)]
+    suid = [x for x in _rows(text.get("suid", "")) if _ODD.search(x)]
     for x in suid[:20]:
         leads.append(item("runs as its owner", "", "lead", "", f"{show(x)} runs with its owner's rights, whoever starts it", [f"{show(x)} [SUID]"], "Few programs need that, and none in such a folder.", ["who set it, and when"]))
     return {"at": _plain(about.get("at", ""), 40), "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],

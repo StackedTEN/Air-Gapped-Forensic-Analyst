@@ -7,7 +7,10 @@ Newest entry first.
 - **One stream to standard output, no archive and no folder on the host.** It works through any SSH session, a pipe or a USB drive, and leaves nothing to clean up. The plan allows a folder where a stream will not do. So far one does.
 - **A form of our own instead of tar.** `tar` cannot carry what was never a file, writes names as they are, and says nothing about a source that was refused. Every line from the host stands behind a `|`, so a crafted file name or log line cannot look like the stream's own.
 - **Logs of the last 30 days, by the file's last change.** Older ones are counted and said.
-- **A program whose file was replaced is a count, not a lead.** Every update does that to every service that was not started again.
+- **No here-documents, and no list of files in a variable.** An older bash writes each of them to a file in `/tmp`, and with a full disk it would have skipped most sources without a word. A review found it.
+- **Names with a line break are counted and never read**, links are named and not followed, and a second name (hard link) of another file is not read from a home folder. Otherwise any account could have made root read `/etc/shadow` into the file.
+- **The journal and `auth.log` are one source for one login.** What both have counts once. What only the journal has stays, because someone may have cleaned the text file.
+- **A program whose file was replaced is a count, not a lead.** Every update does that to every service that was not started again. When nothing is at that place any more, it is a lead.
 - **The script does not measure its own hash.** Whoever could change the stream could change the hash too. The register takes it when the file arrives.
 - **Left for the next runs:** the console's button over SSH, `audit.log`, the package manager's own check, containers by name, the memory checks and the clock over the connection.
 

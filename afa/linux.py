@@ -28,6 +28,7 @@ import gzip
 import hashlib
 import io
 import lzma
+import posixpath
 import re
 import struct
 import tarfile
@@ -47,6 +48,7 @@ from .vpn import _Clock, _year_for, _years, zone_of
 MAX_FILE, MAX_ALL = 256 << 20, 1 << 30                    # bytes of one file, and of all wanted files together, once unpacked
 MAX_LINE, MAX_ROWS, MAX_FILES, KEEP = 1 << 16, 200_000, 20_000, 500      # bytes of a line; rows of one file (rejected logins: one per address and minute); files; rows shown
 MAX_TYPED, MAX_LINES = 5000, 2_000_000                    # commands that stand out, and lines, of one history
+JOURNAL = "the systemd journal"
 MANY = 10                                                 # rejected logins from one address before an accepted one. A judgment
 _USERS = r"(?:root|home/[^/]{1,64}|var/lib/[^/]{1,64}|export/home/[^/]{1,64})"
 KINDS = [(k, re.compile(p)) for k, p in (
@@ -173,12 +175,25 @@ def _unzipped(src: str, data: bytes, notes: list[str]) -> bytes:
     """The content of a rotated log. What can be unpacked is kept."""
     if not src.endswith((".gz", ".xz", ".bz2")):
         return data
-    opened = {".gz": gzip.GzipFile, ".xz": lzma.LZMAFile, "bz2": bz2.BZ2File}[src[-3:]]
+    opened = {".gz": gzip.open, ".xz": lzma.open, "bz2": bz2.open}[src[-3:]]
     whole = _Whole(opened(io.BytesIO(data)))
     out = whole.read(MAX_FILE)
+    if len(out) == MAX_FILE:
+        notes.append(f"{src} is larger than {MAX_FILE >> 20} MB once unpacked. What comes after that was not read.")
     if whole.error:
         notes.append(f"{src} could not be unpacked to its end.")
     return out
+
+
+_HOME = {k: re.compile(r"/[^\n]{1,1000}/" + p) for k, p in (("history", r"\.(?:(?:bash|zsh|sh|ash|ksh)_)?history"), ("startup", r"\.(?:bashrc|bash_profile|bash_login|profile|zshrc)"),
+         ("keys", r"\.ssh/authorized_keys2?"), ("unit", r"\.config/systemd/user/(?:[^/\n]{1,200}/)?[^/\n]{1,200}\.(?:service|timer|conf)"))}
+_PLACES = re.compile(r"/(?:usr/lib|lib|etc|run|usr/share|usr/local/lib)/systemd/|/dev/null$")
+
+
+def _of_ours(path: str) -> tuple[str, str]:
+    """_kind for a file of our own collector, which also reads homes outside /home (the folder is in /etc/passwd)."""
+    kind, src = _kind(path)
+    return (kind, src) if kind else next(((k, _clean(path)) for k, rx in _HOME.items() if rx.fullmatch(path)), ("", _clean(path)))
 
 
 class _Member(tarfile.TarInfo):
@@ -477,18 +492,24 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         if not stream:
             yield from _members(p, notes, unread, only)
             return
+        room, count = MAX_ALL, 0
         for name, state, detail, data in linuxlive.sections(p, notes):
             where, _, path = name.partition(":")
             if where == "live" and not only:
-                live[path] = (state, detail, data)
+                live[path] = (state, detail, data) if path != "odd" else (live.get("odd", (0,))[0] + 1, "", b"")
                 if path == "journal" and data.strip():
-                    yield "auth", "the systemd journal", data
+                    yield "auth", JOURNAL, data
             elif where == "file":
-                kind, src = _kind(path)
-                if not kind or only and kind not in only:
+                kind, src = _of_ours(path)
+                if only and kind not in only or not kind and state != "link":
                     continue
                 if state in ("read", "partial"):
-                    yield kind, src, _unzipped(src, data, notes)
+                    data = _unzipped(src, data, notes)
+                    room, count = room - len(data), count + 1
+                    if room < 0 or count > MAX_FILES:
+                        notes.append(f"The collection holds more than is read at once. What comes after {src} was not read.")
+                        return
+                    yield kind, src, data
                 if only:
                     continue
                 if state == "link":
@@ -512,7 +533,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
     clock, how = _Clock(zone), f"the zone {zone} that was given" if zone else ""
     if own and not zone:
         try:
-            clock.zone, how = zone_of(own), f"the zone {own}, set on the host itself (/etc/timezone)"
+            clock.zone, how = zone_of(own), f"the zone {own}, set on the host itself ({'/etc/timezone or /etc/localtime' if stream else '/etc/timezone'})"
         except ValueError:
             r["notes"].append(f"/etc/timezone names '{own}', which is no zone known here.")
     names: Counter = Counter()
@@ -588,9 +609,11 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
             r["live"] = linuxlive.read(live, _show)
             r["notes"] += r["live"].pop("notes")
             for src, to in linked:
-                if _kind(src)[0] == "history":
+                if _of_ours(src)[0] == "history":
                     r["facts"].append(("history switched off", f"{src} is a link to {_show(to) or 'another file'}, so no typed command is kept there", f"{src} -> {_show(to)}"))
-                elif _kind(src)[0] in ("auth", "wtmp", "keys", "cron", "passwd", "preload"):
+                elif not _of_ours(src)[0] and not re.search(r"/\.(?:ssh|config)(?:/|$)", src):
+                    pass                             # a link of a kind that is not read
+                elif not (_kind(src)[0] == "unit" and _PLACES.match(posixpath.normpath(posixpath.join(posixpath.dirname(src), to)))) and src != "/etc/init.d":      # an enabled unit is a link to a packaged one
                     r["notes"].append(f"{src} is a link to {_show(to) or 'another file'} and was not followed.")
     except broken as exc:
         r["notes"].append(f"{_clean(p.name)} could not be read to its end ({type(exc).__name__}). What it holds after the {len(r['files'])} file(s) that were read is not known.")
@@ -672,7 +695,40 @@ def _group(rows: list[dict], what: str) -> list[dict]:
     return sorted(by.values(), key=lambda x: (not x["times"], timeutil.key(x["times"][0] if x["times"] else "")))
 
 
+def _local(e: dict) -> int | None:
+    """Seconds since the start of a leap year, on the host's own clock: the journal and the text logs both write that, with a year or without."""
+    m = re.fullmatch(r"(?:\d{4}-)?(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d).{0,20}", e["stated"])
+    try:
+        return int((datetime(2000, *map(int, m.groups())) - datetime(2000, 1, 1)).total_seconds()) if m else None
+    except ValueError:
+        return None
+
+
+def _once(rows: list[dict]) -> list[dict]:
+    """The journal and auth.log write the same record each. A journal row that the text log has too, within a second, is left out; of rejected logins only what the text log does not have is added."""
+    have: Counter = Counter()
+    key = lambda e: (e["what"], e["user"], e["ip"], e["how"], e["text"])     # noqa: E731
+    for e in rows:
+        if not e["source"].startswith(JOURNAL) and "/btmp" not in e["source"] and e["what"] in ("login", "command", "account", "failed"):
+            have[key(e) if e["what"] == "failed" else (*key(e), _local(e))] += e["n"]
+    out = []
+    for e in rows:
+        if e["source"].startswith(JOURNAL):
+            if e["what"] == "failed":
+                n = min(have[key(e)], e["n"])
+                have[key(e)] -= n
+                if n == e["n"]:
+                    continue
+                e = {**e, "n": e["n"] - n}
+            elif (at := _local(e)) is not None and (k := next((k for d in (0, -1, 1) if have[k := (*key(e), at + d)] > 0), None)):
+                have[k] -= 1
+                continue
+        out.append(e)
+    return out
+
+
 def assess(r: dict) -> dict:
+    r["rows"] = _once(r["rows"])
     rows, leads, by, shown = r.pop("rows"), list(r["live"].pop("leads", [])), {}, []
     commands = [e for e in rows if e["what"] == "command"]
     for e in commands:
@@ -710,7 +766,8 @@ def assess(r: dict) -> dict:
             guessed.add((x["user"], x["ip"]))
             leads.append(_lead("guessed login", x["times"][0], f"{x['user']} logged in to {r['host']} from {x['ip']} after {before} rejected logins from that address", [f"{x['times'][0]} {x['how']} [{x['source']}]"],
                                "Someone who mistypes, or a program with an old password, leaves the same trace.", ["whether the user knows this login", "who holds that address"]))
-    order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "runs from memory", "library forced into a program", "lists disagree", "runs as its owner", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login"])}
+    order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "runs from memory", "lists disagree", "runs as its owner", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login"])}
+    order |= {"program removed": 20, "library forced into a program": 21}
     leads.sort(key=lambda i: order.get(i["kind"], 10))
     if len(shown) > KEEP or len(changes) > KEEP or len(r["starts"]) > KEEP:
         r["notes"].append(f"Too many to list: {max(0, len(shown) - KEEP):,} more commands that stand out, {max(0, len(changes) - KEEP):,} more account changes, {max(0, len(r['starts']) - KEEP):,} more entries that run by themselves.")

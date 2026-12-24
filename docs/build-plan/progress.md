@@ -1,6 +1,20 @@
 # Progress
 
-Newest entry first. **Next for a scheduled run: v3.4, item 1** (our own collector for Linux). v3.3 and everything before it is built. What needs the owner is in `owner-actions.md`.
+Newest entry first. **Next for a scheduled run: v3.4, item 2** (the Collect button over SSH), then the rest of item 3. v3.3 and everything before it is built. What needs the owner is in `owner-actions.md`.
+
+## 2026-12-24: our own collector for Linux (v3.4, item 1)
+
+- **One shell script, nothing to install.** `collector/afa-collect-linux.sh` reads what a restart erases first, then logs, journal, start entries, accounts, keys and histories. It writes one stream and nothing on the host. UAC archives are still read.
+- **The running host is read back** in the case, the page "Linux hosts" and `afa linux`: programs from memory or from odd folders, libraries forced into a program, connections with their process, two lists of modules, programs with their owner's rights. Leads only.
+- **A login counts once** when the journal and `auth.log` both hold it.
+- **A fresh review found 15 points, all fixed or stated**, three of them serious: an account on the host could have made root read `/etc/shadow` into the file, a program could have rewritten its own record, and packed older logs stopped the reader.
+- **Tests:** 2560, with PowerShell and Chromium. GitHub's Linux machines (Ubuntu 22.04, 24.04 and ARM) run the script for real on every change.
+
+Known limits:
+
+- Not run yet on Red Hat, SUSE, Amazon Linux or a real server. bash, dash and busybox were tested.
+- Not collected yet: `audit.log`, `/var/log/messages`, who is logged in, containers by name, changed files of packages, and the memory checks.
+- The console cannot start it yet. The operator runs it and adds the file.
 
 ## 2026-12-24: v3.3 is complete (items 4 to 6)
 

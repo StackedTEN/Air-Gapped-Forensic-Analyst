@@ -26,13 +26,18 @@ MOST_EVENTS = 1_000_000     # of each kind, the same limit as on the page
 WINDOW, CAP, GONE = "window", "cap", "gone"
 
 
+def _logs(ev) -> list:
+    logs = (ev.coverage or {}).get("logs")
+    return logs if isinstance(logs, list) else []
+
+
 def _what(r: dict) -> str:
     return KEY.get((r["event_id"], "sysmon" in str(r["log"]).lower()), "")
 
 
 def key_rows(ev) -> list[dict]:
     """The coverage rows of those records, without the logs that the host does not have. `unread` marks a row that brought nothing because of an error."""
-    rows = [r for r in _coverage.event_rows(ev) if _what(r) and "not found" not in r["error"]]
+    rows = [r for r in _coverage.event_rows(ev) if _what(r) and r["error"] != _coverage.NO_LOG and r["state"] != "absent"]
     return [{**r, "unread": bool(r["error"]) and not (r["read"] and timeutil.parse(r["complete_back_to"]))} for r in rows]
 
 
@@ -46,7 +51,7 @@ def _ahead(clock: dict, start: str) -> int:
 def late(ev, start: str, clock: dict) -> list[dict]:
     """The records that were read whole only from a time after `start`: {what, begins, why, read, capped}. `start` and `begins` are on the case's clock."""
     out, at, off = [], timeutil.key(start), -_ahead(clock, start)
-    noted = {str(x.get("log") or "").lower() for x in (ev.coverage or {}).get("logs") or [] if isinstance(x, dict) and timeutil.parse(x.get("oldest_record"))}
+    noted = {str(x.get("log") or "").lower() for x in _logs(ev) if isinstance(x, dict) and timeutil.parse(x.get("oldest_record"))}
     for r in key_rows(ev):
         if r["unread"]:
             continue

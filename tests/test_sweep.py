@@ -249,7 +249,14 @@ ConvertTo-Json -Depth 6 @{ asked = $ComputerName; not_reached = $no; finished_at
 """
 
 
-def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False, stop=False, case=CASE, common="", put=None, name=""):
+# a name service of our own: the addresses of each name. This workstation is 10.0.0.9
+DNS = """$global:dns = ConvertFrom-Json '@@'
+function global:Resolve-DnsName { param($Name, $Type, [switch]$DnsOnly, [switch]$NoHostsFile, [switch]$QuickTimeout, $ErrorAction) if ($Type -eq 'A') { foreach ($a in @($global:dns.$Name)) { if ($a) { @{ IPAddress = $a } } } } }
+function global:Get-NetIPAddress { param($ErrorAction) @{ IPAddress = '10.0.0.9' } }
+"""
+
+
+def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False, stop=False, case=CASE, common="", put=None, name="", dns=None, python=""):
     import os
     import sys
     pk = tmp_path / "packages"
@@ -265,9 +272,14 @@ def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=Fals
         next(x for x in d["files"] if x["name"] == "events.json")["sha256"] = hashlib.sha256(f.read_bytes()).hexdigest().upper()
         m.write_text(json.dumps(d), encoding="utf-8")
     (tmp_path / "fake.ps1").write_text(FAKE.replace("if (-not $Sweep) {", "throw 'made to fail'; if (-not $Sweep) {") if broken else FAKE, encoding="utf-8")
+    py = sys.executable
+    if python:                      # stands before the real one, which is called with `-m afa.cli ...`
+        (tmp_path / "py.py").write_text(python, encoding="utf-8")
+        py = str(tmp_path / "py.ps1")
+        Path(py).write_text(f"& '{sys.executable}' '{tmp_path}/py.py' @args\nexit $LASTEXITCODE\n", encoding="utf-8")
     env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_CASE": str(Path(case).resolve()), "FAKE_HITS": hits, "FAKE_FLEET": str((CASE.parent / "sample-fleet").resolve()), "FAKE_STOP": "1" if stop else "", "FAKE_COMMON": common, **({"COMPUTERNAME": name} if name else {})}
     r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-                        f"& ./{LOOP} -Packages '{pk}' -OutputPath '{tmp_path}/run' -Collector '{tmp_path}/fake.ps1' -Python '{sys.executable}' -CaseId T {args}"],
+                        f"{DNS.replace('@@', json.dumps(dns)) if dns else ''}& ./{LOOP} -Packages '{pk}' -OutputPath '{tmp_path}/run' -Collector '{tmp_path}/fake.ps1' -Python '{py}' -CaseId T {args}"],
                        capture_output=True, text=True, timeout=timeout, env=env)
     log = (tmp_path / "log").read_text().split("\n")[:-1] if (tmp_path / "log").exists() else []
     run = json.loads((tmp_path / "run" / "sweep-run.json").read_text()) if (tmp_path / "run" / "sweep-run.json").exists() else {}
@@ -394,6 +406,26 @@ class TestAnInvestigationOnItsOwn:
 
 
 @needs_pwsh
+class TestOnlyCollect:
+    def test_another_name_for_an_excluded_host_or_this_workstation(self, tmp_path):
+        r, log, run = loop(tmp_path, "-OnlyCollect -StartWith web-01,ops-alias,panel -Scope web-01,ops-alias,panel -Exclude hmi-1", start=(), dns={"web-01": ["10.0.0.1"], "ops-alias": ["10.0.0.9"], "panel": ["10.0.0.5"], "hmi-1": ["10.0.0.5"]})
+        assert log == ["collect0 web-01"], r.stdout + r.stderr
+        why = {x["host"]: x["reason"] for x in run["left"]}
+        assert "another name of this workstation" in why["ops-alias"] and "excluded host (hmi-1)" in why["panel"]
+
+    def test_two_machines_of_one_short_name(self, tmp_path):
+        c = tmp_path / "case"
+        shutil.copytree(CASE / "db-02", c / "db-02.corp.example")
+        r, log, run = loop(tmp_path, "-OnlyCollect -StartWith db-02.corp.example,db-02.b.example -Scope db-02.corp.example,db-02.b.example", start=(), case=c)
+        assert run["first"]["got"] == ["db-02.corp.example"] or run["first"]["got"] == "db-02.corp.example", r.stdout + r.stderr
+        assert run["could_not_collect"][0]["host"] == "db-02.b.example"
+
+    def test_an_empty_list_is_not_everything(self, tmp_path):
+        r, log, run = loop(tmp_path, "-OnlyCollect -StartWith @('') -Scope web-01,db-02", start=())
+        assert r.returncode and not log and "is empty" in r.stdout + r.stderr
+
+
+@needs_pwsh
 class TestFurtherBack:
     """v3.3, item 5: a host whose logs begin after the attack there is collected once more, further back."""
 
@@ -461,6 +493,14 @@ class TestFurtherBack:
         assert "2 time(s) already, and no package came back" in run["not_again"][0]["reason"] and run["could_not_collect"][0]["host"] == "web-01"
         said = {q["id"]: q for q in json.loads((tmp_path / "run/complete.json").read_text(encoding="utf-8"))["questions"]}
         assert said["answered"]["state"] == "no" and "The investigation could not: it was collected again" in " ".join(said["reach"]["next"])
+
+    def test_a_machine_that_came_back_is_not_called_silent_when_the_analysis_fails(self, tmp_path):
+        c = self.case(tmp_path)
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01", start=(), case=c, python="""import os, sys, subprocess
+if 'targets' in sys.argv and os.path.exists(os.environ['FAKE_LOG']) and 'again' in open(os.environ['FAKE_LOG']).read(): sys.exit(3)
+sys.exit(subprocess.call([sys.executable, '-m', 'afa.cli', *sys.argv[3:]]))
+""")
+        assert run["stopped"].startswith("an error:") and run["further"][0]["came"] is True and not run["could_not_collect"], r.stdout + r.stderr
 
     def test_stop_before_it_is_never_written_down_as_a_try(self, tmp_path):
         c = self.case(tmp_path)

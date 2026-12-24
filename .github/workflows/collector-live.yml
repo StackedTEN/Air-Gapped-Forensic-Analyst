@@ -445,7 +445,7 @@ jobs:
 
       - name: The pages' own tests, with stand-ins for the network
         shell: pwsh
-        run: python -m pytest -q -rs tests/test_investigating.py tests/test_sweep.py
+        run: python -m pytest -q -rs tests/test_investigating.py tests/test_sweep.py tests/test_further.py tests/test_joined.py
 
       - name: A second name for this computer
         shell: powershell

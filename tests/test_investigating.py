@@ -48,7 +48,7 @@ def wait(inv, run, limit=240):
 
 class TestWhatWasAsked:
     def test_nothing_starts_without_a_scope_and_an_answer_about_what_to_leave_alone(self):
-        for change, words in (({"scope": ""}, "in scope"), ({"exclude": ""}, "never be touched"), ({"kind": "x"}, "investigate or to hunt"), ({"host": ""}, "first machine"), ({"first": "case"}, "No case is open"),
+        for change, words in (({"scope": ""}, "in scope"), ({"exclude": ""}, "never be touched"), ({"kind": "x"}, "to hunt or to collect"), ({"host": ""}, "first machine"), ({"first": "case"}, "No case is open"),
                               ({"first": "indicators"}, "at least one indicator"), ({"by": " "}, "who you are"), ({"domain": "corp"}, "full name"), ({"max_hosts": 0}, "max hosts"), ({"days": "7"}, "days"), ({"host": "10.0.0.0/24"}, "a name or an address"),
                               ({"case_id": "../x"}, "case number"), ({"memory": "all"}, "memory")):
             with pytest.raises(Refused, match=words):
@@ -197,6 +197,34 @@ class TestOnlyTheChosenOnes:
         assert own["scope"] == own["start_with"] == ["web-01", "db-02", "evil-1", "hmi-1", "off-7"] and not own["indicators"]
         assert asked({**self.ASK, "first": "scope"})["start_with"] == []
 
+    def test_a_name_out_of_the_evidence_is_never_its_own_scope(self, tmp_path):
+        inv, c = TestAWholeInvestigation().desk(tmp_path)
+        TestAWholeInvestigation().finish(c, c.post("/api/open", json={"path": str(CASE)}))
+        for name in ("fs-03", "FS-03"):
+            r = c.post("/api/investigate", json={**self.ASK, "host": f"db-02\n{name}", "scope": "", "list_is_scope": True})
+            assert r.status_code == 409 and "The evidence names" in r.json()["detail"], r.text
+        assert not (tmp_path / "log").exists()
+
+    def test_a_later_collection_takes_nothing_back(self, tmp_path):
+        """What an investigation knew about silent machines stays, and a machine that has a package since is no longer silent."""
+        inv, c = TestAWholeInvestigation().desk(tmp_path)
+        s = wait(inv, c.post("/api/investigate", json={**OK, "scope": "web-01, db-02, off-9", "case_id": "IR-9", "ask_account": False}).json()["id"])
+        packs = [str(p) for p in (Path(s["folder"]) / "packages").iterdir()]
+        time.sleep(1.1)
+        t = wait(inv, c.post("/api/investigate", json={**self.ASK, "host": "dc-01\noff-7"}).json()["id"])
+        both = packs + [str(p) for p in (Path(t["folder"]) / "packages").iterdir()]
+        run = inv.record_for(both)
+        said = {q["id"]: q for q in judge(open_case(both), run)["questions"]}
+        assert said["answered"]["state"] == "no" and {"off-9", "off-7"} == {x.split(":")[0] for x in said["answered"]["because"]}
+        assert said["searched"]["state"] == "yes"
+        run["not_answering"] = [{"host": "db-02", "reason": "no answer"}]
+        assert not any("db-02" in x for x in {q["id"]: q for q in judge(open_case(both), run)["questions"]}["answered"]["because"])
+
+    def test_a_run_that_was_cut_off_collected_nothing(self):
+        cut = {"scope": {"only_collect": True}, "first": {"asked": ["a", "b"], "got": []}, "left": [{"host": "evil-1", "reason": "outside the scope"}]}
+        q = {x["id"]: x for x in judge(open_case(str(CASE)), cut)["questions"]}["answered"]
+        assert q["state"] == "no" and "0 of 2" in q["because"][0] and "did not finish" in q["because"][0] and "evil-1: outside the scope." in q["because"]
+
     def test_each_one_is_collected_or_named_and_no_other_is_touched(self, tmp_path):
         inv, c = TestAWholeInvestigation().desk(tmp_path)
         s = wait(inv, c.post("/api/investigate", json=self.ASK).json()["id"])
@@ -238,9 +266,12 @@ class TestOnlyTheChosenOnes:
             page.click("#tg-collect")
             page.wait_for_selector("#au-go")
             assert set(page.input_value("#au-host").split("\n")) >= {"db-02", "dc-01"} and not page.query_selector("#au-listscope")      # typed by an attacker, so never a scope
-            page.set_input_files("#au-file", files=[{"name": "more.txt", "mimeType": "text/plain", "buffer": b"# list\ndb-02\noff-9\n"}])
+            page.set_input_files("#au-file", files=[{"name": "more.txt", "mimeType": "text/plain", "buffer": b"# leave alone: hmi-1, plc-8\ndb-02 # ours, plc-7 is NOT\noff-9\n"}])
             page.wait_for_function("document.querySelector('#au-host').value.endsWith('off-9')")
             assert "1 machine added from more.txt" in page.inner_text("#au-list-say")
+            page.set_input_files("#au-file", files=[{"name": "t.csv", "mimeType": "text/csv", "buffer": b"name,owner\nx-1,Finance\n"}])
+            page.wait_for_selector("#au-list-say .runbox.bad")
+            assert "Finance" not in page.input_value("#au-host") and "plc" not in page.input_value("#au-host")
             page.fill("#au-scope", "db-02\noff-9")
             page.fill("#au-by", "A. Analyst")
             assert page.evaluate("document.documentElement.scrollWidth") <= 391

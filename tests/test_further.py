@@ -80,6 +80,11 @@ def test_a_log_that_was_refused_is_no_yes(web):
     assert said["state"] == "no" and "could not be read" in said["because"][0]
 
 
+def test_only_the_collectors_own_words_say_that_there_is_no_log(web):
+    assert "could not be read" in web(error="Element not found.", state="failed", read=0, oldest_read="")[1]["reason"]
+    assert web(error="log not found on this host", read=0, oldest_read="") == (None, None)
+
+
 def test_a_second_pass_that_failed_leaves_what_the_first_one_read(web):
     more, _ = web(error="second pass: it ended", complete=False, complete_since="2026-05-02T11:00:07Z", read=5000)
     assert more and more["max_events"] > 5000
@@ -96,8 +101,12 @@ def test_a_quiet_fleet_asks_for_nothing():
 
 
 def test_odd_values_never_stop_it(web):
-    for row in ({"read": "many"}, {"window_start": 5}, {"oldest_read": None}, {"complete_since": "0001-01-01T00:00:00Z", "complete": False}, {"kept": []}):
+    for row in ({"read": "many"}, {"window_start": 5}, {"oldest_read": None}, {"complete_since": "0001-01-01T00:00:00Z", "complete": False}, {"kept": []}, {"error": 5}, {"event_id": [4624]}, {"log": None}, {"state": {}}, {"note": 7}):
         web(**row)
+    for whole in ({"logs": 5}, {"events": 5}, {"logs": [5]}, {"events": [5]}):
+        web.case.evidence["WEB-01"].coverage.update(whole)
+        again(web.case)
+        judge(web.case)
     web(days="x", max_events="y", complete=False, complete_since="2026-05-02T11:00:07Z")
 
 

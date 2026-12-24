@@ -8,7 +8,7 @@ Newest entry first. **Next for a scheduled run: v3.4, item 1** (our own collecto
 - **Further back by itself.** A compromised machine whose logs were read only from after the attack there is collected once more, further back, inside the same fence. It stops asking when the machine's own log begins later.
 - **Collect machines.** A page for a list of machines without the loop: typed, from a file, from Hosts to collect, or the whole scope.
 - **Fixed on the way:** a sign-off never covered the files behind the case. "Is it complete?" said yes when a key log had been refused, and said "the log holds no more" when only too few days had been asked for. A host's coverage was compared on the wrong clock. An address that two hosts had tied a logon to whichever came last.
-- **Tests:** 2508, with PowerShell and Chromium. The Windows workflow now reads two real collections of its machine as one host.
+- **Tests:** 2516, with PowerShell and Chromium. The Windows workflow now reads two real collections of its machine as one host.
 
 Known limits:
 

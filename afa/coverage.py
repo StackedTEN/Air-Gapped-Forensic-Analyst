@@ -23,6 +23,7 @@ from . import timeutil
 
 # event IDs an investigator most often asks "did we reach far enough?" about
 _LOGON_IDS = {4624, 4625}
+NO_LOG = "log not found on this host"          # the collector's own words for a log that is not there
 
 
 def _num(v):
@@ -55,10 +56,11 @@ def held_from(cover: dict, row: dict) -> str:
     """The oldest record that the host's own log still had, as the collection noted it. Without that note: the oldest one of any kind that was read
     from this log, because a rare kind of record says nothing about how far the log goes back."""
     log = str(row.get("log") or "").lower()
-    noted = next((x.get("oldest_record") for x in cover.get("logs") or [] if isinstance(x, dict) and str(x.get("log") or "").lower() == log), "")
+    logs, events = (v if isinstance(v := cover.get(k), list) else [] for k in ("logs", "events"))
+    noted = next((x.get("oldest_record") for x in logs if isinstance(x, dict) and str(x.get("log") or "").lower() == log), "")
     if timeutil.parse(noted):
         return str(noted)
-    return timeutil.earliest(str(r.get("oldest_read") or "") for r in cover.get("events") or [] if isinstance(r, dict) and str(r.get("log") or "").lower() == log)
+    return timeutil.earliest(str(r.get("oldest_read") or "") for r in events if isinstance(r, dict) and str(r.get("log") or "").lower() == log)
 
 
 def event_rows(ev) -> list[dict]:
@@ -69,7 +71,8 @@ def event_rows(ev) -> list[dict]:
     """
     c = getattr(ev, "coverage", None) or {}
     out = []
-    for r in [r for r in c.get("events") or [] if isinstance(r, dict)]:
+    rows = c.get("events") if isinstance(c.get("events"), list) else []
+    for r in [r for r in rows if isinstance(r, dict) and type(r.get("event_id")) in (int, str)]:
         capped = not r.get("complete", True) and bool(r.get("first_of_combination")
                                                        or r.get("repeats_not_kept"))
         out.append({
@@ -83,7 +86,7 @@ def event_rows(ev) -> list[dict]:
             "window_start": r.get("window_start") or "",
             "oldest_read": r.get("oldest_read") or "",
             "begins": r.get("begins") or "", "whole_from": r.get("whole_from") or "", "complete_until": r.get("complete_until") or "",
-            "capped": capped, "note": r.get("note") or "", "error": r.get("error") or "",
+            "capped": capped, "note": str(r.get("note") or ""), "error": str(r.get("error") or ""), "state": str(r.get("state") or ""),
             "repeats": r.get("repeats") or [],
         })
     return out
@@ -177,9 +180,9 @@ def describe_event(row: dict) -> str:
     if row.get("complete_until"):
         return f"{describe_event({**row, 'complete_until': ''})} Nothing after {row['complete_until']} was read."
     log, eid = row.get("log", ""), row.get("event_id")
-    if row.get("error") and row["error"] != "log not found on this host":
+    if row.get("error") and row["error"] != NO_LOG:
         return f"Event {eid} ({log}): could not be read — {row['error']}."
-    if row["error"] == "log not found on this host":
+    if row["error"] == NO_LOG:
         return f"Event {eid} ({log}): this log does not exist on the host."
     if not row["capped"]:
         back = row.get("complete_back_to") or row.get("window_start")

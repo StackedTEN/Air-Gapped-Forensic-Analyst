@@ -35,7 +35,7 @@ NEEDS = ("Invoke-AfaSweep.ps1", "AfaSweepCheck.ps1", *collecting.NEEDS)
 NUMBERS = {"days": (1, 365, 30), "max_events": (100, 1000000, 20000), "max_hosts": (1, 10000, 100), "max_rounds": (1, 100, 100), "max_hunt_hosts": (5, 10000, 200), "host_minutes": (1, 10080, 120)}
 MOST_ENTRIES, MOST_INDICATORS, ROWS = 2000, 2000, 200
 REPORTS = ("report", "readout", "blocklist", "campaign", "targets", "findings", "sweep", "stack", "hunt", "attack-map", "checks")
-STEPS = {"scope": "Reading the scope", "hunt": "Collecting lightly from every machine", "compare": "Comparing the machines with each other", "first": "Collecting the first machine",
+STEPS = {"scope": "Reading the scope", "hunt": "Collecting lightly from every machine", "compare": "Comparing the machines with each other", "first": "Collecting the machines you named",
          "analyze": "Analyzing everything collected so far", "check": "Looking for the indicators on the machines in scope", "collect": "Collecting the machines that came up", "again": "Collecting once more, further back in time", "finish": "Putting the answer together", "done": "Done"}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}\.?")
 _PATTERN = re.compile(r"[A-Za-z0-9_*?][A-Za-z0-9_.*?-]{0,252}")
@@ -85,8 +85,9 @@ def _number(given: dict, k: str) -> int:
     return v
 
 
-def asked(body: dict, engaged: dict | None = None, have_case: bool = False) -> dict:
-    """What a person asked for on the page, checked. `engaged`: the exclusions, the domain and the case number of the engagement that is open."""
+def asked(body: dict, engaged: dict | None = None, have_case: bool = False, named=()) -> dict:
+    """What a person asked for on the page, checked. `engaged`: the exclusions, the domain and the case number of the engagement that is open.
+    `named`: the machines that the open case's evidence names, which are never a scope by themselves."""
     from .engagement import UNKNOWN
     from .intel import parse_intel
     b, kind = body if isinstance(body, dict) else {}, str(body.get("kind") or "")
@@ -102,6 +103,9 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False) -> d
             raise Refused("Name at least one machine.")
         if any("=" in n or ((net := _network(n)) and net.num_addresses > 1) for n in chosen):
             raise Refused("The list takes names and addresses. A network or an OU belongs to the scope.")
+        chosen = list(dict.fromkeys(str(net.network_address) if (net := _network(n)) else n for n in chosen))
+        if b.get("list_is_scope") is True and (theirs := [n for n in chosen if n.lower() in {str(x).lower() for x in named}]):
+            raise Refused(f"The evidence names {', '.join(theirs[:5])}{' and more' if len(theirs) > 5 else ''}. Such a name was typed by whoever left it there, so the list cannot be its own scope. Say the scope below.")
         if b.get("list_is_scope") is True:
             scope = scope + [n for n in chosen if n not in scope]
     if not domain and not scope:
@@ -349,13 +353,23 @@ class Investigations:
         return got
 
     def record_for(self, packages: list[str]) -> dict:
-        """What the newest run that brought one of these packages wrote about itself: the case may have been opened again days later."""
+        """What the newest run that brought one of these packages wrote about itself: the case may have been opened again days later.
+        A collection of chosen machines after an investigation adds what it could not get, and takes nothing back of what the investigation knew."""
+        base, later = {}, []
         mine = {Path(p).resolve() for p in packages}
         for run in sorted({*self._live, *(e["id"] for e in self.earlier())}, key=lambda n: n.split("-", 1)[1], reverse=True):
             folder = self._folder(run)
             if folder and any((folder / "packages").resolve() in p.parents for p in mine):
-                return _json(folder / "run" / "sweep-run.json") or self._last.get(run) or {}
-        return {}
+                r = _json(folder / "run" / "sweep-run.json") or self._last.get(run) or {}
+                if isinstance(r.get("scope"), dict) and r["scope"].get("only_collect"):
+                    later.append(r)
+                elif r:
+                    base = r
+                    break
+        if not base:
+            return later[0] if later else {}
+        rows = lambda v: v if isinstance(v, list) else [v] if v else []                 # noqa: E731
+        return {**base, **{k: rows(base.get(k)) + [x for r in later for x in rows(r.get(k))] for k in ("could_not_collect", "left")}} if later else base
 
     def earlier(self) -> list[dict]:
         """Newest first, without those that this start of the console follows itself."""

@@ -53,7 +53,7 @@ try {
   if (@($j.exclude).Count) { $give.Exclude = @($j.exclude | ForEach-Object { "$_" }) }
   if (@($j.start_with).Count) { $give.StartWith = @($j.start_with | ForEach-Object { "$_" }) }
   if ($j.iocs) { $give.Iocs = "$($j.iocs)" }
-  if ($j.kind -eq 'collect') { $give.OnlyCollect = $true }
+  if ($j.kind -eq 'collect') { $give.OnlyCollect = $true; if ($j.start -eq 'host' -and -not @($j.start_with | Where-Object { $_ }).Count) { throw 'the list of machines is empty' } }
   if ($j.targets_only) { $give.TargetsOnly = $true }
   if ($j.ask_each_round) { $give.ConfirmEachRound = $true }
   if ($j.kind -eq 'hunt') { $give.Hunt = $true; $give.MaxHuntHosts = [int]$j.max_hunt_hosts; $give.HuntWith = @{ Days = [int]$j.days; MaxEvents = [int]$j.max_events }; if ($j.follow) { $give.FollowLeads = $true } }

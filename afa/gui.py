@@ -793,7 +793,8 @@ def create_app(source: dict | None = None):
         try:
             if name := " ".join(str(body.get("by") or "").split())[:100]:
                 person["name"] = name
-            want = investigating.asked({**body, "by": person["name"]}, _fence(view), view.mode == "case")
+            want = investigating.asked({**body, "by": person["name"]}, _fence(view), view.mode == "case",
+                                       [x for t in view.targets()["items"] for x in (t["target"], *t["addresses"])] if view.mode == "case" and body.get("list_is_scope") is True else ())
             if want["start"] == "case" and not want["case_id"]:
                 want["case_id"] = str(view.case.campaign["case_id"] or "")
             return inv.start(want, person["name"], sorted(view.case.every_package()) if want["start"] == "case" else [])

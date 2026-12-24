@@ -6,6 +6,7 @@ Newest entry first.
 
 - **It is the investigation's own script with a switch**, not a second way to contact machines. The fence, the lists and the reasons are the same ones, and there is one place to get them right.
 - **"This list is the scope" is a tick, and only for typed names.** Asking for the same names twice helps nobody. A name out of the evidence was typed by whoever connected, so the page takes the tick away then.
+- **Another name for an excluded host, or for this workstation, is found by its address.** This now holds for every machine that the loop would contact, not only for this page.
 - **What comes back becomes a case with its report**, or joins the open engagement, as after an investigation.
 
 ## 2026-12-24: further back in time (v3.3, item 5)

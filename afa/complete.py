@@ -109,15 +109,21 @@ def _named(case, run: dict) -> tuple:
     return "no", because + more, ["Collect these machines, or write down who decided not to and why."]
 
 
-def _answered(run: dict) -> tuple:
+def _answered(case, run: dict) -> tuple:
     if not run:
         return "unsure", ["No investigation has looked beyond the hosts of this case."], ["Run Investigate with a scope."]
-    silent = [(str(r.get("host") or "?"), _plain(r.get("reason"))) for k in ("not_answering", "could_not_collect") for r in _rows(run.get(k))]
+    silent = [(str(r.get("host") or "?"), _plain(r.get("reason"))) for k in ("not_answering", "could_not_collect") for r in _rows(run.get(k))
+              if r.get("again") or not case.resolve_host(str(r.get("host") or ""))]             # one that has a package since did answer
     hosts = (run.get("scope") or {}).get("hosts") if isinstance(run.get("scope"), dict) else None
     if silent:
         return "no", [f"{h}: {w}." if w else f"{h} did not answer." for h, w in dict(silent[:SHOWN]).items()] + ([f"And {len(silent) - SHOWN} more."] if len(silent) > SHOWN else []), ["A machine that did not answer is not clean. Find out whether it is switched off, unknown or closed, and collect it with a USB drive if need be."]
     if isinstance(run.get("scope"), dict) and run["scope"].get("only_collect"):
-        return "unsure", ["The chosen machines were collected, and nobody looked at the rest of the scope."], ["Run Investigate over the whole scope."]
+        first = run.get("first") if isinstance(run.get("first"), dict) else {}
+        asked, got = (len(v) if isinstance(v := first.get(k), list) else int(bool(v)) for k in ("asked", "got"))
+        left = [f"{_plain(r.get('host'))}: {_plain(r.get('reason'))}." for r in _rows(run.get("left"))]
+        if not run.get("finished_at") or got < asked or left:
+            return "no", [f"{got} of {asked} chosen machine(s) brought a package" + ("." if run.get("finished_at") else ", and the run did not finish.")] + left[:SHOWN] + ([f"And {len(left) - SHOWN} more."] if len(left) > SHOWN else []), ["Collect what is missing, or run Investigate over the whole scope."]
+        return "unsure", [f"The {asked} chosen machine(s) were collected, and nobody looked at the rest of the scope."], ["Run Investigate over the whole scope."]
     if isinstance(run.get("scope"), dict) and run["scope"].get("targets_only"):
         return "unsure", ["Only the machines that the evidence names were looked at, not the whole scope."], ["Run Investigate over the whole scope."]
     return "yes", [f"Every machine of the scope that was contacted answered. The scope held {hosts} name(s) or addresses." if hosts else "Every machine that was contacted answered."], []
@@ -197,7 +203,7 @@ QUESTIONS = (
 def judge(case, run: dict | None = None) -> dict:
     """The questions with their answers. `run` is what Invoke-AfaSweep.ps1 wrote about itself (sweep-run.json)."""
     run, c = run if isinstance(run, dict) else {}, case.campaign
-    said = {"beginning": _beginning(c), "reach": _reach(case, run), "named": _named(case, run), "answered": _answered(run), "searched": _searched(run), "clocks": _clocks(c), "erased": _erased(case), "over": _over(case)}
+    said = {"beginning": _beginning(c), "reach": _reach(case, run), "named": _named(case, run), "answered": _answered(case, run), "searched": _searched(run), "clocks": _clocks(c), "erased": _erased(case), "over": _over(case)}
     rows = [{"id": k, "question": q, "state": said[k][0], "because": said[k][1], "next": said[k][2]} for k, q in QUESTIONS]
     yes = sum(r["state"] == "yes" for r in rows)
     whole = yes == len(rows)

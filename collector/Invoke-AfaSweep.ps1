@@ -288,6 +288,13 @@ function Resolve-Target([string]$target) {
     }
     if (-not $contact) { return @{ contact = ''; why = 'outside the scope' } }
   }
+  # another name for this workstation or for an excluded host leads to the same address
+  if (-not (ConvertTo-Address $contact)) {
+    foreach ($a1 in @(Get-Addresses $contact)) {
+      if ($myIPs -contains "$a1") { return @{ contact = ''; why = 'it is another name of this workstation' } }
+      foreach ($o in @($outNames | Where-Object { $_ -notmatch '[*?]' })) { if (@(Get-Addresses $o | Where-Object { "$_" -eq "$a1" }).Count) { return @{ contact = ''; why = "it leads to the address of an excluded host ($o)" } } }
+    }
+  }
   if (Test-Me $contact) { return @{ contact = ''; why = 'it is this workstation' } }
   if ($why = Test-Excluded $contact) { return @{ contact = ''; why = $why } }
   if ($notWindows.Contains($contact)) { return @{ contact = ''; why = "the directory says it runs $($notWindows[$contact])" } }
@@ -326,6 +333,7 @@ function Test-Go([string]$question) {
 if (-not $Domain -and -not @($Scope | Where-Object { $_ }).Count) { throw 'set the scope first: -Domain, or -Scope with hosts, networks or OUs' }
 foreach ($k in @($CollectWith.Keys) + @($HuntWith.Keys)) { if ($k -in 'ComputerName', 'Credential', 'Sweep', 'SweepSeconds', 'OutputPath', 'CaseId', 'Operator', 'ThrottleLimit', 'StopFile', 'CaptureMemory') { throw "-CollectWith and -HuntWith cannot set $k" } }
 if ($FollowLeads -and -not $Hunt) { throw '-FollowLeads needs -Hunt' }
+if ($OnlyCollect -and $PSBoundParameters.ContainsKey('StartWith') -and -not @($StartWith | Where-Object { "$_".Trim() }).Count) { throw 'the list of -StartWith is empty. Leave it out to collect every machine of the scope' }
 if ($OnlyCollect -and $Hunt) { throw '-OnlyCollect and -Hunt are two different runs' }
 if (-not (Test-Path -LiteralPath $Collector)) { throw "the collector is not at $Collector" }
 $Packages = (New-Item -ItemType Directory -Force -Path $Packages).FullName
@@ -372,9 +380,14 @@ $at = { param([string]$step, $hosts) $run.now = [ordered]@{ step = $step; hosts 
 # Packages in a folder, by the name each machine gives itself and the name it was asked by.
 $inFolder = { param([string]$folder)
   foreach ($m in @(Get-ChildItem -LiteralPath $folder -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'manifest.json' } | Where-Object { Test-Path -LiteralPath $_ })) {
-    try { $d = Read-Json $m; @{ host = "$($d.host.computer)"; target = "$($d.collection.target)".ToLower() } } catch { }
+    try { $d = Read-Json $m; @{ host = "$($d.host.computer)"; domain = "$($d.host.domain)"; target = "$($d.collection.target)".ToLower() } } catch { }
   } }
-$cameBack = { param([string]$name, $there) return [bool]@($there | Where-Object { $_.target -eq $name -or (-not (ConvertTo-Address $name) -and (Get-Short $_.host) -eq (Get-Short $name)) }).Count }
+# the same short name in another domain is another machine
+$isFrom = { param([string]$name, $p)
+  if ($p.target -eq $name) { return $true }
+  if ((ConvertTo-Address $name) -or (Get-Short $p.host) -ne (Get-Short $name)) { return $false }
+  return ($name -notmatch '\.' -or $p.domain -notmatch '\.' -or $name -eq "$(Get-Short $p.host).$($p.domain)") }
+$cameBack = { param([string]$name, $there) return [bool]@($there | Where-Object { & $isFrom $name $_ }).Count }
 
 $case = $null; $have = @(); $isCollected = { $false }; $round = 0
 $common = @{ CaseId = $CaseId; Operator = $Operator; ThrottleLimit = $ThrottleLimit }
@@ -606,12 +619,16 @@ for ($round = 1; -not $run.stopped; $round++) {
     if (Test-Stop) { $run.not_again += @($g.Group | ForEach-Object { [ordered]@{ host = $_; name = $again[$_].name; reason = 'the operator stopped it before it was contacted' } }); continue }
     $a = $again[$g.Group[0]]
     foreach ($h in $g.Group) { $deeper[$h] = 1 + [int]$deeper[$h]; $run.further += [ordered]@{ host = $h; round = $round; days = $again[$h].days; max_events = $again[$h].events; reason = $again[$h].why; came = $false } }
+    $was = @(& $inFolder $Packages)
     $settings = $common + @{ HostTimeoutSeconds = $HostTimeoutSeconds; ComputerName = @($g.Group); OutputPath = $Packages }; foreach ($k in $CollectWith.Keys) { $settings[$k] = $CollectWith[$k] }
     foreach ($k in 'LiveMemorySeconds', 'ProcessMemorySeconds', 'NoLsassRead') { $settings.Remove($k) }
     $settings.Days = $a.days; $settings.FileScanSeconds = 0; $settings.JournalSeconds = 0
     if ($a.events) { $settings.MaxEvents = $a.events }
     & $at 'again' $g.Group
     Invoke-Collector $settings
+    # a package more than before: the next analysis says whether it is whole
+    $now = @(& $inFolder $Packages)
+    foreach ($x in $run.further) { if ($x.round -eq $round -and $g.Group -contains $x.host) { $h = $x.host; $x.came = @($now | Where-Object { & $isFrom $h $_ }).Count -gt @($was | Where-Object { & $isFrom $h $_ }).Count } }
   }
 }
 } catch { $run.stopped = "an error: $($_.Exception.Message)"; Write-Warning $run.stopped }
@@ -621,7 +638,7 @@ if ($lookupsLate) { $trouble += "name lookups took longer than $NAME_SECONDS s t
 $run.trouble = $trouble
 # a machine that brought nothing when it was asked again did not answer, whatever it brought before
 foreach ($h in @($run.further | ForEach-Object { $_.host } | Select-Object -Unique)) {
-  if (-not @($run.further | Where-Object { $_.host -eq $h -and $_.came }).Count) { $run.could_not_collect += [ordered]@{ host = $h; round = @($run.further | Where-Object { $_.host -eq $h })[-1].round; reason = 'it was to be collected once more, further back, and no package came back; the collector''s own output says why' } }
+  if (-not @($run.further | Where-Object { $_.host -eq $h -and $_.came }).Count) { $run.could_not_collect += [ordered]@{ host = $h; round = @($run.further | Where-Object { $_.host -eq $h })[-1].round; again = $true; reason = 'it was to be collected once more, further back, and no verified package came back; the collector''s own output says why' } }
 }
 if (-not $againDone) { $run.not_again += @($again.Keys | ForEach-Object { [ordered]@{ host = $_; name = $again[$_].name; reason = "the run ended first: $($run.stopped)" } }) }
 & $at 'finish' @()

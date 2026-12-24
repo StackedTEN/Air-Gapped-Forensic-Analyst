@@ -831,7 +831,7 @@ def create_app(source: dict | None = None):
                 had = {str(Path(p)).lower() for p in adding.paths_of(view.spec)}
                 new = [p for p in inv.new_packages(run) if str(Path(p)).lower() not in had]
                 now, got = view.spec, None
-                note = {"from": "AFA", "via": "the network, by Investigate", "note": f"Investigation {run}", "by": person["name"] or s["operator"]}
+                note = {"from": "AFA", "via": "the network, by AFA's own collector", "note": f"Run {run}", "by": person["name"] or s["operator"]}
                 for kind, paths in (("packages", new), ("checks", [c for c in spec.get("checks", []) if str(Path(c)).lower() not in had])):
                     if paths:
                         got = adding.add(folder, now, kind, paths, note, say, sorted(view.case.evidence) if view.mode == "case" else ())
@@ -872,7 +872,7 @@ def create_app(source: dict | None = None):
         view, more = _view(request), body.get("others") if isinstance(body.get("others"), list) else []
         try:                    # each host is looked up and held against the exclusions by itself
             if going := inv.running():
-                raise collecting.Refused(f"{'A hunt' if going['kind'] == 'hunt' else 'An investigation'} is still running. One at a time.")
+                raise collecting.Refused(f"{investigating.NAMES[going['kind']]} is still running. One at a time.")
             return runs.start(view.asked_host(str(body.get("host", ""))), str(body.get("check", "")), body.get("ask_account") is not False, options=body.get("options"), capture=body.get("capture"),
                               others=[view.asked_host(str(h)) for h in more[:collecting.MOST_HOSTS]])
         except collecting.Refused as e:

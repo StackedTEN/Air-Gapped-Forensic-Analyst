@@ -302,13 +302,14 @@ to survive another examiner checking it. These are invariants, each with a test:
 - One record is one lead (`_one_story`). Two tests are each other's second sign only when they rest on different records (`BASIS`).
 - `follow()` never looks for a program that most machines have: that would collect them all. An account is never followed.
 
-### Investigating on its own (`afa/investigating.py`, `afa/complete.py`, `collector/Invoke-AfaInvestigateRun.ps1`, the pages Investigate, Hunt the enterprise and Is it complete?)
+### Investigating on its own (`afa/investigating.py`, `afa/complete.py`, `collector/Invoke-AfaInvestigateRun.ps1`, the pages Investigate, Hunt the enterprise, Collect machines and Is it complete?)
 
 - One press, then no question in between unless the operator asked for one. What fences it: a scope that has to be given, exclusions that always win, both checked in Python for a clear answer **and** in the script, which decides.
 - With an engagement its answer about what must never be touched counts, read again at each start, never what the page sends. Without one the page has to say it.
 - The password goes from Windows' own question to the collector. It is never in the job, a log or the browser.
 - Each list of machines, with a reason for each, is written before any of them is contacted. The page shows the same files.
 - What goes out as an indicator is narrower than what the analysis lists (`gather_case_indicators(pivot=True)`), and `hostcheck._ordinary` keeps common files, paths and accounts from collecting everybody. Never let an address, a domain, a hash or something a person gave become ordinary.
+- **Collect machines** is the same script with `-OnlyCollect`: the same fence, no light check, no round. "This list is the scope" is only for names a person typed; the page takes the choice away as soon as names come out of the evidence.
 - The loop never contacts the workstation it runs on. "This computer" as the first machine is collected locally.
 - The hunt's light packages (`run/hunt/packages`) and the case's own are never mixed: a light one lacks the raw logs.
 - **Further back (`further.py`)**: the analyzer says since when and how many events, never a number of days, because it knows no clock. The script counts the days, holds the machine against the scope and the exclusions like any other, and goes at most `-FurtherTimes` times. A log that itself begins later is `gone` and never asked again. What is not done is in `not_again` with its reason.

@@ -30,6 +30,9 @@
 .PARAMETER StartWith
   The first machine of the investigation, or several: collected in full before the first round. They
   have to be in the scope like every other machine.
+.PARAMETER OnlyCollect
+  Collect the machines of -StartWith, or without it every machine of the scope up to -MaxHosts, and
+  end there: no light check and no further round. The scope and the exclusions count as always.
 .PARAMETER Hunt
   Before anything else, collect every host of the scope lightly and compare them with each other
   (afa hunt): what stands out by its timing, its numbers or its rarity. Needs no indicator. The
@@ -82,6 +85,7 @@ param(
   [switch]$TargetsOnly,
   [string]$Iocs,
   [string[]]$StartWith,
+  [switch]$OnlyCollect,
   [switch]$Hunt,
   [switch]$FollowLeads,
   [hashtable]$HuntWith = @{},
@@ -322,6 +326,7 @@ function Test-Go([string]$question) {
 if (-not $Domain -and -not @($Scope | Where-Object { $_ }).Count) { throw 'set the scope first: -Domain, or -Scope with hosts, networks or OUs' }
 foreach ($k in @($CollectWith.Keys) + @($HuntWith.Keys)) { if ($k -in 'ComputerName', 'Credential', 'Sweep', 'SweepSeconds', 'OutputPath', 'CaseId', 'Operator', 'ThrottleLimit', 'StopFile', 'CaptureMemory') { throw "-CollectWith and -HuntWith cannot set $k" } }
 if ($FollowLeads -and -not $Hunt) { throw '-FollowLeads needs -Hunt' }
+if ($OnlyCollect -and $Hunt) { throw '-OnlyCollect and -Hunt are two different runs' }
 if (-not (Test-Path -LiteralPath $Collector)) { throw "the collector is not at $Collector" }
 $Packages = (New-Item -ItemType Directory -Force -Path $Packages).FullName
 $OutputPath = (New-Item -ItemType Directory -Force -Path $OutputPath).FullName
@@ -354,7 +359,7 @@ Write-Host "scope: $($inScope.Count) host(s) or addresses$(if ($outNames.Count +
 
 $run = [ordered]@{ case_id = $CaseId; operator = $Operator; started_at = (Get-Date).ToUniversalTime().ToString('o'); finished_at = ''
   sweep_sha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
-  scope = [ordered]@{ domain = "$Domain"; scope = @($Scope | Where-Object { $_ }); exclude = @($Exclude | Where-Object { $_ }); hosts = $inScope.Count; targets_only = [bool]$TargetsOnly }
+  scope = [ordered]@{ domain = "$Domain"; scope = @($Scope | Where-Object { $_ }); exclude = @($Exclude | Where-Object { $_ }); hosts = $inScope.Count; targets_only = [bool]$TargetsOnly; only_collect = [bool]$OnlyCollect }
   max_rounds = $MaxRounds; max_hosts = $MaxHosts; start_with = @($StartWith | Where-Object { $_ }); first = [ordered]@{ asked = @(); got = @() }; hunt = $null; now = [ordered]@{ step = 'scope'; hosts = @() }; rounds = @(); not_answering = @(); ordinary = @(); stopped = ''; left = @(); still_named = @(); further = @(); not_again = @(); out_of_scope = @(); could_not_collect = @(); trouble = @() }
 $save = { Write-Json (Join-Path $OutputPath 'sweep-run.json') $run }
 $checks = Join-Path $OutputPath 'checks'
@@ -423,18 +428,21 @@ if ($Hunt) {
   & $save
 }
 # ---- the first machines, in full ----
+$chosen = 'it was named as a first machine'
+if ($OnlyCollect) { $chosen = 'it was chosen'; if (-not @($StartWith | Where-Object { $_ }).Count) { $chosen = 'it is in the scope'; $StartWith = @($inScope.Keys) } }
 if (@($StartWith | Where-Object { $_ }).Count -and -not $run.stopped) {
   $first = [ordered]@{}
   foreach ($h in @($StartWith | Where-Object { $_ })) {
     $r = Resolve-Target "$h"
-    if (-not $r.contact) { $run.left += [ordered]@{ host = "$h"; reason = $r.why; wanted = 'it was named as a first machine' } }
-    elseif ($first.Count -ge $MaxHosts) { $run.left += [ordered]@{ host = "$h"; reason = "the limit of $MaxHosts collected host(s)"; wanted = 'it was named as a first machine' } }
+    if (-not $r.contact) { $run.left += [ordered]@{ host = "$h"; reason = $r.why; wanted = $chosen } }
+    elseif ($first.Count -ge $MaxHosts) { $run.left += [ordered]@{ host = "$h"; reason = "the limit of $MaxHosts collected host(s)"; wanted = $chosen } }
     else { $first[$r.contact] = $true }
   }
   $startLeft = $run.left
   $there = @(& $inFolder $Packages)
   $need = @($first.Keys | Where-Object { -not (& $cameBack $_ $there) })
   $run.first.asked = $need
+  Write-Json (Join-Path $OutputPath 'first.json') ([ordered]@{ written_at = (Get-Date).ToUniversalTime().ToString('o'); collect = @($need | ForEach-Object { [ordered]@{ host = $_; reason = $chosen } }); left_out = @($run.left) })
   if ($need.Count) {
     Write-Host "`n=== the first machine(s): $($need -join ', ') ==="
     if (-not (Test-Go "Collect these $($need.Count) host(s)?")) { $run.stopped = 'the operator stopped it' }
@@ -448,6 +456,7 @@ if (@($StartWith | Where-Object { $_ }).Count -and -not $run.stopped) {
       $run.could_not_collect += @($need | Where-Object { $run.first.got -notcontains $_ } | ForEach-Object { [ordered]@{ host = $_; round = 0; reason = 'the collector was started for it and no package came back; its own output says why' } })
     }
   }
+  if ($OnlyCollect -and -not $run.stopped) { $run.stopped = $(if (Test-Stop) { 'the operator stopped it' } elseif (-not $need.Count) { 'none of the chosen machines may be contacted' } else { "$($run.first.got.Count) of $($need.Count) machine(s) brought a package" }) }
   if (-not $run.stopped -and -not $there.Count -and -not $Iocs) { $run.stopped = 'the first machine brought no package back, so there is nothing to go on from' }
   & $save
 }

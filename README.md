@@ -106,11 +106,16 @@ A case that stopped growing is not yet a case that is understood. This page asks
 
 The page **Hunt the enterprise** starts from nothing. Every machine in scope, up to 200 unless you change it, is collected once and lightly: event logs, services, drivers, tasks, autoruns, processes and network use, without memory, a file scan or the raw log files. The machines are then compared by [fourteen statistical tests](#hunt-without-intel-timing-amounts-and-one-off-commands). With **Follow the strong leads by itself**, a lead that has a second sign starts an investigation of its own.
 
+### Collect machines: only the ones you choose
+
+The page **Collect machines** collects a list, all in one go, and stops there. The list is typed, read from a file, taken from **Hosts to collect** with one press, or simply every machine in scope. The scope and what must never be touched count as everywhere: a name that is not in the scope is refused with its reason, and names out of the evidence never become a scope by themselves. With an engagement open, what comes back joins its case.
+
 ### The same from the command line
 
 ```powershell
 .\collector\Invoke-AfaSweep.ps1 -Packages .\case -StartWith web-01 -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
 .\collector\Invoke-AfaSweep.ps1 -Packages .\case -Hunt -FollowLeads -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
+.\collector\Invoke-AfaSweep.ps1 -Packages .\case -OnlyCollect -StartWith db-02,dc-01 -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
 ```
 
 ```bash
@@ -734,12 +739,12 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Next, in this order:
 
-- **The rest of v3.3.** A page that collects chosen hosts without the loop.
 - **v3.4, Linux hosts** over SSH with a read-only collector of our own, the memory checks included.
 - **v3.5, ESXi and vCenter**, and **v3.6, macOS**.
 
-Built for v3.3 so far, investigating and hunting by itself:
+Built for v3.3, investigating and hunting by itself:
 
+- **Collect machines.** A page for a list of machines, without the loop, from the evidence, a file or the domain.
 - **Further back by itself.** When a compromised machine's logs were read only from after the attack began there, the investigation collects them once more, further back. It stops asking when the machine's own log begins later.
 - **Two collections of one host are one host.** Collect a machine again, with more days or with its memory, and put it in the same case. A record that both hold counts once, what changed in between is shown for each time, and every row says which collection it is from. Where neither read the logs, the gap is said. [Field guide](docs/field-guides/v3.3-two-collections.md).
 - **Investigate.** One machine or a list of indicators in, one case with its report out. AFA picks, collects and analyzes the machines itself, round after round, inside a scope you set once. [Field guide](docs/field-guides/v3.3-investigate.md).

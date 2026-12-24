@@ -154,7 +154,7 @@ class TestInABrowser:
             page = _open(browser, url, 1280)
             menu = lambda: page.evaluate("[...document.querySelectorAll('#nav button[data-v]')].map(b => b.dataset.v)")          # noqa: E731
             can = page.evaluate("Object.keys(RENDER).filter(canShow)")
-            assert sorted(menu()) == sorted(can) and {"s_inv", "s_wide", "s_runs", "s_start"} <= set(can), way
+            assert sorted(menu()) == sorted(can) and {"s_inv", "s_wide", "s_coll", "s_runs", "s_start"} <= set(can), way
             for v in menu():
                 page.click(f"#nav button[data-v={v}]")
                 _at(page, v)

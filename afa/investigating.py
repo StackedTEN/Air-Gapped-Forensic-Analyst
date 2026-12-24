@@ -1,4 +1,4 @@
-"""The pages "Investigate" and "Hunt the enterprise": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3).
+"""The pages "Investigate", "Hunt the enterprise" and "Collect machines": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3).
 
 The work is done by Invoke-AfaSweep.ps1 in a window of its own. This module checks what was asked for, starts it, reads what it
 writes down, and stops it. What keeps it inside its fence:
@@ -28,6 +28,7 @@ from pathlib import Path
 from . import collecting
 from .collecting import CHECKS, CLOSED, COLLECTOR, OPEN, START_LIMIT, Refused, _Elevated, _json, is_administrator, powershell, windows_environment
 
+NAMES = {"investigate": "An investigation", "hunt": "A hunt", "collect": "A collection"}
 RUNNER = "Invoke-AfaInvestigateRun.ps1"
 NEEDS = ("Invoke-AfaSweep.ps1", "AfaSweepCheck.ps1", *collecting.NEEDS)
 # least, most, usual
@@ -89,12 +90,20 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False) -> d
     from .engagement import UNKNOWN
     from .intel import parse_intel
     b, kind = body if isinstance(body, dict) else {}, str(body.get("kind") or "")
-    if kind not in ("investigate", "hunt"):
-        raise Refused("Say whether to investigate or to hunt.")
+    if kind not in NAMES:
+        raise Refused("Say whether to investigate, to hunt or to collect.")
     domain = str(b.get("domain") or "").strip()
     if domain and not _DOMAIN.fullmatch(domain):
         raise Refused("The domain needs its full name, for example corp.example.")
-    scope = entries(b.get("scope"), "The scope")
+    scope, chosen = entries(b.get("scope"), "The scope"), []
+    if kind == "collect" and b.get("first") == "host":
+        chosen = entries(b.get("host"), "The machines")
+        if not chosen:
+            raise Refused("Name at least one machine.")
+        if any("=" in n or ((net := _network(n)) and net.num_addresses > 1) for n in chosen):
+            raise Refused("The list takes names and addresses. A network or an OU belongs to the scope.")
+        if b.get("list_is_scope") is True:
+            scope = scope + [n for n in chosen if n not in scope]
     if not domain and not scope:
         raise Refused("Say which machines are in scope: the domain, or names, addresses, networks or OUs. Nothing outside it is ever contacted.")
     if engaged:
@@ -125,6 +134,10 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False) -> d
         elif first not in ("case", "indicators", "here"):
             raise Refused("Say where to begin.")
         start = first
+    if kind == "collect":
+        if first not in ("host", "scope"):
+            raise Refused("Say which machines to collect.")
+        start, names, iocs = first, chosen, []
     if not str(b.get("by") or "").strip():
         raise Refused("Say who you are: the name stands in the packages, in the evidence register and in the report.")
     memory = str(b.get("memory") or "map")
@@ -171,7 +184,7 @@ class Investigations:
             raise Refused(why)
         with self._lock:
             if going := self.running():
-                raise Refused(f"{'A hunt' if going['kind'] == 'hunt' else 'An investigation'} is still running. One at a time.")
+                raise Refused(f"{NAMES[going['kind']]} is still running. One at a time.")
             if why := self._busy():
                 raise Refused(why)
             now = datetime.now(timezone.utc)
@@ -207,7 +220,7 @@ class Investigations:
     def _folder(self, run: str) -> Path | None:
         if run in self._live:
             return self._live[run]["folder"]
-        if not re.fullmatch(r"(?:investigate|hunt)-\d{8}-\d{6}-[0-9a-f]{6}", run or ""):
+        if not re.fullmatch(r"(?:investigate|hunt|collect)-\d{8}-\d{6}-[0-9a-f]{6}", run or ""):
             return None
         p = self.out / run
         return p if (p / "job.json").is_file() else None

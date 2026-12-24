@@ -116,6 +116,8 @@ def _answered(run: dict) -> tuple:
     hosts = (run.get("scope") or {}).get("hosts") if isinstance(run.get("scope"), dict) else None
     if silent:
         return "no", [f"{h}: {w}." if w else f"{h} did not answer." for h, w in dict(silent[:SHOWN]).items()] + ([f"And {len(silent) - SHOWN} more."] if len(silent) > SHOWN else []), ["A machine that did not answer is not clean. Find out whether it is switched off, unknown or closed, and collect it with a USB drive if need be."]
+    if isinstance(run.get("scope"), dict) and run["scope"].get("only_collect"):
+        return "unsure", ["The chosen machines were collected, and nobody looked at the rest of the scope."], ["Run Investigate over the whole scope."]
     if isinstance(run.get("scope"), dict) and run["scope"].get("targets_only"):
         return "unsure", ["Only the machines that the evidence names were looked at, not the whole scope."], ["Run Investigate over the whole scope."]
     return "yes", [f"Every machine of the scope that was contacted answered. The scope held {hosts} name(s) or addresses." if hosts else "Every machine that was contacted answered."], []
@@ -125,6 +127,8 @@ def _searched(run: dict) -> tuple:
     if not run:
         return "unsure", ["The indicators of this case were not looked for on other machines."], ["Run Investigate with a scope."]
     stopped = _plain(run.get("stopped"))
+    if isinstance(run.get("scope"), dict) and run["scope"].get("only_collect"):
+        return "unsure", ["The indicators of this case were not looked for on other machines: the last run only collected the chosen ones."], ["Run Investigate with a scope. It can go on from this case."]
     if "names no further host" in stopped or "added no host" in stopped:
         last = _rows(run.get("rounds"))[-1:]
         weak = [str(r.get("host") or "?") for r in _rows(run.get("left")) if "many machines have" in str(r.get("reason"))]

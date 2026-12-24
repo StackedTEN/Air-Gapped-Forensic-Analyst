@@ -64,7 +64,7 @@ You can ask it questions and it answers from the tools, showing exactly which on
 
 ![Asking the analyst, with grounding shown](examples/gui_ask.png)
 
-Point it at a case and the console opens on the campaign: the host graph with how each hop was made, the attack path with the evidence from both ends of every logon, the leads that are not pivots, one timeline for every host on one clock, shared indicators, the ATT&CK rollup, host clocks, custody, and questions across the case. Each host keeps its own pages, one click away, and every view has its own address (`#c_path`, `#host/DB-02/overview`).
+Point it at a case and the console opens on the campaign: the host graph with how each hop was made, the attack path with the evidence from both ends of every logon, the leads that are not pivots, one timeline for every host on one clock, shared indicators, the ATT&CK rollup, host clocks, custody, and questions across the case. Each host keeps its own pages, one click away from the case and from the other hosts, and every view has its own address (`#c_path`, `#host/DB-02/overview`).
 
 ![The campaign view of a three-host case](examples/gui_campaign.png)
 

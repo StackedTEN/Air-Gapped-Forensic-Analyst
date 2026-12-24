@@ -21,6 +21,8 @@ on:
       - "afa/sources.py"
       - "afa/loader.py"
       - "afa/joined.py"
+      - "afa/further.py"
+      - "tests/live_joined.py"
       - "afa/regf.py"
       - "afa/ese.py"
       - "afa/execution.py"
@@ -239,6 +241,10 @@ jobs:
             --expect-odd-thread (Get-Content odd-thread-pid.txt) `
             --expect-changed-memory (Get-Content changed-memory-pid.txt) `
             --expect-task AFA-LiveCheck --expect-service AFALiveCheckSvc
+
+      - name: The two collections of this host are read as one host (v3.3)
+        shell: pwsh
+        run: python tests/live_joined.py .\out-local .\out-winrm
 
       - name: Full analyzer test suite on Windows
         shell: pwsh

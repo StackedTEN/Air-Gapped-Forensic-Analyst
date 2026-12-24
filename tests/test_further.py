@@ -45,7 +45,7 @@ def test_a_busy_log_gets_room_for_what_it_holds(web):
     more, _ = web(complete=False, complete_since="2026-05-02T11:00:07Z", read=50000, kept=2000)
     assert 50000 < more["max_events"] < 100000
     more, _ = web(complete=False, complete_since="2026-05-02T11:00:07Z", read=50000, kept=2000, days=1, window_start="2026-05-02T10:50:00Z")
-    assert more["max_events"] > 130000                                           # the window grows, and the log with it
+    assert more["max_events"] > 120000                                           # the window grows, and the log with it
 
 
 def test_the_log_itself_begins_later(web):

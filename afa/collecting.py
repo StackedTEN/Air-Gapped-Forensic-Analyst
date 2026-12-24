@@ -58,6 +58,12 @@ def powershell() -> str:
     return str(p) if sys.platform == "win32" and p.exists() else ""
 
 
+def windows_environment() -> dict[str, str]:
+    """This environment without PowerShell 7's list of module folders. Started from there, Windows PowerShell would take over that
+    list and fail to load its own modules, the one for signatures and accounts among them. Without it, it makes its own."""
+    return {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+
+
 class _Elevated:
     """A process that was started with Windows' own question for administrator rights."""
 
@@ -72,10 +78,17 @@ class _Elevated:
         shell = ctypes.WinDLL("shell32", use_last_error=True)
         shell.ShellExecuteExW.argtypes, shell.ShellExecuteExW.restype = [ctypes.POINTER(Info)], wintypes.BOOL
         info = Info(cbSize=ctypes.sizeof(Info), fMask=0x40 | 0x400, lpVerb="runas", lpFile=program, lpParameters=arguments, lpDirectory=folder, nShow=1)     # keep the process; no message box
-        if not shell.ShellExecuteExW(ctypes.byref(info)):
-            if ctypes.get_last_error() == 1223:         # ERROR_CANCELLED
+        modules = os.environ.pop("PSModulePath", None)      # this way of starting takes no environment of its own
+        try:
+            started = shell.ShellExecuteExW(ctypes.byref(info))
+            failed = ctypes.get_last_error()
+        finally:
+            if modules is not None:
+                os.environ["PSModulePath"] = modules
+        if not started:
+            if failed == 1223:         # ERROR_CANCELLED
                 raise Refused("Windows asked for administrator rights and was told no, so nothing was collected.")
-            raise Refused(f"Windows did not start the collector (error {ctypes.get_last_error()}).")
+            raise Refused(f"Windows did not start the collector (error {failed}).")
         self._kernel, self._handle = ctypes.WinDLL("kernel32"), info.hProcess
         self._kernel.WaitForSingleObject.argtypes, self._kernel.WaitForSingleObject.restype = [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD
 
@@ -89,7 +102,7 @@ def launch(job: Path, elevated: bool):
     args = [program, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Job", str(job)]
     if elevated:
         return _Elevated(program, subprocess.list2cmdline(args[1:]), str(COLLECTOR.parent))
-    return subprocess.Popen(args, cwd=COLLECTOR.parent, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    return subprocess.Popen(args, cwd=COLLECTOR.parent, env=windows_environment(), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
 
 
 def _json(path: Path) -> dict:

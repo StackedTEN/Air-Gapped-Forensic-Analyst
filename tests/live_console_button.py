@@ -104,7 +104,7 @@ def main(package: str, pictures: str) -> int:
         def ask(job, elevated):
             script = (f"function Get-Credential {{ param($Message) New-Object System.Management.Automation.PSCredential('{host}\\{user}', (ConvertTo-SecureString $env:AFA_CI_WORD -AsPlainText -Force)) }}; "
                       f"& '{collecting.COLLECTOR / collecting.RUNNER}' -Job '{job}'")
-            return subprocess.Popen([collecting.powershell(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], creationflags=subprocess.CREATE_NEW_CONSOLE)
+            return subprocess.Popen([collecting.powershell(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], env=collecting.windows_environment(), creationflags=subprocess.CREATE_NEW_CONSOLE)
         other = collecting.Runs(out, start=ask)
         s = wait(other, other.start(line, "map", True, local=False)["id"])
         p = judge("with another account", other, s, host, process=False)

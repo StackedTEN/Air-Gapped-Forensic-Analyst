@@ -12,7 +12,11 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from test_console_navigation import _open, _reachable, browser  # noqa: F401  (browser is a fixture)
+from test_console_navigation import (  # noqa: F401  (browser is a fixture)
+    _open,
+    _reachable,
+    browser,
+)
 
 from afa import collecting
 from afa import engagement as eng
@@ -63,7 +67,7 @@ def by_script(tmp_path, monkeypatch, package=None, wait=0, **env):
 
     def start(job, elevated):
         return subprocess.Popen([SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(collecting.COLLECTOR / collecting.RUNNER), "-Job", str(job), "-Collector", str(Path("tests/lab/stand_in_collector.ps1").resolve())],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                env=collecting.windows_environment(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return Runs(tmp_path / "out", start=start, ready=lambda: "")
 
 
@@ -88,6 +92,7 @@ class TestWhatIsHandedOver:
 
     def test_this_computer_is_asked_without_the_network_and_with_administrator_rights(self, tmp_path, monkeypatch):
         monkeypatch.setattr(collecting.socket, "gethostname", lambda: "db-02")
+        monkeypatch.setattr(collecting, "is_administrator", lambda: False)
         runs, seen = by_hand(tmp_path)
         assert runs.start(LINE, "map")["local"] is True
         assert seen[0][1] is True and json.loads(seen[0][0].read_text())["ask_account"] is False
@@ -95,6 +100,14 @@ class TestWhatIsHandedOver:
         seen[0][2].ended = 0
         runs.start(LINE, "map")
         assert seen[1][1] is False                       # already has them
+
+    def test_windows_powershell_does_not_get_the_modules_of_powershell_7(self, monkeypatch, tmp_path):
+        got = {}
+        monkeypatch.setenv("PSModulePath", "C:\\Program Files\\PowerShell\\7\\Modules")
+        monkeypatch.setattr(collecting, "powershell", lambda: "C:\\p.exe")
+        monkeypatch.setattr(collecting.subprocess, "Popen", lambda args, **kw: got.update(args=args, **kw))
+        collecting.launch(tmp_path / "job.json", False)
+        assert not [k for k in got["env"] if k.upper() == "PSMODULEPATH"] and got["args"][-2:] == ["-Job", str(tmp_path / "job.json")]
 
     @pytest.mark.parametrize("line, check", [({**LINE, "why_not": "never"}, "read"), ({**LINE, "target": ""}, "read"), (LINE, ""), (LINE, "all; calc")])
     def test_what_starts_nothing(self, tmp_path, line, check):
@@ -212,7 +225,7 @@ class TestTheRunner:
         job = seen[0][0]
         script = (f"function Get-Credential {{ param($Message) Copy-Item '{job.parent / 'state.json'}' '{job.parent / 'asked.json'}'; {answer} }}; "
                   f"& '{collecting.COLLECTOR / collecting.RUNNER}' -Job '{job}' -Collector '{Path('tests/lab/stand_in_collector.ps1').resolve()}'")
-        subprocess.run([SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], capture_output=True, timeout=90, check=False)
+        subprocess.run([SHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], env=collecting.windows_environment(), capture_output=True, timeout=90, check=False)
         s = runs.state(run)
         assert json.loads((job.parent / "asked.json").read_text(encoding="utf-8-sig"))["state"] == "account" and s["state"] == state, s
         if state == "failed":

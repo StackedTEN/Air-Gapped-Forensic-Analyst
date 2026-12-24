@@ -623,6 +623,13 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 ## Roadmap
 
+Next, in this order:
+
+- **v3.2, the console runs the whole tool.** Every command gets its page, and AFA starts with a double-click.
+- **v3.3, any Windows host from the console**, several at once. A second collection joins the case.
+- **v3.4, Linux hosts** over SSH with a read-only collector of our own, the memory checks included.
+- **v3.5, ESXi and vCenter**, and **v3.6, macOS**.
+
 Shipped in v3.1, the engagement:
 
 - **From the first call to the report.** A scoping intake and a first collection plan in the order in which evidence is lost, pages for the customer's staff, tracked requests, a findings register with reviews and a sign-off, containment advice, a block list that holds back what could do harm, a readout for the people who decide, and the report as Word and PDF (`afa engage`, `case_containment`, `case_blocklist`, the console's Findings page).

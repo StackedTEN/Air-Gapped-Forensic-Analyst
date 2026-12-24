@@ -2,6 +2,17 @@
 
 Newest entry first.
 
+## 2026-12-23: the console runs the whole tool, on every kind of host
+
+- **The owner's order:** the console controls the complete functionality, the Collect button works for Linux and the other machines too, it looks professional, and the colors stay.
+- **The console before the new hosts.** The Linux and ESXi collectors need the same start page, list of runs and guards. Built first, they are built once.
+- **The analyzer still contacts nothing.** The console starts a collector beside it, as it does today. Any machine that is contacted is contacted by a collector, in its own window, after a press.
+- **Our own Linux collector instead of running UAC.** The same reason as for Velociraptor on 2026-12-22: AFA must not rely on another tool. UAC archives stay readable.
+- **The system's own `ssh` instead of a library.** It asks for the password itself, checks the host's key, knows the operator's keys and brings no dependency.
+- **Cloud mode is not switched on from the page.** It is the one part of the tool that sends evidence out, and one wrong click would be enough.
+- **AFA makes no snapshot and switches on no SSH.** Both change the customer's machine. The pages for the customer's staff say how.
+- **Firewalls and gateways are not collected from.** Their exports are read.
+
 ## 2026-12-23: the engagement
 
 - **One folder on the analyst's computer holds an engagement**, as readable JSON files. No database, no server, and nothing of it belongs in this repository.

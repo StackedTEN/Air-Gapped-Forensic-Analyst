@@ -17,8 +17,8 @@ MAP: list[tuple[str, str, str, str]] = [
     ("tools", "", "no", NOT_HERE + "a list of the tools' names"),
     ("case-tools", "", "no", NOT_HERE + "a list of the tools' names"),
 
-    ("ask", "ask", "part", "which answerer is used is not shown and cannot be changed"),
-    ("case-ask", "c_ask", "part", "which answerer is used is not shown and cannot be changed"),
+    ("ask", "ask", "yes", ""),
+    ("case-ask", "c_ask", "yes", ""),
     ("report", "s_results", "part", "its answers come from the fixed rules only, not from a model"),
     ("rootcause", "s_results", "yes", ""),
     ("brief", "s_results", "part", "its text comes from the fixed rules only, not from a model"),

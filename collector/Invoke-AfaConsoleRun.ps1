@@ -37,8 +37,22 @@ try {
   $give = @{ CollectionProfile = "$($j.profile)"; Days = [int]$j.days; OutputPath = $folder; LiveMemorySeconds = [int]$j.live_memory_seconds; ProcessMemorySeconds = [int]$j.process_memory_seconds }
   if ($j.case_id) { $give.CaseId = "$($j.case_id)" }
   if ($j.no_lsass_read) { $give.NoLsassRead = $true }
+  foreach ($k in @{ file_scan_seconds = 'FileScanSeconds'; journal_seconds = 'JournalSeconds'; max_events = 'MaxEvents'; host_timeout_seconds = 'HostTimeoutSeconds' }.GetEnumerator()) {
+    if ($null -ne $j.($k.Key)) { $give[$k.Value] = [int]$j.($k.Key) }
+  }
+  if ($j.hash_all) { $give.HashAll = $true }
+  if ($j.no_raw_logs) { $give.NoRawLogs = $true }
+  $stop = Join-Path $folder 'stop'
+  if ($j.local -and $j.capture -and $j.capture.way) {
+    $give.CaptureMemory = "$($j.capture.way)"; $give.MemoryPath = "$($j.capture.place)"
+    if ($j.capture.host_disk) { $give.MemoryOnHostDisk = $true }
+    if ($j.capture.tool) { $give.MemoryTool = "$($j.capture.tool)"; $give.MemoryToolSha256 = "$($j.capture.sha256)"; $give.MemoryToolArguments = "$($j.capture.arguments)" }
+  }
   if (-not $j.local) {
-    $give.ComputerName = @("$($j.computer)")
+    $names = @($(if ($j.hosts) { $j.hosts | ForEach-Object { "$($_.computer)" } } else { "$($j.computer)" }))
+    if ($names.Count -gt 1) { $where = "$($names.Count) hosts" }
+    $give.ComputerName = $names
+    $give.StopFile = $stop          # the collector itself ends the work on the hosts and takes its staging folder away
     if ($j.ask_account) {
       Set-State 'account'
       Write-Host "Windows asks for an account that is an administrator on $where. AFA does not see or keep the password."
@@ -48,7 +62,22 @@ try {
       $give.Credential = $account
     }
   }
+  if (Test-Path -LiteralPath $stop) { Set-State 'failed' 'Stopped from the console, before anything was collected.'; exit 1 }
   Set-State 'running'
+  if ($j.local -and -not $give.CaptureMemory) {
+    # on this computer the collection runs in this very window, so a second thread watches for the console's Stop.
+    # It leaves nothing on the machine: what was written so far is in the run's own folder and is not used
+    $watch = [powershell]::Create()
+    [void]$watch.AddScript({
+      param($stop, $state)
+      while (-not [System.IO.File]::Exists($stop)) { Start-Sleep -Milliseconds 400 }
+      $last = ''; try { $last = [System.IO.File]::ReadAllText($state) } catch { }
+      if ($last -match '"state":\s*"(done|failed)"') { return }        # it ended by itself in the meantime, and that stands
+      [System.IO.File]::WriteAllText($state, '{"state": "failed", "detail": "Stopped from the console. What it had collected so far is not used."}')
+      [Environment]::Exit(1)
+    }).AddArgument($stop).AddArgument((Join-Path $folder 'state.json'))
+    [void]$watch.BeginInvoke()
+  }
   Write-Host "Collecting from $where. Keep this window open. Press Ctrl+C to stop."
   $ErrorActionPreference = 'Continue'
   & $Collector @give *>&1 | ForEach-Object {
@@ -60,6 +89,11 @@ try {
   }
   $made = @(Get-ChildItem -LiteralPath $folder -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') })
   if ($made.Count) { Set-State 'done' $made[0].Name; exit 0 }
+  if (Test-Path -LiteralPath $stop) {
+    # what may still lie on a host is said with it, never dropped
+    $left = @($troubles | Where-Object { $_ -match 'Delete that folder|staging folder' })
+    Set-State 'failed' ((@('Stopped from the console, before a host was finished.') + $left) -join ' '); exit 1
+  }
   Set-State 'failed' $(if ($troubles.Count) { (@($troubles) | Select-Object -First 3) -join ' ' } else { 'The collector ended without a package.' })
   exit 1
 } catch {

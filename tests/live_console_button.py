@@ -51,6 +51,12 @@ def judge(what, runs, s, host, process=True):
     return p
 
 
+def judge_choices(runs, s, host):
+    path = runs.package(s["id"], host)
+    check("a collection without memory", s["state"] == "done" and path, json.dumps(s)[:1500])
+    return (load_package(path)[1]["collection"]["parameters"] if path else None)
+
+
 def main(package: str, pictures: str) -> int:
     host, out, shots = socket.gethostname(), Path("out-button").resolve(), Path(pictures)
     shots.mkdir(exist_ok=True)
@@ -141,6 +147,27 @@ def main(package: str, pictures: str) -> int:
     started[0].kill()
     s = wait(real, run, limit=20)
     check("closing the window is said", s["state"] == "failed" and s["detail"] == collecting.CLOSED, str(s))
+
+    # 6. every choice reaches the collector, and Stop ends it on the host and takes its staging folder away
+    picked = {"days": 2, "file_scan_seconds": 0, "journal_seconds": 0, "max_events": 500, "hash_all": True, "no_raw_logs": True}
+    s = wait(runs, runs.start(line, "none", False, local=False, options=picked)["id"])
+    p = judge_choices(runs, s, host)
+    check("the choices are in the package", p and (p["days"], p["file_scan_seconds"], p["journal_seconds"], p["max_events"], p["hash_all"], p["raw_logs"], p["live_memory_seconds"]) == (2, 0, 0, 500, True, False, 0), str(p))
+    staged = lambda: [x.name for x in (Path(os.environ["SystemRoot"]) / "Temp").glob("AFA-*")]     # noqa: E731
+    for local in (False, True):
+        what = "on this computer" if local else "over WinRM"
+        run = runs.start(line, "read", False, local=local)["id"]
+        s = wait(runs, run, ("running", "done", "failed"), 180)
+        until = time.monotonic() + 120
+        while not local and not staged() and "collecting from" not in " ".join(runs.state(run)["lines"]) and time.monotonic() < until:
+            time.sleep(0.5)
+        time.sleep(4)
+        check(f"stop {what}: it was still running", runs.state(run)["state"] == "running", str(runs.state(run)))
+        runs.stop(run)
+        s = wait(runs, run, limit=150)
+        check(f"stop {what}: it ended in words", s["state"] == "failed" and "topped" in s["detail"], str(s))
+        check(f"stop {what}: nothing of ours stays in the Windows folder", not staged(), str(staged()))
+        check(f"stop {what}: no package is shown", runs.package(run, host) is None)
     print("FAILED" if bad else "all good")
     return 1 if bad else 0
 

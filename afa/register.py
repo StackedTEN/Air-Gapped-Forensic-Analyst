@@ -26,10 +26,12 @@ GENESIS = "0" * 64
 LOCK = threading.RLock()      # two entries written at once would name the same one before them
 
 
-def _sha256(path: Path) -> str:
+def _sha256(path: Path, tick=None) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
+            if tick:
+                tick()
             h.update(chunk)
     return h.hexdigest().upper()
 
@@ -71,8 +73,8 @@ def _package_custody(path: Path) -> dict | None:
 
 
 def intake(paths: list[str | Path], register: str | Path, case_id: str = "", received_from: str = "",
-           received_via: str = "", note: str = "", recorded_by: str = "") -> list[dict]:
-    """Hash every file under `paths` and append one chained entry per file. Returns the new entries."""
+           received_via: str = "", note: str = "", recorded_by: str = "", tick=None) -> list[dict]:
+    """Hash every file under `paths` and append one chained entry per file. Returns the new entries. `tick` is called while it hashes, and may stop it: then nothing is recorded."""
     reg = Path(register)
     reg.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -89,7 +91,7 @@ def intake(paths: list[str | Path], register: str | Path, case_id: str = "", rec
             entry = {
                 "recorded_at": now, "case_id": case_id,
                 "item": str(item), "file": str(f.relative_to(base)) if item.is_dir() else f.name,
-                "path": str(f.resolve()), "size": f.stat().st_size, "sha256": _sha256(f),
+                "path": str(f.resolve()), "size": f.stat().st_size, "sha256": _sha256(f, tick),
                 "received_from": received_from, "received_via": received_via, "note": note,
                 "recorded_by": recorded_by,
                 "package_custody": custody or inside.get(f.relative_to(base).parts[0]) if inside else custody,
@@ -109,7 +111,7 @@ def intake(paths: list[str | Path], register: str | Path, case_id: str = "", rec
     return new
 
 
-def verify(register: str | Path, rehash: bool = False) -> dict:
+def verify(register: str | Path, rehash: bool = False, tick=None) -> dict:
     """Check the chain (every entry's own hash and its link to the one before), and with
     rehash=True also re-hash every file still at its recorded path."""
     entries = read(register)
@@ -127,7 +129,7 @@ def verify(register: str | Path, rehash: bool = False) -> dict:
             p = Path(e.get("path", ""))
             if not p.exists():
                 missing.append(e.get("path", ""))
-            elif _sha256(p) != e.get("sha256"):
+            elif _sha256(p, tick) != e.get("sha256"):
                 changed.append(e.get("path", ""))
     return {"ok": not problems and not changed, "entries": len(entries), "chain_problems": problems,
             "files_changed": changed, "files_missing": missing, "rehashed": rehash}

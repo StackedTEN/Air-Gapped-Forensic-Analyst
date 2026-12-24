@@ -327,6 +327,7 @@ It reads the start of executable memory that no file explains, and compares the 
 - When the host is the computer you sit at, no network is used, and Windows asks for administrator rights instead.
 - With an engagement open, a machine the customer excluded is refused, and so is every machine until somebody asked what must never be touched.
 - Only the console's own page on the same computer can press it. `afa gui --view-only` switches it off.
+- One run can take several hosts of the case, with the days, budgets and lists you choose. Stop ends it and takes the collector's folder off the hosts first.
 
 ```bash
 python -m afa.cli ask "Was code changed in memory?" --package examples/sample-case/web-01

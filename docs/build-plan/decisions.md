@@ -2,6 +2,17 @@
 
 Newest entry first.
 
+## 2026-12-24: what runs, who answers, and what the button can do (v3.2, items 7 to 9)
+
+- **Stop asks, it does not kill.** Ending the collector's window leaves its staging folder on the hosts. A file tells it to stop, and it cleans up first. On this computer the run ends at once, because nothing lies outside its own folder.
+- **A memory image is not stopped from the page.** A capture tool that is cut off could leave its driver loaded.
+- **Several hosts share one run and one account.** Each has its own package, state and reason. The computer on which the console runs is collected by itself.
+- **A local model never goes through a proxy.** The program library follows the computer's proxy settings, and those can name one for every address. The evidence in the questions would have gone there.
+- **A model that Ollama hands on to its cloud is no local model.** Ollama lists both in one list. AFA leaves the remote ones out and refuses them by name, on the command line too. No redirect is followed.
+- **A case can hold packages with several case IDs.** A run with several hosts uses the first host's ID for the new packages and keeps each host's own beside it, so that every result is found again.
+- **The page asks Ollama on its usual port for its models** when an Ask page is opened. That stays on this computer.
+- **The run chip opens a finished result**, as before, and the page "What runs" while something runs.
+
 ## 2026-12-24: the engagement from the page (v3.2, items 3 to 6)
 
 - **Adding evidence needs an engagement**, because the register has to live somewhere. A case without one begins it on the same page.

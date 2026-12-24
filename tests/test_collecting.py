@@ -420,7 +420,7 @@ class TestInABrowser:
 def test_the_memory_line_gives_the_button_what_it_needs():
     r = memory_lines("WEB-01", {"case_id": "IR-1", "profile": "full", "host": {"domain": "corp.example", "domain_joined": True}, "collection": {"parameters": {"days": 14}}})
     assert (r["target"], r["case_id"], r["days"], r["profile"]) == ("WEB-01.corp.example", "IR-1", 14, "full")
-    assert set(collecting.CHECKS) == set(r["lines"])
+    assert set(collecting.CHECKS) - {"none"} == set(r["lines"])
 
 
 def test_the_runner_names_only_switches_that_the_collector_has():

@@ -401,8 +401,9 @@ jobs:
       - name: The file to double-click starts the console, on another port when its own is taken
         shell: pwsh
         run: |
+          '' | Set-Content nothing.txt
           $taken = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 8420); $taken.Start()
-          $p = Start-Process -FilePath "$env:ComSpec" -ArgumentList '/c', 'Start-AFA.cmd' -PassThru -RedirectStandardOutput start.txt -RedirectStandardError start-err.txt
+          $p = Start-Process -FilePath "$env:ComSpec" -ArgumentList '/c', 'Start-AFA.cmd' -PassThru -RedirectStandardInput nothing.txt -RedirectStandardOutput start.txt -RedirectStandardError start-err.txt
           $address = ''
           foreach ($i in 1..60) {
             Start-Sleep -Seconds 1

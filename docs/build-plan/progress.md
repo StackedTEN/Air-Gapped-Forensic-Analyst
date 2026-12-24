@@ -2,6 +2,13 @@
 
 Newest entry first. **Next: v3.3, item 1** (the Collect page); item 6 (the USB drive) is built. v2.9 to v3.2 are built. What needs the owner is in `owner-actions.md`.
 
+## 2026-12-24, found by the owner: reports that could not be read
+
+- **Seven of the nine web reports squeezed text into a column one letter wide** wherever a long record stood beside it, and the campaign report's list of hosts did it too. The record stands under the text now. The campaign report also had no style at all for some of its rows.
+- **Why no test saw it:** the tests read the words in the files and never looked at the page. A new test measures every report in a browser, on a laptop and a phone.
+- **Also:** reports no longer say that an AI answered when the fixed rules did, and Sysmon findings have their names in words. The PDF files were looked at page by page and were fine.
+- **Tests:** 2359, with PowerShell and Chromium.
+
 ## 2026-12-24, the public demo
 
 - **The demo shows v3.2** with the engagement pages, the reports and a simulated collection. It was built from `ea036ca`, and its own check passed (121 pages).

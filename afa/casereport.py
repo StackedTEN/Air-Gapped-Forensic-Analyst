@@ -242,7 +242,7 @@ def report_blocks(case, reg: dict, advice: dict, blocks: dict, folder=None, requ
         out += [("h2", "Files that arrived"), ("p", (f"{len(arrived)} file(s) were hashed on arrival. " + ("The register is whole" if chain["ok"] else "The register FAILS its check") + (", and every file that is still in its place was hashed again." if rehash else ". The files were not hashed again for this report.")
                  + f" The register ends with entry {arrived[-1]['entry_sha256']}: a register that ends otherwise is not the one of this report.") if arrived else "No file was entered in the evidence register.")]
         if arrived:
-            out.append(("table", ["No.", "File", "From", "SHA-256"], [[str(e["seq"]), e["file"], f"{e.get('received_from') or '?'}\n{e['recorded_at']}", e["sha256"]] for e in arrived], [2, 6, 5, 9]))
+            out.append(("table", ["No.", "File", "From", "SHA-256"], [[str(e["seq"]), e["file"], f"{e.get('received_from') or 'sender not recorded'}\n{e['recorded_at']}", e["sha256"]] for e in arrived], [2, 6, 5, 9]))
         if reg["last_entry"]:
             out.append(("p", f"The list of reviews ends with entry {reg['last_entry']}."))
     if problems:

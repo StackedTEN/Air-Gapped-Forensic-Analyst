@@ -107,7 +107,7 @@ def build_brief(ev: Evidence) -> dict:
 def render_brief(brief: dict) -> str:
     """Deterministic executive summary, assembled from the findings (no model)."""
     lines = [
-        f"INCIDENT BRIEF — {brief['host']}    Severity: {brief['severity']}",
+        f"INCIDENT BRIEF: {brief['host']}    Severity: {brief['severity']}",
         "",
         brief["assessment"],
         "",

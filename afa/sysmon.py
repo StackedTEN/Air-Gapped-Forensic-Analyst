@@ -109,6 +109,15 @@ def _external(ip: str) -> bool:
     return ":" in h or "." in h
 
 
+# what each kind of finding is called in a report and on the console's page (a test holds the two together)
+NAMES = {
+    "remote_thread": "Process injection", "lsass_read": "LSASS memory access", "inject_handle": "Handle that allows injection",
+    "process_tampering": "Process tampering", "sideload": "DLL side-loading", "driver_load": "Unsigned driver load",
+    "network": "C2 network connection", "dns": "C2 DNS query", "timestomp": "Timestomp (attributed)", "wmi": "WMI subscription persistence",
+    "named_pipe": "Lateral named pipe", "raw_access": "Raw disk access", "ads": "NTFS alternate data stream", "masquerade": "Masquerade",
+}
+
+
 def _prov(ev: Evidence, r: dict) -> str:
     host = r.get("computer") or ev.host
     return f"{r.get('ts','')} {host} sysmon {_eid(r)}: {r.get('detail','')}".strip()

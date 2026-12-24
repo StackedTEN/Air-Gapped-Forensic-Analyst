@@ -206,11 +206,14 @@ class TestTaking:
         assert json.loads((kit / "settings.json").read_text())["exclude"] == ["web-01"] and not usbkit.status(ir)["kits"][0]["stale"]
         assert c.post("/api/kits/list", json={"path": str(tmp_path)}).status_code == 409
 
-    def test_a_host_of_the_case_is_not_taken_twice(self, ir, tmp_path):
+    def test_a_second_collection_of_a_host_of_the_case_joins_it(self, ir, tmp_path):
+        from test_joined import again
         kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
-        collected(kit)
-        with pytest.raises(ValueError, match="nothing new.*of this name is in the case"):
-            usbkit.take(ir, {}, str(kit), "A", hosts=["WEB-01"])
+        pkg = collected(kit)
+        assert usbkit.take(ir, {}, str(kit), "A")["taken"] == ["WEB-01"]
+        again(pkg, pkg.with_name(f"{pkg.name}-later"), "2026-05-05T10:30:00Z")
+        got = usbkit.take(ir, adding.sources_of(ir), str(kit), "A", hosts=["WEB-01"])
+        assert got["taken"] == ["WEB-01"] and not got["left"] and got["case"].campaign["host_count"] == 1 and len(got["case"].packages_of("WEB-01")) == 2
 
     def test_only_a_drive_of_this_engagement(self, ir, tmp_path):
         with pytest.raises(ValueError, match="not written for this"):

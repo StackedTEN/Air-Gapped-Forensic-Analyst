@@ -137,9 +137,8 @@ def _unused(kind: str, paths: list[str], got: dict, hosts=()) -> str:
         mine = {str(p) for p in resolve_packages(paths)}
         if bad := [r for r in case.campaign["rejected"] if r["package"] in mine]:
             return "; ".join(f"{Path(r['package']).name}: {r['reason']}" for r in bad[:5])
-        names = [h["host"].lower() for h in case.campaign["hosts"]]
-        if twice := sorted({h["host"] for h in case.campaign["hosts"] if names.count(h["host"].lower()) > 1 and h["package"] in mine}):
-            return f"{', '.join(twice)} is in the case already. Two collections of one host cannot be read together yet, and the second would count as another machine"
+        if not mine & {str(p) for p in case.every_package()}:       # another collection of a host joins it (joined.py); the very same one brings nothing
+            return "; ".join(n.rstrip(".") for n in case.campaign["notes"] if any(n.startswith(f"{p} is the same collection as") for p in mine)) or "nothing in it could be used"
     elif kind == "velociraptor":
         tail = [n for n in case.campaign["notes"] if n.startswith("Velociraptor collection ")] if case else []
         names = {Path(p).name for p in paths}

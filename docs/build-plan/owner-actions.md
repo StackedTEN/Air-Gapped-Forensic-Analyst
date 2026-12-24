@@ -1,5 +1,9 @@
 # Owner actions
 
+- **Let the scheduled runs reach the public demo.** Until then the demo shows the console from before 2026-12-24's changes. A run cannot add a repository to itself. Cost: none. Five minutes. Deadline: none; nothing else waits on it.
+  1. Open a new chat with Claude Code at claude.ai and ask it to add both repositories: `StackedTEN/Air-Gapped-Forensic-Analyst` and `StackedTEN/Air-Gapped-Forensic-Analyst-Demo`.
+  2. Ask it, in that chat, to replace this scheduled task with a new one that has the same instructions. Then delete the old one.
+  3. The words of the refusal on 2026-12-24: "GitHub access to this repository is not enabled for this session. [...] This is a run of a scheduled task, and a run cannot add repositories, so do not retry this request. [...] The user can fix that in a new chat on claude.ai, by asking Claude there to add every repository that the task needs, not only the missing one, and then to replace this scheduled task with a new one created in that chat."
 - **Try AFA once on your own Windows computer, as if for a customer.** Cost: none. About half an hour. Deadline: before the first real customer. It tests the start file, the engagement steps and the Word files in one go. GitHub's Windows machine starts the file on every change, and the steps were clicked through on Linux, but nobody has done it on a real Windows desktop or opened the files in Word.
   1. Double-click `Start-AFA.cmd`. The page opens in your browser. Choose "Look at the sample case".
   2. "Add evidence": give a case number, choose a folder outside this repository, and press "Begin the engagement".

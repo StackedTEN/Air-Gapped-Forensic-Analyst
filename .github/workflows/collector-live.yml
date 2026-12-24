@@ -20,6 +20,9 @@ on:
       - "afa/sysmon.py"
       - "afa/sources.py"
       - "afa/loader.py"
+      - "afa/joined.py"
+      - "afa/further.py"
+      - "tests/live_joined.py"
       - "afa/regf.py"
       - "afa/ese.py"
       - "afa/execution.py"
@@ -239,6 +242,10 @@ jobs:
             --expect-changed-memory (Get-Content changed-memory-pid.txt) `
             --expect-task AFA-LiveCheck --expect-service AFALiveCheckSvc
 
+      - name: The two collections of this host are read as one host (v3.3)
+        shell: pwsh
+        run: python tests/live_joined.py .\out-local .\out-winrm
+
       - name: Full analyzer test suite on Windows
         shell: pwsh
         run: python -m pytest -q
@@ -438,7 +445,7 @@ jobs:
 
       - name: The pages' own tests, with stand-ins for the network
         shell: pwsh
-        run: python -m pytest -q -rs tests/test_investigating.py tests/test_sweep.py
+        run: python -m pytest -q -rs tests/test_investigating.py tests/test_sweep.py tests/test_further.py tests/test_joined.py
 
       - name: A second name for this computer
         shell: powershell

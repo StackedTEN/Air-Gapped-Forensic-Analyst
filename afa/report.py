@@ -213,7 +213,11 @@ def render_journal_section(ev: Evidence) -> str:
 
 def render_sources_section(ev: Evidence) -> str:
     """The report's last section: how the evidence was collected and where every cited
-    record sits, so another examiner can reproduce each finding (v2.8)."""
+    record sits, so another examiner can reproduce each finding (v2.8). A host that was
+    collected more than once has this for each of its collections."""
+    if len(ev.parts) > 1:
+        return "".join(s.replace("<h2>Evidence sources and method</h2>", f"<h2>Evidence sources and method: the collection of {html.escape(p.label)}</h2>", 1)
+                       for p in ev.parts if (s := render_sources_section(p)))
     m = ev.method or {}
     if not m and not ev.raw_logs:
         return ""
@@ -1211,7 +1215,7 @@ def render_stack_html(result: dict, case_id: str = "") -> str:
         rows = f'<tr><td colspan="5">{e(result.get("error") or result["quiet"])}</td></tr>'
     own = "".join(f'<tr><td class="t">{e(r["kind"])}</td><td>{e(r["name"])}<div class="prov">{e(r["runs"])}</div></td>'
                   f'<td>{e(r["why"])}</td></tr>' for r in result.get("apart", []))
-    own = (f'<h2>Not compared, listed apart</h2><p class="corr-note">Only on hosts outside every count. '
+    own = (f'<h2>Not compared, listed apart</h2><p class="corr-note">Only on hosts outside every count, or only at an older collection of a host. '
            f'Check it by hand.</p><table><thead><tr><th>Kind</th><th>Item</th><th>Host and why it was not compared</th></tr></thead><tbody>{own}</tbody></table>'
            if own else "")
     tag = f" · case {e(case_id)}" if case_id else ""

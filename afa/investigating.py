@@ -1,4 +1,4 @@
-"""The pages "Investigate" and "Hunt the enterprise": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3).
+"""The pages "Investigate", "Hunt the enterprise" and "Collect machines": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3).
 
 The work is done by Invoke-AfaSweep.ps1 in a window of its own. This module checks what was asked for, starts it, reads what it
 writes down, and stops it. What keeps it inside its fence:
@@ -28,14 +28,15 @@ from pathlib import Path
 from . import collecting
 from .collecting import CHECKS, CLOSED, COLLECTOR, OPEN, START_LIMIT, Refused, _Elevated, _json, is_administrator, powershell, windows_environment
 
+NAMES = {"investigate": "An investigation", "hunt": "A hunt", "collect": "A collection"}
 RUNNER = "Invoke-AfaInvestigateRun.ps1"
 NEEDS = ("Invoke-AfaSweep.ps1", "AfaSweepCheck.ps1", *collecting.NEEDS)
 # least, most, usual
 NUMBERS = {"days": (1, 365, 30), "max_events": (100, 1000000, 20000), "max_hosts": (1, 10000, 100), "max_rounds": (1, 100, 100), "max_hunt_hosts": (5, 10000, 200), "host_minutes": (1, 10080, 120)}
 MOST_ENTRIES, MOST_INDICATORS, ROWS = 2000, 2000, 200
 REPORTS = ("report", "readout", "blocklist", "campaign", "targets", "findings", "sweep", "stack", "hunt", "attack-map", "checks")
-STEPS = {"scope": "Reading the scope", "hunt": "Collecting lightly from every machine", "compare": "Comparing the machines with each other", "first": "Collecting the first machine",
-         "analyze": "Analyzing everything collected so far", "check": "Looking for the indicators on the machines in scope", "collect": "Collecting the machines that came up", "finish": "Putting the answer together", "done": "Done"}
+STEPS = {"scope": "Reading the scope", "hunt": "Collecting lightly from every machine", "compare": "Comparing the machines with each other", "first": "Collecting the machines you named",
+         "analyze": "Analyzing everything collected so far", "check": "Looking for the indicators on the machines in scope", "collect": "Collecting the machines that came up", "again": "Collecting once more, further back in time", "finish": "Putting the answer together", "done": "Done"}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}\.?")
 _PATTERN = re.compile(r"[A-Za-z0-9_*?][A-Za-z0-9_.*?-]{0,252}")
 _DOMAIN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+")
@@ -84,17 +85,29 @@ def _number(given: dict, k: str) -> int:
     return v
 
 
-def asked(body: dict, engaged: dict | None = None, have_case: bool = False) -> dict:
-    """What a person asked for on the page, checked. `engaged`: the exclusions, the domain and the case number of the engagement that is open."""
+def asked(body: dict, engaged: dict | None = None, have_case: bool = False, named=()) -> dict:
+    """What a person asked for on the page, checked. `engaged`: the exclusions, the domain and the case number of the engagement that is open.
+    `named`: the machines that the open case's evidence names, which are never a scope by themselves."""
     from .engagement import UNKNOWN
     from .intel import parse_intel
     b, kind = body if isinstance(body, dict) else {}, str(body.get("kind") or "")
-    if kind not in ("investigate", "hunt"):
-        raise Refused("Say whether to investigate or to hunt.")
+    if kind not in NAMES:
+        raise Refused("Say whether to investigate, to hunt or to collect.")
     domain = str(b.get("domain") or "").strip()
     if domain and not _DOMAIN.fullmatch(domain):
         raise Refused("The domain needs its full name, for example corp.example.")
-    scope = entries(b.get("scope"), "The scope")
+    scope, chosen = entries(b.get("scope"), "The scope"), []
+    if kind == "collect" and b.get("first") == "host":
+        chosen = entries(b.get("host"), "The machines")
+        if not chosen:
+            raise Refused("Name at least one machine.")
+        if any("=" in n or ((net := _network(n)) and net.num_addresses > 1) for n in chosen):
+            raise Refused("The list takes names and addresses. A network or an OU belongs to the scope.")
+        chosen = list(dict.fromkeys(str(net.network_address) if (net := _network(n)) else n for n in chosen))
+        if b.get("list_is_scope") is True and (theirs := [n for n in chosen if n.lower() in {str(x).lower() for x in named}]):
+            raise Refused(f"The evidence names {', '.join(theirs[:5])}{' and more' if len(theirs) > 5 else ''}. Such a name was typed by whoever left it there, so the list cannot be its own scope. Say the scope below.")
+        if b.get("list_is_scope") is True:
+            scope = scope + [n for n in chosen if n not in scope]
     if not domain and not scope:
         raise Refused("Say which machines are in scope: the domain, or names, addresses, networks or OUs. Nothing outside it is ever contacted.")
     if engaged:
@@ -125,6 +138,10 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False) -> d
         elif first not in ("case", "indicators", "here"):
             raise Refused("Say where to begin.")
         start = first
+    if kind == "collect":
+        if first not in ("host", "scope"):
+            raise Refused("Say which machines to collect.")
+        start, names, iocs = first, chosen, []
     if not str(b.get("by") or "").strip():
         raise Refused("Say who you are: the name stands in the packages, in the evidence register and in the report.")
     memory = str(b.get("memory") or "map")
@@ -171,7 +188,7 @@ class Investigations:
             raise Refused(why)
         with self._lock:
             if going := self.running():
-                raise Refused(f"{'A hunt' if going['kind'] == 'hunt' else 'An investigation'} is still running. One at a time.")
+                raise Refused(f"{NAMES[going['kind']]} is still running. One at a time.")
             if why := self._busy():
                 raise Refused(why)
             now = datetime.now(timezone.utc)
@@ -207,7 +224,7 @@ class Investigations:
     def _folder(self, run: str) -> Path | None:
         if run in self._live:
             return self._live[run]["folder"]
-        if not re.fullmatch(r"(?:investigate|hunt)-\d{8}-\d{6}-[0-9a-f]{6}", run or ""):
+        if not re.fullmatch(r"(?:investigate|hunt|collect)-\d{8}-\d{6}-[0-9a-f]{6}", run or ""):
             return None
         p = self.out / run
         return p if (p / "job.json").is_file() else None
@@ -270,7 +287,7 @@ class Investigations:
             rounds.append({"round": n, "indicators": x.get("indicators") or 0, "new_indicators": check.get("new_indicators") or 0, "checked": x.get("checked") or 0, "check": looked[:ROWS], "collect": rows(x.get("collect"))[:ROWS], "added": names(x.get("added"))})
         first = r.get("first") if isinstance(r.get("first"), dict) else {}
         hunt = r.get("hunt") if isinstance(r.get("hunt"), dict) else {}
-        lists = {k: rows(r.get(k))[:ROWS] for k in ("left", "out_of_scope", "could_not_collect", "not_answering", "ordinary")}
+        lists = {k: rows(r.get(k))[:ROWS] for k in ("left", "out_of_scope", "could_not_collect", "not_answering", "ordinary", "further", "not_again")}
         return {"now": {"step": step, "text": STEPS.get(step, step), "hosts": names(now.get("hosts"))[:ROWS], "since": str(now.get("since") or "")}, "in_scope": (r.get("scope") or {}).get("hosts") if isinstance(r.get("scope"), dict) else None,
                 "first": {"asked": names(first.get("asked")), "got": names(first.get("got"))}, "rounds": rounds, "stopped": str(r.get("stopped") or ""), "still_named": names(r.get("still_named")), "trouble": names(r.get("trouble")), **lists,
                 "hunt": {"asked": len(names(hunt.get("asked"))), "got": len(names(hunt.get("got"))), "no_package": names(hunt.get("no_package"))[:ROWS], "not_contacted": rows(hunt.get("not_contacted"))[:ROWS], "leads": hunt.get("leads") or 0,
@@ -336,13 +353,23 @@ class Investigations:
         return got
 
     def record_for(self, packages: list[str]) -> dict:
-        """What the newest run that brought one of these packages wrote about itself: the case may have been opened again days later."""
+        """What the newest run that brought one of these packages wrote about itself: the case may have been opened again days later.
+        A collection of chosen machines after an investigation adds what it could not get, and takes nothing back of what the investigation knew."""
+        base, later = {}, []
         mine = {Path(p).resolve() for p in packages}
         for run in sorted({*self._live, *(e["id"] for e in self.earlier())}, key=lambda n: n.split("-", 1)[1], reverse=True):
             folder = self._folder(run)
             if folder and any((folder / "packages").resolve() in p.parents for p in mine):
-                return _json(folder / "run" / "sweep-run.json") or self._last.get(run) or {}
-        return {}
+                r = _json(folder / "run" / "sweep-run.json") or self._last.get(run) or {}
+                if isinstance(r.get("scope"), dict) and r["scope"].get("only_collect"):
+                    later.append(r)
+                elif r:
+                    base = r
+                    break
+        if not base:
+            return later[0] if later else {}
+        rows = lambda v: v if isinstance(v, list) else [v] if v else []                 # noqa: E731
+        return {**base, **{k: rows(base.get(k)) + [x for r in later for x in rows(r.get(k))] for k in ("could_not_collect", "left")}} if later else base
 
     def earlier(self) -> list[dict]:
         """Newest first, without those that this start of the console follows itself."""

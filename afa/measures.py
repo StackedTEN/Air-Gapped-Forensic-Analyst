@@ -332,11 +332,12 @@ def numbers(evidence: dict, hosts: list[str], role: str) -> tuple[list[dict], di
     out = {}
     for h in hosts:
         ev = evidence[h]
+        now = ev.parts[-1] if ev.parts else ev          # a number of running programs is of one moment
         seen = any(isinstance(e, dict) for e in ev.events)
         net = [r for r in H._rows(ev.sysmon) if r.get("event_id") == 3]
         sent, hours = H._sent(ev)
-        out[h] = {"running programs": len(ev.processes) if _coverage.source_state(ev, "processes") in ("read", "", _coverage.NOT_COLLECTED) and ev.processes else None,
-                  "services": len(ev.services) if ev.services else None,
+        out[h] = {"running programs": len(now.processes) if _coverage.source_state(ev, "processes") in ("read", "", _coverage.NOT_COLLECTED) and now.processes else None,
+                  "services": len(now.services) if now.services else None,
                   "different commands": len(H._patterns(ev)) if any(True for _ in _starts(ev)) else None,
                   "accounts that logged on": len({bare(str(e.get("user") or "")).lower() for e in rows(ev, 4624)}) if seen else None,
                   "addresses logged on from": len({str(e.get("src_ip")) for e in rows(ev, 4624) if e.get("src_ip")}) if seen else None,

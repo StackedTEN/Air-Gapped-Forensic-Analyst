@@ -227,9 +227,9 @@ def report_blocks(case, reg: dict, advice: dict, blocks: dict, folder=None, requ
     if camp["case_id"] != _number(case, scope):
         out.append(("note", f"The collections were made under the number {camp['case_id']}, and this report is for {_number(case, scope)}."))
     rows = []
-    for h in camp["hosts"]:
-        m, c = h["manifest"], (h["manifest"].get("collection") or {})
-        rows.append([h["host"], f"{m.get('collected_at', '')}\nby {m.get('operator', '?')}, {c.get('method') or 'method not recorded'}", f"collector {m.get('collector_version', '?')}\n{m.get('collector_sha256') or 'its hash was not recorded'}", f"{sum(x['ok'] for x in h['custody']['files'])} of {len(h['custody']['files'])} files match"])
+    for h, m, custody in [(h, x["manifest"], x["custody"]) for h in camp["hosts"] for x in h["collections"] or [h]]:
+        c = m.get("collection") or {}
+        rows.append([h["host"], f"{m.get('collected_at', '')}\nby {m.get('operator', '?')}, {c.get('method') or 'method not recorded'}", f"collector {m.get('collector_version', '?')}\n{m.get('collector_sha256') or 'its hash was not recorded'}", f"{sum(x['ok'] for x in custody['files'])} of {len(custody['files'])} files match"])
     out.append(("table", ["Machine", "Collected (UTC)", "With", "Check"], rows, [3, 5, 8, 4]))
     if camp.get("rejected"):
         out.append(("table", ["Collection that was refused", "Why"], [[str(r["package"]), r["reason"]] for r in camp["rejected"]], [1, 1]))

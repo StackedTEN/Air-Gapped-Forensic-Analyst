@@ -146,11 +146,11 @@ def _mentions(ev, accounts: set[str]) -> list[dict]:
                 add(True, service[:-1], "", e, f"{who} asked for a ticket to it (a managed service account's name looks the same)", who, via=_address(e.get("src_ip")) or ("" if e.get("src_ip") else ev.host))
             if who in accounts:
                 add(False, "", e.get("src_ip"), e, f"{who} asked for a ticket from it", who, use=True, acct=True)
-    sessions = ev.volatile.get("smb_sessions") if isinstance(ev.volatile, dict) else None
-    for r in sessions if isinstance(sessions, list) else []:
+    lists = [(p.label, p.volatile.get("smb_sessions")) for p in ev.parts or [ev] if isinstance(p.volatile, dict)]
+    for label, r in [(at, r) for at, rows in lists if isinstance(rows, list) for r in rows]:
         if isinstance(r, dict):
             client = str(r.get("client") or "")
-            add(False, "" if _address(client) else client, client if _address(client) else "", {"event_id": "volatile.json", "detail": f"file-share session of {r.get('user') or '?'} from {client}, open at collection"}, f"a file-share session from it was open on {ev.host} at collection", r.get("user"))
+            add(False, "" if _address(client) else client, client if _address(client) else "", {"event_id": "volatile.json", "detail": f"file-share session of {r.get('user') or '?'} from {client}, open at collection" + (f" (collected {label})" if label else "")}, f"a file-share session from it was open on {ev.host} at collection", r.get("user"))
     for n in ev.network:
         if not isinstance(n, dict):
             continue
@@ -280,7 +280,7 @@ def find_targets(case, names=()) -> dict:
         elif owner:
             note = f" The record gives an address of {owner}: another name of {owner}, or a machine behind it."
             address = ""
-        record = {"ts": m["ts"], "host": h, "package": case.packages.get(h, ""), "text": m["what"] + (f", as {m['account']}" if m["account"] and m["account"] not in m["what"] else "") + "." + note, "evidence": m["ref"]}
+        record = {"ts": m["ts"], "host": h, "package": case.package_of(h, m), "text": m["what"] + (f", as {m['account']}" if m["account"] and m["account"] not in m["what"] else "") + "." + note, "evidence": m["ref"]}
         if name and not _valid(name) or m["raw"] and not name:
             bad = "".join(c if c.isprintable() else "?" for c in (name or m["raw"]))[:120]
             unusable.setdefault(bad, []).append(record)
@@ -343,7 +343,7 @@ def find_targets(case, names=()) -> dict:
         notes.append("No record gives a name for the targets shown as an address. PowerShell remoting to an address needs more setup than to a name, so look the name up first.")
     quiet = "" if items or not evidence else f"The records of {', '.join(sorted(evidence))} name no machine inside the network that has no package. Read were logons, file shares, logons with other credentials, Remote Desktop, tickets, and sessions open at collection."
     return {"count": len(items), "items": items, "outside": away, "unusable": bad, "quiet": quiet, "notes": notes, "note": " ".join(notes), "limits": LIMITS, "hosts": sorted(evidence),
-            "collected": [{"host": h, "domain": str((ev.host_meta or {}).get("domain") or ""), "ips": [a for a in (ev.host_meta or {}).get("ips") or [] if isinstance(a, str)] if isinstance((ev.host_meta or {}).get("ips"), list) else [],
+            "collected": [{"host": h, "collections": max(1, len(ev.collections)), "domain": str((ev.host_meta or {}).get("domain") or ""), "ips": [a for a in (ev.host_meta or {}).get("ips") or [] if isinstance(a, str)] if isinstance((ev.host_meta or {}).get("ips"), list) else [],
                            "target": str((ev.collection or {}).get("target") or "")} for h, ev in sorted(evidence.items())]}
 
 

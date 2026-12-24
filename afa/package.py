@@ -98,6 +98,9 @@ def _load_json(root: Path, name: str) -> list[dict]:
     if not fp.exists():
         return []
     data = json.loads(fp.read_text(encoding="utf-8-sig"))
+    for r in data if isinstance(data, list) else [data]:
+        if isinstance(r, dict):
+            r.pop("collection", None)           # AFA's own word for where a row is from (joined.py), never the package's
     return data if isinstance(data, list) else [data]
 
 
@@ -168,9 +171,9 @@ def load_package(path: str | Path, verify: bool = True) -> tuple[Evidence, dict]
             transfer_tools=_load_json(root, "transfer_tools.json"),
             coverage=_load_obj(root, "coverage.json"),
             collection=manifest.get("collection", {}) or {},
-            host_meta=manifest.get("host", {}) or {},
+            host_meta=manifest["host"] if isinstance(manifest.get("host"), dict) else {},
             source=str(path),
-            host_name=(manifest.get("host", {}) or {}).get("computer", ""),
+            host_name=str((manifest["host"] if isinstance(manifest.get("host"), dict) else {}).get("computer") or ""),
             memory_capture=capture.from_manifest(manifest),
             raw_logs=list(manifest.get("raw_logs", []) or []),
             method=method_of(manifest),

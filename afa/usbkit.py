@@ -163,10 +163,6 @@ def _packages(kit: Path) -> list[dict]:
     return out
 
 
-def _known(name: str, hosts) -> bool:
-    return name.split(".")[0].lower() in {h.split(".")[0].lower() for h in hosts}
-
-
 def status(engagement, hosts=()) -> dict:
     """Every drive that was written for this engagement, and what lies on those that are here now."""
     rows, home, used, rules = [], _home(engagement), set(adding.paths_of(adding.sources_of(engagement))), _rules(engagement)
@@ -178,7 +174,7 @@ def status(engagement, hosts=()) -> dict:
             return "taken"
         if eng.off_limits(p["host"], [], rules) == "yes":
             return "excluded by the customer"
-        return "a host of this name is in the case" if _known(p["host"], hosts) else "new"
+        return "new"                        # of a host that is in the case already, too: it joins that host
     for k in _kits(engagement):
         there = (Path(k["path"]) / "settings.json").is_file()
         packages = [{**p, "state": state(p)} for p in (_packages(Path(k["path"])) if there else [])]
@@ -193,14 +189,11 @@ def take(engagement, spec: dict, path: str, by: str, say=lambda text="": None, h
         raise ValueError("That drive was not written for this engagement.")
     if not kit["there"]:
         raise ValueError(f"{path} is not there. Put the drive in, and make sure it has the same drive letter as before.")
-    fresh, names, left = [], set(), []
+    fresh, left = [], []
     for p in kit["packages"]:
         if p["state"] != "new":
             left += [f"{p['name']}: {p['state']}"] if p["state"] != "taken" else []
-        elif p["host"].split(".")[0].lower() in names:
-            left.append(f"{p['name']}: a second collection of a host called {p['host']}. Two of one name cannot be read together yet")
         else:
-            names.add(p["host"].split(".")[0].lower())
             fresh.append(p)
     if not fresh:
         raise ValueError("There is nothing new on the drive." + (f" {'; '.join(left)}." if left else ""))

@@ -56,6 +56,11 @@ class Evidence:
     memory_capture: dict = field(default_factory=dict)      # a memory image taken first, by path and hash (2.17+)
     raw_logs: list[dict] = field(default_factory=list)
     method: dict = field(default_factory=dict)
+    # several collections of this host, read as one (afa/joined.py): what each package is, and each one's own pictures of
+    # the running host beside the joined logs. Both are empty on a host that was collected once
+    collections: list[dict] = field(default_factory=list)
+    parts: list = field(default_factory=list)
+    label: str = ""
 
     @property
     def host(self) -> str:

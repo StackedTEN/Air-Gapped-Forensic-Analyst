@@ -14,7 +14,7 @@ from test_console_navigation import _open, _serve, browser  # noqa: F401  (brows
 from test_sweep import FAKE, PWSH, needs_pwsh
 
 from afa import engagement as eng
-from afa import investigating, opening
+from afa import adding, investigating, opening
 from afa.collecting import Refused
 from afa.complete import judge
 from afa.correlate import open_case
@@ -48,7 +48,7 @@ def wait(inv, run, limit=240):
 
 class TestWhatWasAsked:
     def test_nothing_starts_without_a_scope_and_an_answer_about_what_to_leave_alone(self):
-        for change, words in (({"scope": ""}, "in scope"), ({"exclude": ""}, "never be touched"), ({"kind": "x"}, "investigate or to hunt"), ({"host": ""}, "first machine"), ({"first": "case"}, "No case is open"),
+        for change, words in (({"scope": ""}, "in scope"), ({"exclude": ""}, "never be touched"), ({"kind": "x"}, "to hunt or to collect"), ({"host": ""}, "first machine"), ({"first": "case"}, "No case is open"),
                               ({"first": "indicators"}, "at least one indicator"), ({"by": " "}, "who you are"), ({"domain": "corp"}, "full name"), ({"max_hosts": 0}, "max hosts"), ({"days": "7"}, "days"), ({"host": "10.0.0.0/24"}, "a name or an address"),
                               ({"case_id": "../x"}, "case number"), ({"memory": "all"}, "memory")):
             with pytest.raises(Refused, match=words):
@@ -184,6 +184,116 @@ class TestAWholeInvestigation:
         assert c.get("/api/mode").json()["hosts"] == ["DB-02", "WEB-01"] and len(json.loads((home / "sources.json").read_text())["packages"]) == 2
 
 
+class TestOnlyTheChosenOnes:
+    """v3.3, item 6: machines that somebody chose, without the loop."""
+    ASK = {"kind": "collect", "first": "host", "host": "web-01\ndb-02, evil-1\nhmi-1\noff-7", "scope": "web-01\ndb-02\ndc-01\nhmi-1\noff-7", "exclude": "hmi-*", "by": "A. Analyst", "case_id": "IR-9", "ask_account": False}
+
+    def test_what_was_asked(self):
+        for body, word in (({**self.ASK, "host": ""}, "at least one machine"), ({**self.ASK, "host": "10.0.0.0/24"}, "belongs to the scope"), ({**self.ASK, "scope": ""}, "in scope"), ({**self.ASK, "first": "case"}, "which machines"),
+                           ({**self.ASK, "exclude": ""}, "never be touched"), ({**self.ASK, "host": "web-01\n$(calc)"}, "calc")):
+            with pytest.raises(Refused, match=word):
+                asked(body)
+        own = asked({**self.ASK, "scope": "", "list_is_scope": True})
+        assert own["scope"] == own["start_with"] == ["web-01", "db-02", "evil-1", "hmi-1", "off-7"] and not own["indicators"]
+        assert asked({**self.ASK, "first": "scope"})["start_with"] == []
+
+    def test_a_name_out_of_the_evidence_is_never_its_own_scope(self, tmp_path):
+        inv, c = TestAWholeInvestigation().desk(tmp_path)
+        TestAWholeInvestigation().finish(c, c.post("/api/open", json={"path": str(CASE)}))
+        for name in ("fs-03", "FS-03"):
+            r = c.post("/api/investigate", json={**self.ASK, "host": f"db-02\n{name}", "scope": "", "list_is_scope": True})
+            assert r.status_code == 409 and "The evidence names" in r.json()["detail"], r.text
+        assert not (tmp_path / "log").exists()
+
+    def test_a_later_collection_takes_nothing_back(self, tmp_path):
+        """What an investigation knew about silent machines stays, and a machine that has a package since is no longer silent."""
+        inv, c = TestAWholeInvestigation().desk(tmp_path)
+        s = wait(inv, c.post("/api/investigate", json={**OK, "scope": "web-01, db-02, off-9", "case_id": "IR-9", "ask_account": False}).json()["id"])
+        packs = [str(p) for p in (Path(s["folder"]) / "packages").iterdir()]
+        time.sleep(1.1)
+        t = wait(inv, c.post("/api/investigate", json={**self.ASK, "host": "dc-01\noff-7"}).json()["id"])
+        both = packs + [str(p) for p in (Path(t["folder"]) / "packages").iterdir()]
+        run = inv.record_for(both)
+        said = {q["id"]: q for q in judge(open_case(both), run)["questions"]}
+        assert said["answered"]["state"] == "no" and {"off-9", "off-7"} == {x.split(":")[0] for x in said["answered"]["because"]}
+        assert said["searched"]["state"] == "yes"
+        run["not_answering"] = [{"host": "db-02", "reason": "no answer"}]
+        assert not any("db-02" in x for x in {q["id"]: q for q in judge(open_case(both), run)["questions"]}["answered"]["because"])
+
+    def test_a_run_that_was_cut_off_collected_nothing(self):
+        cut = {"scope": {"only_collect": True}, "first": {"asked": ["a", "b"], "got": []}, "left": [{"host": "evil-1", "reason": "outside the scope"}]}
+        q = {x["id"]: x for x in judge(open_case(str(CASE)), cut)["questions"]}["answered"]
+        assert q["state"] == "no" and "0 of 2" in q["because"][0] and "did not finish" in q["because"][0] and "evil-1: outside the scope." in q["because"]
+
+    def test_each_one_is_collected_or_named_and_no_other_is_touched(self, tmp_path):
+        inv, c = TestAWholeInvestigation().desk(tmp_path)
+        s = wait(inv, c.post("/api/investigate", json=self.ASK).json()["id"])
+        assert s["state"] == "done" and s["stopped"] == "2 of 3 machine(s) brought a package", s
+        log = (tmp_path / "log").read_text().split("\n")[:-1]
+        assert log == ["collect20000 web-01,db-02,off-7"]                                   # one go, no light check, no further round
+        why = {x["host"]: x["reason"] for x in s["left"]}
+        assert "outside the scope" in why["evil-1"] and "excluded" in why["hmi-1"] and s["could_not_collect"][0]["host"] == "off-7" and s["rounds"] == []
+        first = json.loads((Path(s["folder"]) / "run" / "first.json").read_text())
+        assert [x["host"] for x in first["collect"]] == ["web-01", "db-02", "off-7"] and {x["host"] for x in first["left_out"]} == {"evil-1", "hmi-1"}
+        got = TestAWholeInvestigation().finish(c, c.post(f"/api/investigate/{s['id']}/open", json={}))
+        assert got["state"] == "done" and c.get("/api/mode").json()["hosts"] == ["DB-02", "WEB-01"]
+        said = {q["id"]: q for q in c.get("/api/complete").json()["questions"]}
+        assert said["answered"]["state"] == "no" and said["searched"]["state"] == "unsure"
+
+    def test_every_machine_of_the_scope_up_to_the_limit(self, tmp_path):
+        inv, c = TestAWholeInvestigation().desk(tmp_path)
+        s = wait(inv, c.post("/api/investigate", json={**self.ASK, "first": "scope", "scope": "web-01\ndb-02\ndc-01\nhmi-1", "max_hosts": 2}).json()["id"])
+        assert s["first"]["got"] == ["web-01", "db-02"] and {x["host"]: x["reason"] for x in s["left"]}["dc-01"] == "the limit of 2 collected host(s)"
+        assert (tmp_path / "log").read_text() == "collect20000 web-01,db-02\n"
+
+    def test_nothing_that_may_be_contacted(self, tmp_path):
+        inv, c = TestAWholeInvestigation().desk(tmp_path)
+        s = wait(inv, c.post("/api/investigate", json={**self.ASK, "host": "hmi-1\nevil-1"}).json()["id"])
+        assert not (tmp_path / "log").exists() and s["stopped"] == "none of the chosen machines may be contacted" and not s["can_open"]
+
+    def test_from_hosts_to_collect_to_a_bigger_case(self, browser, tmp_path):  # noqa: F811
+        """The list that the evidence gives goes into the form by itself, and what comes back joins the open engagement."""
+        home, pk = tmp_path / "IR-9", tmp_path / "pk"
+        shutil.copytree(CASE / "web-01", pk / "web-01")
+        eng.start(home, "IR-9")
+        eng.answer(home, {"exclude": "none"})
+        adding.write_sources(home, {"packages": str(pk)})
+        inv = Investigations(tmp_path / "out", start=launcher(tmp_path), ready=lambda: "")
+        from afa.opening import open_path
+        server, url = _serve({**open_path(home), "out": tmp_path / "out", "investigations": inv})
+        try:
+            page = _open(browser, url + "#c_targets", 390, 800)
+            page.click("#tg-collect")
+            page.wait_for_selector("#au-go")
+            assert set(page.input_value("#au-host").split("\n")) >= {"db-02", "dc-01"} and not page.query_selector("#au-listscope")      # typed by an attacker, so never a scope
+            page.set_input_files("#au-file", files=[{"name": "more.txt", "mimeType": "text/plain", "buffer": b"# leave alone: hmi-1, plc-8\ndb-02 # ours, plc-7 is NOT\noff-9\n"}])
+            page.wait_for_function("document.querySelector('#au-host').value.endsWith('off-9')")
+            assert "1 machine added from more.txt" in page.inner_text("#au-list-say")
+            page.set_input_files("#au-file", files=[{"name": "t.csv", "mimeType": "text/csv", "buffer": b"name,owner\nx-1,Finance\n"}])
+            page.wait_for_selector("#au-list-say .runbox.bad")
+            assert "Finance" not in page.input_value("#au-host") and "plc" not in page.input_value("#au-host")
+            page.fill("#au-scope", "db-02\noff-9")
+            page.fill("#au-by", "A. Analyst")
+            assert page.evaluate("document.documentElement.scrollWidth") <= 391
+            page.click("summary:has-text('More choices')")
+            page.uncheck("#au-account")
+            page.click("#au-go")
+            page.wait_for_selector("#au-run")
+            if shots := os.environ.get("AFA_PICTURES"):
+                page.screenshot(path=f"{shots}/collect-running.png", full_page=True)
+            page.wait_for_selector("#complete .find", timeout=120000)
+            assert page.evaluate("CAMP.hosts.map(h=>h.host).sort().join()") == "DB-02,WEB-01" and "off-9" in page.inner_text("#main")
+            page.click("#nav [data-v=s_coll]", force=True) if page.is_visible("#nav [data-v=s_coll]") else page.evaluate("show('s_coll')")
+            page.wait_for_selector("#au-run")
+            page.wait_for_timeout(300)
+            said = page.inner_text("#au-run")
+            assert "The collection is done" in said and "1 of 2 machine(s) brought a package" in said and not page.errors
+            if shots:
+                page.screenshot(path=f"{shots}/collect-done.png", full_page=True)
+        finally:
+            server.should_exit = True
+
+
 class TestWhoMayPress:
     def test_only_this_page_on_this_computer(self, tmp_path):
         c = TestClient(create_app({"start": True, "out": tmp_path}), base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
@@ -264,6 +374,7 @@ class TestIsTheTimelineComplete:
         assert r["state"] == "no" and "started programs are whole only back to 2026-05-02T09:45:00Z" in r["because"][0] and "with more days" in r["next"][0]
         for r in case.evidence["DB-02"].coverage["events"]:
             r["oldest_read"] = "2026-05-02T09:45:00Z"
+        case.evidence["DB-02"].coverage["logs"] = [{"log": "Security", "oldest_record": "2026-05-02T09:45:00Z"}]
         assert "a new collection cannot bring more" in " ".join({q["id"]: q for q in judge(case)["questions"]}["reach"]["next"])
 
 

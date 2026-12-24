@@ -663,7 +663,7 @@ def relate(vpn: dict, campaign: dict, joined: list[dict]) -> dict:
         if s["public_ip"]:
             others.setdefault(s["public_ip"], []).append(s)
     refused = {f["public_ip"]: f for f in vpn["failed"] if f["public_ip"]}
-    owners = {ip: h["host"] for h in campaign.get("hosts") or [] for ip in h.get("ips") or []}
+    owners = {ip: h["host"] for h in campaign.get("hosts") or [] for ip in h.get("ips") or [] if ip not in h.get("ips_shared", [])}
     for r in joined:
         if r["assigned_ip"] in owners:
             r["note"] = "; ".join(x for x in (r["note"], f"{owners[r['assigned_ip']]} had this address when it was collected, so the logon may have come from there") if x)

@@ -19,6 +19,7 @@ import re
 
 from . import coverage
 from .findings import file_name, item
+from .joined import each
 from .livemem import _num, _rows, _vals
 
 PROCESS, THREAD, WMI, GONE, REPLACED, DRIVER, PIPE = (
@@ -36,6 +37,7 @@ NOT_COLLECTED = "What a reboot erases was not collected on this host, so nothing
 _CRASH_OWN = {"dump_diskdump.sys", "dump_dumpfve.sys", "dump_dumpstorport.sys"}
 
 
+@each("volatile")
 def volatile_state(ev) -> dict:
     """What a reboot erases: hidden processes and threads, programs running without their file, loaded drivers that stand out, and the connections, pipes and sessions at collection, as leads and facts."""
     from .sysmon import _LATERAL_PIPES

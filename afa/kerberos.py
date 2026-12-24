@@ -12,7 +12,7 @@ logon in the case are listed as leads, most usefully for hosts nobody has collec
 
 from __future__ import annotations
 
-from . import timeutil
+from . import joined, timeutil
 
 TICKET_LIFETIME = 36000     # s: 10 hours, the default lifetime of a ticket in a domain
 AFTER = 5                   # s: a ticket is written just before the logon; allow for rounding
@@ -38,7 +38,7 @@ def tickets(hosts: list[dict], res) -> list[dict]:
             ip = e.get("src_ip") or ""
             ip = "" if ip in ("::1", "127.0.0.1", "::ffff:127.0.0.1") else ip
             ref = f" [{e['source']}]" if e.get("source") else ""
-            out.append({"dc": h["host"], "package": h["package"], "event_id": e["event_id"], "ts": e.get("ts", ""),
+            out.append({"dc": h["host"], "package": joined.package_of(h["_ev"], e, h["package"]), "event_id": e["event_id"], "ts": e.get("ts", ""),
                         "account": acct, "service": svc, "src_ip": ip,
                         # no address means the request came from the controller itself
                         "source": (res.ip(ip) or "") if ip else h["host"],

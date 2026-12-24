@@ -100,7 +100,7 @@ def advise(case, register: dict, keep_off: dict | None = None) -> dict:
     first = [{"id": f["id"], "statement": f["statement"], "needs": f["needs"], "hosts": f["hosts"]} for f in live if f["level"] == "lead"]
     first += [{"id": f["id"], "statement": f["statement"], "needs": ["whether it belongs there: nothing else on this machine speaks for an attack"], "hosts": f["hosts"]} for f in unsure]
     # what is lost when a machine is taken down now
-    unsaved = [h for h in machines if from_manifest(views[h]["manifest"]).get("state") != "captured"]
+    unsaved = [h for h in machines if all(from_manifest(c["manifest"]).get("state") != "captured" for c in views[h]["collections"] or [views[h]])]
     notes = [f"The memory of {', '.join(unsaved)} was not captured by AFA. If you want it, take it before these machines are switched off or rebuilt."] if unsaved else []
     if unsettled:
         notes.insert(0, f"{', '.join(unsettled)} shows malicious activity and cannot be told here from something you excluded, so no step touches it. Settle that first.")

@@ -30,6 +30,9 @@
 .PARAMETER StartWith
   The first machine of the investigation, or several: collected in full before the first round. They
   have to be in the scope like every other machine.
+.PARAMETER OnlyCollect
+  Collect the machines of -StartWith, or without it every machine of the scope up to -MaxHosts, and
+  end there: no light check and no further round. The scope and the exclusions count as always.
 .PARAMETER Hunt
   Before anything else, collect every host of the scope lightly and compare them with each other
   (afa hunt): what stands out by its timing, its numbers or its rarity. Needs no indicator. The
@@ -54,6 +57,11 @@
   Collect at most this many hosts in all (default 50). Hosts left out for this are named.
 .PARAMETER HostTimeoutSeconds
   Give a full collection up after this long (default two hours), so that one hanging host cannot stop the run.
+.PARAMETER FurtherTimes
+  A compromised host whose logs were read only from a point after the attack there is collected
+  again, with more days and more events, at most this many times (default 2; 0 = never). It is
+  collected without memory, file scan and journal then. When the host's own log begins
+  later, a new collection cannot help, and that is said instead.
 .PARAMETER ConfirmEachRound
   Stop after each list and wait for 'yes'.
 .PARAMETER Python
@@ -77,6 +85,7 @@ param(
   [switch]$TargetsOnly,
   [string]$Iocs,
   [string[]]$StartWith,
+  [switch]$OnlyCollect,
   [switch]$Hunt,
   [switch]$FollowLeads,
   [hashtable]$HuntWith = @{},
@@ -92,6 +101,7 @@ param(
   [ValidateRange(1, 10000)] [int]$MaxHosts = 50,
   [hashtable]$CollectWith = @{},
   [ValidateRange(60, 604800)] [int]$HostTimeoutSeconds = 7200,
+  [ValidateRange(0, 5)] [int]$FurtherTimes = 2,
   [switch]$ConfirmEachRound,
   [string]$OutputPath = (Join-Path (Get-Location) ("afa-sweep-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
   [string]$Python = 'python',
@@ -226,6 +236,21 @@ function Test-Me([string]$name) {
   if ($a) { return ($myIPs -contains "$a" -or [System.Net.IPAddress]::IsLoopback($a)) }
   return ((Get-Short $name) -in $myNames)
 }
+# '' = a machine that was collected already may be contacted again, by what its own package says it is:
+# it can have been collected under an address or an alias that no exclusion names.
+function Test-Own($x) {
+  $own = @("$($x.host)".ToLower()) + $(if ("$($x.domain)" -match '\.') { @("$($x.host).$($x.domain)".ToLower()) })
+  foreach ($n in $own) {
+    if (Test-Me $n) { return 'it is this workstation' }
+    if ($why = Test-ExcludedName $n) { return $why }
+  }
+  foreach ($a in @($x.ips | ForEach-Object { ConvertTo-Address "$_" } | Where-Object { $_ })) {
+    if ($myIPs -contains "$a") { return 'it is this workstation' }
+    foreach ($n in $outNets) { if (Test-InNetwork $a $n) { return "its address $a is excluded ($($n.text))" } }
+    foreach ($o in @($outNames | Where-Object { $_ -notmatch '[*?]' })) { if (@(Get-Addresses $o | Where-Object { "$_" -eq "$a" }).Count) { return "$a is the address of an excluded host ($o)" } }
+  }
+  return ''
+}
 # What to contact for a machine the evidence names, or why it is not contacted.
 function Resolve-Target([string]$target) {
   $t = $target.Trim().TrimEnd('.').ToLower(); $contact = ''
@@ -262,6 +287,13 @@ function Resolve-Target([string]$target) {
       }
     }
     if (-not $contact) { return @{ contact = ''; why = 'outside the scope' } }
+  }
+  # another name for this workstation or for an excluded host leads to the same address
+  if (-not (ConvertTo-Address $contact)) {
+    foreach ($a1 in @(Get-Addresses $contact)) {
+      if ($myIPs -contains "$a1") { return @{ contact = ''; why = 'it is another name of this workstation' } }
+      foreach ($o in @($outNames | Where-Object { $_ -notmatch '[*?]' })) { if (@(Get-Addresses $o | Where-Object { "$_" -eq "$a1" }).Count) { return @{ contact = ''; why = "it leads to the address of an excluded host ($o)" } } }
+    }
   }
   if (Test-Me $contact) { return @{ contact = ''; why = 'it is this workstation' } }
   if ($why = Test-Excluded $contact) { return @{ contact = ''; why = $why } }
@@ -301,6 +333,8 @@ function Test-Go([string]$question) {
 if (-not $Domain -and -not @($Scope | Where-Object { $_ }).Count) { throw 'set the scope first: -Domain, or -Scope with hosts, networks or OUs' }
 foreach ($k in @($CollectWith.Keys) + @($HuntWith.Keys)) { if ($k -in 'ComputerName', 'Credential', 'Sweep', 'SweepSeconds', 'OutputPath', 'CaseId', 'Operator', 'ThrottleLimit', 'StopFile', 'CaptureMemory') { throw "-CollectWith and -HuntWith cannot set $k" } }
 if ($FollowLeads -and -not $Hunt) { throw '-FollowLeads needs -Hunt' }
+if ($OnlyCollect -and $PSBoundParameters.ContainsKey('StartWith') -and -not @($StartWith | Where-Object { "$_".Trim() }).Count) { throw 'the list of -StartWith is empty. Leave it out to collect every machine of the scope' }
+if ($OnlyCollect -and $Hunt) { throw '-OnlyCollect and -Hunt are two different runs' }
 if (-not (Test-Path -LiteralPath $Collector)) { throw "the collector is not at $Collector" }
 $Packages = (New-Item -ItemType Directory -Force -Path $Packages).FullName
 $OutputPath = (New-Item -ItemType Directory -Force -Path $OutputPath).FullName
@@ -333,21 +367,27 @@ Write-Host "scope: $($inScope.Count) host(s) or addresses$(if ($outNames.Count +
 
 $run = [ordered]@{ case_id = $CaseId; operator = $Operator; started_at = (Get-Date).ToUniversalTime().ToString('o'); finished_at = ''
   sweep_sha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
-  scope = [ordered]@{ domain = "$Domain"; scope = @($Scope | Where-Object { $_ }); exclude = @($Exclude | Where-Object { $_ }); hosts = $inScope.Count; targets_only = [bool]$TargetsOnly }
-  max_rounds = $MaxRounds; max_hosts = $MaxHosts; start_with = @($StartWith | Where-Object { $_ }); first = [ordered]@{ asked = @(); got = @() }; hunt = $null; now = [ordered]@{ step = 'scope'; hosts = @() }; rounds = @(); not_answering = @(); ordinary = @(); stopped = ''; left = @(); still_named = @(); out_of_scope = @(); could_not_collect = @(); trouble = @() }
+  scope = [ordered]@{ domain = "$Domain"; scope = @($Scope | Where-Object { $_ }); exclude = @($Exclude | Where-Object { $_ }); hosts = $inScope.Count; targets_only = [bool]$TargetsOnly; only_collect = [bool]$OnlyCollect }
+  max_rounds = $MaxRounds; max_hosts = $MaxHosts; start_with = @($StartWith | Where-Object { $_ }); first = [ordered]@{ asked = @(); got = @() }; hunt = $null; now = [ordered]@{ step = 'scope'; hosts = @() }; rounds = @(); not_answering = @(); ordinary = @(); stopped = ''; left = @(); still_named = @(); further = @(); not_again = @(); out_of_scope = @(); could_not_collect = @(); trouble = @() }
 $save = { Write-Json (Join-Path $OutputPath 'sweep-run.json') $run }
 $checks = Join-Path $OutputPath 'checks'
 $seen = @{}; $checked = @{}; $silent = @{}; $tried = @{}; $added = 0
 $trouble = @()
+$deeper = @{}; $again = [ordered]@{}; $againDone = $true   # hosts whose logs do not reach back to the attack: collected once more, further back
 $asked = @()                       # what the last round asked the collector for
 # What is being done now, for whoever watches: written before it is done.
 $at = { param([string]$step, $hosts) $run.now = [ordered]@{ step = $step; hosts = @($hosts | Where-Object { $_ }); since = (Get-Date).ToUniversalTime().ToString('o') }; & $save }
 # Packages in a folder, by the name each machine gives itself and the name it was asked by.
 $inFolder = { param([string]$folder)
   foreach ($m in @(Get-ChildItem -LiteralPath $folder -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'manifest.json' } | Where-Object { Test-Path -LiteralPath $_ })) {
-    try { $d = Read-Json $m; @{ host = "$($d.host.computer)"; target = "$($d.collection.target)".ToLower() } } catch { }
+    try { $d = Read-Json $m; @{ host = "$($d.host.computer)"; domain = "$($d.host.domain)"; target = "$($d.collection.target)".ToLower() } } catch { }
   } }
-$cameBack = { param([string]$name, $there) return [bool]@($there | Where-Object { $_.target -eq $name -or (-not (ConvertTo-Address $name) -and (Get-Short $_.host) -eq (Get-Short $name)) }).Count }
+# the same short name in another domain is another machine
+$isFrom = { param([string]$name, $p)
+  if ($p.target -eq $name) { return $true }
+  if ((ConvertTo-Address $name) -or (Get-Short $p.host) -ne (Get-Short $name)) { return $false }
+  return ($name -notmatch '\.' -or $p.domain -notmatch '\.' -or $name -eq "$(Get-Short $p.host).$($p.domain)") }
+$cameBack = { param([string]$name, $there) return [bool]@($there | Where-Object { & $isFrom $name $_ }).Count }
 
 $case = $null; $have = @(); $isCollected = { $false }; $round = 0
 $common = @{ CaseId = $CaseId; Operator = $Operator; ThrottleLimit = $ThrottleLimit }
@@ -401,18 +441,21 @@ if ($Hunt) {
   & $save
 }
 # ---- the first machines, in full ----
+$chosen = 'it was named as a first machine'
+if ($OnlyCollect) { $chosen = 'it was chosen'; if (-not @($StartWith | Where-Object { $_ }).Count) { $chosen = 'it is in the scope'; $StartWith = @($inScope.Keys) } }
 if (@($StartWith | Where-Object { $_ }).Count -and -not $run.stopped) {
   $first = [ordered]@{}
   foreach ($h in @($StartWith | Where-Object { $_ })) {
     $r = Resolve-Target "$h"
-    if (-not $r.contact) { $run.left += [ordered]@{ host = "$h"; reason = $r.why; wanted = 'it was named as a first machine' } }
-    elseif ($first.Count -ge $MaxHosts) { $run.left += [ordered]@{ host = "$h"; reason = "the limit of $MaxHosts collected host(s)"; wanted = 'it was named as a first machine' } }
+    if (-not $r.contact) { $run.left += [ordered]@{ host = "$h"; reason = $r.why; wanted = $chosen } }
+    elseif ($first.Count -ge $MaxHosts) { $run.left += [ordered]@{ host = "$h"; reason = "the limit of $MaxHosts collected host(s)"; wanted = $chosen } }
     else { $first[$r.contact] = $true }
   }
   $startLeft = $run.left
   $there = @(& $inFolder $Packages)
   $need = @($first.Keys | Where-Object { -not (& $cameBack $_ $there) })
   $run.first.asked = $need
+  Write-Json (Join-Path $OutputPath 'first.json') ([ordered]@{ written_at = (Get-Date).ToUniversalTime().ToString('o'); collect = @($need | ForEach-Object { [ordered]@{ host = $_; reason = $chosen } }); left_out = @($run.left) })
   if ($need.Count) {
     Write-Host "`n=== the first machine(s): $($need -join ', ') ==="
     if (-not (Test-Go "Collect these $($need.Count) host(s)?")) { $run.stopped = 'the operator stopped it' }
@@ -426,6 +469,7 @@ if (@($StartWith | Where-Object { $_ }).Count -and -not $run.stopped) {
       $run.could_not_collect += @($need | Where-Object { $run.first.got -notcontains $_ } | ForEach-Object { [ordered]@{ host = $_; round = 0; reason = 'the collector was started for it and no package came back; its own output says why' } })
     }
   }
+  if ($OnlyCollect -and -not $run.stopped) { $run.stopped = $(if (Test-Stop) { 'the operator stopped it' } elseif (-not $need.Count) { 'none of the chosen machines may be contacted' } else { "$($run.first.got.Count) of $($need.Count) machine(s) brought a package" }) }
   if (-not $run.stopped -and -not $there.Count -and -not $Iocs) { $run.stopped = 'the first machine brought no package back, so there is nothing to go on from' }
   & $save
 }
@@ -449,13 +493,36 @@ for ($round = 1; -not $run.stopped; $round++) {
       elseif ((Get-Short "$($h.host)") -eq (Get-Short $name) -and ($name -notmatch '\.' -or -not $h.domain -or $h.domain -notmatch '\.' -or $name -eq "$(Get-Short "$($h.host)").$($h.domain)".ToLower())) { return $true }
     }
     return $false }
+  # which of the hosts that were collected again came back: they have one package more than before
+  $longer = @($again.Keys | Where-Object { $a = $again[$_]; @($have | Where-Object { "$($_.host)" -eq $a.name -and [int]$_.collections -gt $a.had }).Count })
+  foreach ($x in $run.further) { if ($x.round -eq $round - 1) { $x.came = $longer -contains $x.host } }
+  $run.not_again = @(@($case.further.cannot | Where-Object { $_ } | ForEach-Object { [ordered]@{ host = "$($_.host)"; name = "$($_.host)"; kind = 'cannot'; reason = "$($_.reason)" } }))
+  $again = [ordered]@{}; $againDone = $false
+  foreach ($x in @($case.further.again | Where-Object { $_ })) {
+    $r = Resolve-Target "$($x.target)"; $not = $(if ($r.why) { $r.why } else { Test-Own $x })
+    if (-not $not -and -not $FurtherTimes) { $not = 'collecting again was switched off (-FurtherTimes 0)' }
+    elseif (-not $not -and [int]$deeper[$r.contact] -ge $FurtherTimes) { $not = "it was collected again $([int]$deeper[$r.contact]) time(s) already$(if (-not @($run.further | Where-Object { $_.host -eq $r.contact -and $_.came }).Count) { ', and no package came back' })" }
+    elseif (-not $not -and $silent.ContainsKey($r.contact)) { $not = "not reached: $($silent[$r.contact])" }
+    if (-not $not) {
+      # the days are counted here and now: the analyzer knows no clock
+      $back = 0
+      try {        # PowerShell 7 has made a date of it already, 5.1 leaves the text
+        $from = $(if ($x.since -is [datetime]) { $x.since.ToUniversalTime() } else { [datetimeoffset]::Parse("$($x.since)", [cultureinfo]::InvariantCulture).UtcDateTime })
+        $back = [int][math]::Ceiling(((Get-Date).ToUniversalTime() - $from).TotalDays)
+      } catch { }
+      if ($back -gt 365 -and [int]$x.days_before -ge 365 -and -not $x.more_events) { $not = 'a collection reaches back 365 days at most, and the attack there is older' }
+      elseif ($back -lt 1) { $not = 'the time of the attack there is in the future' }
+      else { $again[$r.contact] = @{ name = "$($x.host)"; had = [int]$x.collections; days = [math]::Min(365, [math]::Max($Days, $back)); events = [int]$x.max_events; why = "$($x.reason)" } }
+    }
+    if ($not) { $run.not_again += [ordered]@{ host = "$($x.target)"; name = "$($x.host)"; reason = $not } }
+  }
   if ($round -gt 1) {
     $got = @($asked | Where-Object { & $isCollected $_ })
     $run.could_not_collect += @($asked | Where-Object { $got -notcontains $_ } | ForEach-Object { [ordered]@{ host = $_; round = $round - 1; reason = 'the collector was started for it and no verified package came back; its own output says why' } })
     $run.rounds[-1].added = $got; $added += $got.Count
     if ($got.Count) { Invoke-Sweep (Join-Path $before 'sweep.html') }
     if (Test-Stop) { $run.stopped = 'the operator stopped it'; break }
-    if (-not $got.Count) { $run.stopped = "round $($round - 1) added no host"; break }
+    if (-not $got.Count -and -not $longer.Count -and -not $again.Count) { $run.stopped = "round $($round - 1) added no host"; break }
     if ($added -ge $MaxHosts) { $run.stopped = "the limit of $MaxHosts collected host(s) was reached"; break }
     if ($round -gt $MaxRounds) { $run.stopped = "the limit of $MaxRounds round(s) was reached"; break }
   }
@@ -536,27 +603,51 @@ for ($round = 1; -not $run.stopped; $round++) {
   }
   $run.left = @($startLeft | Where-Object { $_ }) + $left
   $rows = @($collect.Keys | ForEach-Object { [ordered]@{ host = $_; reason = $collect[$_] } })
-  Write-Json (Join-Path $here 'collect.json') ([ordered]@{ round = $round; written_at = (Get-Date).ToUniversalTime().ToString('o'); collect = $rows; left_out = $left })
+  Write-Json (Join-Path $here 'collect.json') ([ordered]@{ round = $round; written_at = (Get-Date).ToUniversalTime().ToString('o'); collect = $rows; again = @($again.Keys | ForEach-Object { [ordered]@{ host = $_; days = $again[$_].days; max_events = $again[$_].events; reason = $again[$_].why } }); left_out = $left })
   $entry.collect = $rows; & $save
-  if (-not $collect.Count) { $run.stopped = "round $round names no further host that can be collected"; break }
+  if (-not $collect.Count -and -not $again.Count) { $run.stopped = "round $round names no further host that can be collected"; break }
   Write-Host "Full collection of $($collect.Count) host(s): $(Join-Path $here 'collect.json')"
   foreach ($h in $collect.Keys) { Write-Host (Get-Plain "  ${h}: $($collect[$h])") }
-  if (-not (Test-Go "Collect these $($collect.Count) host(s)?")) { $run.stopped = 'the operator stopped it'; break }
+  foreach ($h in $again.Keys) { Write-Host (Get-Plain "  ${h} once more, $($again[$h].days) days back: $($again[$h].why)") }
+  if (-not (Test-Go "Collect these $($collect.Count + $again.Count) host(s)?")) { $run.stopped = 'the operator stopped it'; break }
   $asked = @($collect.Keys); foreach ($h in $asked) { $tried[$h] = $true }
   $settings = $common + @{ Days = $Days; HostTimeoutSeconds = $HostTimeoutSeconds; ComputerName = $asked; OutputPath = $Packages }; foreach ($k in $CollectWith.Keys) { $settings[$k] = $CollectWith[$k] }
-  & $at 'collect' $asked
-  Invoke-Collector $settings
+  if ($asked.Count) { & $at 'collect' $asked; Invoke-Collector $settings }
+  $againDone = $true
+  # once more and further back, for the logs: without memory, file scan and journal. Hosts that need the same go together
+  foreach ($g in @($again.Keys | Group-Object { "$($again[$_].days) $($again[$_].events)" })) {
+    if (Test-Stop) { $run.not_again += @($g.Group | ForEach-Object { [ordered]@{ host = $_; name = $again[$_].name; reason = 'the operator stopped it before it was contacted' } }); continue }
+    $a = $again[$g.Group[0]]
+    foreach ($h in $g.Group) { $deeper[$h] = 1 + [int]$deeper[$h]; $run.further += [ordered]@{ host = $h; round = $round; days = $again[$h].days; max_events = $again[$h].events; reason = $again[$h].why; came = $false } }
+    $was = @(& $inFolder $Packages)
+    $settings = $common + @{ HostTimeoutSeconds = $HostTimeoutSeconds; ComputerName = @($g.Group); OutputPath = $Packages }; foreach ($k in $CollectWith.Keys) { $settings[$k] = $CollectWith[$k] }
+    foreach ($k in 'LiveMemorySeconds', 'ProcessMemorySeconds', 'NoLsassRead') { $settings.Remove($k) }
+    $settings.Days = $a.days; $settings.FileScanSeconds = 0; $settings.JournalSeconds = 0
+    if ($a.events) { $settings.MaxEvents = $a.events }
+    & $at 'again' $g.Group
+    Invoke-Collector $settings
+    # a package more than before: the next analysis says whether it is whole
+    $now = @(& $inFolder $Packages)
+    foreach ($x in $run.further) { if ($x.round -eq $round -and $g.Group -contains $x.host) { $h = $x.host; $x.came = @($now | Where-Object { & $isFrom $h $_ }).Count -gt @($was | Where-Object { & $isFrom $h $_ }).Count } }
+  }
 }
 } catch { $run.stopped = "an error: $($_.Exception.Message)"; Write-Warning $run.stopped }
 
 # ---- the answer ----
 if ($lookupsLate) { $trouble += "name lookups took longer than $NAME_SECONDS s together; names not looked up by then were not contacted" }
 $run.trouble = $trouble
+# a machine that brought nothing when it was asked again did not answer, whatever it brought before
+foreach ($h in @($run.further | ForEach-Object { $_.host } | Select-Object -Unique)) {
+  if (-not @($run.further | Where-Object { $_.host -eq $h -and $_.came }).Count) { $run.could_not_collect += [ordered]@{ host = $h; round = @($run.further | Where-Object { $_.host -eq $h })[-1].round; again = $true; reason = 'it was to be collected once more, further back, and no verified package came back; the collector''s own output says why' } }
+}
+if (-not $againDone) { $run.not_again += @($again.Keys | ForEach-Object { [ordered]@{ host = $_; name = $again[$_].name; reason = "the run ended first: $($run.stopped)" } }) }
 & $at 'finish' @()
 $run.still_named = @($case.items | Where-Object { $_ -and -not (& $isCollected "$($_.target)".ToLower()) } | ForEach-Object { "$($_.target)" })
 $run.finished_at = (Get-Date).ToUniversalTime().ToString('o'); $run.now = [ordered]@{ step = 'done'; hosts = @() }; & $save
 Write-Host "`nstopped: $($run.stopped). $added host(s) added."
 foreach ($x in $run.left) { Write-Host (Get-Plain "  left out: $($x.host), $($x.reason)") }
+foreach ($x in $run.further) { Write-Host (Get-Plain "  collected again, $($x.days) days back: $($x.host)$(if (-not $x.came) { ' (no package came back)' })") }
+foreach ($x in $run.not_again) { Write-Host (Get-Plain "  its logs do not reach back to the attack: $($x.host), $($x.reason)") }
 foreach ($x in $run.could_not_collect) { Write-Host (Get-Plain "  not collected: $($x.host), $($x.reason)") }
 if ($run.still_named.Count) { Write-Host "  named by the evidence and without a package: $($run.still_named -join ', ')" }
 if ($run.out_of_scope.Count) { Write-Host "  of these, not contacted: $(@($run.out_of_scope | ForEach-Object { "$($_.host) ($($_.reason))" }) -join '; ')" }

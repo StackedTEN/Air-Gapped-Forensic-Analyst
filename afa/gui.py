@@ -258,9 +258,17 @@ class View:
             return None
         v = verify_package(case.packages[h])
         view = next(x for x in case.campaign["hosts"] if x["host"] == h)
-        return host_payload(case.evidence[h], v["manifest"], {"ok": v["ok"], "files": v["files"]},
-                            view.get("clock_text", ""),
-                            corrected=bool(view.get("clock", {}).get("applied_seconds")))
+        payload = host_payload(case.evidence[h], v["manifest"], {"ok": v["ok"], "files": v["files"]},
+                               view.get("clock_text", ""),
+                               corrected=bool(view.get("clock", {}).get("applied_seconds")))
+        if seen := case.evidence[h].collections:        # each collection with its own custody, hashed again now
+            each = [(c, verify_package(c["package"])) for c in seen]
+            payload["collections"] = [{**c, "ok": x["ok"], "files": len(x["files"]), "bad": [f["name"] for f in x["files"] if not f["ok"]], "operator": x["manifest"].get("operator", ""),
+                                       "collector_version": x["manifest"].get("collector_version", "")} for c, x in each]
+            payload["custody"] = {"ok": all(x["ok"] for _, x in each), "files": [{**f, "name": f"{f['name']} (collected {c['label']})"} for c, x in each for f in x["files"]]}
+            payload["manifest"] = {**v["manifest"], "warnings": case.evidence[h].collection_warnings}
+            payload["memory"]["capture"] = [r for c, x in each for r in capture_rows(from_manifest(x["manifest"]))]
+        return payload
 
     def host_page(self, name: str):
         # what must never be touched is read again each time: the answer can change while the console is open
@@ -727,7 +735,7 @@ def create_app(source: dict | None = None):
         view = _press(request, "Checking the packages")
         if view.mode not in ("case", "host") or view.mode == "host" and not view.source.get("package"):
             raise HTTPException(status_code=409, detail="There is no package to check.")
-        packages = dict(view.case.packages) if view.mode == "case" else {view.evidence[0].host: view.source["package"]}
+        packages = [(h, p) for h in view.case.packages for p in view.case.packages_of(h)] if view.mode == "case" else [(view.evidence[0].host, view.source["package"])]
         image = _said(opening._folder, body.get("image")) if body.get("image") else None
 
         def do(say):
@@ -735,7 +743,7 @@ def create_app(source: dict | None = None):
             if image and not image.is_file():
                 raise ValueError(f"{image} is not a file")
             out, taken = [], []
-            for host, path in packages.items():
+            for host, path in packages:
                 say(host)
                 v = verify_package(path)
                 out.append({"host": host, "ok": v["ok"], "files": len(v["files"]), "bad": [f["name"] for f in v["files"] if not f["ok"]]})
@@ -752,7 +760,7 @@ def create_app(source: dict | None = None):
     def _collected(run: str, path: Path):
         v = verify_package(path)
         ev, manifest = load_package(path, verify=False)     # a broken seal is shown, not hidden
-        return {**host_payload(ev, manifest, {"ok": v["ok"], "files": v["files"]}), "run": {"id": run, "folder": str(path.parent), "collected_at": manifest.get("collected_at", "")}}
+        return {**host_payload(ev, manifest, {"ok": v["ok"], "files": v["files"]}), "run": {"id": run, "folder": str(path.parent), "package": str(path), "collected_at": manifest.get("collected_at", "")}}
 
     # ---- investigating and hunting on its own (investigating.py says what fences it) ----
     def _busy() -> str:
@@ -785,10 +793,11 @@ def create_app(source: dict | None = None):
         try:
             if name := " ".join(str(body.get("by") or "").split())[:100]:
                 person["name"] = name
-            want = investigating.asked({**body, "by": person["name"]}, _fence(view), view.mode == "case")
+            want = investigating.asked({**body, "by": person["name"]}, _fence(view), view.mode == "case",
+                                       [x for t in view.targets()["items"] for x in (t["target"], *t["addresses"])] if view.mode == "case" and body.get("list_is_scope") is True else ())
             if want["start"] == "case" and not want["case_id"]:
                 want["case_id"] = str(view.case.campaign["case_id"] or "")
-            return inv.start(want, person["name"], sorted(view.case.packages.values()) if want["start"] == "case" else [])
+            return inv.start(want, person["name"], sorted(view.case.every_package()) if want["start"] == "case" else [])
         except collecting.Refused as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
 
@@ -823,7 +832,7 @@ def create_app(source: dict | None = None):
                 had = {str(Path(p)).lower() for p in adding.paths_of(view.spec)}
                 new = [p for p in inv.new_packages(run) if str(Path(p)).lower() not in had]
                 now, got = view.spec, None
-                note = {"from": "AFA", "via": "the network, by Investigate", "note": f"Investigation {run}", "by": person["name"] or s["operator"]}
+                note = {"from": "AFA", "via": "the network, by AFA's own collector", "note": f"Run {run}", "by": person["name"] or s["operator"]}
                 for kind, paths in (("packages", new), ("checks", [c for c in spec.get("checks", []) if str(Path(c)).lower() not in had])):
                     if paths:
                         got = adding.add(folder, now, kind, paths, note, say, sorted(view.case.evidence) if view.mode == "case" else ())
@@ -846,7 +855,7 @@ def create_app(source: dict | None = None):
     def complete_(request: Request):
         from .complete import judge
         view = _need_case(request)
-        return judge(view.case, inv.record_for(list(view.case.packages.values())))
+        return judge(view.case, inv.record_for(view.case.every_package()))
 
     @app.get("/api/collect")
     def collect_state(request: Request, host: str):
@@ -864,7 +873,7 @@ def create_app(source: dict | None = None):
         view, more = _view(request), body.get("others") if isinstance(body.get("others"), list) else []
         try:                    # each host is looked up and held against the exclusions by itself
             if going := inv.running():
-                raise collecting.Refused(f"{'A hunt' if going['kind'] == 'hunt' else 'An investigation'} is still running. One at a time.")
+                raise collecting.Refused(f"{investigating.NAMES[going['kind']]} is still running. One at a time.")
             return runs.start(view.asked_host(str(body.get("host", ""))), str(body.get("check", "")), body.get("ask_account") is not False, options=body.get("options"), capture=body.get("capture"),
                               others=[view.asked_host(str(h)) for h in more[:collecting.MOST_HOSTS]])
         except collecting.Refused as e:

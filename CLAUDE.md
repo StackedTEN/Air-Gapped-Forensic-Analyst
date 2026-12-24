@@ -43,6 +43,18 @@ Cross-host correlation is where overclaiming is easiest, so these are invariants
 - A shared **account** alone never raises campaign confidence; only a shared C2 address or file hash can. A compromised host the path never reaches caps confidence at medium and is named in `other_footholds`.
 - Case tools follow the `tools.py` contract: deterministic, every result names the host and package it came from, an unknown host is an error rather than a guess. File-system ($SI) times are never used to order hosts, because they can be timestomped.
 
+### Several collections of one host (`afa/joined.py`)
+
+- One host, however often it was collected. `evidence[host]` holds the joined rows, `ev.parts` each collection by itself (its own pictures, the joined logs), and `ev.collections` says what they are. Both are empty on a host that was collected once.
+- **Never look a process up by its number across `ev.processes`**: use `joined.parent_finder` or compare `joined.labels`. Numbers and names are given out again.
+- A tool that reads one picture of the running host (`volatile`, `live_memory`, `process_memory`, `journal`, `file_scan`) gets `@each(...)` or goes through `ev.parts`. `ev.live_memory` of a joined host is only the newest one that has it. What one collection found is never taken away by a later one that found nothing.
+- An event ID counts as whole over two collections only when their stretches touch. A gap, a log that rolled over, and a log that the newest collection could not read are said, and `hunting._from` starts behind the gap.
+- A source that the newest collection was refused is `partial`, never read. One it did not ask for (`skipped`) is not.
+- A row's package comes from `case.package_of(host, row)`, never from `case.packages`, which is the newest one only. Custody, `verify` and what is copied into a run go through `packages_of` / `every_package`.
+- Two packages are never joined when their domains differ or when one does not name its host. When only the name says it, a note says so.
+- An address that two hosts had ties a logon to neither. One that a host had only at an older collection counts up to that collection.
+- A review survives a second collection when its records are log records. A setting or a file that is still there has to be looked at again (`unlabeled(e, False)`).
+
 ### How each hop was made (`afa/lateral.py`)
 
 - `lateral.py` never adds a pivot. It explains the pivots `correlate.py` found, from both ends: service installs (7045/4697) within 120 s after the logon, a scheduled task created from another host over RPC (4698 with `RpcCallClientLocality` 0 / `ClientProcessId` 0) within 180 s, remote-session processes (PSEXESVC.exe, wsmprovhost.exe, children of WmiPrvSE.exe for WMI, children of mmc.exe/dllhost.exe for DCOM) within 300 s, a type 10 logon, the source's 4648 naming the destination, the source's RDP client log (1024/1102/1029), and admin-port sessions in `network.json`. A method and its techniques are stated only when one of these is present; a bare logon gets `method: ""` and no lateral technique.
@@ -290,15 +302,17 @@ to survive another examiner checking it. These are invariants, each with a test:
 - One record is one lead (`_one_story`). Two tests are each other's second sign only when they rest on different records (`BASIS`).
 - `follow()` never looks for a program that most machines have: that would collect them all. An account is never followed.
 
-### Investigating on its own (`afa/investigating.py`, `afa/complete.py`, `collector/Invoke-AfaInvestigateRun.ps1`, the pages Investigate, Hunt the enterprise and Is it complete?)
+### Investigating on its own (`afa/investigating.py`, `afa/complete.py`, `collector/Invoke-AfaInvestigateRun.ps1`, the pages Investigate, Hunt the enterprise, Collect machines and Is it complete?)
 
 - One press, then no question in between unless the operator asked for one. What fences it: a scope that has to be given, exclusions that always win, both checked in Python for a clear answer **and** in the script, which decides.
 - With an engagement its answer about what must never be touched counts, read again at each start, never what the page sends. Without one the page has to say it.
 - The password goes from Windows' own question to the collector. It is never in the job, a log or the browser.
 - Each list of machines, with a reason for each, is written before any of them is contacted. The page shows the same files.
 - What goes out as an indicator is narrower than what the analysis lists (`gather_case_indicators(pivot=True)`), and `hostcheck._ordinary` keeps common files, paths and accounts from collecting everybody. Never let an address, a domain, a hash or something a person gave become ordinary.
+- **Collect machines** is the same script with `-OnlyCollect`: the same fence, no light check, no round. "This list is the scope" is only for names a person typed; the page takes the choice away as soon as names come out of the evidence.
 - The loop never contacts the workstation it runs on. "This computer" as the first machine is collected locally.
 - The hunt's light packages (`run/hunt/packages`) and the case's own are never mixed: a light one lacks the raw logs.
+- **Further back (`further.py`)**: the analyzer says since when and how many events, never a number of days, because it knows no clock. The script counts the days, holds the machine against the scope and the exclusions like any other, and goes at most `-FurtherTimes` times. A log that itself begins later is `gone` and never asked again. What is not done is in `not_again` with its reason.
 - `complete.py`: a question is `yes` only when the records say so. A machine that was silent, a limit, a stop and a run that was cut off are never a yes. A test covers each.
 - Stop is a file. The collector takes its staging folders away first.
 
@@ -484,6 +498,7 @@ afa/loader.py     Evidence dataclass; load bundled/own evidence into the schema 
 afa/normalize.py  ingest real exports (Get-WinEvent JSON, CSV, .reg) into that schema
 afa/tools.py      the deterministic forensic tool belt — the oracle the agent must use; ATTACK_RULES
 afa/rootcause.py  attack-chain reconstruction + root-cause determination + IOC extraction
+afa/joined.py     several collections of one host as one host: records once, state per collection, reach, clocks
 afa/correlate.py  cross-host correlation: a SET of packages -> one campaign (attack path, shared
                   indicators, unified timeline, ATT&CK rollup, campaign root cause); open_case() -> Case
 afa/lateral.py    each pivot's method from both ends (4648, 7045/4697, remote 4698, session
@@ -526,6 +541,7 @@ afa/vpn.py        VPN logs of five vendors: sessions, inside addresses, rejected
 afa/esxi.py       ESXi host logs: logins, commands (secrets left out), servers stopped; one finding rule, leads
 afa/vcenter.py    vCenter Server: sign-in log and event export; leads only
 afa/linux.py      Linux hosts from UAC collections: logins, commands, cron, units, keys, accounts; leads only
+afa/further.py    which hosts to collect once more, because their logs were read only from after the attack there
 afa/targets.py    which hosts to collect next, from the case's own records; places to look, never pivots
 afa/engagement.py scoping answers, the first plan, evidence requests, exclusions; afa/runbooks/*.md are the customer's pages
 afa/casebook.py   the findings register: findings and leads per machine, reviews, sign-off
@@ -565,7 +581,7 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs; test_capture.py: capturing memory; test_vcenter.py: vCenter Server; test_start_page.py: starting without a command, who may press; test_runs_and_answerer.py: what runs, stopping it, who answers; test_collecting_more.py: several hosts, every choice, a memory image, Stop; test_add_evidence.py: evidence into an open case; test_engage_pages.py: the engagement and the reports from the pages, a whole case with the mouse; test_usb_kit.py: the USB drive; test_engagement.py: scope, plan, requests, runbooks, documents; test_casebook.py: findings, reviews, advice, block list, report)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs; test_capture.py: capturing memory; test_vcenter.py: vCenter Server; test_start_page.py: starting without a command, who may press; test_runs_and_answerer.py: what runs, stopping it, who answers; test_collecting_more.py: several hosts, every choice, a memory image, Stop; test_add_evidence.py: evidence into an open case; test_engage_pages.py: the engagement and the reports from the pages, a whole case with the mouse; test_usb_kit.py: the USB drive; test_joined.py: several collections of one host; test_further.py: which hosts are collected once more; test_engagement.py: scope, plan, requests, runbooks, documents; test_casebook.py: findings, reviews, advice, block list, report)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -638,7 +654,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **2429 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
+Current status: **2516 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

@@ -1,6 +1,21 @@
 # Progress
 
-Newest entry first. **Next for a scheduled run: v3.3, item 4** (two collections of one host are one host), then 5 and 6. Items 1 to 3 (Investigate and Hunt on their own) and 7 (the USB drive) are built. v2.9 to v3.2 are built. What needs the owner is in `owner-actions.md`.
+Newest entry first. **Next for a scheduled run: v3.4, item 1** (our own collector for Linux). v3.3 and everything before it is built. What needs the owner is in `owner-actions.md`.
+
+## 2026-12-24: v3.3 is complete (items 4 to 6)
+
+- **Two collections of one host are one host.** Records count once, changes are shown for each time, and every row names its collection and package. Each package keeps its own check. The button beside a new memory collection puts it into the case.
+- **Further back by itself.** A compromised machine whose logs were read only from after the attack there is collected once more, further back, inside the same fence. It stops asking when the machine's own log begins later.
+- **Collect machines.** A page for a list of machines without the loop: typed, from a file, from Hosts to collect, or the whole scope.
+- **Fixed on the way:** a sign-off never covered the files behind the case. "Is it complete?" said yes when a key log had been refused, and said "the log holds no more" when only too few days had been asked for. A host's coverage was compared on the wrong clock. An address that two hosts had tied a logon to whichever came last.
+- **Tests:** 2516, with PowerShell and Chromium. The Windows workflow now reads two real collections of its machine as one host.
+
+Known limits:
+
+- Still not proven on several real machines or in a real domain. That is the owner's lab check.
+- The public demo does not show these pages: its repository was not given to this session (`owner-actions.md`).
+- The same memory finding in two collections is one item only when its text is the same. A program that was started again shows twice, once for each collection.
+- When the packages of a name do not both name a domain, only the name says that they are one machine. The case says so.
 
 ## 2026-12-24: AFA investigates and hunts on its own (v3.3, items 1 to 3)
 
@@ -42,7 +57,6 @@ Known limits:
 - An alias on the list, or an excluded computer that was moved to another network, cannot be known on the computer. The page and the drive say so.
 - The drive takes no memory image and has no Stop: closing its window ends it. A run that was cut off is shown as "not finished" and never added.
 - The drive has to come back under the same drive letter. Otherwise its packages are added on the page "Add evidence".
-- A second collection of a host that is in the case stays on the drive. That is item 7.
 
 ## 2026-12-24: v3.2, the console runs the whole tool
 
@@ -59,7 +73,6 @@ Known limits:
 
 - Nobody has clicked through the start file on a real Windows desktop yet. GitHub's Windows machine starts it on every change.
 - The memory image button was tried with a stand-in for the collector only. The collector's own capture is tested on Windows.
-- A second collection of a host that is in the case cannot be added yet. That is v3.3.
 - A host report or brief that a model writes is only on the command line.
 - The public demo still shows the console from before v3.2: its repository was not given to this session.
 

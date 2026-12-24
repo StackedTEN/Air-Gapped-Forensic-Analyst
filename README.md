@@ -88,6 +88,7 @@ Windows asks for the account in a window of its own, and the console never sees 
 | Analyze | Everything collected so far is read as one case. That gives the indicators and the machines that the records name. |
 | Look | Every machine in scope is asked whether these indicators show on it. Only matching rows come back. |
 | Collect | Machines that hit, and machines that the evidence names, are collected in full. |
+| Further back | A compromised machine whose logs were read only from a point after the attack there is collected once more, without memory, file scan and journal, with more days and more events. If its own log begins later, that is said instead. |
 | Again | With the old and the new indicators, until a round brings no new machine. |
 | Finish | Everything becomes one case with its own evidence register. The report, the readout and the block list are written, and the page **Is it complete?** opens. |
 
@@ -105,11 +106,16 @@ A case that stopped growing is not yet a case that is understood. This page asks
 
 The page **Hunt the enterprise** starts from nothing. Every machine in scope, up to 200 unless you change it, is collected once and lightly: event logs, services, drivers, tasks, autoruns, processes and network use, without memory, a file scan or the raw log files. The machines are then compared by [fourteen statistical tests](#hunt-without-intel-timing-amounts-and-one-off-commands). With **Follow the strong leads by itself**, a lead that has a second sign starts an investigation of its own.
 
+### Collect machines: only the ones you choose
+
+The page **Collect machines** collects a list, all in one go, and stops there. The list is typed, read from a file, taken from **Hosts to collect** with one press, or simply every machine in scope. The scope and what must never be touched count as everywhere: a name that is not in the scope is refused with its reason, and names out of the evidence never become a scope by themselves. With an engagement open, what comes back joins its case.
+
 ### The same from the command line
 
 ```powershell
 .\collector\Invoke-AfaSweep.ps1 -Packages .\case -StartWith web-01 -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
 .\collector\Invoke-AfaSweep.ps1 -Packages .\case -Hunt -FollowLeads -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
+.\collector\Invoke-AfaSweep.ps1 -Packages .\case -OnlyCollect -StartWith db-02,dc-01 -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
 ```
 
 ```bash
@@ -398,7 +404,7 @@ To know whether code was really put into a process or changed there, the memory 
 
 It reads the start of executable memory that no file explains, and compares the code of every loaded program file with the file on disk. It only reads: there is no code to write, inject, suspend, dump or load a driver. In LSASS it reads only code and the first page of each loaded file, **never the data pages where credentials live**, and `-NoLsassRead` leaves LSASS out. No memory content is kept, only addresses, sizes, hashes and what each check found. A finding is a process whose own program was replaced in memory, or code of one of Windows' own files replaced right where a thread starts. Security products change Windows' functions too, so short jumps into an installed program are listed and not counted. On a clean Windows Server 2022 test machine it read 118 processes in about 31 seconds (37 MiB), and nothing there stood out. A security product may report it, the read of LSASS above all, so tell the customer's SOC first. Keep `collector/AfaProcessMemory.ps1` beside the other two files.
 
-**Or press the button.** On each host's **Memory** page, the console has a "Collect memory" button. Tick what to check and press it. The console starts the collector, Windows asks for the account in its own window, and the page shows how far it is and opens the result by itself. The console never sees the password. The new package goes to `afa-collections` and is shown as that host's second collection. The case's pages keep resting on the first one.
+**Or press the button.** On each host's **Memory** page, the console has a "Collect memory" button. Tick what to check and press it. The console starts the collector, Windows asks for the account in its own window, and the page shows how far it is and opens the result by itself. The console never sees the password. The new package goes to `afa-collections` and is shown by itself. **Add it to the case** joins it to the host it is from, so that the case's pages, the reports and Ask rest on both.
 
 - The console has to run on Windows, and the host needs WinRM. For a host that cannot be reached, the page has a line to run there by hand.
 - When the host is the computer you sit at, no network is used, and Windows asks for administrator rights instead.
@@ -632,11 +638,13 @@ collector/        Invoke-AfaCollect.ps1 — read-only live triage collector (Win
                   Invoke-AfaSweep.ps1 — the loop: first machine or hunt, look, collect, analyze, again
                   Invoke-AfaInvestigateRun.ps1, Invoke-AfaConsoleRun.ps1 — run the loop and the collector for the console, in a window of their own
                   Invoke-AfaUsbRun.ps1 — collects from the USB drive that the console wrote
+afa/further.py    which hosts to collect once more because their logs do not reach back to the attack
 afa/investigating.py  the pages Investigate and Hunt the enterprise: starts the loop, follows it, makes the case
 afa/complete.py   is the timeline complete: eight fixed questions with their reasons
 afa/package.py    load collection packages + verify chain-of-custody (SHA-256)
 afa/rootcause.py  attack-chain reconstruction + root-cause determination + IOCs
 afa/correlate.py  cross-host correlation: a set of packages -> one campaign
+afa/joined.py     several collections of one host, read as one host
 afa/lateral.py    how each hop was made, from both ends; source-side leads
 afa/clock.py      host clock offsets from the manifest, corrected before hosts are compared
 afa/timeutil.py   timestamps parsed and ordered by instant, never compared as text
@@ -731,12 +739,14 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Next, in this order:
 
-- **The rest of v3.3.** Two collections of one host count as one host. Then an investigation goes further back in time by itself when a host's logs begin after the attack there. Then a page that collects chosen hosts without the loop.
 - **v3.4, Linux hosts** over SSH with a read-only collector of our own, the memory checks included.
 - **v3.5, ESXi and vCenter**, and **v3.6, macOS**.
 
-Built for v3.3 so far, investigating and hunting by itself:
+Built for v3.3, investigating and hunting by itself:
 
+- **Collect machines.** A page for a list of machines, without the loop, from the evidence, a file or the domain.
+- **Further back by itself.** When a compromised machine's logs were read only from after the attack began there, the investigation collects them once more, further back. It stops asking when the machine's own log begins later.
+- **Two collections of one host are one host.** Collect a machine again, with more days or with its memory, and put it in the same case. A record that both hold counts once, what changed in between is shown for each time, and every row says which collection it is from. Where neither read the logs, the gap is said. [Field guide](docs/field-guides/v3.3-two-collections.md).
 - **Investigate.** One machine or a list of indicators in, one case with its report out. AFA picks, collects and analyzes the machines itself, round after round, inside a scope you set once. [Field guide](docs/field-guides/v3.3-investigate.md).
 - **Hunt the enterprise.** Every machine in scope collected lightly and compared, with the strong leads followed by itself.
 - **Is it complete?** Eight fixed questions about the timeline, each with its reason and what would settle it (`afa complete`).

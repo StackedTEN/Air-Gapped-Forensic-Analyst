@@ -61,7 +61,7 @@ def commands(ev) -> list[dict]:
             for r in out[before:]:
                 r["script"] = len(text) > LONG_SCRIPT
     for p in ev.processes:
-        add(str(p.get("cmdline") or ""), "was running at collection", p.get("created"), p.get("user"), "processes.json")
+        add(str(p.get("cmdline") or ""), "was running at collection", p.get("created"), p.get("user"), "processes.json" + (f", collected {p['collection']}" if p.get("collection") else ""))
     return out
 
 

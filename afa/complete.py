@@ -15,11 +15,10 @@ from __future__ import annotations
 
 from . import coverage as _coverage
 from . import timeutil
+from .further import GONE, key_rows, late, unread
 from .lateral import norm_ip, split_endpoint
 from .targets import CAME, REACHED, find_targets
 
-# the records that carry a story: logons, started programs, services, tasks. The same event numbers in Sysmon's log are its own.
-_KEY = {(4624, False): "logons", (4688, False): "started programs", (7045, False): "installed services", (1, True): "started programs (Sysmon)"}
 SHOWN = 12
 LIMITS = [
     "Yes means that the records at hand answer the question. A record that was forged or never written cannot be seen here.",
@@ -55,41 +54,41 @@ def _beginning(c: dict) -> tuple:
     return "yes", [f"It began on {entry['host']} at {c['entry_ts']}. {_plain(entry['root_cause'])}"], []
 
 
-def _reach(case) -> tuple:
-    c, short, none, fine = case.campaign, [], [], []
+def _reach(case, run: dict) -> tuple:
+    c, short, none, fine, shut = case.campaign, [], [], [], []
     for h in c["hosts"]:
         if not h["compromised"] or not h["attack_start"]:
             continue
         ev, start = case.evidence[h["host"]], h["attack_start"]
-        rows = [r for r in _coverage.event_rows(ev) if (r["event_id"], "sysmon" in str(r["log"]).lower()) in _KEY and not r["error"]]
-        if not rows:
+        if not key_rows(ev):
             none.append(h["host"])
             continue
-        late = []
-        for r in rows:
-            what = _KEY[(r["event_id"], "sysmon" in str(r["log"]).lower())]
-            begins = max((t for t in (r["complete_back_to"], r["oldest_read"]) if timeutil.parse(t)), key=timeutil.key, default="")
-            if begins and timeutil.key(begins) >= timeutil.key(start):
-                gone = timeutil.parse(r["oldest_read"]) and timeutil.key(r["oldest_read"]) >= timeutil.key(start)
-                late.append((what, begins, bool(gone)))
-        if late:
-            short.append((h["host"], start, late))
-        else:
+        found, closed = late(ev, start, h["clock"]), unread(ev)
+        if closed:
+            shut.append((h["host"], closed))
+        if found:
+            short.append((h["host"], start, found))
+        elif not closed:
             fine.append(h["host"])
-    if not (short or none or fine):
+    if not (short or none or fine or shut):
         return "unsure", ["No host here is compromised as far as the records show, so there is no start to reach back to."], []
     because, nxt = [], []
-    for host, start, late in short:
-        because.append(f"{host}: the attack shows from {start}, and its records of {_some(f'{w} are whole only back to {t}' for w, t, _ in late)}.")
-        again = [w for w, _, gone in late if not gone]
+    tried = {str(x.get("name") or x.get("host") or "").lower(): _plain(x.get("reason")) for x in _rows(run.get("not_again")) if x.get("kind") != "cannot"}
+    for host, start, found in short:
+        whole = _some(f"{x['what']} are whole only back to {x['begins']}" for x in found)
+        because.append(f"{host}: the attack shows from {start}, and its records of {whole}.")
+        again = [x for x in found if x["why"] != GONE]
         if again:
-            nxt.append(f"Collect {host} again with more days and more events kept in full.")
-        if len(again) < len(late):
+            nxt.append(f"Collect {host} again with more days and more events kept in full." + (f" The investigation could not: {tried[host.lower()]}." if host.lower() in tried else ""))
+        if len(again) < len(found):
             nxt.append(f"{host}'s log itself begins later than that, so a new collection cannot bring more. Older records are only in a backup of the host or in a central log store.")
+    for host, closed in shut:
+        because.append(f"{host}: its records of {_some(closed)} could not be read, so how far they go back is not known.")
+        nxt.append(f"Collect {host} again with an account that may read these logs.")
     if none:
         because.append(f"{_some(none)}: the package does not say how far back its event logs were read.")
         nxt.append(f"Collect {_some(none)} with this version of the collector.")
-    if short:
+    if short or shut:
         return "no", because, nxt
     if none:
         return "unsure", because, nxt
@@ -110,13 +109,21 @@ def _named(case, run: dict) -> tuple:
     return "no", because + more, ["Collect these machines, or write down who decided not to and why."]
 
 
-def _answered(run: dict) -> tuple:
+def _answered(case, run: dict) -> tuple:
     if not run:
         return "unsure", ["No investigation has looked beyond the hosts of this case."], ["Run Investigate with a scope."]
-    silent = [(str(r.get("host") or "?"), _plain(r.get("reason"))) for k in ("not_answering", "could_not_collect") for r in _rows(run.get(k))]
+    silent = [(str(r.get("host") or "?"), _plain(r.get("reason"))) for k in ("not_answering", "could_not_collect") for r in _rows(run.get(k))
+              if r.get("again") or not case.resolve_host(str(r.get("host") or ""))]             # one that has a package since did answer
     hosts = (run.get("scope") or {}).get("hosts") if isinstance(run.get("scope"), dict) else None
     if silent:
         return "no", [f"{h}: {w}." if w else f"{h} did not answer." for h, w in dict(silent[:SHOWN]).items()] + ([f"And {len(silent) - SHOWN} more."] if len(silent) > SHOWN else []), ["A machine that did not answer is not clean. Find out whether it is switched off, unknown or closed, and collect it with a USB drive if need be."]
+    if isinstance(run.get("scope"), dict) and run["scope"].get("only_collect"):
+        first = run.get("first") if isinstance(run.get("first"), dict) else {}
+        asked, got = (len(v) if isinstance(v := first.get(k), list) else int(bool(v)) for k in ("asked", "got"))
+        left = [f"{_plain(r.get('host'))}: {_plain(r.get('reason'))}." for r in _rows(run.get("left"))]
+        if not run.get("finished_at") or got < asked or left:
+            return "no", [f"{got} of {asked} chosen machine(s) brought a package" + ("." if run.get("finished_at") else ", and the run did not finish.")] + left[:SHOWN] + ([f"And {len(left) - SHOWN} more."] if len(left) > SHOWN else []), ["Collect what is missing, or run Investigate over the whole scope."]
+        return "unsure", [f"The {asked} chosen machine(s) were collected, and nobody looked at the rest of the scope."], ["Run Investigate over the whole scope."]
     if isinstance(run.get("scope"), dict) and run["scope"].get("targets_only"):
         return "unsure", ["Only the machines that the evidence names were looked at, not the whole scope."], ["Run Investigate over the whole scope."]
     return "yes", [f"Every machine of the scope that was contacted answered. The scope held {hosts} name(s) or addresses." if hosts else "Every machine that was contacted answered."], []
@@ -126,6 +133,8 @@ def _searched(run: dict) -> tuple:
     if not run:
         return "unsure", ["The indicators of this case were not looked for on other machines."], ["Run Investigate with a scope."]
     stopped = _plain(run.get("stopped"))
+    if isinstance(run.get("scope"), dict) and run["scope"].get("only_collect"):
+        return "unsure", ["The indicators of this case were not looked for on other machines: the last run only collected the chosen ones."], ["Run Investigate with a scope. It can go on from this case."]
     if "names no further host" in stopped or "added no host" in stopped:
         last = _rows(run.get("rounds"))[-1:]
         weak = [str(r.get("host") or "?") for r in _rows(run.get("left")) if "many machines have" in str(r.get("reason"))]
@@ -194,7 +203,7 @@ QUESTIONS = (
 def judge(case, run: dict | None = None) -> dict:
     """The questions with their answers. `run` is what Invoke-AfaSweep.ps1 wrote about itself (sweep-run.json)."""
     run, c = run if isinstance(run, dict) else {}, case.campaign
-    said = {"beginning": _beginning(c), "reach": _reach(case), "named": _named(case, run), "answered": _answered(run), "searched": _searched(run), "clocks": _clocks(c), "erased": _erased(case), "over": _over(case)}
+    said = {"beginning": _beginning(c), "reach": _reach(case, run), "named": _named(case, run), "answered": _answered(case, run), "searched": _searched(run), "clocks": _clocks(c), "erased": _erased(case), "over": _over(case)}
     rows = [{"id": k, "question": q, "state": said[k][0], "because": said[k][1], "next": said[k][2]} for k, q in QUESTIONS]
     yes = sum(r["state"] == "yes" for r in rows)
     whole = yes == len(rows)

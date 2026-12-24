@@ -1,5 +1,6 @@
-"""Linux hosts from a UAC collection: who logged in, what was typed, what runs by itself, and which of it stands out.
+"""Linux hosts from AFA's own collector or from a UAC collection: who logged in, what was typed, what runs by itself, and which of it stands out.
 
+AFA's own collector (collector/afa-collect-linux.sh) gives one file, read by afa/linuxlive.py, with the running host in it.
 UAC (Unix-like Artifacts Collector, Apache-2.0) is run by the operator. AFA reads its archive (.tar.gz, .tar, .zip) or its
 unpacked folder and never runs UAC. Copied files lie under `[root]` in it (UAC documentation, "Artifacts definition").
 A folder with the same tree (var/log, etc, home) is read as well. From it, by path:
@@ -38,7 +39,7 @@ from functools import lru_cache
 from ipaddress import IPv6Address
 from pathlib import Path
 
-from . import timeutil
+from . import linuxlive, timeutil
 from .esxi import _KNOWN as _WORDS, _ip, _safe
 from .findings import item
 from .vpn import _Clock, _year_for, _years, zone_of
@@ -114,7 +115,7 @@ LIMITS = ["Root can change every one of these files. A copy that a syslog server
           "The host's clock was not measured, so its times can be off by its clock error.",
           "Any local account can write a line into the system log under another program's name.",
           "Commands are shown by their known words, options, paths and addresses only, because any other word can be a secret.",
-          "Files that UAC was not asked to collect are not known here. The live response part of the collection, the systemd journal and the audit log are not read yet."]
+          "Files that were not collected are not known here. The audit log is not read yet. Of a UAC collection, its live response part and the systemd journal are not read either."]
 
 
 @lru_cache(maxsize=20_000)
@@ -166,6 +167,18 @@ def _kind(path: str) -> tuple[str, str]:
         if cut:
             return _kind(cut[1])
     return "", ""
+
+
+def _unzipped(src: str, data: bytes, notes: list[str]) -> bytes:
+    """The content of a rotated log. What can be unpacked is kept."""
+    if not src.endswith((".gz", ".xz", ".bz2")):
+        return data
+    opened = {".gz": gzip.GzipFile, ".xz": lzma.LZMAFile, "bz2": bz2.BZ2File}[src[-3:]]
+    whole = _Whole(opened(io.BytesIO(data)))
+    out = whole.read(MAX_FILE)
+    if whole.error:
+        notes.append(f"{src} could not be unpacked to its end.")
+    return out
 
 
 class _Member(tarfile.TarInfo):
@@ -456,16 +469,43 @@ def _twice(rows: list[dict], clock: _Clock) -> int:
 def read_host(path, zone: str = "", year: str = "") -> dict:
     """One collection, or one folder with a host's files. What was read before an archive breaks off is kept."""
     p = Path(path)
-    r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0}
+    r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0, "live": {}}
+    stream, live, linked = p.is_file() and linuxlive.is_stream(p), {}, []
+
+    def files(notes, unread, only=None):
+        """The files of the collection, whichever collector made it."""
+        if not stream:
+            yield from _members(p, notes, unread, only)
+            return
+        for name, state, detail, data in linuxlive.sections(p, notes):
+            where, _, path = name.partition(":")
+            if where == "live" and not only:
+                live[path] = (state, detail, data)
+                if path == "journal" and data.strip():
+                    yield "auth", "the systemd journal", data
+            elif where == "file":
+                kind, src = _kind(path)
+                if not kind or only and kind not in only:
+                    continue
+                if state in ("read", "partial"):
+                    yield kind, src, _unzipped(src, data, notes)
+                if only:
+                    continue
+                if state == "link":
+                    linked.append((src, data.decode("utf-8", "replace").strip()))
+                elif state != "read":
+                    notes.append(f"{src}: {_clean(detail) or state}.")
     broken = (tarfile.TarError, lzma.LZMAError, zipfile.BadZipFile, OSError, EOFError, zlib.error, RuntimeError, NotImplementedError)
     first: dict[str, bytes] = {}
     unread: set[str] = set()
     try:                                                 # the host's name and zone first: they can come after the logs in an archive
-        for kind, _, data in _members(p, [], set(), ("hostname", "timezone")):
+        for kind, _, data in files([], set(), ("hostname", "timezone")):
             first.setdefault(kind, data)
     except broken:
         pass                                             # said below, where the rest is read
     said = _clean(first.get("hostname", b"")[:1000].decode("utf-8", "replace").strip())[:255]
+    if stream:
+        r["collector"] = "AFA's own"
     named = re.match(r"uac-(.{1,255})-(?:linux|esxi|freebsd|netbsd|openbsd|macos|solaris|aix|netscaler|haos)-\d{8,14}", p.name)
     r["host"] = said or _clean(named[1] if named else p.name)
     own = _clean(first.get("timezone", b"")[:1000].decode("utf-8", "replace").strip())[:64]
@@ -542,8 +582,16 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
             r["reach"][src] = (min(times, key=timeutil.key), max(times, key=timeutil.key))
         r["files"].append({"name": src, "sha256": hashlib.sha256(data).hexdigest().upper(), "used": used, "lines": max(total, used)})
     try:
-        for got in _members(p, r["notes"], unread):
+        for got in files(r["notes"], unread):
             one(*got)
+        if stream:
+            r["live"] = linuxlive.read(live, _show)
+            r["notes"] += r["live"].pop("notes")
+            for src, to in linked:
+                if _kind(src)[0] == "history":
+                    r["facts"].append(("history switched off", f"{src} is a link to {_show(to) or 'another file'}, so no typed command is kept there", f"{src} -> {_show(to)}"))
+                elif _kind(src)[0] in ("auth", "wtmp", "keys", "cron", "passwd", "preload"):
+                    r["notes"].append(f"{src} is a link to {_show(to) or 'another file'} and was not followed.")
     except broken as exc:
         r["notes"].append(f"{_clean(p.name)} could not be read to its end ({type(exc).__name__}). What it holds after the {len(r['files'])} file(s) that were read is not known.")
     if any(f["name"].endswith(".gz") for f in r["files"]):
@@ -570,7 +618,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
 
 
 def load(paths, zone: str = "", year: str = "") -> list[dict]:
-    """One entry per host: a UAC archive, its unpacked folder, or a folder with several of either."""
+    """One entry per host: a file of AFA's own collector, a UAC archive, its unpacked folder, or a folder with several of either."""
     if zone:
         zone_of(zone)
     _year_for("", year)
@@ -579,7 +627,7 @@ def load(paths, zone: str = "", year: str = "") -> list[dict]:
         if not p.exists():
             raise FileNotFoundError(f"no such file or folder: {p}")
         inside = sorted(p.iterdir()) if p.is_dir() else []
-        packed = [x for x in inside if x.is_file() and re.search(r"\.(?:tar\.gz|tgz|tar|zip)$", x.name, re.I)]
+        packed = [x for x in inside if x.is_file() and re.search(r"\.(?:tar\.gz|tgz|tar|zip|afa)$", x.name, re.I)]
         whole = any(x.name in ("[root]", "etc", "var", "home", "root", "live_response", "uac.log") for x in inside)
         units += [p] if not inside or whole else [*packed, *(x for x in inside if x.is_dir())] or [p]
     out, taken = [], Counter()
@@ -625,7 +673,7 @@ def _group(rows: list[dict], what: str) -> list[dict]:
 
 
 def assess(r: dict) -> dict:
-    rows, leads, by, shown = r.pop("rows"), [], {}, []
+    rows, leads, by, shown = r.pop("rows"), list(r["live"].pop("leads", [])), {}, []
     commands = [e for e in rows if e["what"] == "command"]
     for e in commands:
         found = signs(e["text"])
@@ -662,7 +710,7 @@ def assess(r: dict) -> dict:
             guessed.add((x["user"], x["ip"]))
             leads.append(_lead("guessed login", x["times"][0], f"{x['user']} logged in to {r['host']} from {x['ip']} after {before} rejected logins from that address", [f"{x['times'][0]} {x['how']} [{x['source']}]"],
                                "Someone who mistypes, or a program with an old password, leaves the same trace.", ["whether the user knows this login", "who holds that address"]))
-    order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login"])}
+    order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "runs from memory", "library forced into a program", "lists disagree", "runs as its owner", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login"])}
     leads.sort(key=lambda i: order.get(i["kind"], 10))
     if len(shown) > KEEP or len(changes) > KEEP or len(r["starts"]) > KEEP:
         r["notes"].append(f"Too many to list: {max(0, len(shown) - KEEP):,} more commands that stand out, {max(0, len(changes) - KEEP):,} more account changes, {max(0, len(r['starts']) - KEEP):,} more entries that run by themselves.")
@@ -692,6 +740,7 @@ def lines(h: dict) -> list[str]:
     if len(h["leads"]) > 40:
         out.append(f"{len(h['leads']) - 40} more lead(s)")
     first = sorted(h["logins"], key=lambda x: (-x.get("after_compromise", 0), not x.get("from"), not x["ip"]))
+    out += linuxlive.lines(h["live"]) if h.get("live") else []
     out += [f"login: {x['user']} by {x['how']} from {x['ip'] or 'an address not recorded'}" + (f" ({'; '.join(x['from'])})" if x.get("from") else "")
             + f", {x['count']} time(s), {x['first']} to {x['last'] or '?'} [{x['source']}]" for x in first[:20]]
     out += [f"{len(first) - 20} more login source(s)"] if len(first) > 20 else []

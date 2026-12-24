@@ -1535,7 +1535,10 @@ function hostLogs(v,title,none,from){
       const row=(x,ok)=>`<tr><td>${ok?"accepted":"rejected"}</td><td>${esc(ok?x.user:x.user_count?x.user_count+" user(s)":"names left out")}</td><td>${esc(x.how)}</td><td>${esc(x.ip||"not recorded")}${(x.from||[]).length?`<br>${esc(x.from.join("; "))}`:""}</td><td>${esc(x.count)}</td><td>${esc(x.first)}</td><td>${esc(x.source)}</td></tr>`;
       const logins=[...(h.logins||[]).slice(0,100).map(x=>row(x,true)),...(h.rejected||[]).slice(0,20).map(x=>row(x,false))].join("");
       const cmds=(h.commands||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.user)}</td><td>${esc(c.text)}</td><td>${esc(c.does)}</td><td>${esc(c.source)}</td></tr>`).join("");
-      return `<h2 class="sec">${esc(h.host)}</h2>${act}
+      const l=h.live||{}, all=(l.connections||[]).slice(0,60);
+      const live=l.processes?`<p class="subnote">Running at ${esc(l.at||"a time not recorded")}: ${esc(l.processes)} processes, ${esc(l.connection_count)} connections and open ports. ${esc((l.facts||[]).join(" "))}</p>
+        ${all.length?`<table><thead><tr><th>Process</th><th>Program</th><th>Here</th><th>Other side</th><th></th></tr></thead><tbody>${all.map(x=>`<tr><td>${esc(x.process||"not known")}${x.pid?" ("+esc(x.pid)+")":""}</td><td>${esc(x.program)}</td><td>${esc(x.local)}</td><td>${esc(x.remote)}</td><td>${esc(x.state)}${x.outside?", outside the network":""}</td></tr>`).join("")}</tbody></table>`:""}${l.connection_count>all.length?`<p class="subnote">${esc(l.connection_count-all.length)} more are not listed.</p>`:""}`:"";
+      return `<h2 class="sec">${esc(h.host)}</h2>${act}${live}
         ${logins?`<table><thead><tr><th>Login</th><th>User</th><th>How</th><th>From</th><th>Times</th><th>First</th><th>Source</th></tr></thead><tbody>${logins}</tbody></table>`:""}
         ${(h.logins||[]).length>100||(h.rejected||[]).length>20?`<p class="subnote">${esc(Math.max(0,(h.logins||[]).length-100))} more accepted and ${esc(Math.max(0,(h.rejected||[]).length-20))} more rejected login source(s) are not listed.</p>`:""}
         ${cmds?`<table><thead><tr><th>Time</th><th>User</th><th>Command (${esc((h.commands||[]).length)} of ${esc(h.command_count)})</th><th>What it does</th><th>Source</th></tr></thead><tbody>${cmds}</tbody></table>`:""}
@@ -1839,7 +1842,7 @@ const RENDER={
   },
   c_esxi(){ return hostLogs(CAMP.esxi,"ESXi hosts","No ESXi log was given, so nothing is known about the ESXi hosts.","from their own logs"); },
   c_vcenter(){ return hostLogs(CAMP.vcenter,"vCenter Server","No vCenter file was given, so nothing is known about vCenter Server.","from its sign-in log and an event export"); },
-  c_linux(){ return hostLogs(CAMP.linux,"Linux hosts","No Linux collection was given, so nothing is known about Linux hosts.","from their UAC collections"); },
+  c_linux(){ return hostLogs(CAMP.linux,"Linux hosts","No Linux collection was given, so nothing is known about Linux hosts.","from their collections"); },
   c_clocks(){
     const k=CAMP.clock||{hosts:[],pairs:[]};
     const order=attackOrder().map(h=>h.host);

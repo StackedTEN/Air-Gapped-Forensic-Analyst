@@ -15,11 +15,11 @@
 - **[Says what is still missing](#is-it-complete).** Eight fixed questions decide whether a timeline may be called complete.
 - **[Finds the root cause](#root-cause-analysis) and the [attack path](#cross-host-correlation-one-case-many-hosts)**, on one clock, with every step cited to its record.
 - **[Reads memory](#memory-the-live-tier-and-a-volatility-run-you-already-have)** for injected and changed code when you switch it on, and answers [whether LSASS was dumped](#was-lsass-dumped).
-- **Reads what other systems recorded:** [VPN](#vpn-logs-who-was-behind-the-inside-address), [Linux](#linux-hosts-what-a-uac-collection-shows), [ESXi](#esxi-hosts-what-was-typed-before-the-servers-went-down) and vCenter logs that you bring.
+- **Reads what other systems recorded:** [VPN](#vpn-logs-who-was-behind-the-inside-address), [Linux](#linux-hosts-one-script-that-needs-nothing-installed), [ESXi](#esxi-hosts-what-was-typed-before-the-servers-went-down) and vCenter logs that you bring.
 - **[Carries the engagement](#the-engagement-from-the-first-call-to-the-report)** from the first call to the signed report, as Word and PDF.
 - **[Answers questions](#ask-questions-across-the-whole-case)** in plain words, by fixed rules or with a local model, always with the source shown.
 
-**Where it stops today.** It collects by itself from Windows machines only; Linux, ESXi and vCenter come from files that you bring. It only reads: disconnecting a machine or blocking an address stays a person's decision. It has not yet run on a real network of several machines, so try it in a [lab](docs/lab-check.md) first.
+**Where it stops today.** It collects by itself from Windows machines only. For Linux there is a script that you run yourself, and ESXi and vCenter come from files that you bring. It only reads: disconnecting a machine or blocking an address stays a person's decision. It has not yet run on a real network of several machines, so try it in a [lab](docs/lab-check.md) first.
 
 ## Start
 
@@ -479,14 +479,23 @@ python -m afa.cli case --packages <packages> --vpn logs/ --vpn-zone -06:00 --vpn
 
 It reads Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. A logon that reached the entry host shortly before the first activity there, or that used an account which later moved between the hosts, is marked as a possible start, with the outside address, its rejected logins and its other sessions. It is a lead: it never changes the root cause or the attack path. A line without a zone or a year is shown as written and joined to nothing until you give them. SonicWall's log does not say which inside address a user got, and AFA says so. The [field guide](docs/field-guides/v3.0.md) lists the messages it reads and what they prove.
 
-### Linux hosts: what a UAC collection shows
+### Linux hosts: one script that needs nothing installed
 
-Run [UAC](https://github.com/tclahr/uac) on the host yourself and give AFA the archive, or a folder with several:
+`collector/afa-collect-linux.sh` is a single shell script. Copy it to the host, or send it over your own SSH session so that nothing is written there:
 
 ```bash
-python -m afa.cli linux <uac-host-linux-time.tar.gz> --linux-year 2026
-python -m afa.cli case --packages <packages> --linux <folder of archives> --linux-year 2026
+ssh admin@web-01 'sudo -n sh -s' < collector/afa-collect-linux.sh > web-01.afa # where sudo asks for no password
+sudo sh afa-collect-linux.sh 90 > /mnt/usb/web-01.afa                          # on the host itself, the last 90 days
+
+python -m afa.cli linux web-01.afa --linux-year 2026
+python -m afa.cli case --packages <packages> --linux <folder of collections> --linux-year 2026
 ```
+
+It only reads, and everything goes into the one output. It takes first what a restart erases: processes with their program, account and start, connections with their process, and loaded modules. Then come the logs and the systemd journal, what starts by itself, accounts, keys that open an account, shell histories and programs with their owner's rights. It never reads `/etc/shadow`, a private key, or the environment of a process beyond the three variables that load code. Command lines and histories are in the file as they were typed, so handle it as evidence. The console cannot start it yet: that is the next step of v3.4. The [field guide](docs/field-guides/v3.4-linux.md) says what each part proves.
+
+From the running host AFA lists what stands out: a program that runs from memory only, from a temporary or hidden folder, or with a library forced into it, a module that is in one list and not in the other, and a program in such a folder that runs with its owner's rights.
+
+A [UAC](https://github.com/tclahr/uac) archive, or its unpacked folder, is read too. There the running host and the journal are not read.
 
 AFA reads logins and rejected logins (`auth.log` or `secure`, `wtmp`, `btmp`), shell histories and sudo commands, cron tables, systemd units and start files, keys and accounts. It lists what stands out: a shell connected to another machine, a download that is run at once, a stopped log, a changed key file, a login after many rejected ones. In a case it says which compromised Windows host a login came from. All of it is leads, because root can change these files and administrators do such things too. Older syslog lines have no year, so you give it. The zone comes from the host's own setting. Commands are shown without words that could be a secret. The [field guide](docs/field-guides/v3.0.md) has the details.
 
@@ -669,7 +678,8 @@ afa/journal.py    a Velociraptor collection's change journal and $MFT, read besi
 afa/vpn.py        VPN logs, and the Windows logons that came from the addresses they gave out
 afa/esxi.py       ESXi host logs: logins, typed commands, servers stopped, and where the login came from
 afa/vcenter.py    vCenter Server: sign-ins, servers stopped, rights changed, from its sign-in log and an event export
-afa/linux.py      Linux hosts from UAC collections: logins, commands, what runs by itself, keys and accounts
+afa/linux.py      Linux hosts, from our own script or UAC: logins, commands, what runs by itself, keys and accounts
+afa/linuxlive.py  what our own Linux script brings: its stream, and the running host in it
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have
 afa/targets.py    which hosts to collect next, from the case's own records
 afa/nameservers.py  DHCP and DNS server logs: who held an address, who asked for a name
@@ -739,7 +749,7 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Next, in this order:
 
-- **v3.4, Linux hosts** over SSH with a read-only collector of our own, the memory checks included.
+- **v3.4, Linux hosts** over SSH from the console, the memory checks included. The script itself is there.
 - **v3.5, ESXi and vCenter**, and **v3.6, macOS**.
 
 Built for v3.3, investigating and hunting by itself:

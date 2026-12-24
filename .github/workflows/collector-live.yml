@@ -23,6 +23,9 @@ on:
       - "afa/joined.py"
       - "afa/further.py"
       - "tests/live_joined.py"
+      - "afa/linux.py"
+      - "afa/linuxlive.py"
+      - "tests/test_linux_collector.py"
       - "afa/regf.py"
       - "afa/ese.py"
       - "afa/execution.py"
@@ -528,3 +531,36 @@ jobs:
           name: afa-console-button
           path: out-pictures/**
           if-no-files-found: warn
+
+  linux:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the analyzer, and two more shells
+        run: |
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          sudo apt-get update -q && sudo apt-get install -y -q busybox dash
+
+      - name: The script's own tests, on this machine
+        run: python -m pytest -q -rs tests/test_linux_collector.py tests/test_linux.py
+
+      - name: As root, on a machine nobody attacked
+        run: |
+          sudo sh collector/afa-collect-linux.sh 3 > host.afa
+          tail -n 1 host.afa | grep -q '^Z '
+          python -m afa.cli linux host.afa
+          python - <<'EOF'
+          from afa import linux
+          h, = linux.load("host.afa")
+          assert not any("cut off" in n or "no form that is read" in n or "did not show" in n for n in h["notes"]), h["notes"]
+          assert h["live"]["processes"] > 50 and h["live"]["connections"] and h["logins"] is not None
+          print(len(h["leads"]), "lead(s) on a clean machine:", *[i["statement"] for i in h["leads"]], sep="\n")
+          EOF

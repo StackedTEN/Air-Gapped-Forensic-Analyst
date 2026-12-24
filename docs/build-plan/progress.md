@@ -2,6 +2,12 @@
 
 Newest entry first. **Next: v3.3, item 1** (the Collect page); item 6 (the USB drive) is built. v2.9 to v3.2 are built. What needs the owner is in `owner-actions.md`.
 
+## 2026-12-24, asked by the owner: "How do I hunt?"
+
+- **The Hunt page did not say how to hunt, and ended in "Nothing could be judged".** It now opens with six steps. If there is too little to compare, it says so and has buttons for what to do next.
+- **A lead leads on.** "Look for it on every machine" opens the sweep with the lead's address, account or program and searches at once.
+- **Tests:** 2362, with PowerShell and Chromium.
+
 ## 2026-12-24, found by the owner: reports that could not be read
 
 - **Seven of the nine web reports squeezed text into a column one letter wide** wherever a long record stood beside it, and the campaign report's list of hosts did it too. The record stands under the text now. The campaign report also had no style at all for some of its rows.

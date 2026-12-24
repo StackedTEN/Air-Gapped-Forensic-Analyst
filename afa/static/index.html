@@ -628,12 +628,34 @@ function wireHostFilter(){
   }));
 }
 
+// what of a lead can be looked for on the other machines: an address, an account, a program outside the Windows folder
+function sweepable(i){
+  const p=i.path||"", out=[];
+  if(i.to) out.push(i.to.replace(/:\d+$/,""));
+  if(i.account) out.push("account:"+i.account);
+  if(/^\\Device\\/i.test(p)) out.push(p.split("\\").pop()); else if(/^[a-z]:\\/i.test(p)&&!/^[a-z]:\\windows\\/i.test(p)) out.push(p);
+  return out;
+}
+let SWEEPFOR="";
+function lookFor(b){ SWEEPFOR=b.dataset.look; HOSTVIEW?campaignHome("c_sweep"):show("c_sweep"); }
+const huntSteps=open=>`<details class="panel" style="max-width:none" id="how-to-hunt"${open?" open":""}><summary><b>How to hunt with this page</b></summary><ol class="list" style="margin-top:12px">
+    <li><b>Bring enough to compare.</b> Five or more machines of one kind, servers with servers. Bring some that look clean: they show what is normal.</li>
+    <li><b>Go back further.</b> On a machine's Memory page, open "More choices". Tick "Leave memory out", set "Days back" to 30 and "Events kept in full for each event number" to 20000, then collect.</li>
+    <li><b>There is nothing to start.</b> AFA compares the machines each time the case opens, and the leads stand here.</li>
+    <li><b>Work from the top.</b> The leads with a second sign come first, such as a program in a folder where anybody can write. Updaters and backups come last.</li>
+    <li><b>Settle each one.</b> The last line of a lead says what to ask or look at. If the people who run the machine know it, it is everyday work.</li>
+    <li><b>If it is bad, look for it everywhere.</b> ${MODE==="case"?"Where a lead names an address, an account or a program of its own, its button searches every machine of the case for it.":"Open this machine together with the others as one case. Each lead then has a button that searches all of them."}</li></ol></details>`;
 function huntHtml(s){
-  const item=i=>`<div class="find"><div class="ft"><span class="tag ext">lead</span> ${i.host?`<b>${esc(i.host)}</b> `:""}${esc(i.statement)}</div>
+  const item=i=>{ const l=MODE==="case"?sweepable(i):[]; return `<div class="find"><div class="ft"><span class="tag ext">lead</span> ${i.host?`<b>${esc(i.host)}</b> `:""}${esc(i.statement)}</div>
     ${[["Value",i.value],["This host",i.own],["Its peers",i.peers]].filter(x=>x[1]).map(x=>`<span class="chip">${x[0]}: ${esc(x[1])}</span>`).join("")}
-    ${i.evidence.slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}<div class="fr">${esc(i.caveat)} To settle it: ${esc(i.needs.join("; "))}.</div></div>`;
-  return `<div class="callout"><span class="lab">Read this first</span><p>Leads only: nothing here changes a conclusion. ${s.notes.map(esc).join("<br>")}</p></div>
-    ${s.items.map(item).join("")||`<div class="dnone">${esc(s.quiet||"Nothing could be judged.")}</div>`}
+    ${i.evidence.slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}<div class="fr">${esc(i.caveat)} To settle it: ${esc(i.needs.join("; "))}.</div>${l.length?`<div class="acts"><button class="btn quiet" data-look="${esc(l.join("\n"))}" onclick="lookFor(this)">Look for it on every machine</button></div>`:""}</div>`; };
+  const thin=!s.items.length&&!s.quiet, any=s.items.length, more=thin&&MODE==="case";
+  return `${huntSteps(!any)}${any?`<div class="callout"><span class="lab">${s.items.length} lead(s) to check</span><p>A lead is a place to look, not a verdict. Nothing here changes a conclusion.</p></div>`
+      :`<div class="callout"><span class="lab">${thin?"There is not enough here to compare":"Nothing stands out"}</span><p>${esc(s.quiet||`${HOSTVIEW||MODE!=="case"?"This machine recorded too little":"These machines recorded too little, or are too few,"} to say what is unusual. That is not a clean result.`)}</p>
+        ${more?`<div class="acts">${HOSTVIEW?`<button class="btn" onclick="campaignHome('c_hunt')">Compare it with the other machines</button><button class="btn quiet" onclick="show('memory')">Collect it again with more history</button>`
+          :`<button class="btn" onclick="show('c_targets')">See which machines to collect next</button><button class="btn quiet" onclick="openHost(CAMP.entry_host||CAMP.hosts[0].host,'memory')">Collect again with more history</button>`}</div>`:""}</div>`}
+    ${s.items.map(item).join("")}
+    ${s.notes.length?`<h2 class="sec">What could not be judged, and why</h2><ul class="list">${s.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
     <h2 class="sec">What each host could show</h2><ul class="list">${s.reach.map(r=>`<li>${esc(r.text)}</li>`).join("")}</ul>
     <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
 }
@@ -1094,7 +1116,8 @@ async function wireSweep(){
         ${x.origins.length?`<div class="fr">From: ${esc(x.origins.join("; "))}</div>`:""}${x.examples.slice(0,6).map(e=>`<div class="fp">${esc(e.host)} ${esc(e.artifact)}${e.when?` at ${esc(e.when)}`:""}: ${esc(e.what)}</div>`).join("")}</div>`).join("")}`; };
   $("#sw-go").addEventListener("click",async()=>{ $("#sw-file").disabled=true; out.innerHTML=""; try{ const r=await follow_work(await press("/api/sweep",body()),say); if(!box.isConnected) return; say.innerHTML=""; SWEPT={opened:OPENED,body:body(),r}; draw(r); $("#sw-file").disabled=false; }catch(e){ wrong(say,e.message,"Nothing was searched."); } });
   $("#sw-file").addEventListener("click",()=>{ if(!ENGAGED){ wrong(say,"Files need a place. Begin an engagement on the page Add evidence, or choose a folder on the page Reports and files.","Where to?"); return; } writeResult({id:"sweep",...SWEPT.body},say); });
-  if(SWEPT&&SWEPT.opened===OPENED){ $("#sw-list").value=SWEPT.body.indicators; $("#sw-own").checked=SWEPT.body.from_analysis; draw(SWEPT.r); $("#sw-file").disabled=false; }
+  if(SWEEPFOR){ $("#sw-list").value=SWEEPFOR; $("#sw-own").checked=false; SWEEPFOR=""; $("#sw-go").click(); }
+  else if(SWEPT&&SWEPT.opened===OPENED){ $("#sw-list").value=SWEPT.body.indicators; $("#sw-own").checked=SWEPT.body.from_analysis; draw(SWEPT.r); $("#sw-file").disabled=false; }
 }
 let RUNSTIMER=null;
 async function wireRuns(){

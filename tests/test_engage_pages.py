@@ -364,6 +364,64 @@ class TestTheLatestChoiceCounts:
             server.should_exit = True
 
 
+class TestHuntFromThePage:
+    """The page says how to hunt, never ends in nothing to do, and a lead leads on to the sweep."""
+
+    FLEET = CASE.parent / "sample-fleet"
+
+    def test_a_lead_is_looked_for_on_every_machine(self, browser):  # noqa: F811
+        server, url = _serve({"packages": str(self.FLEET)})
+        try:
+            page = _open(browser, url, 1280)
+            page.click("#nav [data-v=c_hunt]")
+            page.wait_for_selector("#hunt .find")
+            assert "9 lead(s) to check" in page.inner_text("#hunt") and not page.evaluate("document.querySelector('#how-to-hunt').open")
+            asked = page.evaluate("[...document.querySelectorAll('#hunt [data-look]')].map(b=>b.dataset.look)")
+            assert "203.0.113.77\nC:\\ProgramData\\Microsoft\\WpnHost\\wpnhost.exe" in asked and "account:svc_deploy" in asked and "inv.exe" in asked
+            assert not any("ipconfig" in a or a == "cmd.exe" for a in asked)              # Windows' own programs are on every machine
+            page.click("#hunt [data-look^='203.0.113.77']")
+            page.wait_for_selector("#sw-out .find")
+            said = page.inner_text("#sw-out")
+            assert "203.0.113.77" in said and "APP-15" in said and not page.is_checked("#sw-own")
+            page.click("#nav [data-v=c_rare]")                                             # it is asked for once, not on each visit
+            page.click("#nav [data-v=c_sweep]")
+            page.wait_for_selector("#sw-list")
+            assert page.input_value("#sw-list").startswith("203.0.113.77")
+            page.click("#nav [data-host='APP-15']")                                        # and from the host's own page
+            page.click("#nav [data-v=hunt]")
+            page.click("#main [data-look^='203.0.113.77']")
+            page.wait_for_selector("#sw-out .find")
+            assert not page.errors
+        finally:
+            server.should_exit = True
+
+    def test_too_little_to_compare_says_what_to_do_next(self, browser):  # noqa: F811
+        server, url = _serve({"packages": str(CASE)})
+        try:
+            page = _open(browser, url, 1280)
+            page.click("#nav [data-v=c_hunt]")
+            page.wait_for_selector("#hunt .callout")
+            said = page.inner_text("#hunt")
+            assert "There is not enough here to compare" in said and "not a clean result" in said and "Five or more machines" in said
+            for name in ("Leave memory out", "Days back", "Events kept in full for each event number"):
+                assert f'"{name}"' in said and PAGE.count(name) >= 2                       # the control has the name that the steps use
+            page.click("text=See which machines to collect next")
+            page.wait_for_selector("#targets")
+            page.click("#nav [data-v=c_hunt]")
+            page.click("text=Collect again with more history")
+            page.wait_for_function("document.querySelector('#main h1').innerText.includes('Memory')")
+            page.click("#nav [data-v=hunt]")                                               # one machine's own page
+            assert "This machine recorded too little" in page.inner_text("#main")
+            page.click("text=Collect it again with more history")
+            page.wait_for_function("document.querySelector('#main h1').innerText.includes('Memory')")
+            page.click("#nav [data-v=hunt]")
+            page.click("text=Compare it with the other machines")
+            page.wait_for_selector("#hunt .callout")
+            assert not page.errors
+        finally:
+            server.should_exit = True
+
+
 class TestAWholeCaseWithTheMouse:
     def test_from_the_start_page_to_a_signed_report(self, browser, tmp_path):  # noqa: F811
         """Only clicks and typing into fields: no command, no path on a command line, no script beside the page's own."""

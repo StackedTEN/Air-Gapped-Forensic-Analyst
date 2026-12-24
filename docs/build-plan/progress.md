@@ -11,7 +11,7 @@ Newest entry first. **Next: v3.3, item 1** (the Collect page). v2.9 to v3.2 are 
 - **"What runs" and "who answers" have their place.** A model can be chosen only when it runs on this computer.
 - **The sample case** shows how LSASS was protected, the search for dumps and the change journal, so the Memory page no longer reads as if half of it were missing.
 - **Fixed on the way:** a folder with any program's own `manifest.json` counted as a verified package. A web page that pointed its name at this computer could read an open case. A local model's questions followed the computer's proxy settings. All three are closed.
-- **Tests:** 2303, with PowerShell and Chromium. Four fresh reviews found 48 points, a dozen of them serious. All are fixed, or their limit is stated.
+- **Tests:** 2303, with PowerShell and Chromium. Four fresh reviews found more than 40 points, a dozen of them serious. All are fixed, or their limit is stated.
 
 Known limits:
 

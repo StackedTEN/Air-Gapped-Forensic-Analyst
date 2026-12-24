@@ -220,7 +220,7 @@
   .loading{color:var(--muted);font-size:13px;padding:10px 0}
   nav{flex:1 1 auto;overflow-y:auto;min-height:0;padding:12px 10px 18px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
   .navgroup{display:flex;flex-direction:column;gap:1px;margin-bottom:14px}
-  .navhead{font-size:12px;font-weight:600;color:var(--faint);padding:4px 10px 5px}
+  .navhead{font-size:12px;font-weight:600;color:var(--faint);padding:4px 10px 5px} summary.navhead{cursor:pointer} summary.navhead:focus-visible{outline:2px solid var(--ember);outline-offset:-2px;border-radius:7px}
   .tl-phases{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:0 0 22px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
   .tl-phase{font-size:13px;color:var(--text);display:inline-flex;align-items:center;gap:6px}
   .tl-phase b{display:inline-block;width:17px;height:17px;line-height:17px;text-align:center;border-radius:50%;background:var(--ember);color:var(--ink);font-size:10px}
@@ -502,7 +502,7 @@ async function openAddress(){
   $("#meta").innerHTML=""; renderPlainNav(); show(canShow(hash)?hash:firstPage());
 }
 function navHtml(groups){ return groups.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join("")+`</div>`).join(""); }
-function renderPlainNav(){ $("#nav").innerHTML=navHtml(MODE==="start"?[["Start",[["s_start","Open or begin"]]],AUTO_NAV]:[AUTO_NAV,ENGAGE_NAV,CONSOLE_NAV]); }
+function renderPlainNav(){ $("#nav").innerHTML=navHtml(MODE==="start"?[["Start",[["s_start","Open or begin"]]],AUTO_NAV,["Console",[["s_runs","What runs"]]]]:[AUTO_NAV,ENGAGE_NAV,CONSOLE_NAV]); }
 
 // hosts in the order the attack reached them: entry, the path, then the rest
 function attackOrder(){
@@ -513,12 +513,13 @@ function attackOrder(){
   return order.map(n=>CAMP.hosts.find(h=>h.host===n)).filter(Boolean);
 }
 function campaignHome(view){ HOSTVIEW=""; CASE=null; renderCampaignMeta(); renderCampaignNav(); show(view||"c_overview"); }
+const hostPage=v=>NAV_GROUPS.some(g=>g[1].some(x=>x[0]===v));
 async function openHost(name, view){
   let payload;
   try{ payload=await (await fetch("/api/host/"+encodeURIComponent(name))).json(); }catch(e){ return false; }
   if(!payload||!payload.host) return false;
   CASE=payload; HOSTVIEW=CASE.host; renderMeta(); renderNav();
-  show(view&&RENDER[view]&&!view.startsWith("c_")?view:"overview");
+  show(hostPage(view)?view:"overview");
   return true;
 }
 function hostTag(h){
@@ -553,7 +554,9 @@ function renderMeta(){
   $("#meta").innerHTML=html;
 }
 function renderNav(){
-  const back=MODE==="case"?`<div class="navgroup"><button class="back-btn" onclick="campaignHome('c_overview')">← Back to the case</button></div>`:"";
+  // from one host straight to the next, on the same page
+  const others=MODE==="case"?attackOrder().filter(h=>h.host!==HOSTVIEW):[], open=$("#nav-others")?$("#nav-others").open:others.length<6;
+  const back=MODE==="case"?`<div class="navgroup"><button class="back-btn" onclick="campaignHome('c_overview')">← Back to the case</button></div>${others.length?`<details class="navgroup" id="nav-others"${open?" open":""}><summary class="navhead">Other hosts (${others.length})</summary>${others.map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host,(document.querySelector('#nav button.active')||{dataset:{}}).dataset.v)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("")}</details>`:""}`:navHtml([AUTO_NAV]);
   $("#nav").innerHTML=back+NAV_GROUPS.map(([group,items])=>
     `<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
     items.map(([id,label])=>
@@ -2104,7 +2107,7 @@ function wireFilter(){
 function wireAsk(){ const q=$("#q"); if(q) q.addEventListener("keydown",e=>{if(e.key==="Enter")sendAsk();}); }
 function ask(text){ $("#q").value=text; sendAsk(); }
 async function sendAsk(){
-  const q=$("#q").value.trim(); if(!q) return; $("#q").value="";
+  const q=$("#q").value.trim(); if(!q){ $("#q").focus(); return; } $("#q").value="";
   const box=$("#answers");
   const id="a"+Date.now();
   box.insertAdjacentHTML("afterbegin",`<div class="answer" id="${id}"><div class="q">${esc(q)}</div><div class="loading">analyzing…</div></div>`);

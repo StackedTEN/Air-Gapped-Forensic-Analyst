@@ -40,6 +40,7 @@ on:
       - "tests/sweep_functions.ps1"
       - "afa/tools.py"
       - "afa/collecting.py"
+      - "afa/static/index.html"
       - "afa/investigating.py"
       - "afa/complete.py"
       - "afa/measures.py"

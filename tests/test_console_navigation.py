@@ -10,6 +10,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from afa import engagement
 from afa.gui import create_app
 
 CASE, PKG = "examples/sample-case", "examples/sample-collection"
@@ -142,6 +143,48 @@ class TestInABrowser:
         page.go_back()
         _at(page, "events")
         assert not page.errors
+
+    @pytest.mark.parametrize("way", ["start", "host", "case", "engagement"])
+    def test_every_page_is_in_the_menu_and_opens_from_it(self, browser, tmp_path, monkeypatch, way):
+        """What the console can show stands in its menu, whichever way it was opened, and one press leads there."""
+        monkeypatch.setenv("AFA_STATE_DIR", str(tmp_path / "state"))
+        engagement.start(tmp_path / "eng", case_id="IR-1", customer="X")
+        server, url = _serve({"start": {"start": True}, "host": {"package": PKG}, "case": {"packages": CASE}, "engagement": {"engagement": tmp_path / "eng"}}[way])
+        try:
+            page = _open(browser, url, 1280)
+            menu = lambda: page.evaluate("[...document.querySelectorAll('#nav button[data-v]')].map(b => b.dataset.v)")          # noqa: E731
+            can = page.evaluate("Object.keys(RENDER).filter(canShow)")
+            assert sorted(menu()) == sorted(can) and {"s_inv", "s_wide", "s_runs", "s_start"} <= set(can), way
+            for v in menu():
+                page.click(f"#nav button[data-v={v}]")
+                _at(page, v)
+                assert page.inner_text("#where") and page.locator("#nav button.active").count() == 1 and len(page.inner_text("#main")) > 15, v
+                page.click("#homebtn")
+                assert page.evaluate("document.querySelector('#nav button.active').dataset.v === firstPage()"), v
+            assert not page.errors
+        finally:
+            server.should_exit = True
+
+    def test_from_one_host_to_the_next_on_the_same_page(self, browser, case_url):
+        page = _open(browser, case_url + "#host/WEB-01/memory", 1280)
+        assert page.inner_text("#nav-others summary") == "Other hosts (2)"
+        page.click("#nav-others button[data-host='DC-01']")
+        _at(page, "host/DC-01/memory")
+        page.click("#nav-others summary")                             # folded away, it stays so on the next host
+        page.click("#nav button[data-v=logons]")
+        page.click("#nav-others summary")
+        page.click("#nav-others button[data-host='DB-02']")
+        _at(page, "host/DB-02/logons")
+        page.go_back()
+        _at(page, "host/DC-01/logons")
+        page.evaluate("location.hash = '#host/WEB-01/s_inv'")         # no page of a host: its first one
+        page.wait_for_function("() => document.querySelector('#where').textContent === 'WEB-01 \u203a Root cause'", timeout=8000)
+        assert not page.errors
+
+    def test_ask_without_a_question_leads_to_the_box(self, browser, case_url):
+        page = _open(browser, case_url + "#c_ask", 1280)
+        page.click("#main button:has-text('Ask')")
+        assert page.evaluate("document.activeElement.id") == "q" and not page.inner_text("#answers")
 
     @pytest.mark.parametrize("width", [390, 412])
     def test_no_page_is_wider_than_a_phone(self, browser, case_url, width):

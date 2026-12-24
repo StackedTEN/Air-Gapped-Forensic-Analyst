@@ -6,6 +6,8 @@
 
 ![An investigation that ran by itself: each round, which machines were collected, and the record that led to each one](examples/gui_investigate.png)
 
+*Every picture on this page shows made-up sample machines. In this one a stand-in took the place of the network.*
+
 ## What it does
 
 - **[Investigates by itself](#investigate-one-machine-in-the-whole-timeline-out).** It starts from one machine or a list of indicators, looks for what it finds on every machine in scope, collects the ones that hit, and goes round again with the old and the new indicators until nothing new comes.
@@ -91,7 +93,7 @@ Windows asks for the account in a window of its own, and the console never sees 
 
 The page shows every round, with the record that led to each machine. You can stop it at any time: what is on its way ends first, so nothing stays behind on a machine. From the page it collects at most 100 machines and reads 30 days back, unless you change it under **More choices**.
 
-**It goes by what the attack left, not by what every machine has.** An address, a domain or a hash that the analysis ties to the attack always counts. A file counts only when it was written on a compromised machine around the attack and can run or carry something, or a command there names it. A file, a path or an account that then shows on a quarter of the machines, and on five or more, is taken as ordinary and listed.
+**It goes by what the attack left, not by what every machine has.** An address, a domain or a hash that the analysis ties to the attack always counts. A file counts only when it was written on a compromised machine around the attack and can run or carry something, or a command there names it. A file, a path or an account that then shows on a quarter of the machines, and on five or more, is taken as ordinary: machines with nothing else are listed and not collected.
 
 ### Is it complete?
 

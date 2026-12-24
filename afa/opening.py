@@ -193,12 +193,22 @@ def read_case(spec: dict, say=lambda text: None) -> dict:
         say("Reading the vCenter files")
         got["vcenter"] = vcenter.load(spec["vcenter"])
     say("Checking the hashes and reading the packages")
-    velociraptor = Path(spec["velociraptor"]) if spec.get("velociraptor") else None
-    case = open_case(spec["packages"], velociraptor=velociraptor, **got)
+    velociraptor = spec.get("velociraptor") or None
+    memory = {}
+    for host, paths in (spec.get("volatility") or {}).items():
+        from .memory import load
+        memory[host] = load([Path(p) for p in paths])
+    case = open_case(spec["packages"], velociraptor=velociraptor, memory=memory, **got)
+    if lost := [h for h in memory if not case.resolve_host(h)]:
+        raise ValueError(f"There is Volatility output for {', '.join(lost)}, and no package of that host.")
     if not case.campaign["hosts"]:
         why = [f"{Path(r['package']).name}: {r['reason']}" for r in case.campaign["rejected"]]
         raise ValueError("No package here can be used. " + ("; ".join(why[:5]) + (f"; and {len(why) - 5} more" if len(why) > 5 else "") if why else "None was found."))
-    return {**got, "packages": spec["packages"], "velociraptor": velociraptor, "case": case, "spec": spec}
+    checks = spec.get("checks") or []
+    if checks:
+        from .hostcheck import load as light
+        checks = [{"folder": c, **light(c)} for c in ([checks] if isinstance(checks, str) else checks)]
+    return {**got, "packages": spec["packages"], "velociraptor": velociraptor, "checks": checks, "case": case, "spec": spec}
 
 
 def open_path(path, say=lambda text: None) -> dict:
@@ -210,9 +220,9 @@ def open_path(path, say=lambda text: None) -> dict:
         s = eng.scope(p)
         got = {"kind": "engagement", "engagement": p, "case_id": s["case_id"]}
         try:
-            spec = sources_of(p)
-            if spec.get("packages"):
-                got.update(read_case(spec, say))
+            got["spec"] = sources_of(p)
+            if got["spec"].get("packages"):
+                got.update(read_case(got["spec"], say))
         except (OSError, ValueError) as exc:        # the evidence may lie on a drive that is not connected: the engagement still opens
             got["problem"] = f"The case behind this engagement could not be read: {exc}"
         return got

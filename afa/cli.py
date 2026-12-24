@@ -161,9 +161,8 @@ def report(mode: str = _MODE, model: str = _MODEL,
     """Run the standard case questions and write an HTML investigation report."""
     ev = _evidence(evidence, events, registry, package, prefetch, shimcache, mft, browser, wmi, vol, velociraptor)
     provider = _build(mode, model)
-    answers = [provider.investigate(q, ev) for q in CASE_QUESTIONS]
-    recon = build_reconstruction(ev)
-    out.write_text(render_html(answers, ev, map_attack(ev), recon=recon), encoding="utf-8")
+    from .results import host_report_html
+    out.write_text(host_report_html(ev, provider.investigate), encoding="utf-8", newline="\n")
     typer.echo(f"  wrote investigation report -> {out}")
 
 
@@ -176,7 +175,7 @@ def rootcause(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _RE
     recon = build_reconstruction(ev)
     typer.echo("\n" + render_rootcause(recon) + "\n")
     if out:
-        out.write_text(render_html([], ev, map_attack(ev), recon=recon), encoding="utf-8")
+        out.write_text(render_html([], ev, map_attack(ev), recon=recon), encoding="utf-8", newline="\n")
         typer.echo(f"  wrote root-cause report -> {out}")
 
 
@@ -210,7 +209,7 @@ def case(packages: str = typer.Option(..., "--packages",
     if out:
         from .case_tools import case_hunt, case_targets
         from .report import render_case_html
-        out.write_text(render_case_html({**campaign, "hunt": case_hunt(whole), "targets": case_targets(whole)}), encoding="utf-8")
+        out.write_text(render_case_html({**campaign, "hunt": case_hunt(whole), "targets": case_targets(whole)}), encoding="utf-8", newline="\n")
         typer.echo(f"  wrote campaign report -> {out}")
 
 
@@ -367,7 +366,7 @@ def sweep(packages: str = _CASE_PKGS,
         result["light"] = beside(load(checks), case, [r["value"] for r in result.get("results", [])])
     typer.echo("\n" + render_sweep_terminal(result, case.campaign.get("case_id", "")) + "\n")
     if out:
-        out.write_text(render_sweep_html(result, case.campaign.get("case_id", "")), encoding="utf-8")
+        out.write_text(render_sweep_html(result, case.campaign.get("case_id", "")), encoding="utf-8", newline="\n")
         typer.echo(f"  wrote IOC sweep report -> {out}")
 
 
@@ -381,7 +380,7 @@ def checks(folder: Path = typer.Argument(..., exists=True, file_okay=False, help
     result = load(folder)
     typer.echo("\n" + render_checks_terminal(result) + "\n")
     if out:
-        out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+        out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
 
 
 @app.command()
@@ -433,7 +432,7 @@ def hunt(package: Path = typer.Option(None, "--package", help="one host's collec
         raise typer.Exit(1)
     typer.echo("\n" + render_hunt_terminal(result, top) + "\n")
     if out:
-        out.write_text(json.dumps(result, indent=1, default=str), encoding="utf-8")
+        out.write_text(json.dumps(result, indent=1, default=str), encoding="utf-8", newline="\n")
         typer.echo(f"  wrote every lead -> {out}")
 
 
@@ -451,7 +450,7 @@ def stack(packages: str = _CASE_PKGS,
     if result.get("error"):
         raise typer.Exit(1)
     if out:
-        out.write_text(render_stack_html(result, case.campaign.get("case_id", "")), encoding="utf-8")
+        out.write_text(render_stack_html(result, case.campaign.get("case_id", "")), encoding="utf-8", newline="\n")
         typer.echo(f"  wrote stacking report -> {out}")
 
 
@@ -464,7 +463,7 @@ def attack(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, 
     amap = map_attack(ev)
     render_attack_terminal(amap)
     if out:
-        out.write_text(render_html([], ev, amap, render_brief(build_brief(ev))), encoding="utf-8")
+        out.write_text(render_html([], ev, amap, render_brief(build_brief(ev))), encoding="utf-8", newline="\n")
         typer.echo(f"  wrote ATT&CK report -> {out}")
 
 
@@ -542,6 +541,11 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
     src = {"collect": not view_only, "out": out, "dir": evidence, "events": events, "registry": registry, "package": package,
            "prefetch": prefetch, "shimcache": shimcache, "mft": mft, "browser": browser, "wmi": wmi,
            "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "vpn": vpn_logs, "esxi": esxi_logs, "linux": linux_hosts, "vcenter": vcenter_logs, "engagement": engagement, "mode": mode, "model": model}
+    if packages:                # what the page adds evidence to, by path
+        full = lambda xs: [str(x.resolve()) for x in xs or []]     # noqa: E731
+        spec = {"packages": str(Path(packages).resolve()), "velociraptor": str(velociraptor.resolve()) if velociraptor else "", "vpn": full(vpn), "vpn_zone": vpn_zone, "vpn_year": vpn_year,
+                "esxi": full(esxi), "linux": full(linux), "linux_zone": linux_zone, "linux_year": linux_year, "vcenter": full(vcenter)}
+        src["spec"] = {k: v for k, v in spec.items() if v}
     if nothing:
         if view_only and not engagement:
             typer.secho("\n  --view-only shows what is open and opens nothing: say what to open, e.g. with --packages\n", fg=typer.colors.RED)

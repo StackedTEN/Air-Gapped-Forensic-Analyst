@@ -21,7 +21,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from .register import GENESIS, _entry_hash, read
+from .register import GENESIS, LOCK, _entry_hash, read
 from .register import verify as verify_chain
 from .targets import _valid
 
@@ -383,6 +383,11 @@ STATES = {"open": "not asked yet", "asked": "asked", "part": "came in part", "re
 def append(path, rows: list[dict]) -> list[dict]:
     """Add rows to a chained list (the evidence register's own form). A list whose chain is broken takes no new row.
     The chain shows a row that was changed, moved or taken out. It cannot show that the last rows are gone: the report prints the last row's hash for that."""
+    with LOCK:
+        return _append(path, rows)
+
+
+def _append(path, rows: list[dict]) -> list[dict]:
     p = Path(path)
     if p.exists() and not (check := verify_chain(p))["ok"]:
         raise ValueError(f"{p.name} was changed after it was written, so nothing is added: {check['chain_problems'][0]}")
@@ -434,8 +439,9 @@ def request(folder, what: str, why: str = "", runbook_name: str = "", key: str =
         raise ValueError("say what is asked for")
     if runbook_name:
         runbook(runbook_name)
-    n = len({e["id"] for e in read(Path(folder) / "requests.jsonl")}) + 1
-    return append(Path(folder) / "requests.jsonl", [{"action": "open", "id": f"R-{n:02d}", "what": what, "why": why, "runbook": runbook_name, "key": key, "by": by}])[0]
+    with LOCK:                              # two at once would get the same number
+        n = len({e["id"] for e in read(Path(folder) / "requests.jsonl")}) + 1
+        return append(Path(folder) / "requests.jsonl", [{"action": "open", "id": f"R-{n:02d}", "what": what, "why": why, "runbook": runbook_name, "key": key, "by": by}])[0]
 
 
 def request_from_plan(folder, plan: dict, by: str = "") -> list[dict]:

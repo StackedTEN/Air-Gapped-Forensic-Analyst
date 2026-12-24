@@ -233,7 +233,7 @@ def report_blocks(case, reg: dict, advice: dict, blocks: dict, folder=None, requ
     out.append(("table", ["Machine", "Collected (UTC)", "With", "Check"], rows, [3, 5, 8, 4]))
     if camp.get("rejected"):
         out.append(("table", ["Collection that was refused", "Why"], [[str(r["package"]), r["reason"]] for r in camp["rejected"]], [1, 1]))
-    other = [f for s in ("vpn",) for f in (camp.get(s) or {}).get("files", [])] + [f for s in ("esxi", "linux", "vcenter") for h in (camp.get(s) or {}).get("hosts", []) for f in h.get("files", [])]
+    other = [f for s in ("vpn",) for f in (camp.get(s) or {}).get("files", [])] + [f for s in ("esxi", "linux", "vcenter") for h in (camp.get(s) or {}).get("hosts", []) for f in h.get("files", [])] + [f for ev in case.evidence.values() for f in (getattr(ev, "memory", None) or {}).get("files", [])]
     if other:
         out += [("h2", "Other logs that were read"), ("table", ["File", "SHA-256"], [[f["name"], f["sha256"]] for f in other], [2, 3])]
     out += [("h2", "Checking a line by hand"), ("p", "A line that ends in [Security.evtx #51213] names one record in one file of the collection. This shows it again:"),

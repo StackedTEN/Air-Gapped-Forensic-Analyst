@@ -481,7 +481,7 @@ python -m afa.cli engage report  ir-045 --zone America/Chicago
 
 ![The first page of a readout](examples/engagement_readout.png)
 
-The console shows the findings, the advice and the block list on one page (`afa gui --packages ... --engagement ir-045`). The [field guide](docs/field-guides/v3.1.md) says what each part proves and what it does not.
+**All of this works from the console too, without a command line**: the questions, the plan, the requests, evidence that arrives, the reviews, the sign-off and every report. What arrives is hashed into the register before it is read, and the case is read again with it. The field guides say what each part proves and what it does not: [the engagement](docs/field-guides/v3.1.md), [the console](docs/field-guides/v3.2.md).
 
 ![Findings and advice in the console](examples/gui_findings.png)
 

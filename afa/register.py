@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 GENESIS = "0" * 64
+LOCK = threading.RLock()      # two entries written at once would name the same one before them
 
 
 def _sha256(path: Path) -> str:
@@ -42,7 +44,9 @@ def read(register: str | Path) -> list[dict]:
     p = Path(register)
     if not p.exists():
         return []
-    return [json.loads(line) for line in p.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+    with LOCK:                      # never half a line
+        text = p.read_text(encoding="utf-8-sig")
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
 def _files_of(path: Path) -> list[Path]:
@@ -71,9 +75,6 @@ def intake(paths: list[str | Path], register: str | Path, case_id: str = "", rec
     """Hash every file under `paths` and append one chained entry per file. Returns the new entries."""
     reg = Path(register)
     reg.parent.mkdir(parents=True, exist_ok=True)
-    existing = read(reg)
-    prev = existing[-1]["entry_sha256"] if existing else GENESIS
-    seq = (existing[-1]["seq"] + 1) if existing else 1
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     new: list[dict] = []
     for raw in paths:
@@ -81,22 +82,30 @@ def intake(paths: list[str | Path], register: str | Path, case_id: str = "", rec
         if not item.exists():
             raise FileNotFoundError(f"not found: {item}")
         custody = _package_custody(item)
+        # a folder of packages: each of them is checked by itself
+        inside = {c.name: _package_custody(c) for c in item.iterdir()} if item.is_dir() and custody is None else {}
         base = item if item.is_dir() else item.parent
         for f in _files_of(item):
             entry = {
-                "seq": seq, "recorded_at": now, "case_id": case_id,
+                "recorded_at": now, "case_id": case_id,
                 "item": str(item), "file": str(f.relative_to(base)) if item.is_dir() else f.name,
                 "path": str(f.resolve()), "size": f.stat().st_size, "sha256": _sha256(f),
                 "received_from": received_from, "received_via": received_via, "note": note,
                 "recorded_by": recorded_by,
-                "package_custody": custody, "prev_sha256": prev,
+                "package_custody": custody or inside.get(f.relative_to(base).parts[0]) if inside else custody,
             }
-            entry["entry_sha256"] = _entry_hash(entry)
             new.append(entry)
-            prev, seq = entry["entry_sha256"], seq + 1
-    with reg.open("a", encoding="utf-8", newline="\n") as out:
-        for e in new:
-            out.write(json.dumps(e, sort_keys=True) + "\n")
+    with LOCK:                      # hashing can take an hour. Only the chain itself has to be written by one at a time
+        existing = read(reg)
+        prev = existing[-1]["entry_sha256"] if existing else GENESIS
+        seq = (existing[-1]["seq"] + 1) if existing else 1
+        for n, e in enumerate(new):
+            e = new[n] = {"seq": seq, **e, "prev_sha256": prev}
+            e["entry_sha256"] = _entry_hash(e)
+            prev, seq = e["entry_sha256"], seq + 1
+        with reg.open("a", encoding="utf-8", newline="\n") as out:
+            for e in new:
+                out.write(json.dumps(e, sort_keys=True) + "\n")
     return new
 
 

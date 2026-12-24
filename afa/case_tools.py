@@ -481,7 +481,7 @@ def gather_case_indicators(case: Case, pivot: bool = False) -> list[dict]:
     with both. This is what seeds the auto-sweep, so analysis output becomes fleet-wide hunting.
 
     `pivot`: for a search that goes out to machines and collects where something shows. Then a file counts only on a
-    compromised host and from an hour before the attack there, and a shared account only when the attack used it."""
+    compromised host, from an hour before the attack there, and when it can run or carry something or a command names it, and a shared account only when the attack used it."""
     from .rootcause import extract_iocs
     bag: dict[str, dict] = {}
     order: list[str] = []

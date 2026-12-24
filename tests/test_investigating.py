@@ -209,6 +209,18 @@ class TestWhatIsLookedForElsewhere:
         assert any("inst3.exe" in v for v in every) and not any("inst" in v for v in out)
         assert "C:\\Users\\Public\\late.exe" in out and {"203.0.113.45", "C:\\Users\\Public\\svchost.exe", "C:\\Users\\jdoe\\Downloads\\svchost.exe", "svc_backup"} <= out
 
+    def test_a_browser_in_use_on_the_attacked_machine_adds_nothing(self):
+        """Seen on a live Windows machine: 200 cache files of a browser, written while the attack ran, became 200 things to look for on every machine."""
+        from afa.case_tools import gather_case_indicators
+        case = open_case(str(CASE))
+        ev, temp = case.evidence["WEB-01"], "C:\\Users\\jdoe\\AppData\\Local\\Temp\\"
+        before = {i["value"] for i in gather_case_indicators(case, True)}
+        new = [f"profile\\Default\\{n}\\{f}" for n in range(40) for f in ("LOCK", "CURRENT", "000003.log", "index", "Preferences")]
+        ev.filesystem += [{"path": temp + n, "created": "2026-05-02T09:30:00Z"} for n in [*new, "loot.7z", "shell.aspx", "out.dat", "secret.dat"]]
+        ev.processes.append({"name": "rundll32.exe", "cmdline": "rundll32.exe %TEMP%\\OUT.dat,Start index", "pid": 9, "path": "C:\\Windows\\System32\\rundll32.exe"})
+        # an archive, a script, and the file whose name means nothing but which a command started
+        assert {i["value"] for i in gather_case_indicators(case, True)} - before == {temp + "loot.7z", temp + "shell.aspx", temp + "out.dat"}
+
     def test_a_quiet_fleet_gives_nothing_to_chase(self):
         from afa.case_tools import gather_case_indicators
         assert gather_case_indicators(open_case(str(FLEET)), True) == []                       # svc_backup is on every server, because that is its job

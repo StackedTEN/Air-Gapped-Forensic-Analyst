@@ -328,4 +328,4 @@ def test_the_console_page_has_what_it_shows():
     c = TestClient(create_app({"packages": CASE_DIR}))
     b = c.get("/api/host/db-02").json()["back_half"]
     assert b["encryption"]["findings"] and b["exfil"]["findings"] and b["toolkit"]["items"]
-    assert "Ransomware back half" in c.get("/").text
+    assert "<h1>Ransomware</h1>" in c.get("/").text

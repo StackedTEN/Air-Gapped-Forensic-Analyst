@@ -49,75 +49,81 @@
     color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.5;
     -webkit-font-smoothing:antialiased}
   a{color:inherit;text-decoration:none}
-  .app{display:grid;grid-template-columns:248px 1fr;min-height:100vh}
+  .app{display:grid;grid-template-columns:256px minmax(0,1fr);min-height:100vh}
 
   /* sidebar */
-  aside{border-right:1px solid var(--line);padding:22px 18px;position:sticky;top:0;height:100vh;
-    display:flex;flex-direction:column;gap:18px;background:linear-gradient(180deg,var(--ink2),transparent)}
-  .brand{display:flex;flex-direction:column;gap:2px}
-  .brand .mark{font-family:var(--mono);font-size:10px;letter-spacing:.22em;color:var(--ember);font-weight:700}
-  .brand h1{font-family:var(--serif);font-weight:500;font-size:21px;margin:2px 0 0;line-height:1.15}
-  .meta{border:1px solid var(--line);border-radius:12px;padding:12px 13px;background:var(--panel)}
-  .meta .row{display:flex;justify-content:space-between;gap:8px;padding:3px 0;font-size:12px}
-  .meta .k{color:var(--faint);font-family:var(--mono);font-size:10.5px;letter-spacing:.04em}
-  .meta .v{color:var(--text);text-align:right;word-break:break-word}
-  .custody{margin-top:8px;display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;
-    padding:6px 9px;border-radius:8px}
+  aside{border-right:1px solid var(--line);position:sticky;top:0;height:100vh;display:flex;flex-direction:column;background:var(--ink2)}
+  .brand{display:flex;align-items:center;gap:11px;padding:16px 18px 15px;border-bottom:1px solid var(--line)}
+  .brand svg{width:30px;height:30px;flex:none;color:var(--ember)}
+  .brand .mark{display:block;font-size:11.5px;color:var(--muted);line-height:1.3}
+  .brand h1{font-family:var(--serif);font-weight:600;font-size:18px;margin:0;line-height:1.2;color:var(--text-strong)}
+  /* the case strip under the bar: which case this is, and whether its evidence holds */
+  .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px;padding:9px 40px;border-bottom:1px solid var(--line);font-size:12.5px;background:var(--panel)}
+  .meta .row{display:flex;gap:7px;align-items:baseline}
+  .meta .k{color:var(--faint)}
+  .meta .v{color:var(--text-strong);font-weight:600;word-break:break-word}
+  .custody{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 10px;border-radius:20px}
   .custody.ok{background:var(--ok-bg);color:var(--ok-fg)}
   .custody.bad{background:var(--bad-bg);color:var(--bad-fg)}
-  nav{display:flex;flex-direction:column;gap:2px;margin-top:2px}
-  nav button{all:unset;cursor:pointer;display:flex;align-items:center;gap:10px;padding:8px 11px;border-radius:9px;
-    color:var(--muted);font-size:13px;transition:background .15s,color .15s}
-  nav button:hover{background:var(--ink2);color:var(--text)}
-  nav button.active{background:var(--ember-soft);color:var(--text)}
-  nav button .dot{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.55}
-  nav button.active .dot{background:var(--ember);opacity:1}
-  .egress{margin-top:auto;font-family:var(--mono);font-size:10px;color:var(--faint);letter-spacing:.05em;
-    display:flex;align-items:center;gap:6px}
-  .egress .led{width:7px;height:7px;border-radius:50%;background:var(--teal);box-shadow:0 0 8px var(--teal)}
+  nav button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border-radius:7px;
+    color:var(--text-soft);font-size:13.5px;line-height:1.35;transition:background .15s,color .15s}
+  nav button:hover{background:var(--ink);color:var(--text-strong)}
+  nav button:focus-visible{outline:2px solid var(--ember);outline-offset:-2px}
+  nav button.active{background:var(--ember-soft);color:var(--text-strong);font-weight:600;box-shadow:inset 3px 0 0 var(--ember)}
+  .egress{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px;padding:11px 18px;border-top:1px solid var(--line)}
+  .egress .led{width:7px;height:7px;border-radius:50%;background:var(--teal)}
 
   /* main */
-  main{padding:30px 40px 70px;max-width:1100px}
+  main{padding:28px 40px 70px;max-width:1240px}
   .view{display:none;animation:rise .4s ease both}
   .view.active{display:block}
   @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
   /* respect reduced-motion, and let ?still=1 freeze the fade for clean screenshots */
   @media(prefers-reduced-motion:reduce){*{animation-duration:0s!important;animation-delay:0s!important}}
   html[data-still] *{animation-duration:0s!important;animation-delay:0s!important}
-  .vhead{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);
-    margin:0 0 18px}
+  .vhead{margin:0 0 22px}
+  .vhead h1{font-family:var(--serif);font-weight:600;font-size:26px;line-height:1.2;color:var(--text-strong);margin:0}
+  .vhead p{margin:5px 0 0;color:var(--muted);font-size:14px;max-width:90ch}
+  .vhead p::first-letter{text-transform:uppercase}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0 0 22px}
+  .tile{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:13px 16px 14px}
+  .tile .l{font-size:12.5px;color:var(--muted)}
+  .tile .n{font-family:var(--serif);font-weight:600;font-size:22px;line-height:1.25;color:var(--text-strong);margin-top:3px;overflow-wrap:anywhere}
+  .tile .d{font-size:12.5px;color:var(--text-soft);margin-top:2px}
 
   /* root cause */
-  .callout{border:1px solid var(--ember-line);background:var(--ember-soft);border-radius:16px;padding:22px 26px;
-    margin-bottom:26px}
-  .callout .lab{font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--ember);
-    font-weight:700}
-  .pill{float:right;font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.06em;
-    padding:3px 11px;border-radius:20px}
+  .callout{border:1px solid var(--line);border-left:3px solid var(--gold);background:var(--panel);border-radius:8px;padding:12px 18px 13px;margin-bottom:22px}
+  .callout .lab{font-size:13px;color:var(--text-strong);font-weight:600}
+  .callout p{font-size:13.5px;line-height:1.6;margin:3px 0 0;color:var(--text-soft);max-width:110ch}
+  /* the one conclusion of a page */
+  .callout.lead{border:1px solid var(--ember-line);background:var(--ember-soft);border-radius:12px;padding:18px 24px 20px}
+  .callout.lead .lab{color:var(--ember)}
+  .callout.lead p{font-family:var(--serif);font-size:19px;line-height:1.5;margin:8px 0 0;color:var(--text-strong)}
+  .pill{float:right;font-size:12px;font-weight:600;padding:2px 11px;border-radius:20px}
+  .pill::first-letter{text-transform:uppercase}
   .pill.high{background:var(--hi-bg);color:var(--hi-fg)}
   .pill.medium{background:var(--med-bg);color:var(--med-fg)}
   .pill.low{background:var(--low-bg);color:var(--low-fg)}
-  .callout p{font-family:var(--serif);font-size:20px;line-height:1.45;margin:12px 0 0;color:var(--text-strong)}
 
-  h2.sec{font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
-    margin:30px 0 14px}
+  h2.sec{font-size:16px;font-weight:600;color:var(--text-strong);margin:32px 0 12px}
+  h3.sec{font-size:14px;font-weight:600;color:var(--text-strong);margin:22px 0 8px}
   /* chain */
   .step{display:flex;gap:14px;align-items:flex-start;padding-bottom:14px;position:relative}
   .step:not(:last-child)::before{content:"";position:absolute;left:13px;top:30px;bottom:0;width:2px;background:var(--line)}
   .step .num{flex:0 0 28px;height:28px;border-radius:50%;background:var(--ember);color:var(--on-accent);font-family:var(--mono);
     font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;z-index:1}
-  .step .title{font-family:var(--serif);font-size:17px;color:var(--text-strong)}
+  .step .title{font-size:15px;font-weight:600;color:var(--text-strong)}
   .step .ts{font-family:var(--mono);font-size:11px;color:var(--faint);margin-left:9px}
   .chip{display:inline-block;font-family:var(--mono);font-size:10.5px;color:var(--ember);
     border:1px solid var(--ember-line);border-radius:6px;padding:2px 7px;margin:5px 5px 0 0}
 
   /* detections */
-  .find{border:1px solid var(--line);border-radius:14px;padding:14px 17px;margin:11px 0;background:var(--panel)}
-  .find .ft{font-family:var(--mono);font-size:12.5px;font-weight:600;color:var(--text);word-break:break-word}
+  .find{border:1px solid var(--line);border-radius:10px;padding:13px 17px;margin:9px 0;background:var(--panel)}
+  .find .ft{font-size:13.5px;font-weight:600;line-height:1.5;color:var(--text-strong);word-break:break-word}
   .find .ft b{color:var(--ember);font-weight:600}
-  .find .fr{color:var(--text-soft);font-size:12.5px;line-height:1.5;margin-top:7px}
-  .find .fp{font-family:var(--mono);font-size:10.5px;color:var(--faint);margin-top:9px;word-break:break-word;line-height:1.5}
-  .find .fp::before{content:"provenance ";color:var(--ember);letter-spacing:.06em}
+  .find .fr{color:var(--text-soft);font-size:13px;line-height:1.55;margin-top:5px}
+  .find .fp{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:7px;word-break:break-word;line-height:1.5}
+  .find .fp::before{content:"Record";color:var(--ember);font-family:var(--sans);font-weight:600;margin-right:8px}
   .find .blind{margin-top:9px;font-size:11.5px;line-height:1.5;color:var(--med-fg);
     border-left:2px solid var(--gold);padding:3px 0 3px 10px}
   .cmd{font-family:var(--mono);font-size:11.5px;color:var(--text-code);background:var(--ink2);
@@ -149,29 +155,28 @@
   .runs button,.shown button,#runchip{all:unset;box-sizing:border-box;cursor:pointer;min-height:36px;display:inline-flex;align-items:center;padding:0 13px;border:1px solid var(--ember);border-radius:8px;color:var(--ember);font-weight:600;white-space:nowrap}
   #runchip[hidden]{display:none} .runs button:focus-visible,.shown button:focus-visible,#runchip:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
   .shown{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
-  .dnone{font-family:var(--mono);font-size:11px;color:var(--faint);padding:9px 0 4px}
+  .dnone{font-size:13.5px;line-height:1.55;color:var(--muted);border:1px dashed var(--line);border-radius:10px;padding:14px 18px;margin:6px 0 14px;max-width:110ch}
   .tagrow{margin-top:4px}
   .tagrow .tag{margin:5px 5px 0 0;display:inline-block}
 
   .cols{display:flex;flex-wrap:wrap;gap:24px;margin-top:8px}
   .col{flex:1 1 320px}
-  .card{border:1px solid var(--line);border-radius:14px;padding:16px 18px;background:var(--panel)}
-  .card h3{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 11px}
+  .card{border:1px solid var(--line);border-radius:10px;padding:16px 18px;background:var(--panel)}
+  .card h3{font-size:14px;font-weight:600;color:var(--text-strong);margin:0 0 10px}
   .ioc{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:12.5px}
   .ioc:last-child{border-bottom:none}
-  .ioc .k{flex:0 0 72px;color:var(--ember);font-family:var(--mono);font-size:11px}
+  .ioc .k{flex:0 0 78px;color:var(--muted);font-size:12.5px}
   .ioc .v{color:var(--text-soft);word-break:break-word}
   .hash{font-family:var(--mono);font-size:11px;color:var(--text-code);word-break:break-all;line-height:1.5}
-  ul.list{margin:0;padding-left:18px;color:var(--text-soft);font-size:12.5px;line-height:1.65}
+  ul.list{margin:0;padding-left:18px;color:var(--text-soft);font-size:13.5px;line-height:1.65;max-width:110ch}
 
   /* matrix */
   .matrix{display:flex;flex-wrap:wrap;gap:10px}
   .tcol{flex:1 1 150px;min-width:150px}
-  .tcol h4{font-family:var(--mono);font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);
-    margin:0 0 9px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  .tcol h4{font-size:12.5px;font-weight:600;color:var(--text-strong);margin:0 0 9px;padding-bottom:8px;border-bottom:1px solid var(--line)}
   .cell{background:var(--ember-soft);border:1px solid var(--ember-line);border-radius:8px;padding:9px 11px;margin-bottom:8px}
   .cell .id{display:block;font-family:var(--mono);font-size:12px;font-weight:600;color:var(--ember)}
-  .cell .nm{display:block;font-size:11px;color:var(--text-soft);margin-top:3px;line-height:1.3}
+  .cell .nm{display:block;font-size:12px;color:var(--text-soft);margin-top:3px;line-height:1.35}
   .cell .ct{font-family:var(--mono);font-size:10px;color:var(--faint)}
 
   /* tables */
@@ -179,14 +184,14 @@
   .filter{flex:1;max-width:340px;background:var(--panel);border:1px solid var(--line);border-radius:10px;
     padding:9px 13px;color:var(--text);font-family:var(--sans);font-size:13px;outline:none}
   .filter:focus{border-color:var(--ember)}
-  .count{font-family:var(--mono);font-size:11px;color:var(--faint)}
-  table{width:100%;border-collapse:collapse;font-size:12.5px}
-  thead th{text-align:left;font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;
-    color:var(--muted);padding:9px 10px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--ink)}
-  tbody td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--text-soft);
-    font-family:var(--mono);word-break:break-word}
+  .count{font-size:12.5px;color:var(--muted)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  thead th{text-align:left;font-size:12.5px;font-weight:600;color:var(--muted);padding:9px 10px;border-bottom:1px solid var(--line);position:sticky;top:56px;background:var(--ink)}
+  tbody td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--text-soft);line-height:1.5;word-break:break-word;font-variant-numeric:tabular-nums}
+  td.short{white-space:nowrap}
   tbody tr:hover{background:var(--ink2)}
-  .tag{font-family:var(--mono);font-size:10px;padding:1px 7px;border-radius:5px}
+  .tag::first-letter{text-transform:uppercase}
+  .tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:5px}
   .tag.ext{background:var(--bad-bg);color:var(--bad-fg)}
   .tag.susp{background:var(--med-bg);color:var(--med-fg)}
   .tag.ok{background:var(--ok-bg);color:var(--ok-fg)}
@@ -205,19 +210,16 @@
   .suggest button:hover{border-color:var(--ember);color:var(--text)}
   .answer{border:1px solid var(--line);border-left:3px solid var(--ember);border-radius:12px;padding:16px 18px;
     margin-bottom:12px;background:var(--panel);animation:rise .3s ease both}
-  .answer .q{font-family:var(--serif);font-size:16px;color:var(--text-strong);margin-bottom:8px}
+  .answer .q{font-size:15px;font-weight:600;color:var(--text-strong);margin-bottom:8px}
   .answer .a{color:var(--text-soft);white-space:pre-wrap}
   .prov{margin-top:11px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-  .prov .lbl{font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+  .prov .lbl{font-size:12px;color:var(--faint)}
   .loading{color:var(--muted);font-size:13px;padding:10px 0}
-  nav{flex:1 1 auto;overflow-y:auto;min-height:0;display:flex;flex-direction:column;gap:4px}
-  .navgroup{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}
-  .navhead{font-family:var(--mono);font-size:9px;letter-spacing:.18em;text-transform:uppercase;color:var(--faint);padding:6px 11px 3px}
-  nav button.ask-btn{border:1px solid var(--ember);color:var(--ember);margin-top:2px}
-  nav button.ask-btn .dot{background:var(--ember);opacity:1}
-  nav button.ask-btn:hover,nav button.ask-btn.active{background:var(--ember-soft);color:var(--text)}
+  nav{flex:1 1 auto;overflow-y:auto;min-height:0;padding:12px 10px 18px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+  .navgroup{display:flex;flex-direction:column;gap:1px;margin-bottom:14px}
+  .navhead{font-size:12px;font-weight:600;color:var(--faint);padding:4px 10px 5px}
   .tl-phases{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:0 0 22px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
-  .tl-phase{font-family:var(--mono);font-size:11px;color:var(--text);display:inline-flex;align-items:center;gap:6px}
+  .tl-phase{font-size:13px;color:var(--text);display:inline-flex;align-items:center;gap:6px}
   .tl-phase b{display:inline-block;width:17px;height:17px;line-height:17px;text-align:center;border-radius:50%;background:var(--ember);color:var(--ink);font-size:10px}
   .tl-arrow{color:var(--faint);font-size:12px}
   .tl-rail{position:relative;margin:8px 0 0 9px;padding-left:24px;border-left:2px solid var(--line)}
@@ -229,13 +231,13 @@
   .tl-detail{color:var(--muted);font-size:13px;line-height:1.45}
   /* the bar that stays in view: the way back to the first page, and where you are */
   .col{min-width:0}
-  .bar{position:sticky;top:0;z-index:30;display:flex;gap:8px 14px;align-items:center;min-height:50px;padding:4px 40px;
-    background:var(--ink2);border-bottom:1px solid var(--line);font-size:13px}
+  .bar{position:sticky;top:0;z-index:30;display:flex;gap:8px 14px;align-items:center;min-height:56px;padding:6px 40px;
+    background:var(--ink2);border-bottom:1px solid var(--line);font-size:13.5px}
   .bar button{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;min-height:40px;padding:0 13px;
     border:1px solid var(--line);border-radius:8px;background:var(--ink);color:var(--text-strong);font-weight:600;white-space:nowrap}
   .bar button:hover{border-color:var(--ember);color:var(--ember)}
   .bar button:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
-  .bar .where{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+  .bar .where{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-strong);font-weight:600}
   #menubtn{display:none}
   /* a narrow screen: the page first, the sidebar behind a Menu button, and wide tables that slide by themselves */
   @media(max-width:820px){
@@ -249,24 +251,27 @@
     aside{display:none}
     .menu-open{overflow:hidden}
     .menu-open .bar{position:fixed;left:0;right:0}
-    .menu-open aside{display:block;position:fixed;inset:50px 0 0 0;height:auto;z-index:29;overflow-y:auto;overscroll-behavior:contain;
-      background:var(--ink);padding:16px 18px 60px}
-    .menu-open .brand,.menu-open .meta{display:none}
-    .menu-open .theme-btn{margin:16px 0}
+    .menu-open aside{display:block;position:fixed;inset:56px 0 0 0;height:auto;z-index:29;overflow-y:auto;overscroll-behavior:contain;
+      background:var(--ink);padding:10px 8px 60px}
+    .menu-open .brand{display:none}
+    .meta{padding:9px 22px;gap:5px 16px}
+    .bar .theme-btn{display:none} .menu-open .bar .theme-btn{display:inline-flex;margin-left:auto} .menu-open .bar .where{display:none}
+    thead th{position:static}
+    nav button{padding:11px 12px;font-size:15px}
+    .tiles{grid-template-columns:1fr 1fr;gap:9px} .tile{padding:11px 13px 12px} .tile .n{font-size:19px}
+    .vhead h1{font-size:23px} .callout.lead{padding:15px 17px 17px} .callout.lead p{font-size:17px}
   }
   /* theme switch */
-  .theme-btn{all:unset;cursor:pointer;font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--muted);
-    border:1px solid var(--line);border-radius:8px;padding:6px 10px;text-align:center}
-  .theme-btn:hover{color:var(--text);border-color:var(--ember)}
+  .bar .theme-btn{font-weight:400;color:var(--muted);font-size:13px}
   .custody.warn{background:var(--med-bg);color:var(--med-fg)}
 
   /* campaign: host list in the sidebar, host cards, graph */
-  .htag{margin-left:auto;font-family:var(--mono);font-size:9px;letter-spacing:.06em;text-transform:uppercase;
-    padding:1px 6px;border-radius:5px;background:var(--low-bg);color:var(--low-fg)}
+  .htag{margin-left:auto;font-size:11px;font-weight:600;padding:1px 7px;border-radius:5px;background:var(--low-bg);color:var(--low-fg)}
+  .htag::first-letter{text-transform:uppercase}
   .htag.entry,.htag.foothold{background:var(--hi-bg);color:var(--hi-fg)}
   .htag.reached,.htag.compromised{background:var(--med-bg);color:var(--med-fg)}
   .htag.no{background:var(--ink2);color:var(--muted)}
-  nav button.back-btn{border:1px solid var(--line);color:var(--text)}
+  nav button.back-btn{border:1px solid var(--line);background:var(--panel);color:var(--text-strong);font-weight:600}
   .card.graph{padding:8px;margin-bottom:6px}
   svg.cgraph{width:100%;height:auto;display:block}
   .node rect{fill:var(--panel);stroke:var(--line);stroke-width:1.5}
@@ -276,7 +281,7 @@
   .ntag{fill:var(--ember);font-family:var(--mono);font-size:9px;letter-spacing:.14em;text-transform:uppercase;text-anchor:middle}
   .elabel{fill:var(--gold);font-family:var(--mono);font-size:10px;text-anchor:middle}
   .elabel.shared{fill:var(--gold)} .elabel.off{fill:var(--faint)}
-  .legend{font-family:var(--mono);font-size:10.5px;color:var(--faint);display:flex;flex-wrap:wrap;gap:18px;margin:0 0 6px}
+  .legend{font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px 20px;margin:8px 0 6px}
   .legend .l-pivot{color:var(--ember)} .legend .l-off{color:var(--faint)} .legend .l-shared{color:var(--gold)}
   /* interactive network graph screen */
   .glayout{display:grid;grid-template-columns:1fr 300px;gap:16px;align-items:start}
@@ -299,23 +304,23 @@
   .ggraph .gioc.corrob circle{stroke-width:3}
   .ggraph .gioc text{fill:var(--text);font-family:var(--mono);font-size:10px;text-anchor:middle}
   .ggraph .gnode.sel rect,.ggraph .gnode.sel circle{stroke:var(--teal);stroke-width:3}
-  .gside{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:14px 16px;position:sticky;top:12px}
-  .gside .ghead{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ember);margin:0 0 4px;word-break:break-word}
+  .gside{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:14px 16px;position:sticky;top:72px}
+  .gside .ghead{font-size:14px;font-weight:600;color:var(--ember);margin:0 0 4px;word-break:break-word}
   .gside .gsub{font-family:var(--mono);font-size:10px;color:var(--faint);margin:0 0 10px}
   .gside .gempty{color:var(--faint);font-size:12.5px;line-height:1.6}
-  .gside .gk{font-family:var(--mono);font-size:10px;color:var(--faint);letter-spacing:.04em;text-transform:uppercase;margin:12px 0 3px}
+  .gside .gk{font-size:12.5px;color:var(--faint);margin:12px 0 3px}
   .gside .gv{font-size:13px;word-break:break-word}
   .gside .gorigin{border-left:2px solid var(--gold);padding:2px 0 2px 9px;margin:5px 0;font-size:12px;color:var(--muted);line-height:1.5}
   .gside .gp{font-family:var(--mono);font-size:10.5px;color:var(--faint);word-break:break-word;margin:3px 0}
   .gside .gcorr{display:inline-block;font-family:var(--mono);font-size:10px;color:var(--gold);border:1px solid var(--ember-line);border-radius:999px;padding:2px 8px;margin-top:6px}
-  .glegend{font-family:var(--mono);font-size:10.5px;color:var(--faint);display:flex;flex-wrap:wrap;gap:16px;margin:12px 2px 0;align-items:center}
+  .glegend{font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px 16px;margin:12px 2px 0;align-items:center}
   .glegend .sw{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:middle;margin-right:5px;border:1.5px solid currentColor;background:currentColor;opacity:.85}
   .glegend .ln{display:inline-block;width:18px;height:0;border-top:2px solid currentColor;vertical-align:middle;margin-right:5px}
   .hgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
   .hcard{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:var(--panel);
     display:flex;flex-direction:column;gap:6px}
   .hc-top{display:flex;align-items:center;gap:8px}
-  .hc-name{font-family:var(--mono);font-weight:700;font-size:14px;color:var(--text-strong)}
+  .hc-name{font-weight:600;font-size:15px;color:var(--text-strong)}
   .hc-ip{font-family:var(--mono);font-size:11px;color:var(--faint)}
   .hc-how{font-size:12.5px;color:var(--ember);font-weight:600}
   .hc-rc{font-size:12.5px;color:var(--text-soft);line-height:1.45}
@@ -324,15 +329,14 @@
   .hc-open{all:unset;cursor:pointer;margin-top:auto;padding-top:4px;font-size:12.5px;font-weight:600;color:var(--ember)}
 
   /* campaign: attack path, leads, timeline */
-  .hopmeta{font-family:var(--mono);font-size:11px;color:var(--gold);margin-top:3px}
-  .hopmethod{font-family:var(--mono);font-size:12.5px;font-weight:600;color:var(--ember);margin-top:3px}
+  .hopmeta{font-size:13px;color:var(--gold);margin-top:3px}
+  .hopmethod{font-size:13.5px;font-weight:600;color:var(--ember);margin-top:3px}
   .hopmethod.none{color:var(--faint);font-weight:400}
   ul.corr{margin:8px 0 6px;padding-left:18px;font-size:12.5px;color:var(--text-soft);line-height:1.5}
   ul.corr li{margin:6px 0} ul.corr .fp{margin-top:2px}
-  .subnote{color:var(--muted);font-size:12.5px;margin:-6px 0 12px;max-width:72ch}
-  .step .fp,ul.corr .fp{font-family:var(--mono);font-size:10.5px;color:var(--faint);margin-top:4px;
-    word-break:break-word;line-height:1.5}
-  .step .fp::before,ul.corr .fp::before{content:"provenance ";color:var(--ember);letter-spacing:.06em}
+  .subnote{color:var(--muted);font-size:13px;line-height:1.6;margin:-4px 0 12px;max-width:100ch}
+  .step .fp,ul.corr .fp{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:4px;word-break:break-word;line-height:1.5}
+  .step .fp::before,ul.corr .fp::before{content:"Record";color:var(--ember);font-family:var(--sans);font-weight:600;margin-right:8px}
   .hostclock{font-size:10px;color:var(--faint);margin-top:2px}
   .hostname{color:var(--ember);font-weight:600}
   table.tl-table{table-layout:fixed}
@@ -351,13 +355,11 @@
 <div class="app">
   <aside>
     <div class="brand">
-      <span class="mark">AIRGAP · DFIR</span>
-      <h1>Forensic Analyst</h1>
+      <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M27.5 12.2A12.2 12.2 0 1 0 27.5 19.8"/><circle cx="15" cy="16" r="5.2"/><path d="m19 20 4.2 4.2"/></svg>
+      <div><h1>Forensic Analyst</h1><span class="mark">Air-gapped incident response</span></div>
     </div>
-    <div class="meta" id="meta"></div>
-    <nav id="nav"></nav>
-    <button class="theme-btn" id="themebtn" onclick="toggleTheme()">Dark theme</button>
-    <div class="egress"><span class="led"></span> runs locally · no egress</div>
+    <nav id="nav" aria-label="Pages"></nav>
+    <div class="egress"><span class="led"></span> Runs locally, sends nothing out</div>
   </aside>
   <div class="col">
     <div class="bar">
@@ -365,7 +367,9 @@
       <button id="homebtn" onclick="goHome()">Main screen</button>
       <span class="where" id="where" aria-live="polite"></span>
       <button id="runchip" onclick="openRun()" hidden></button>
+      <button class="theme-btn" id="themebtn" onclick="toggleTheme()">Dark theme</button>
     </div>
+    <div class="meta" id="meta"></div>
     <main id="main"></main>
   </div>
 </div>
@@ -379,7 +383,7 @@ const isExternal = r => { const h=remoteHost(r).trim(); return h && !PRIVATE.tes
 
 let CASE=null, CAMP=null, MODE="host", HOSTVIEW="";
 const NAV_GROUPS=[
-  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware back half"],["memory","Memory"],["journal","File system journal"],["hunt","Hunt without intel"],["ask","Ask the analyst"]]],
+  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware"],["memory","Memory"],["journal","File system journal"],["hunt","Hunt without intel"],["ask","Ask the analyst"]]],
   ["Artifacts",[["processes","Processes"],["network","Network"],["persistence","Persistence"],["events","Events"],
     ["logons","Logons"],["accounts","Accounts"],["programs","Programs"],["execution","Execution evidence"],["prefetch","Prefetch"],["shimcache","Shimcache"],
     ["amcache","Amcache"],["srum","SRUM traffic"],
@@ -387,9 +391,11 @@ const NAV_GROUPS=[
     ["services_inst","Service installs"],["tasks_inst","Scheduled tasks"],["creds","Explicit credentials"]]]
 ];
 const CAMP_NAV=[
-  ["Campaign",[["c_overview","Overview"],["c_findings","Findings and advice"],["c_path","Attack path"],["c_graph","Network graph"],["c_leads","Leads & attempts"],
-    ["c_timeline","Unified timeline"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_hunt","Hunt without intel"],["c_targets","Hosts to collect"],["c_attack","ATT&CK rollup"],
-    ["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_vcenter","vCenter Server"],["c_clocks","Host clocks"],["c_coverage","Collection coverage"],["c_custody","Chain of custody"],["c_ask","Ask the case"]]]
+  ["Case",[["c_overview","Overview"],["c_findings","Findings and advice"],["c_path","Attack path"],["c_graph","Network graph"],["c_timeline","Timeline"],["c_attack","ATT&CK"],["c_ask","Ask the case"]]],
+  ["Hosts",null],
+  ["Investigate",[["c_leads","Leads and attempts"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_hunt","Hunt without intel"],["c_targets","Hosts to collect"]]],
+  ["Other systems",[["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_vcenter","vCenter Server"]]],
+  ["Evidence",[["c_coverage","Collection coverage"],["c_clocks","Host clocks"],["c_custody","Chain of custody"]]]
 ];
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
   "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds","journal"];
@@ -469,39 +475,33 @@ function renderCampaignMeta(){
   const c=CAMP, ok=c.custody.every(x=>x.ok)&&!c.rejected.length;
   const rows=[["Case",c.case_id],["Hosts",c.host_count],["Entry",(c.hosts.some(h=>h.compromised)&&c.entry_host)||"—"],["Confidence",c.confidence]];
   let html=rows.map(([k,v])=>`<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("");
-  html+=`<div class="custody ${ok?"ok":"bad"}">${ok?"✓ every package verified":"✗ "+c.rejected.length+" package(s) rejected"}</div>`;
+  html+=`<div class="custody ${ok?"ok":"bad"}">${ok?"✓ Every package verified":"✗ "+c.rejected.length+" package(s) rejected"}</div>`;
   if((c.clock||{}).corrected&&c.clock.corrected.length){
-    html+=`<div class="custody warn">⏱ clock corrected: ${esc(c.clock.corrected.join(", "))}</div>`;
+    html+=`<div class="custody warn">⏱ Clock corrected: ${esc(c.clock.corrected.join(", "))}</div>`;
   }
   $("#meta").innerHTML=html;
 }
 function renderCampaignNav(){
-  const groups=CAMP_NAV.map(([group,items])=>
-    `<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
-    items.map(([id,label])=>
-      `<button data-v="${id}" class="${id==='c_ask'?'ask-btn':''}" onclick="show('${id}')"><span class="dot"></span>${esc(label)}</button>`).join("")+
-    `</div>`).join("");
-  const hosts=`<div class="navgroup"><div class="navhead">Hosts</div>`+attackOrder().map(h=>
-    `<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)"><span class="dot"></span>${esc(h.host)}`+
-    `<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("")+`</div>`;
-  $("#nav").innerHTML=groups+hosts;
+  const hosts=attackOrder().map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("");
+  $("#nav").innerHTML=CAMP_NAV.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
+    (items?items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join(""):hosts)+`</div>`).join("");
 }
 function renderMeta(){
   const m=CASE.manifest, c=CASE.custody;
   const rows=[["Host",CASE.host]];
   if(m){ rows.push(["Case",m.case_id],["Operator",m.operator],["Profile",m.profile]); }
   let html=rows.map(([k,v])=>`<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("");
-  if(c){ html+=`<div class="custody ${c.ok?"ok":"bad"}">${c.ok?"✓ chain-of-custody verified":"✗ integrity failure"}</div>`; }
-  if(m && m.warnings && m.warnings.length){ html+=`<div class="custody bad">⚠ ${m.warnings.length} collection warning(s) — see Root cause</div>`; }
-  if(CASE.corrected){ html+=`<div class="custody warn">⏱ times on the case clock</div>`; }
+  if(c){ html+=`<div class="custody ${c.ok?"ok":"bad"}">${c.ok?"✓ Chain of custody verified":"✗ Integrity failure"}</div>`; }
+  if(m && m.warnings && m.warnings.length){ html+=`<div class="custody bad">⚠ ${m.warnings.length} collection warning(s), see Root cause</div>`; }
+  if(CASE.corrected){ html+=`<div class="custody warn">⏱ Times on the case clock</div>`; }
   $("#meta").innerHTML=html;
 }
 function renderNav(){
-  const back=MODE==="case"?`<div class="navgroup"><button class="back-btn" onclick="campaignHome('c_overview')">← Campaign</button></div>`:"";
+  const back=MODE==="case"?`<div class="navgroup"><button class="back-btn" onclick="campaignHome('c_overview')">← Back to the case</button></div>`:"";
   $("#nav").innerHTML=back+NAV_GROUPS.map(([group,items])=>
     `<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
     items.map(([id,label])=>
-      `<button data-v="${id}" class="${id==='ask'?'ask-btn':''}" onclick="show('${id}')"><span class="dot"></span>${esc(label)}</button>`).join("")+
+      `<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join("")+
     `</div>`).join("");
 }
 function show(id){
@@ -570,7 +570,7 @@ function huntHtml(s){
     ${[["Value",i.value],["This host",i.own],["Its peers",i.peers]].filter(x=>x[1]).map(x=>`<span class="chip">${x[0]}: ${esc(x[1])}</span>`).join("")}
     ${i.evidence.slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}<div class="fr">${esc(i.caveat)} To settle it: ${esc(i.needs.join("; "))}.</div></div>`;
   return `<div class="callout"><span class="lab">Read this first</span><p>Leads only: nothing here changes a conclusion. ${s.notes.map(esc).join("<br>")}</p></div>
-    ${s.items.map(item).join("")||`<div class="dnone">\u2014 ${esc(s.quiet||"Nothing could be judged.")}</div>`}
+    ${s.items.map(item).join("")||`<div class="dnone">${esc(s.quiet||"Nothing could be judged.")}</div>`}
     <h2 class="sec">What each host could show</h2><ul class="list">${s.reach.map(r=>`<li>${esc(r.text)}</li>`).join("")}</ul>
     <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
 }
@@ -694,7 +694,7 @@ async function wireTargets(){
   const item=(t,n)=>`<div class="find"><div class="ft"><b>${n+1}. ${esc(t.target)}</b> ${t.is_address?"no name known":esc(t.addresses.join(", "))}</div>
     <div class="fr">${esc(t.why[0].toUpperCase()+t.why.slice(1))}. ${t.count} record(s), named by ${esc(t.named_by.join(", "))}.</div>${t.records.slice(0,4).map(rec).join("")}</div>`;
   box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>Machines the records name that have no package. Places to look, not compromised hosts. ${s.notes.map(esc).join("<br>")}</p></div>
-    ${s.items.slice(0,300).map(item).join("")||`<div class="dnone">\u2014 ${esc(s.quiet)}</div>`}${s.items.length>300?`<p>${s.items.length-300} more: afa targets writes them all.</p>`:""}
+    ${s.items.slice(0,300).map(item).join("")||`<div class="dnone">${esc(s.quiet)}</div>`}${s.items.length>300?`<p>${s.items.length-300} more: afa targets writes them all.</p>`:""}
     ${s.outside.length?`<h2 class="sec">Outside the network, so not targets</h2><ul class="list">${s.outside.slice(0,100).map(o=>`<li>${esc(o.address)}${o.names.length?` (called itself ${esc(o.names.join(", "))})`:""}: ${o.count} record(s)</li>`).join("")}</ul>${s.outside.length>100?`<p>${s.outside.length-100} more are not shown.</p>`:""}`:""}
     ${s.unusable.length?`<h2 class="sec">Written names that are no valid machine name, left out</h2><ul class="list">${s.unusable.slice(0,100).map(u=>`<li>${esc(u.written)}: ${u.count} record(s)</li>`).join("")}</ul>`:""}
     <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
@@ -710,7 +710,7 @@ async function wireFindings(){
     ${f.review.reason?`<div class="fr">Reviewer: ${esc(f.review.reason)}</div>`:""}${f.evidence.slice(0,40).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}${f.records>40?`<div class="fr">${f.records-40} more: afa engage findings --show ${esc(f.id)}</div>`:""}${f.needs.length?`<div class="fr">To settle it: ${esc(f.needs.join("; "))}.</div>`:""}</details>`;
   const step=x=>`<div class="find"><div class="ft"><b>${x.n}. ${esc(x.do)}</b></div><div class="fr">${esc(x.why)}${x.care?` Take care: ${esc(x.care)}`:""}</div><div class="fp">${esc(x.when)}. Rests on ${esc(x.findings.join(", "))}</div></div>`;
   const row=x=>`<li><b>${esc(x.value)}</b> (${esc(x.type)})${x.held?`: ${esc(x.held.join("; "))}`:""}</li>`;
-  const part=(t,rows)=>`<h2 class="sec">${t}</h2>${rows.map(item).join("")||`<div class="dnone">\u2014 none</div>`}`;
+  const part=(t,rows)=>`<h2 class="sec">${t}</h2>${rows.map(item).join("")||`<div class="dnone">none</div>`}`;
   box.innerHTML=`${g.problems.length?`<div class="callout"><span class="lab">Check failed</span><p>The list of reviews was changed after it was written: ${esc(g.problems.join("; "))}</p></div>`:""}
     <div class="callout"><span class="lab">Read this first</span><p>${g.findings} finding(s) and ${g.leads} lead(s), ${g.to_review} still to review. A finding is something the records show. A lead also fits everyday work. A review stands beside a finding and never changes it: record one with <b>afa engage review</b>${s.engagement?"":", and open the console with --engagement to see it here"}. ${esc(g.not_here)}</p></div>
     ${part("Findings",live.filter(f=>f.level==="finding"))}${part("Leads",live.filter(f=>f.level==="lead"))}${g.set_aside?part("Set aside after a review",g.items.filter(f=>f.set_aside)):""}
@@ -728,7 +728,7 @@ async function wireRare(){
     ${r.evidence.map(e=>`<div class="fp">${esc(e.host)} ${esc(e.file)}: ${esc(e.runs)}</div>`+e.records.map(x=>`<div class="fp">${esc(x)}</div>`).join("")).join("")}
     <div class="fr">${r.same_file.length?`The same file is also a rare ${esc(r.same_file.join(" and "))} here. `:""}To settle it: ${esc(r.needs.join("; "))}.</div></div>`;
   box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>${s.notes.map(esc).join("<br>")}</p></div><div>${scope}</div>
-    <h2 class="sec">Rare</h2>${s.items.map(item).join("")||`<div class="dnone">\u2014 ${esc(s.quiet)}</div>`}
+    <h2 class="sec">Rare</h2>${s.items.map(item).join("")||`<div class="dnone">${esc(s.quiet)}</div>`}
     ${s.apart.length?`<h2 class="sec">Not compared, listed apart</h2><p class="subnote">Only on hosts outside every count. Check them by hand.</p>${s.apart.map(r=>`<div class="find"><div class="ft"><b>${esc(r.kind)} ${esc(r.name)}</b></div><div class="fr">${esc(r.why)}</div><div class="fp">${esc(r.runs)}</div></div>`).join("")}`:""}
     <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
 }
@@ -862,10 +862,10 @@ async function wireGraph(){
 
 // a host outside Windows, from its own logs: ESXi and Linux share one screen
 function hostLogs(v,title,none,from){
-    if(!v) return `<p class="vhead">${title}</p><div class="dnone">\u2014 ${esc(none)}</div>`;
+    if(!v) return `<header class="vhead"><h1>${title}</h1></header><div class="dnone">${esc(none)}</div>`;
     const hosts=(v.hosts||[]).map(h=>{
       const act=[...(h.findings||[]),...(h.leads||[])].map(x=>`<div class="find"><div class="ft"><span class="tag ${x.level==="finding"?"ext":"susp"}">${esc(x.level)}${x.technique?" "+esc(x.technique):""}</span> ${esc(x.statement)}</div>
-        <div class="fr">${esc(x.ts||"no usable time")}. ${esc(x.caveat||"")} ${(x.needs||[]).length?`Needs: ${esc(x.needs.join(", "))}.`:""}</div>${(x.evidence||[]).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")||`<div class="dnone">\u2014 ${esc(h.quiet!==undefined?h.quiet:"none of the acts AFA looks for is in these logs")}</div>`;
+        <div class="fr">${esc(x.ts||"no usable time")}. ${esc(x.caveat||"")} ${(x.needs||[]).length?`Needs: ${esc(x.needs.join(", "))}.`:""}</div>${(x.evidence||[]).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")||`<div class="dnone">${esc(h.quiet!==undefined?h.quiet:"none of the acts AFA looks for is in these logs")}</div>`;
       const row=(x,ok)=>`<tr><td>${ok?"accepted":"rejected"}</td><td>${esc(ok?x.user:x.user_count?x.user_count+" user(s)":"names left out")}</td><td>${esc(x.how)}</td><td>${esc(x.ip||"not recorded")}${(x.from||[]).length?`<br>${esc(x.from.join("; "))}`:""}</td><td>${esc(x.count)}</td><td>${esc(x.first)}</td><td>${esc(x.source)}</td></tr>`;
       const logins=[...(h.logins||[]).slice(0,100).map(x=>row(x,true)),...(h.rejected||[]).slice(0,20).map(x=>row(x,false))].join("");
       const cmds=(h.commands||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.user)}</td><td>${esc(c.text)}</td><td>${esc(c.does)}</td><td>${esc(c.source)}</td></tr>`).join("");
@@ -875,7 +875,7 @@ function hostLogs(v,title,none,from){
         ${cmds?`<table><thead><tr><th>Time</th><th>User</th><th>Command (${esc((h.commands||[]).length)} of ${esc(h.command_count)})</th><th>What it does</th><th>Source</th></tr></thead><tbody>${cmds}</tbody></table>`:""}
         ${(h.changes||[]).length||(h.keys||[]).length?`<table><thead><tr><th>Account changes and keys</th><th></th><th>Source</th></tr></thead><tbody>${(h.changes||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.text)}</td><td>${esc(c.source)}</td></tr>`).join("")}${(h.keys||[]).map(c=>`<tr><td>key</td><td>${esc(c.key)} opens ${esc(c.user||"an account not named")}</td><td>${esc(c.source)}</td></tr>`).join("")}</tbody></table>`:""}
         <p class="subnote" style="margin-top:14px">${esc(Object.entries(h.reach||{}).map(([k,x])=>`${title==="ESXi hosts"?k+".log":k} ${x[0]} to ${x[1]}`).join("; "))}. ${esc((h.notes||[]).join(" "))}</p>`;}).join("");
-    return `<p class="vhead">${title}, ${from}</p>${hosts}<p class="subnote" style="margin-top:14px">${esc((v.limits||[]).join(" "))}</p>`;
+    return `<header class="vhead"><h1>${title}, ${from}</h1></header>${hosts}<p class="subnote" style="margin-top:14px">${esc((v.limits||[]).join(" "))}</p>`;
   }
 
 const RENDER={
@@ -892,22 +892,22 @@ const RENDER={
   logons(){ return table("Remote logons to this host (4624 type 3/10)",CASE.artifacts.logons,
     [["ts","Time"],["account","Account"],["domain","Domain"],["logon_type","Type"],["auth_package","Auth"],["src_host","From"],["src_ip","Source IP"]],
     r=> r.scope==="local"?`<span class="tag susp">local account (T1078.003)</span>`:(r.scope==="domain"?`<span class="tag ext">domain account (T1078.002)</span>`:"")); },
-  hunt(){ return `<p class="vhead">Hunt without intel \u2014 this host against its own history</p>${CASE.hunt?huntHtml(CASE.hunt):""}`; },
+  hunt(){ return `<header class="vhead"><h1>Hunt without intel</h1><p>this host against its own history</p></header>${CASE.hunt?huntHtml(CASE.hunt):""}`; },
   ransomware(){
     const b=CASE.back_half||{};
     const lim=(l)=>(l||[]).length?`<p class="subnote">What this could not show: ${esc(l.map(x=>x.replace(/\.$/,"")).join("; "))}.</p>`:"";
-    const rows=(l)=>(l||[]).map(i=>`<div class="find"><div class="ft"><b>${esc(i.ts)}</b> <span class="tag ${i.level==="finding"?"susp":"ext"}">${esc(i.level)}</span> ${esc(i.statement)}</div><div class="fr">${esc(i.caveat||"")}${(i.needs||[]).length?" It still needs: "+esc(i.needs.join("; "))+".":""}</div>${[...(i.evidence||[]),...(i.support||[])].slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}${(i.notes||[]).filter(n=>n&&n.text).slice(0,1).map(n=>`<div class="fp">${esc(n.name)}: ${esc(n.text)}</div>`).join("")}</div>`).join("")||`<div class="dnone">\u2014 nothing found in what was collected</div>`;
+    const rows=(l)=>(l||[]).map(i=>`<div class="find"><div class="ft"><b>${esc(i.ts)}</b> <span class="tag ${i.level==="finding"?"ext":"susp"}">${esc(i.level)}</span> ${esc(i.statement)}</div><div class="fr">${esc(i.caveat||"")}${(i.needs||[]).length?" It still needs: "+esc(i.needs.join("; "))+".":""}</div>${[...(i.evidence||[]),...(i.support||[])].slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}${(i.notes||[]).filter(n=>n&&n.text).slice(0,1).map(n=>`<div class="fp">${esc(n.name)}: ${esc(n.text)}</div>`).join("")}</div>`).join("")||`<div class="dnone">nothing found in what was collected</div>`;
     const e=b.escalation||{}, x=b.exfil||{}, c=b.encryption||{}, t=b.toolkit||{};
-    return `<p class="vhead">Ransomware back half \u2014 findings and leads, each with its record</p>
+    return `<header class="vhead"><h1>Ransomware</h1><p>findings and leads, each with its record</p></header>
       <h2 class="sec">Privilege escalation</h2>${rows(e.items)}${lim(e.limits)}
       <h2 class="sec">Staging and exfiltration</h2>${rows(x.items)}
       ${(x.sent||[]).map(u=>`<div class="find"><div class="ft"><b>${esc(u.program)}</b> sent ${esc((+u.bytes_sent).toLocaleString("en-US"))} bytes as ${esc(u.account)}</div><div class="fr">${esc(u.first)} to ${esc(u.last)}. ${esc(x.srum_limits)}</div></div>`).join("")}
       ${(x.remotes||[]).map(r=>`<div class="find"><div class="ft"><b>${esc(r.tool)} \u201c${esc(r.name)}\u201d</b> ${esc([r.type,r.host,r.user].filter(Boolean).join(" \u00b7 "))}</div><div class="fr">${r.secrets_present.length?"A stored secret was present. Its value was not collected.":""}</div><div class="fp">${esc(r.source)}</div></div>`).join("")}${lim(x.limits)}
       <h2 class="sec">Encryption</h2>${rows(c.items)}${lim(c.limits)}
-      <h2 class="sec">Tools</h2><p class="subnote">${esc(t.dual_use||"")}</p>${(t.items||[]).map(i=>`<div class="find"><div class="ft"><b>${esc(i.tool)}</b> <span class="tag ext">${esc(i.state)}</span> ${esc(i.path||i.file)}</div><div class="fr">${esc((i.notes||[]).join("; "))}</div><div class="fp">${esc(i.sha256||i.sha1||"")}</div></div>`).join("")||`<div class="dnone">\u2014 none found</div>`}`; },
+      <h2 class="sec">Tools</h2><p class="subnote">${esc(t.dual_use||"")}</p>${(t.items||[]).map(i=>`<div class="find"><div class="ft"><b>${esc(i.tool)}</b> <span class="tag ext">${esc(i.state)}</span> ${esc(i.path||i.file)}</div><div class="fr">${esc((i.notes||[]).join("; "))}</div><div class="fp">${esc(i.sha256||i.sha1||"")}</div></div>`).join("")||`<div class="dnone">none found</div>`}`; },
   journal(){
     const j=CASE.journal||{}, f=j.file||{};
-    if(!j.present) return `<p class="vhead">File system journal</p><div class="dnone">\u2014 ${esc(j.note||"")}</div>`;
+    if(!j.present) return `<header class="vhead"><h1>File system journal</h1></header><div class="dnone">${esc(j.note||"")}</div>`;
     const rows=[].concat((j.deletions||[]).map(x=>({...x,what:"deleted"})),(j.renames||[]).map(x=>({...x,what:"renamed"})),(j.creations||[]).map(x=>({...x,what:"new"})),
       (j.mft_rows||[]).map(x=>({...x,ts:"",what:(x.deleted?"deleted at an unknown time ($MFT record left)":"on disk ($MFT)")+", created "+(x.created||"at an unknown time")}))).map(x=>({...x,path:x.new_path?`${x.path} \u2192 ${x.new_path}`:x.path}));
     const big=(j.appended||[]).filter(a=>a.count>=100&&a.extension!=="*");
@@ -917,35 +917,39 @@ const RENDER={
       +table("Programs and archives in places users can write, and event logs",rows,[["ts","Time"],["what","What happened"],["path","Path"],["source","Source"]]); },
   memory(){
     const m=CASE.memory||{}, v=m.live||{}, k=m.image||{};
-    const rows=(l)=>(l||[]).map(i=>`<div class="find"><div class="ft"><span class="tag ${i.level==="finding"?"susp":"ext"}">${esc(i.level)}</span> ${esc(i.statement)}</div><div class="fr">${esc(i.caveat||"")}${(i.needs||[]).length?" It still needs: "+esc(i.needs.join("; "))+".":""}</div>${[...(i.evidence||[]),...(i.support||[])].slice(0,8).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("");
+    const rows=(l)=>(l||[]).map(i=>`<div class="find"><div class="ft"><span class="tag ${i.level==="finding"?"ext":"susp"}">${esc(i.level)}</span> ${esc(i.statement)}</div><div class="fr">${esc(i.caveat||"")}${(i.needs||[]).length?" It still needs: "+esc(i.needs.join("; "))+".":""}</div>${[...(i.evidence||[]),...(i.support||[])].slice(0,8).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("");
     const lim=(l)=>(l||[]).length?`<p class="subnote" style="margin-top:14px">What this cannot show: ${esc(l.join(" "))}</p>`:"";
     const live=v.present?`<div class="callout"><span class="lab">How it was read</span><p>${esc(v.note)} ${esc(v.quiet)}</p></div>${rows(v.items)}
       ${(v.engines||[]).length?`<h3 class="sec">Not judged: programs with an engine that compiles code</h3><p class="subnote">Such memory is usual in them. A program that does not belong on this list is worth a look.</p><table><thead><tr><th>Process</th><th>Engine</th><th>Regions</th></tr></thead><tbody>${v.engines.map(e=>`<tr><td>${esc(e.process)}</td><td>${esc(e.engine)}</td><td>${esc(e.regions)}</td></tr>`).join("")}</tbody></table>`:""}
       ${(v.holders||[]).length?`<h3 class="sec">Who held a handle to LSASS</h3><table><thead><tr><th>Process</th><th>Path</th><th>Access</th><th></th></tr></thead><tbody>${v.holders.map(h=>`<tr><td>${esc(h.process)} (${esc(h.pid)})</td><td>${esc(h.path)}</td><td>${esc(h.access.join(", "))}</td><td>${h.can_read?(h.usual?`<span class="tag ok">usual</span>`:`<span class="tag ext">${esc(h.rights)}</span>`):""}</td></tr>`).join("")}</tbody></table>`:""}${lim(v.limits)}`
-      :`<div class="dnone">\u2014 ${esc(v.note||"")}</div>`;
+      :`<div class="dnone">${esc(v.note||"")}</div>`;
     const c=m.code||{}, a=m.lsa||{};
     const code=c.present?`<div class="callout"><span class="lab">How it was read</span><p>${esc(c.note)} ${esc(c.quiet)}</p></div>${rows(c.items)}
       ${(c.starts||[]).length?`<h3 class="sec">What the code at each unexplained thread start looks like</h3><table><thead><tr><th>Process</th><th>Thread</th><th>Start</th><th>What is there</th></tr></thead><tbody>${c.starts.map(t=>`<tr><td>${esc(t.process)}</td><td>${esc(t.tid)}</td><td>${esc(t.start)}</td><td>${esc(t.looks)}${t.reads_process_block?", and asks for the list of loaded files":""}</td></tr>`).join("")}</tbody></table>`:""}${lim(c.limits)}`
-      :`<div class="dnone">\u2014 ${esc(c.note||"")}</div>`;
+      :`<div class="dnone">${esc(c.note||"")}</div>`;
     const lsa=a.present?`<div class="callout"><span class="lab">Packages</span><p>${esc(a.note)} ${esc(a.quiet)}</p></div>${rows(a.items)}<table><thead><tr><th>Package</th><th>List</th><th>File</th><th>Signature</th></tr></thead><tbody>${a.packages.map(p=>`<tr><td>${esc(p.name)}</td><td>${esc(p.list)}</td><td>${esc(p.path)}</td><td>${esc(p.signature||"none")}</td></tr>`).join("")}</tbody></table>${lim(a.limits)}`
-      :`<div class="dnone">\u2014 ${esc(a.note||"")}</div>`;
+      :`<div class="dnone">${esc(a.note||"")}</div>`;
     const image=k.present?`<div class="callout"><span class="lab">Which host</span><p>${esc((k.same_host||{}).text||"")} ${esc(k.note)} ${esc(k.quiet)}</p></div>${rows(k.items)}
       ${(k.connections||[]).length?`<h3 class="sec">Connections to outside addresses</h3><table><thead><tr><th>Created</th><th>Process</th><th>Remote</th><th>State</th><th>Source</th></tr></thead><tbody>${k.connections.map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.process)} (${esc(c.pid)})</td><td>${esc(c.remote)}</td><td>${esc(c.state)}</td><td>${esc(c.source)}</td></tr>`).join("")}</tbody></table>`:""}
       ${(k.files||[]).map(f=>`<div class="fp">${esc(f.name)} SHA-256 ${esc(f.sha256)} ${esc(f.error)}</div>`).join("")}${lim(k.limits)}`
-      :`<div class="dnone">\u2014 No Volatility output was given (afa gui --package &lt;package&gt; --vol &lt;files&gt;).</div>`;
+      :`<div class="dnone">No Volatility output was given (afa gui --package &lt;package&gt; --vol &lt;files&gt;).</div>`;
     const d=CASE.lsass||{}, w=m.volatile||{};
     const list=(t,rs,cols)=>(rs||[]).length?`<h3 class="sec">${t} (${rs.length})</h3><table><thead><tr>${cols.map(c=>`<th>${c[1]}</th>`).join("")}</tr></thead><tbody>${rs.slice(0,300).map(r=>`<tr>${cols.map(c=>`<td>${esc(r[c[0]])}</td>`).join("")}</tr>`).join("")}</tbody></table>${rs.length>300?`<p class="subnote">The first 300 are shown.</p>`:""}`:"";
     const gone=w.present?`<div class="callout"><span class="lab">How it was read</span><p>${esc(w.note)} ${esc(w.quiet)}</p></div>${rows(w.items)}
       ${list("File-share sessions",w.smb_sessions,[["client","From"],["user","Account"],["opens","Open files"],["seconds","Seconds"]])}${list("Files opened over the network",w.smb_open_files,[["client","From"],["user","Account"],["path","Path"]])}
       ${list("Logon sessions",w.logon_sessions,[["user","Account"],["logon_type","Type"],["created","Started"],["auth_package","Package"]])}${list("UDP endpoints",w.udp,[["local","Local"],["process","Process"],["pid","Number"]])}
       ${list("Addresses on the local network",w.neighbors,[["ip","Address"],["mac","Hardware address"],["state","State"]])}${list("Named pipes",(w.pipes||[]).map(p=>({p})),[["p","Name"]])}${lim(w.limits)}`
-      :`<div class="dnone">\u2014 ${esc(w.note||"")}</div>`;
-    const dump=`<div class="callout"><span class="lab">${esc(d.answer||"")}</span><p>${esc(d.text||"")}</p></div>${rows(d.items)}
+      :`<div class="dnone">${esc(w.note||"")}</div>`;
+    const dump=`<div class="callout lead"><span class="lab">${esc((d.answer||"").replace(/^./,x=>x.toUpperCase()))}</span><p>${esc(d.text||"")}</p></div>${rows(d.items)}
       ${(d.accounts_at_risk||[]).length?`<h3 class="sec">Accounts whose credentials LSASS may have held then: ${d.reset?"reset them":"check them, and reset them if the program that opened LSASS does not belong here"}</h3><table><thead><tr><th>Account</th><th>How it was there</th><th>Record</th></tr></thead><tbody>${d.accounts_at_risk.map(a=>`<tr><td>${esc(a.account)}</td><td>${esc(a.how.join(", "))}</td><td>${esc(a.evidence)}</td></tr>`).join("")}</tbody></table>`:""}
       ${(d.ordinary||[]).length?`<h3 class="sec">Opened LSASS as part of their job, not counted</h3><table><thead><tr><th>Program</th><th>Times</th><th>Why</th></tr></thead><tbody>${d.ordinary.map(o=>`<tr><td>${esc(o.path)}</td><td>${esc(o.count)}</td><td>${esc(o.why)}</td></tr>`).join("")}</tbody></table>`:""}
       ${(d.other_dumps||[]).length?`<h3 class="sec">Other memory dumps on disk</h3><table><thead><tr><th>File</th><th>What it is</th><th>Of</th><th>Written</th></tr></thead><tbody>${d.other_dumps.map(o=>`<tr><td>${esc(o.path)}</td><td>${esc(o.kind)}</td><td>${esc(o.of||o.note||"not known")}</td><td>${esc(o.written)}</td></tr>`).join("")}</tbody></table>`:""}
       <p class="subnote" style="margin-top:14px">${esc(d.note||"")}</p>${(d.protection||[]).length?`<p class="subnote">How LSASS was protected, which says what was possible: ${esc(d.protection.join(" "))}</p>`:""}${lim(d.limits)}`;
-    return `<p class="vhead">Memory \u2014 findings and leads; executable memory alone is never a finding</p>
+    const all=[...(d.items||[]),...(v.items||[]),...(c.items||[]),...(a.items||[]),...(w.items||[]),...(k.items||[])], found=all.filter(i=>i.level==="finding"), leads=all.filter(i=>i.level==="lead");
+    const tiles=tileRow([["Was LSASS dumped?",(d.answer||"not known").replace(/^./,x=>x.toUpperCase()),(d.accounts_at_risk||[]).length?`${d.accounts_at_risk.length} account(s) at risk`:""],["Findings",found.length,v.present?"what the records show":"without any memory evidence"],["Leads",leads.length,v.present?"to check, not proven":"without any memory evidence"],
+      ["Memory mapped",v.present?`${v.processes_read} of ${v.processes_listed}`:"No",v.present?"processes":"not collected yet"],["Memory read",c.present?`${c.processes_read} of ${c.processes_listed}`:"No",c.present?"processes":"not collected yet"]]);
+    return `<header class="vhead"><h1>Memory</h1><p>findings and leads; executable memory alone is never a finding</p></header>
+      ${tiles}${found.length?`<div class="callout"><span class="lab">What stands out</span>${found.map(i=>`<p>${esc(i.statement)}</p>`).join("")}</div>`:""}
       ${collectBox()}
       <h2 class="sec">Was LSASS dumped?</h2>${dump}
       <h2 class="sec">What a reboot erases</h2>${gone}
@@ -975,7 +979,7 @@ const RENDER={
     const srcRows=(src.items||[]).map(r=>`<tr><td>${esc(r.source)}</td><td>${esc(r.location)}</td><td><span class="tag ${cls[r.state]||"ext"}">${esc(r.state)}</span></td><td>${esc(r.count)}</td><td>${esc(r.detail)}</td></tr>`).join("");
     const srcTable=srcRows?`<h2 class="sec">What happened to each source</h2><p class="subnote">A source that was denied, locked, failed or only partly read is never a clean one.</p>
       <table><thead><tr><th>Source</th><th>Where</th><th>State</th><th>Rows</th><th>Detail</th></tr></thead><tbody>${srcRows}</tbody></table>`:"";
-    if(!cov.recorded) return `<p class="vhead">Collection coverage</p>${srcTable}<div class="dnone">— ${esc(cov.note||"coverage was not recorded for this package")}</div>`;
+    if(!cov.recorded) return `<header class="vhead"><h1>Collection coverage</h1></header>${srcTable}<div class="dnone">${esc(cov.note||"coverage was not recorded for this package")}</div>`;
     const w=cov.window||{};
     const rows=(cov.items||[]).map(r=>{
       const tag=r.error?`<span class="tag ext">error</span>`:(r.capped?`<span class="tag susp">capped</span>`:`<span class="tag ok">whole window</span>`);
@@ -983,7 +987,7 @@ const RENDER={
       return `<tr><td>${esc(r.event_id)}</td><td>${esc(r.log)}</td><td>${tag}</td><td>${back}</td><td>${r.kept}/${r.read}</td></tr>`;
     }).join("");
     const notes=(cov.notes||[]).map(n=>`<li>${esc(n)}</li>`).join("");
-    return `<p class="vhead">Collection coverage — how far back the event-log reading reached</p>
+    return `<header class="vhead"><h1>Collection coverage</h1><p>how far back the event-log reading reached</p></header>
       <div class="callout"><span class="lab">Window</span><p>${w.days} day(s) back, newest ${w.max_events} events per event ID kept in full. Past that, the first event of each account/source/type combination is kept and repeats are counted.</p></div>
       ${notes?`<h2 class="sec">What did not cover the whole window</h2><ul class="list">${notes}</ul>`:`<div class="custody ok" style="font-size:13px;padding:9px 13px">✓ every event ID was read for the whole window; the per-ID cap was not reached</div>`}
       <h2 class="sec">Per event ID</h2>
@@ -991,18 +995,24 @@ const RENDER={
   },
   sysmon(){
     const s=CASE.sysmon||{present:false,findings:[],groups:[],by_event_id:{}};
-    if(!s.present) return `<p class="vhead">Sysmon</p><div class="dnone">— Sysmon was not deployed on this host (sysmon.json is empty). Image loads, thread injection, process tampering and per-process DNS / network are not written to Windows built-in auditing, so they could not be collected here.</div>`;
+    if(!s.present) return `<header class="vhead"><h1>Sysmon</h1></header><div class="dnone">Sysmon was not deployed on this host (sysmon.json is empty). Image loads, thread injection, process tampering and per-process DNS / network are not written to Windows built-in auditing, so they could not be collected here.</div>`;
     const ids=Object.entries(s.by_event_id||{}).map(([k,v])=>`${k}×${v}`).join(", ");
-    const labels={injection:"Process injection",lsass_access:"LSASS memory access",tampering:"Process tampering",sideloads:"DLL side-loading",drivers:"Unsigned driver load",network_c2:"C2 network connection",dns_c2:"C2 DNS query",timestomp:"Timestomp (attributed)",wmi:"WMI subscription persistence",named_pipes:"Lateral named pipe",raw_access:"Raw disk access",ads:"NTFS alternate data stream",masquerade:"Masquerade"};
+    const labels={remote_thread:"Process injection",lsass_read:"LSASS memory access",inject_handle:"Handle that allows injection",process_tampering:"Process tampering",sideload:"DLL side-loading",driver_load:"Unsigned driver load",network:"C2 network connection",dns:"C2 DNS query",timestomp:"Timestomp (attributed)",wmi:"WMI subscription persistence",named_pipe:"Lateral named pipe",raw_access:"Raw disk access",ads:"NTFS alternate data stream",masquerade:"Masquerade"};
     const findings=(s.findings||[]).map(f=>`<div class="find"><div class="ft"><b>${esc(labels[f.kind]||f.kind)}</b> <span class="tag susp">${esc(f.technique||"")}</span></div><div class="fr">${esc(f.provenance||f.detail||"")}</div></div>`).join("");
-    return `<p class="vhead">Sysmon — the image-load and in-memory telemetry built-in auditing cannot record</p>
+    return `<header class="vhead"><h1>Sysmon</h1><p>the image-load and in-memory telemetry built-in auditing cannot record</p></header>
       <div class="callout"><span class="lab">Deployed</span><p>${(s.findings||[]).length} finding(s) across ${(s.groups||[]).length} categor${(s.groups||[]).length===1?"y":"ies"}. Events collected by ID: ${esc(ids||"none")}.</p></div>
       ${findings||`<div class="custody ok" style="font-size:13px;padding:9px 13px">✓ Sysmon ran here and flagged no injection, side-loading, C2 or persistence</div>`}`;
   },
 
   // ---- the campaign: every view reads the correlated case, nothing else ----
   c_overview(){
-    const c=CAMP;
+    const c=CAMP, hit=c.hosts.filter(h=>h.compromised), last=(c.pivot_chain||[]).filter(x=>x.kind==="pivot"&&x.ts).slice(-1)[0], ok=c.custody.filter(x=>x.ok).length;
+    const took=last&&c.entry_ts?(Date.parse(last.ts)-Date.parse(c.entry_ts))/1000:0, a=c.attack||{};
+    const tiles=tileRow([["Hosts compromised",`${hit.length} of ${c.host_count}`,attackOrder().filter(h=>h.compromised).map(h=>h.host).join(", ")||"no malicious execution found"],
+      hit.length?["First malicious activity",clockTime(c.entry_ts),`on ${c.entry_host}`]:null,
+      took>0?["Time to the last host",dur(took),`reached ${last.to} at ${clockTime(last.ts)}`]:null,
+      ["ATT&CK techniques",a.technique_count||0,`across ${a.tactics_covered||0} tactics`],
+      ["Packages verified",`${ok} of ${c.custody.length+(c.rejected||[]).length}`,ok===c.custody.length&&!(c.rejected||[]).length?"every hash matches":"see Chain of custody"]]);
     const notes=(c.notes||[]).map(n=>`<li>${esc(n)}</li>`).join("");
     const cards=attackOrder().map(h=>{
       const tag=hostTag(h);
@@ -1019,9 +1029,9 @@ const RENDER={
         ${clk}
         <button class="hc-open" data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">Open ${esc(h.host)} →</button></div>`;
     }).join("");
-    return `<p class="vhead">Campaign — case ${esc(c.case_id)} · ${c.host_count} hosts</p>
-      <div class="callout"><span class="lab">Campaign root cause</span>
-        <span class="pill ${c.confidence}">${esc(c.confidence)} confidence</span><p>${esc(c.root_cause)}</p></div>
+    return `<header class="vhead"><h1>Case overview</h1><p>What happened, how far it went, and where to start</p></header>
+      ${tiles}<div class="callout lead"><span class="lab">Root cause</span>
+        <span class="pill ${c.confidence}">${esc(c.confidence)} confidence</span><p>${esc(c.root_cause).replace(/ -&gt; /g," \u2192 ")}</p></div>
       <div class="card graph">${c.graph_svg||""}</div>
       <div class="legend"><span><b class="l-pivot">──▶</b> attack-path pivot (successful logon)</span>
         <span><b class="l-off">· · ·</b> other logon, off the path</span>
@@ -1032,8 +1042,8 @@ const RENDER={
   },
   c_path(){
     const steps=CAMP.pivot_chain||[];
-    if(!steps.length) return `<p class="vhead">Attack path</p>
-      <div class="dnone">— no attack path: no successful logon between case hosts fits the attack in time</div>`;
+    if(!steps.length) return `<header class="vhead"><h1>Attack path</h1></header>
+      <div class="dnone">no attack path: no successful logon between case hosts fits the attack in time</div>`;
     const rows=steps.map(s=>{
       if(s.kind==="entry") return `<div class="step"><div class="num">●</div><div>
         <div><span class="title">Entry · ${esc(s.to)}</span><span class="ts">${esc(s.ts)}</span></div>
@@ -1052,14 +1062,14 @@ const RENDER={
         <div>${(s.techniques||[]).map(t=>`<span class="chip">${esc(t)}</span>`).join("")}</div>
       </div></div>`;
     }).join("");
-    return `<p class="vhead">Attack path — walked forward in time from the entry host</p>${rows}`;
+    return `<header class="vhead"><h1>Attack path</h1><p>walked forward in time from the entry host</p></header>${rows}`;
   },
-  c_hunt(){ return `<p class="vhead">Hunt without intel \u2014 what stands out by its timing, its numbers or its command</p><div id="hunt">Comparing the hosts\u2026</div>`; },
-  c_targets(){ return `<p class="vhead">Hosts to collect \u2014 machines the records name that have no package</p><div id="targets">Reading the records\u2026</div>`; },
-  c_findings(){ return `<p class="vhead">Findings and advice \u2014 what the records show, who looked at it, and what to do</p><div id="findings">Putting the findings together\u2026</div>`; },
-  c_rare(){ return `<p class="vhead">Rare items \u2014 what only one or two hosts of a kind have</p><div id="rare">Comparing the hosts\u2026</div>`; },
+  c_hunt(){ return `<header class="vhead"><h1>Hunt without intel</h1><p>what stands out by its timing, its numbers or its command</p></header><div id="hunt">Comparing the hosts\u2026</div>`; },
+  c_targets(){ return `<header class="vhead"><h1>Hosts to collect</h1><p>machines the records name that have no package</p></header><div id="targets">Reading the records\u2026</div>`; },
+  c_findings(){ return `<header class="vhead"><h1>Findings and advice</h1><p>what the records show, who looked at it, and what to do</p></header><div id="findings">Putting the findings together\u2026</div>`; },
+  c_rare(){ return `<header class="vhead"><h1>Rare items</h1><p>what only one or two hosts of a kind have</p></header><div id="rare">Comparing the hosts\u2026</div>`; },
   c_graph(){
-    return `<p class="vhead">Network graph — hosts and the indicators that connect them</p>
+    return `<header class="vhead"><h1>Network graph</h1><p>hosts and the indicators that connect them</p></header>
       <div class="glayout">
         <div>
           <div class="gcanvas-card"><div id="gcanvas">Loading the graph…</div></div>
@@ -1085,8 +1095,8 @@ const RENDER={
       <div class="fr">${esc(x.reason)}</div><div class="fp">${esc(x.evidence)}</div></div>`;
     const erow=(e,mark)=>`<div class="find"><div class="ft"><b>${mark} ${esc(e.source)} → ${esc(e.dest)}</b> · ${esc(e.ts)} · ${esc(e.logon_type_name)} as ${esc(e.account)}${e.method?" · "+esc(e.method):""}</div>
       <div class="fp">${esc(e.evidence)}</div></div>`;
-    const sec=(t,sub,body)=>`<h2 class="sec">${esc(t)}</h2><p class="subnote">${esc(sub)}</p>${body||`<div class="dnone">— none</div>`}`;
-    return `<p class="vhead">Leads and attempts — listed for review, never counted as pivots</p>
+    const sec=(t,sub,body)=>`<h2 class="sec">${esc(t)}</h2><p class="subnote">${esc(sub)}</p>${body||`<div class="dnone">none</div>`}`;
+    return `<header class="vhead"><h1>Leads and attempts</h1><p>listed for review, never counted as pivots</p></header>
       ${sec("Leads","A compromised host used explicit credentials (4648) against another case host, but that host records no matching logon. Each lead says why, from the target's own log.",leads.map(lrow).join(""))}
       ${sec("Kerberos tickets beyond the path","A reused account asked a domain controller for a ticket to a server where this case has no logon from there. A ticket shows what was asked for, not that it was used.",(c.tickets_beyond||[]).map(t=>`<div class="find"><div class="ft"><b>${esc(t.source)} \u2192 ${esc(t.service)}</b> \u00b7 ${esc(t.ts)} \u00b7 ${esc(t.account)}${t.count>1?" \u00b7 "+esc(t.count)+" requests":""}</div><div class="fr">${esc(t.reason)}</div><div class="fp">${esc(t.evidence)}</div></div>`).join(""))}
       ${sec("Failed logon attempts","A failed logon is an attempt, not a pivot.",(c.failed_logons||[]).map(e=>erow(e,"✗")).join(""))}
@@ -1103,7 +1113,7 @@ const RENDER={
         <td><span class="hostname">${esc(r.host)}</span></td><td>${esc(r.event_id)}</td>
         <td>${esc(r.process||"")}</td><td>${esc(r.detail||"")}${src}</td></tr>`;
     }).join("");
-    return `<p class="vhead">Unified timeline — every host on one clock</p>
+    return `<header class="vhead"><h1>Timeline</h1><p>every host on one clock</p></header>
       <div class="toolbar"><span class="count">${rows.length} events · hosts shown:</span>${chips}</div>
       <table class="tl-table"><thead><tr><th>Time (case clock)</th><th>Host</th><th>ID</th><th>Process</th><th>Detail</th></tr></thead>
       <tbody id="tbody">${body}</tbody></table>`;
@@ -1114,9 +1124,9 @@ const RENDER={
     const body=rows.map(([k,it])=>`<div class="find"><div class="ft"><b>${esc(k)}</b> · <span class="hash">${esc(it.value)}</span></div>
       ${it.hosts.map(m=>`<div class="fp">${esc(m.host)}: ${esc(m.evidence)}</div>`).join("")}</div>`).join("");
     const onlyAccount=(s.account||[]).length&&!(s.c2||[]).length&&!(s.hash||[]).length;
-    return `<p class="vhead">Shared indicators — values found on two or more hosts</p>
+    return `<header class="vhead"><h1>Shared indicators</h1><p>values found on two or more hosts</p></header>
       ${onlyAccount?`<div class="blind">Only an account is shared. That can be ordinary administration, so on its own it does not show one campaign.</div>`:""}
-      ${body||`<div class="dnone">— no indicator is shared by two or more hosts</div>`}`;
+      ${body||`<div class="dnone">no indicator is shared by two or more hosts</div>`}`;
   },
   c_attack(){
     const a=CAMP.attack;
@@ -1128,19 +1138,19 @@ const RENDER={
           <div class="hostrow">${x.hosts.map(h=>`<span class="tag ok">${esc(h)}</span>`).join(" ")}</div></div>`).join("");
       return `<div class="tcol"><h4>${esc(t)}</h4>${cells}</div>`;
     }).join("");
-    return `<p class="vhead">MITRE ATT&CK across the case — ${a.technique_count} techniques · ${a.tactics_covered} tactics</p>
+    return `<header class="vhead"><h1>MITRE ATT&CK across the case</h1><p>${a.technique_count} techniques · ${a.tactics_covered} tactics</p></header>
       <div class="matrix">${cols}</div>`;
   },
   c_vpn(){
     const v=CAMP.vpn;
-    if(!v) return `<p class="vhead">VPN logins behind the logons</p><div class="dnone">\u2014 No VPN log was given (afa gui --packages &lt;packages&gt; --vpn &lt;logs&gt;), so whether the intrusion began at the VPN is not known.</div>`;
+    if(!v) return `<header class="vhead"><h1>VPN logins behind the logons</h1></header><div class="dnone">No VPN log was given (afa gui --packages &lt;packages&gt; --vpn &lt;logs&gt;), so whether the intrusion began at the VPN is not known.</div>`;
     const items=(v.items||[]).map(r=>`<div class="find"><div class="ft">${(r.why||[]).length?`<span class="tag susp">may be how it began</span> `:""}<b>${esc(r.user)}</b> from ${esc(r.public_ip||"an address not in the log")} \u2192 ${esc(r.assigned_ip)} \u2192 <b>${esc(r.host)}</b> as ${esc(r.account)}</div>
       <div class="fr">VPN login ${esc(r.vpn_login)} (${esc(r.vendor)}), ${esc(r.logons)} logon(s), first ${esc(r.first)}. ${r.end_known==="logged"?`The session ended ${esc(r.vpn_end)}.`:`Its end: ${esc(r.end_known)}.`} ${r.outside?esc(r.outside)+" of the logons lie(s) up to five minutes outside the session.":""} ${r.note?`Note: ${esc(r.note)}.`:""} ${(r.why||[]).length?`Why: ${esc(r.why.join("; "))}.`:""}</div>
       ${r.rejected?`<div class="fp">that address had ${esc(r.rejected)} rejected login(s) in the log</div>`:""}
       ${(r.others||[]).slice(0,5).map(o=>`<div class="fp">the same outside address also logged in as ${esc(o.user)} at ${esc(o.start)} [${esc(o.source)}]</div>`).join("")}
-      <div class="fp">${esc(r.vpn_source)}</div><div class="fp">${esc(r.evidence)}</div></div>`).join("")||`<div class="dnone">\u2014 no Windows logon in this case came from an address while a VPN session held it</div>`;
+      <div class="fp">${esc(r.vpn_source)}</div><div class="fp">${esc(r.evidence)}</div></div>`).join("")||`<div class="dnone">no Windows logon in this case came from an address while a VPN session held it</div>`;
     const failed=(v.failed||[]).slice(0,20).map(f=>`<tr><td>${esc(f.public_ip||"not recorded")}</td><td>${esc(f.count)}</td><td>${esc(f.user_count)}</td><td>${esc(f.first)}</td><td>${esc(f.last)}</td><td>${esc(f.sources[0])}</td></tr>`).join("");
-    return `<p class="vhead">VPN logins behind the logons \u2014 ${esc(v.sessions)} session(s), ${esc(v.with_address)} with an inside address</p>${items}
+    return `<header class="vhead"><h1>VPN logins behind the logons</h1><p>${esc(v.sessions)} session(s), ${esc(v.with_address)} with an inside address</p></header>${items}
       ${failed?`<h2 class="sec">Rejected logins</h2><table><thead><tr><th>Outside address</th><th>Times</th><th>Users</th><th>First</th><th>Last</th><th>Source</th></tr></thead><tbody>${failed}</tbody></table>`:""}
       <p class="subnote" style="margin-top:14px">${esc([...(v.notes||[]),...(v.limits||[])].join(" "))}</p>`;
   },
@@ -1156,7 +1166,7 @@ const RENDER={
         ${r.time_source?`<div class="fp">time source: ${esc(r.time_source)}${r.last_sync?" · last sync "+esc(r.last_sync):""}</div>`:""}</div>`;
     }).join("");
     const pairs=(k.pairs||[]).map(p=>`<li>${esc(p.source)} → ${esc(p.dest)}: the source recorded the credential use ${esc(dur(p.delta_seconds))} ${p.delta_seconds>=0?"before":"after"} the logon${p.finding?" — "+esc(p.finding):""}</li>`).join("");
-    return `<p class="vhead">Host clocks — measured at collection, corrected before hosts are compared</p>${rows}
+    return `<header class="vhead"><h1>Host clocks</h1><p>measured at collection, corrected before hosts are compared</p></header>${rows}
       ${pairs?`<h2 class="sec">Checked on the evidence</h2><p class="subnote">Each logon below was recorded on both machines: the 4648 on the source, the 4624 on the destination. On corrected clocks the two are seconds apart.</p><ul class="list">${pairs}</ul>`:""}`;
   },
   c_coverage(){
@@ -1172,16 +1182,16 @@ const RENDER={
       return `<div class="find"><div class="ft"><b>${esc(h.host)}</b> ${tag}${capped.length?` <span class="tag susp">capped IDs: ${capped.join(", ")}</span>`:""}</div>
         <div class="fr">${back}</div>${combos}</div>`;
     }).join("");
-    return `<p class="vhead">Collection coverage — how far back each host's event log was read</p>
+    return `<header class="vhead"><h1>Collection coverage</h1><p>how far back each host's event log was read</p></header>
       <p class="subnote">A busy host (a domain controller writes thousands of logons an hour) can hold more events in the window than the per-host cap. Where that happened, "no logon from X" only holds back to the time shown; a single earlier logon was counted, not kept in full.</p>
-      ${rows||`<div class="dnone">— coverage not recorded for any host</div>`}`;
+      ${rows||`<div class="dnone">coverage not recorded for any host</div>`}`;
   },
   c_custody(){
     const c=CAMP;
     const rows=c.custody.map(x=>`<tr><td>${x.ok?`<span class="tag ok">✓ verified</span>`:`<span class="tag ext">✗ failed</span>`}</td>
       <td>${esc(x.host)}</td><td>${esc(x.package)}</td><td>${x.files.length} files</td></tr>`).join("");
     const rej=c.rejected.map(r=>`<tr><td><span class="tag ext">✗ rejected</span></td><td>—</td><td>${esc(r.package)}</td><td>${esc(r.reason)}</td></tr>`).join("");
-    return `<p class="vhead">Chain of custody — every package verified before analysis</p>
+    return `<header class="vhead"><h1>Chain of custody</h1><p>every package verified before analysis</p></header>
       <table><thead><tr><th>Custody</th><th>Host</th><th>Package</th><th>Files</th></tr></thead><tbody>${rows}${rej}</tbody></table>`;
   },
   c_ask(){
@@ -1189,14 +1199,16 @@ const RENDER={
     const other=CAMP.hosts.map(h=>h.host).find(h=>h!==CAMP.entry_host);
     const sugg=["How did the attacker move between hosts?","Which host was patient zero?","Were the host clocks in sync?"]
       .concat(c2?[`Where else does ${c2.value} appear?`]:[]).concat(other?[`What happened on ${other}?`]:[]);
-    return `<p class="vhead">Ask the case — answered only from the case tools, across every host</p>
+    return `<header class="vhead"><h1>Ask the case</h1><p>answered only from the case tools, across every host</p></header>
       <div class="ask-box"><input id="q" placeholder="Ask a question about the whole case…" autocomplete="off">
         <button onclick="sendAsk()">Ask</button></div>
       <div class="suggest">${sugg.map(s=>`<button data-q="${esc(s)}" onclick="ask(this.dataset.q)">${esc(s)}</button>`).join("")}</div>
       <div id="answers"></div>`;
   },
   overview(){
-    const rc=CASE.rootcause, io=rc.iocs;
+    const rc=CASE.rootcause, io=rc.iocs, t0=(rc.chain.find(x=>x.ts)||{}).ts;
+    const tiles=tileRow([["First malicious activity",t0?clockTime(t0):"None found",t0?t0.slice(0,10):""],["Attack steps",rc.chain.length,rc.chain.length?`${rc.chain[0].title} first`:""],
+      ["ATT&CK techniques",CASE.attack.technique_count,`across ${CASE.attack.tactics_covered} tactics`],["Event records read",(CASE.counts.events||0).toLocaleString("en-US"),CASE.counts.sysmon?"with Sysmon":"without Sysmon"]]);
     const chain=rc.chain.map((s,i)=>`
       <div class="step"><div class="num">${i+1}</div><div>
         <div><span class="title">${esc(s.title)}</span><span class="ts">${esc(phaseWhen(s))}</span></div>
@@ -1206,8 +1218,8 @@ const RENDER={
     const iocs=[iocRow("C2",io.c2),iocRow("Hashes",io.file_hashes),iocRow("Files",io.suspicious_paths),
                 iocRow("Accounts",io.accounts),iocRow("Persist",io.persistence)].join("");
     const next=[...rc.gaps,...rc.pivots].map(x=>`<li>${esc(x)}</li>`).join("");
-    return `<p class="vhead">Overview</p>
-      <div class="callout"><span class="lab">Root cause</span>
+    return `<header class="vhead"><h1>${esc(CASE.host)}</h1><p>What happened on this host, in order, and what is still missing</p></header>
+      ${tiles}<div class="callout lead"><span class="lab">Root cause</span>
         <span class="pill ${rc.root_cause_confidence}">${rc.root_cause_confidence} confidence</span>
         <p>${esc(rc.root_cause)}</p></div>
       <h2 class="sec">Attack chain · in order of first activity</h2><div>${chain}</div>
@@ -1226,7 +1238,7 @@ const RENDER={
       return `<div class="tcol"><h4>${esc(t)}</h4>${cells}</div>`;
     }).join("");
     const plain=(a.ordinary||[]).map(o=>`<div class="find"><div class="ft"><b>${esc(o.id)}</b> ${esc(o.name)} <span class="tag ok">${esc(o.count)} record(s)</span></div><div class="fr">${esc(o.why)}</div>${o.evidence.slice(0,3).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("");
-    return `<p class="vhead">MITRE ATT&CK — ${a.technique_count} techniques · ${a.tactics_covered} tactics</p>
+    return `<header class="vhead"><h1>MITRE ATT&CK</h1><p>${a.technique_count} techniques · ${a.tactics_covered} tactics</p></header>
       <div class="matrix">${cols}</div>${plain?`<h2 class="sec">Also recorded, not counted</h2><p class="subnote">These also happen in everyday administration, and nothing in the record says more.</p>${plain}`:""}`;
   },
   timeline(){
@@ -1240,7 +1252,7 @@ const RENDER={
           <div class="tl-row"><span class="chip">${esc(e.event_id)}</span>${e.process?`<span class="tl-proc">${esc(e.process)}</span>`:""}</div>
           <div class="tl-detail">${esc(e.detail)}</div>
         </div></div>`).join("");
-    return `<p class="vhead">Timeline \u2014 reconstructed sequence</p>
+    return `<header class="vhead"><h1>Timeline</h1><p>reconstructed sequence</p></header>
       <div class="tl-phases">${phases}</div>
       <h2 class="sec">Chronological events</h2>
       <div class="tl-rail">${rail}</div>`;
@@ -1287,13 +1299,13 @@ const RENDER={
     ].filter(([,v])=>v!=null&&v!=="");
     const metaRows=meta.map(([k,v])=>`<div class="ioc"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("");
     const rows=files.map(f=>`<tr><td>${esc(f.name)}</td><td>${f.count!=null?esc(f.count):"—"}</td><td><span class="hash">${esc(f.sha256||"")}</span></td></tr>`).join("");
-    const warn=(m.warnings&&m.warnings.length)?`<div class="custody bad" style="margin-top:12px">⚠ ${m.warnings.length} collection warning(s) — see Root cause</div>`:"";
-    return `<p class="vhead">Chain of custody</p>
+    const warn=(m.warnings&&m.warnings.length)?`<div class="custody bad" style="margin-top:12px">⚠ ${m.warnings.length} collection warning(s), see Root cause</div>`:"";
+    return `<header class="vhead"><h1>Chain of custody</h1></header>
       <div class="card" style="margin-bottom:18px">
         <h3>Evidence integrity</h3>
         <div class="custody ${ok?"ok":"bad"}" style="font-size:13px;padding:9px 13px">${ok
-          ?"✓ chain-of-custody verified — every artifact hash matches the collection manifest"
-          :"✗ integrity failure — one or more artifacts do not match the manifest"}</div>
+          ?"✓ Chain of custody verified: every artifact hash matches the collection manifest"
+          :"✗ Integrity failure: one or more artifacts do not match the manifest"}</div>
         <p style="color:var(--muted);font-size:12.5px;line-height:1.55;margin:13px 0 0">Each artifact is SHA-256 hashed the moment it is collected and recorded in the manifest below. Verification recomputes every hash and compares it to the recorded value — a full match proves the evidence is byte-for-byte identical to what was collected and has not been altered since.</p>
         ${warn}
       </div>
@@ -1304,17 +1316,17 @@ const RENDER={
   detections(){
     const A=CASE.artifacts||{};
     const chips=ts=>(ts||[]).map(t=>`<span class="chip">${esc(t)}</span>`).join("");
-    const tags=(arr,cls)=>(arr||[]).map(t=>`<span class="tag ${cls}">${esc(t)}</span>`).join("");
+    const tags=(arr,cls)=>(arr||[]).map(t=>`<span class="tag ${cls}">${esc(String(t).replace(/_/g," "))}</span>`).join("");
     const prov=p=>p?`<div class="fp">${esc(p)}</div>`:"";
     const cmd=(label,text)=>text?`<div class="cmd"><span class="lbl">${esc(label)}</span>${esc(text)}</div>`:"";
-    const none=msg=>`<div class="dnone">— none detected${msg?` · ${esc(msg)}`:""}</div>`;
+    const none=msg=>`<div class="dnone">none detected${msg?` · ${esc(msg)}`:""}</div>`;
     const sec=(title,count,body)=>`<h2 class="sec">${esc(title)}${count?` · ${count}`:""}</h2>${body}`;
 
     // LOLBin abuse
     const lol=A.lolbins||[];
     const lolBody=lol.length?lol.map(i=>`
       <div class="find">
-        <div class="ft"><b>${esc(i.binary)}</b>${i.label?` — ${esc(i.label)}`:""}</div>
+        <div class="ft"><b>${esc(i.binary)}</b>${i.label?`: ${esc(i.label)}`:""}</div>
         ${cmd("command line",i.command)}
         <div>${chips(i.techniques)}</div>
         ${prov(i.provenance)}
@@ -1348,7 +1360,7 @@ const RENDER={
     const af=A.antiforensics||[];
     const afBody=af.length?af.map(i=>{
       const cleared=i.event_id===1102||i.event_id===104;
-      const blind=cleared?`<div class="blind">${esc(i.label)} at ${esc(i.ts||"unknown time")} on ${esc(i.host)}; events before this are unavailable on-host — recover from forwarded logs / SIEM.</div>`:"";
+      const blind=cleared?`<div class="blind">${esc(i.label)} at ${esc(i.ts||"unknown time")} on ${esc(i.host)}; events before this are not on the host any more. Recover them from forwarded logs / SIEM.</div>`:"";
       return `
       <div class="find">
         <div class="ft">${esc(i.label||"anti-forensic activity")}</div>
@@ -1376,11 +1388,11 @@ const RENDER={
       <div class="callout" style="margin-bottom:18px">
         <span class="lab">Deleted $MFT droppers</span>
         <span class="pill medium">${del.length} record${del.length===1?"":"s"}</span>
-        <p style="font-size:14px;margin-top:10px">Files removed but still recoverable from $MFT records (InUse=false):</p>
+        <p>Files removed but still recoverable from $MFT records (InUse=false):</p>
         ${del.map(f=>`<div class="ioc"><span class="k">file</span><span class="v"><span class="hash">${esc(f.path||f.name)}</span>${f.created?` · created ${esc(f.created)}`:""}</span></div>`).join("")}
       </div>`:"";
 
-    return `<p class="vhead">Detections — detector findings, grounded in evidence</p>
+    return `<header class="vhead"><h1>Detections</h1><p>What the detectors found, each with its record</p></header>
       ${delCallout}
       ${sec("LOLBin abuse",lol.length,lolBody)}
       ${sec("Suspicious commands",ci.length,ciBody)}
@@ -1391,7 +1403,7 @@ const RENDER={
   ask(){
     const sugg=["How did the attacker establish persistence?","Is there command-and-control activity?",
       "Map this incident to MITRE ATT&CK.","What programs ran?","Build a timeline of the compromise."];
-    return `<p class="vhead">Ask the analyst</p>
+    return `<header class="vhead"><h1>Ask the analyst</h1></header>
       <div class="ask-box"><input id="q" placeholder="Ask a question about this host…" autocomplete="off">
         <button onclick="sendAsk()">Ask</button></div>
       <div class="suggest">${sugg.map(s=>`<button onclick="ask('${esc(s).replace(/'/g,"\\'")}')">${esc(s)}</button>`).join("")}</div>
@@ -1399,6 +1411,11 @@ const RENDER={
   }
 };
 
+// a short value (a time, an ID, one word) never breaks in the middle; pages that load late are caught as they arrive
+new MutationObserver(()=>document.querySelectorAll("#main td:not([class])").forEach(td=>{ const t=td.textContent.trim(); td.className=t.length<=12||/^[\d:.TZ+-]{8,32}$/.test(t)?"short":"long"; }))
+  .observe(document.getElementById("main"),{childList:true,subtree:true});
+const clockTime=t=>{ const m=String(t||"").match(/T(\d\d:\d\d(?::\d\d)?)/); return m?`${m[1]} UTC`:String(t||"not known"); };
+const tileRow=l=>`<div class="tiles">${l.filter(Boolean).map(([k,n,d])=>`<div class="tile"><div class="l">${esc(k)}</div><div class="n">${esc(n)}</div><div class="d">${esc(d)}</div></div>`).join("")}</div>`;
 function table(title,rows,cols,flag){
   rows=rows||[];
   const head=cols.map(([,l])=>`<th>${esc(l)}</th>`).join("")+(flag?"<th></th>":"");
@@ -1406,7 +1423,7 @@ function table(title,rows,cols,flag){
     const tds=cols.map(([k])=>`<td>${esc(r[k])}</td>`).join("");
     return `<tr data-s="${esc(JSON.stringify(Object.values(r)).toLowerCase())}">${tds}${flag?`<td>${flag(r)}</td>`:""}</tr>`;
   }).join("");
-  return `<p class="vhead">${esc(title)}</p>
+  return `<header class="vhead"><h1>${esc(title)}</h1></header>
     <div class="toolbar"><input class="filter" id="filter" placeholder="Filter…">
       <span class="count" id="fcount">${rows.length} rows</span></div>
     <table><thead><tr>${head}</tr></thead><tbody id="tbody">${body}</tbody></table>`;

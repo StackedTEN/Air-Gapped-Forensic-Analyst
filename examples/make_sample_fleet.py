@@ -19,6 +19,16 @@ Four more are planted for hunting without an indicator (afa hunt), each with an 
     WEB-14   one command that no other server ran, from C:\\Users\\Public. Twin: an administrator's
              one-off ipconfig on BKP-18.
 
+Five more are planted for the statistics of the hunt (afa/measures.py):
+
+    APP-15   the planted program looks up 60 long random names below one domain. Twin: the security product
+             of every server looks up hashes the same way.
+    WEB-14   spoolsv.exe, the print service, starts that command, which no rule names. Twin: cmd.exe starts ipconfig on BKP-18.
+    WEB-14   adm.south, who logs on between 09:00 and 16:00, logs on at 02:50, and from APP-15. Twin: adm.north
+             is called at 22:30 once, and comes from the usual workstation.
+    WEB-14   40 commands start within that hour. Twin: a job on SQL-17 starts 45 on one evening.
+    FILE-12  the inventory program receives on every server, and sends on this one.
+
 APP-16 has neither Sysmon nor SRUM, which has to show as a gap. APP-16's scheduled tasks were refused to the collector, so it is left out of that count.
 Every name and address is invented (RFC 5737 / RFC 2606). Run: python examples/make_sample_fleet.py
 """
@@ -143,17 +153,27 @@ def activity(i: int, host: str) -> tuple[list[dict], list[dict], list[dict] | No
     def connect(t, image, ip, port=443):
         sysmon.append({"ts": iso(t), "event_id": 3, "channel": "sysmon", "computer": host, "image": image, "dest_ip": ip, "dest_port": str(port), "initiated": "true",
                        "detail": f"Network connection: {image} -> {ip}:{port}"})
+    def asks(t, image, name):
+        sysmon.append({"ts": iso(t), "event_id": 22, "channel": "sysmon", "computer": host, "image": image, "query_name": name, "query_status": "0", "detail": f"DNS query: {image} -> {name}"})
+
+    def drawn(*what):
+        return hashlib.sha256("|".join(map(str, what)).encode()).hexdigest()
     updater, agent = "C:\\Program Files\\Example Updater\\upd.exe", "C:\\Program Files\\Example Backup\\agent.exe"
     # everyday commands, the same on every server
     for d in range(2, 9):
         for k, c in enumerate(("C:\\Windows\\System32\\svchost.exe -k netsvcs -p", "C:\\Windows\\System32\\defrag.exe -c -h -o", "C:\\Windows\\System32\\usoclient.exe StartScan", f"\"{agent}\" --node {host} --run nightly",
                                f"\"{updater}\" /check", "C:\\Windows\\System32\\taskhostw.exe", "C:\\Windows\\System32\\wbem\\WmiPrvSE.exe -secured -Embedding", "C:\\Windows\\System32\\conhost.exe 0x4")):
             for r in range(2):
-                event(when(d, 3 + 2 * k, 10 + i, 5 * r), 4688, process=c.replace('"', "").split(".exe")[0].split("\\")[-1] + ".exe", cmdline=c, detail=f"A new process has been created: {c}")
+                event(when(d, 3 + 2 * k, 10 + i, 5 * r), 4688, process=c.replace('"', "").split(".exe")[0].split("\\")[-1] + ".exe", cmdline=c, parent_process="services.exe" if k in (0, 3) else "conhost.exe" if k == 7 else "svchost.exe", detail=f"A new process has been created: {c}")
     if host == "WEB-14":        # planted
-        event(when(6, 2, 55), 4688, process="cmd.exe", cmdline="cmd.exe /c C:\\Users\\Public\\r.bat", user="CORP\\svc_web", detail="A new process has been created: cmd.exe /c C:\\Users\\Public\\r.bat")
+        event(when(6, 2, 55), 4688, process="cmd.exe", parent_process="spoolsv.exe", cmdline="cmd.exe /c C:\\Users\\Public\\r.bat", user="CORP\\svc_web", detail="A new process has been created: cmd.exe /c C:\\Users\\Public\\r.bat")
+        for n in range(40):
+            event(when(6, 2, 55, 10) + timedelta(seconds=6 * n), 4688, process="net.exe", parent_process="cmd.exe", cmdline="C:\\Windows\\System32\\net.exe view", user="CORP\\svc_web", detail="A new process has been created: C:\\Windows\\System32\\net.exe view")
+    if host == "SQL-17":        # the burst's everyday twin
+        for n in range(45):
+            event(when(5, 22, 5) + timedelta(seconds=30 * n), 4688, process="sqlcmd.exe", parent_process="sqlagent.exe", cmdline="\"C:\\Program Files\\Microsoft SQL Server\\Client SDK\\ODBC\\170\\Tools\\Binn\\sqlcmd.exe\" -E -i nightly.sql", user="CORP\\svc_sql", detail="A new process has been created: sqlcmd.exe -E -i nightly.sql")
     if host == "BKP-18":        # its everyday twin
-        event(when(5, 9, 12), 4688, process="ipconfig.exe", cmdline="C:\\Windows\\System32\\ipconfig.exe /flushdns", user="CORP\\adm.south", detail="A new process has been created: ipconfig /flushdns")
+        event(when(5, 9, 12), 4688, process="ipconfig.exe", parent_process="cmd.exe", cmdline="C:\\Windows\\System32\\ipconfig.exe /flushdns", user="CORP\\adm.south", detail="A new process has been created: ipconfig /flushdns")
     # accounts over the network
     for d in range(2, 9):
         event(when(d, 1, 2 + 3 * i), 4624, user="svc_backup", target_domain="CORP", logon_type="3", src_ip="192.0.2.28", detail="An account was successfully logged on (account: CORP\\svc_backup, type 3, Kerberos) from 192.0.2.28")
@@ -161,8 +181,18 @@ def activity(i: int, host: str) -> tuple[list[dict], list[dict], list[dict] | No
         event(when(4, 10, i), 4624, user="adm.north", target_domain="CORP", logon_type="10", src_ip="192.0.2.40", detail="An account was successfully logged on (account: CORP\\adm.north, type 10) from 192.0.2.40")
     if host not in ("DC-11", "BKP-18"):     # planted
         event(when(6, 3, 5 * i), 4624, user="svc_deploy", target_domain="CORP", logon_type="3", src_ip="192.0.2.25", detail="An account was successfully logged on (account: CORP\\svc_deploy, type 3, NTLM) from 192.0.2.25")
+    # two administrators in their own hours, each once outside them
+    for name, places, odd in (("adm.south", ("WEB-13", "WEB-14"), (when(6, 2, 50), "WEB-14", "192.0.2.25")), ("adm.north", ("SQL-17", "FILE-12"), (when(5, 22, 30), "SQL-17", "192.0.2.40"))):
+        for t, src in ([(when(d, h, 5 + i), "192.0.2.40") for d in range(2, 9) for h in (9, 13, 16)] if host in places else []) + ([(odd[0], odd[2])] if host == odd[1] else []):
+            event(t, 4624, user=name, target_domain="CORP", logon_type="10", src_ip=src, detail=f"An account was successfully logged on (account: CORP\\{name}, type 10) from {src}")
     if host == "APP-16":
         return events, [], None
+    defender = f"C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\{HOSTS[i][4]}\\MsMpEng.exe"
+    for n in range(44):         # a security product's everyday lookups
+        asks(when(2 + n % 7, (5 * n) % 24, 7, n), defender, f"{drawn('av', n)[:32]}.rep.example-av.example")
+    if host == "APP-15":        # planted
+        for n in range(60):
+            asks(when(6, 2, 45) + timedelta(minutes=11 * n, seconds=(n * n) % 50), PLANTED, f"{drawn('out', n)[:40]}.cdn-metrics.example")
     for h in range(0, 7 * 24):
         t = when(2) + timedelta(hours=h)
         connect(t + timedelta(minutes=17, seconds=(i * 7 + h) % 5), updater, "198.51.100.20")
@@ -171,7 +201,7 @@ def activity(i: int, host: str) -> tuple[list[dict], list[dict], list[dict] | No
         if h % 24 == 1:         # the nightly backup, larger on the file server
             net.append({"ts": iso(t), "app": "\\Device\\HarddiskVolume3" + agent[2:], "sid": "S-1-5-18", "sent": (900 << 20) + (h << 20) + ((6 << 30) if host == "FILE-12" else 0), "received": 2 << 20})
         if h % 24 == 5:
-            net.append({"ts": iso(t), "app": "\\Device\\HarddiskVolume3\\Program Files\\Example Inventory\\inv.exe", "sid": "S-1-5-18", "sent": (9100 << 20) if host == "FILE-12" and h == 4 * 24 + 5 else (2 << 20) + 4096 * i, "received": 90000})
+            net.append({"ts": iso(t), "app": "\\Device\\HarddiskVolume3\\Program Files\\Example Inventory\\inv.exe", "sid": "S-1-5-18", "sent": (9100 << 20) if host == "FILE-12" and h == 4 * 24 + 5 else (2 << 20) + 4096 * i, "received": 40 << 20})
     if host == "APP-15":        # planted: every five minutes, give or take
         t, k = when(6, 2, 42), 0
         while t < when(7, 2, 42):

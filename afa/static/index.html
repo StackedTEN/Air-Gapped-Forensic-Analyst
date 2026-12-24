@@ -415,6 +415,7 @@
 
 <script>
 const $ = (s,r=document)=>r.querySelector(s);
+const plural=(n,one,many)=>`${n} ${n===1?one:many||one+"s"}`;
 const esc = s => String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const PRIVATE = /^(10\.|192\.168\.|127\.|169\.254\.|0\.0\.0\.0|::1?$|fe80|172\.(1[6-9]|2\d|3[01])\.)/;
 const remoteHost = r => (r||"").split(":").length===2 ? (r||"").split(":")[0] : (r||"");
@@ -643,16 +644,28 @@ const huntSteps=open=>`<details class="panel" style="max-width:none" id="how-to-
     <li><b>Work from the top.</b> The leads with a second sign come first, such as a program in a folder where anybody can write. Updaters and backups come last.</li>
     <li><b>Settle each one.</b> The last line of a lead says what to ask or look at. If the people who run the machine know it, it is everyday work.</li>
     <li><b>If it is bad, look for it everywhere.</b> ${MODE==="case"?"Where a lead names an address, an account or a program of its own, its button searches every machine of the case for it.":"Open this machine together with the others as one case. Each lead then has a button that searches all of them."}</li></ol></details>`;
+// every statistical test: its family, what it computes, on how much, and what came of it
+const TESTWORD={leads:t=>`<span class="tag ext">${plural(t.leads,"lead")}</span>`,quiet:t=>t.came?esc(t.came):`<span class="tag ok">Nothing stands out</span>`,thin:t=>`<span class="tag susp">Too little to go on</span><br><small>It takes ${esc(t.needs)}.</small>`};
+function testsHtml(s){
+  const T=s.tests||[]; if(!T.length) return "";
+  const fam=[...new Set(T.map(t=>t.family))], num=v=>typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:1}):"not recorded";
+  return `<h2 class="sec">The statistics behind this page</h2>
+    ${tileRow(fam.map(f=>{ const l=T.filter(t=>t.family===f), n=l.reduce((a,t)=>a+t.leads,0), thin=l.filter(t=>t.state==="thin").length; return [f,plural(n,"lead"),`${plural(l.length,"test")}${thin?`, ${thin} with too little to go on`:""}`]; }))}
+    <details class="byhand" id="hunt-tests"${s.items.length?"":" open"}><summary>Every test: what it computes, on how much, and what came of it (${T.length})</summary><table><thead><tr><th>Method</th><th>Test</th><th>What it computes</th><th>On</th><th>Result</th></tr></thead><tbody>${T.map(t=>`<tr><td>${esc(t.family)}</td><td><b>${esc(t.name)}</b></td><td class="long">${esc(t.what)}</td><td class="long">${esc(t.on)}</td><td>${TESTWORD[t.state](t)}</td></tr>`).join("")}</tbody></table></details>
+    ${(s.numbers||[]).map(g=>`<details class="byhand"><summary>The numbers of each ${esc(g.role)} beside its peers</summary><div style="overflow-x:auto"><table><thead><tr><th>Number</th>${g.hosts.map(h=>`<th>${esc(h)}</th>`).join("")}<th>Usual (median)</th><th>Spread (median deviation)</th></tr></thead><tbody>${g.rows.map(r=>`<tr><td><b>${esc(r.name)}</b></td>${g.hosts.map(h=>`<td>${r.far.includes(h)?`<span class="tag ext">${num(r.values[h])}</span>`:num(r.values[h])}</td>`).join("")}<td>${r.usual===null?"too few hosts":num(r.usual)}</td><td>${r.spread===null?"":num(r.spread)}</td></tr>`).join("")}</tbody></table></div><p class="subnote">Marked: far above the peers. One number alone is ordinary; three at once are a lead.</p></details>`).join("")}
+    <p class="subnote">The methods are those of model-assisted threat hunting (M-ATH in Splunk's PEAK framework) that need no training. Everything is computed from this case's own records.</p>`;
+}
 function huntHtml(s){
   const item=i=>{ const l=MODE==="case"?i.look_for||[]:[]; return `<div class="find"><div class="ft"><span class="tag ext">lead</span> ${i.host?`<b>${esc(i.host)}</b> `:""}${esc(i.statement)}</div>
-    ${[["Value",i.value],["This host",i.own],["Its peers",i.peers]].filter(x=>x[1]).map(x=>`<span class="chip">${x[0]}: ${esc(x[1])}</span>`).join("")}
+    ${i.family?`<span class="chip fam">${esc(i.family)}: ${esc(i.kind)}</span>`:""}${[["Value",i.value],["This host",i.own],["Its peers",i.peers],["Nearest command",i.nearest]].filter(x=>x[1]).map(x=>`<span class="chip">${x[0]}: ${esc(x[1])}</span>`).join("")}
     ${i.evidence.slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}<div class="fr">${esc(i.caveat)} To settle it: ${esc(i.needs.join("; "))}.</div>${l.length?`<div class="acts"><button class="btn quiet" data-look="${esc(l.join("\n"))}" onclick="lookFor(this)">Look for it on every machine</button></div>`:""}</div>`; };
   const thin=!s.items.length&&!s.quiet, any=s.items.length, more=thin&&MODE==="case";
   return `${huntSteps(!any)}${any?`<div class="callout"><span class="lab">${s.items.length} lead(s) to check</span><p>A lead is a place to look, not a verdict. Nothing here changes a conclusion.</p></div>`
       :`<div class="callout"><span class="lab">${thin?"There is not enough here to compare":"Nothing stands out"}</span><p>${esc(s.quiet||`${HOSTVIEW||MODE!=="case"?"This machine recorded too little":"These machines recorded too little, or are too few,"} to say what is unusual. That is not a clean result.`)}</p>
         ${more?`<div class="acts">${HOSTVIEW?`<button class="btn" onclick="campaignHome('c_hunt')">Compare it with the other machines</button><button class="btn quiet" onclick="show('memory')">Collect it again with more history</button>`
           :`<button class="btn" onclick="show('c_targets')">See which machines to collect next</button><button class="btn quiet" onclick="openHost(CAMP.entry_host||CAMP.hosts[0].host,'memory')">Collect again with more history</button>`}</div>`:""}</div>`}
-    ${s.items.map(item).join("")}
+    ${testsHtml(s)}
+    ${s.items.length?`<h2 class="sec">The leads, the most telling first</h2>`:""}${s.items.map(item).join("")}
     ${s.notes.length?`<h2 class="sec">What could not be judged, and why</h2><ul class="list">${s.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
     <h2 class="sec">What each host could show</h2><ul class="list">${s.reach.map(r=>`<li>${esc(r.text)}</li>`).join("")}</ul>
     <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
@@ -1123,7 +1136,6 @@ async function wireSweep(){
 let RUNSTIMER=null;
 // ---- Investigate, and Hunt the enterprise: one press, and AFA picks, collects and analyzes the machines itself (investigating.py) ----
 let AUTO=null, AUTOTIMER=null;            // the run that goes on now, or the last one that ended while this page was open
-const plural=(n,one,many)=>`${n} ${n===1?one:many||one+"s"}`;
 const autoTitle=k=>k==="hunt"?"Hunt the enterprise":"Investigate";
 function autoForm(hunt,s){
   const e=s.engagement, c=s.case, num=(k,label,hint)=>`<label class="field">${label}<small>${hint}</small><input type="number" data-n="${k}" min="${s.numbers[k][0]}" max="${s.numbers[k][1]}" value="${s.numbers[k][2]}"></label>`;

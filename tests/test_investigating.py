@@ -278,7 +278,7 @@ class TestThePages:
             page.uncheck("#au-account")
             page.click("#au-go")
             page.wait_for_selector("#hunt .find", timeout=240000)                              # it opened the leads by itself
-            assert "9 lead(s) to check" in page.inner_text("#hunt") and page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            assert "19 lead(s) to check" in page.inner_text("#hunt") and page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             assert (tmp_path / "log").read_text().count("\n") == 1 and not page.errors
         finally:
             server.should_exit = True

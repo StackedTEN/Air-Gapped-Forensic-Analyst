@@ -781,8 +781,7 @@ def create_app(source: dict | None = None):
 
     @app.post("/api/investigate")
     def investigate_start(request: Request, body: dict = Body(...)):
-        gate.press(request, "Investigating")
-        view = _view(request)
+        view = _press(request, "Investigating")
         try:
             if name := " ".join(str(body.get("by") or "").split())[:100]:
                 person["name"] = name

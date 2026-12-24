@@ -88,6 +88,7 @@ Windows asks for the account in a window of its own, and the console never sees 
 | Analyze | Everything collected so far is read as one case. That gives the indicators and the machines that the records name. |
 | Look | Every machine in scope is asked whether these indicators show on it. Only matching rows come back. |
 | Collect | Machines that hit, and machines that the evidence names, are collected in full. |
+| Further back | A compromised machine whose logs were read only from a point after the attack there is collected once more, for its logs, with more days and more events. If its own log begins later, that is said instead. |
 | Again | With the old and the new indicators, until a round brings no new machine. |
 | Finish | Everything becomes one case with its own evidence register. The report, the readout and the block list are written, and the page **Is it complete?** opens. |
 
@@ -632,6 +633,7 @@ collector/        Invoke-AfaCollect.ps1 — read-only live triage collector (Win
                   Invoke-AfaSweep.ps1 — the loop: first machine or hunt, look, collect, analyze, again
                   Invoke-AfaInvestigateRun.ps1, Invoke-AfaConsoleRun.ps1 — run the loop and the collector for the console, in a window of their own
                   Invoke-AfaUsbRun.ps1 — collects from the USB drive that the console wrote
+afa/further.py    which hosts to collect once more because their logs do not reach back to the attack
 afa/investigating.py  the pages Investigate and Hunt the enterprise: starts the loop, follows it, makes the case
 afa/complete.py   is the timeline complete: eight fixed questions with their reasons
 afa/package.py    load collection packages + verify chain-of-custody (SHA-256)
@@ -732,12 +734,13 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Next, in this order:
 
-- **The rest of v3.3.** An investigation goes further back in time by itself when a host's logs begin after the attack there. Then a page that collects chosen hosts without the loop.
+- **The rest of v3.3.** A page that collects chosen hosts without the loop.
 - **v3.4, Linux hosts** over SSH with a read-only collector of our own, the memory checks included.
 - **v3.5, ESXi and vCenter**, and **v3.6, macOS**.
 
 Built for v3.3 so far, investigating and hunting by itself:
 
+- **Further back by itself.** When a compromised machine's logs were read only from after the attack began there, the investigation collects them once more, further back. It stops asking when the machine's own log begins later.
 - **Two collections of one host are one host.** Collect a machine again, with more days or with its memory, and put it in the same case. A record that both hold counts once, what changed in between is shown for each time, and every row says which collection it is from. Where neither read the logs, the gap is said. [Field guide](docs/field-guides/v3.3-two-collections.md).
 - **Investigate.** One machine or a list of indicators in, one case with its report out. AFA picks, collects and analyzes the machines itself, round after round, inside a scope you set once. [Field guide](docs/field-guides/v3.3-investigate.md).
 - **Hunt the enterprise.** Every machine in scope collected lightly and compared, with the strong leads followed by itself.

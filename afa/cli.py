@@ -405,7 +405,8 @@ def targets(packages: str = _CASE_PKGS,
     typer.echo("\n" + render_targets_terminal(result, top) + "\n")
     if out:
         seed = seed_indicators(case, given, True, pivot=True)
-        left = write_files(out, result, seed)
+        from .further import again
+        left = write_files(out, {**result, "further": again(case)}, seed)
         typer.echo(f"  wrote targets.txt, targets.json and indicators.txt ({len(seed) - len(left)} indicators) -> {out}")
         if left:
             typer.echo(f"  {len(left)} indicator(s) do not fit on one line of a list and are only in targets.json")

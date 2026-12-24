@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -226,8 +227,9 @@ def test_the_collector_reads_a_list_as_the_analyzer_does(tmp_path):
 
 # The loop, with a stand-in for the collector that answers from the sample case and writes down every host it is given.
 FAKE = r"""
-param([string[]]$ComputerName, [string]$Sweep, [int]$SweepSeconds, [int]$Days, [string]$OutputPath, [string]$CaseId, [string]$Operator, [int]$ThrottleLimit, $Credential, [int]$MaxEvents, [int]$HostTimeoutSeconds, [int]$FileScanSeconds, [int]$JournalSeconds, [switch]$NoEventLogFiles, [string]$StopFile)
-Add-Content -Path "$env:FAKE_LOG" -Value "$(if ($Sweep) { 'check' } elseif ($NoEventLogFiles) { 'light' } else { "collect$MaxEvents" }) $($ComputerName -join ',')"
+param([string[]]$ComputerName, [string]$Sweep, [int]$SweepSeconds, [int]$Days, [string]$OutputPath, [string]$CaseId, [string]$Operator, [int]$ThrottleLimit, $Credential, [int]$MaxEvents, [int]$HostTimeoutSeconds, [int]$FileScanSeconds, [int]$JournalSeconds, [int]$LiveMemorySeconds, [switch]$NoEventLogFiles, [string]$StopFile)
+Add-Content -Path "$env:FAKE_LOG" -Value "$(if ($Sweep) { 'check' } elseif ($NoEventLogFiles) { 'light' } elseif ($PSBoundParameters.ContainsKey('JournalSeconds')) { if ($LiveMemorySeconds) { throw 'memory was asked for' }; "again $Days" } else { "collect$MaxEvents" }) $($ComputerName -join ',')"
+if ($PSBoundParameters.ContainsKey('JournalSeconds') -and -not $NoEventLogFiles -and -not $Sweep) { foreach ($c in $ComputerName) { Copy-Item -Recurse "$env:FAKE_CASE/$c-again" "$OutputPath/$c-$([guid]::NewGuid().ToString('N'))" }; return }
 if ($env:FAKE_STOP -and $StopFile -and -not $Sweep) { Set-Content -LiteralPath $StopFile -Value '' }
 if ($NoEventLogFiles) { foreach ($c in $ComputerName) { if (Test-Path "$env:FAKE_FLEET/$c") { Copy-Item -Recurse "$env:FAKE_FLEET/$c" "$OutputPath/$c" } }; return }
 if (-not $Sweep) { foreach ($c in $ComputerName) { if (Test-Path "$env:FAKE_CASE/$c") { Copy-Item -Recurse "$env:FAKE_CASE/$c" "$OutputPath/$c" } }; return }
@@ -247,13 +249,15 @@ ConvertTo-Json -Depth 6 @{ asked = $ComputerName; not_reached = $no; finished_at
 """
 
 
-def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False, stop=False, case=CASE, common=""):
+def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False, stop=False, case=CASE, common="", put=None):
     import os
     import sys
     pk = tmp_path / "packages"
     pk.mkdir()
     for h in start:
         shutil.copytree(CASE / h, pk / h)
+    if put:
+        shutil.copytree(put, pk / put.name)
     if only_next:       # without web-01's own try at dc-01, only db-02's records lead there
         f, m = pk / "web-01/events.json", pk / "web-01/manifest.json"
         f.write_text(json.dumps([e for e in json.loads(f.read_text(encoding="utf-8")) if "dc-01" not in json.dumps(e).lower()]), encoding="utf-8")
@@ -387,6 +391,60 @@ class TestAnInvestigationOnItsOwn:
     def test_a_hunt_keeps_to_its_limit_and_names_the_rest(self, tmp_path):
         r, log, run = loop(tmp_path, "-Hunt -MaxHuntHosts 2 -Scope app-15,app-16,web-13", start=())
         assert log == ["light app-15,app-16"] and run["hunt"]["not_contacted"] == [{"host": "web-13", "reason": "the limit of 2 host(s) for the hunt"}], r.stdout + r.stderr
+
+
+@needs_pwsh
+class TestFurtherBack:
+    """v3.3, item 5: a host whose logs begin after the attack there is collected once more, further back."""
+
+    def case(self, tmp_path, late=True, whole=True, oldest="2026-01-01T00:00:00Z", **row):
+        """The sample case, whose web-01 was read only from the day after the attack; under web-01-again lies what a second collection brings."""
+        from test_joined import again
+        c = tmp_path / "case"
+        shutil.copytree(CASE, c)
+        shutil.rmtree(c / "web-01")
+
+        def reach(start, **more):
+            return lambda f: f["coverage.json"].update(logs=[{"log": "Security", "oldest_record": oldest}], events=[
+                {"log": "Security", "event_id": 4624, "window_start": start, "oldest_read": start, "complete": True, "complete_since": "", "read": 9, "kept": 9, "error": "", "repeats": [], **more}])
+        again(CASE / "web-01", c / "web-01", "2026-05-03T00:00:00Z", reach("2026-05-02T10:00:00Z" if late else "2026-04-01T00:00:00Z", **row))
+        again(CASE / "web-01", c / "web-01-again", "2026-05-04T00:00:00Z", reach("2026-04-01T00:00:00Z" if whole else "2026-05-02T10:00:00Z", **({} if whole else row)))
+        return c
+
+    def test_it_goes_further_back_once_and_is_then_done(self, tmp_path):
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01 -Days 5 -CollectWith @{ LiveMemorySeconds = 60 }", start=(), case=self.case(tmp_path))
+        assert r.returncode == 0, r.stdout + r.stderr
+        deep = [x for x in log if x.startswith("again")]
+        assert len(deep) == 1 and deep[0].split(" ")[2] == "web-01"
+        back = (datetime.now(timezone.utc) - datetime(2026, 4, 30, 9, 10, tzinfo=timezone.utc)).days + 1      # two days before the attack shows
+        assert int(deep[0].split(" ")[1]) == max(5, min(365, back)), deep
+        f, = run["further"]
+        assert (f["host"], f["came"], f["round"]) == ("web-01", True, 1) and "logons were read whole only from 2026-05-02T10:00:00Z" in f["reason"]
+        said = {q["id"]: q for q in json.loads((tmp_path / "run/complete.json").read_text(encoding="utf-8"))["questions"]}
+        assert said["reach"]["state"] == "yes" and not run["not_again"] and "names no further host" in run["stopped"]
+        first = json.loads((tmp_path / "run/round-01/collect.json").read_text(encoding="utf-8"))["again"]
+        assert first[0]["host"] == "web-01"                                                # on the list before anything was contacted
+
+    def test_when_it_does_not_help_it_stops_asking(self, tmp_path):
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=self.case(tmp_path, whole=False))
+        assert len([x for x in log if x.startswith("again")]) == 2 and "2 time(s) already" in json.dumps(run["not_again"]), r.stdout + r.stderr
+
+    def test_a_log_that_no_longer_reaches_back_is_not_asked_again(self, tmp_path):
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=self.case(tmp_path, oldest="2026-05-02T10:00:00Z"))
+        assert not [x for x in log if x.startswith("again")] and "itself begins later than the attack" in json.dumps(run["not_again"]), r.stdout + r.stderr
+
+    def test_an_excluded_host_and_one_outside_the_scope_are_left_alone(self, tmp_path):
+        c = self.case(tmp_path)
+        for n, args in enumerate(("-Scope web-01,db-02,dc-01 -Exclude web-01", "-Scope db-02,dc-01", "-Scope web-01,db-02,dc-01 -FurtherTimes 0")):
+            t = tmp_path / str(n)
+            t.mkdir()
+            r, log, run = loop(t, args, start=(), case=c, put=c / "web-01")
+            assert not [x for x in log if x.startswith("again") or x == "collect0 web-01"], r.stdout + r.stderr
+            assert run["not_again"] and any(w in run["not_again"][0]["reason"] for w in ("excluded", "outside the scope", "switched off")), run["not_again"]
+
+    def test_whole_logs_ask_for_nothing(self, tmp_path):
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=self.case(tmp_path, late=False))
+        assert not [x for x in log if x.startswith("again")] and not run["further"] and not run["not_again"], r.stdout + r.stderr
 
 
 @needs_pwsh

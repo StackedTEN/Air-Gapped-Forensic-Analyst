@@ -264,6 +264,7 @@ class TestIsTheTimelineComplete:
         assert r["state"] == "no" and "started programs are whole only back to 2026-05-02T09:45:00Z" in r["because"][0] and "with more days" in r["next"][0]
         for r in case.evidence["DB-02"].coverage["events"]:
             r["oldest_read"] = "2026-05-02T09:45:00Z"
+        case.evidence["DB-02"].coverage["logs"] = [{"log": "Security", "oldest_record": "2026-05-02T09:45:00Z"}]
         assert "a new collection cannot bring more" in " ".join({q["id"]: q for q in judge(case)["questions"]}["reach"]["next"])
 
 

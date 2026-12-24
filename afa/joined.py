@@ -405,6 +405,7 @@ def _join_reach(parts: list[dict], events: list[dict], sysmon: list[dict]) -> tu
                 break                                   # what lies before a gap does not touch what lies behind it
             if timeutil.parse(begun) and timeutil.key(begun) < timeutil.key(start):
                 whole, start = dict(r), begun
+        whole["begins"] = start
         if broken:                                      # older rows are there, and not in full: nothing may be read out of their rhythm
             whole["whole_from"] = start
         whole["kept"] = have.get(("sysmon" if "sysmon" in log else log, eid)) or _whole_number(whole.get("kept"))

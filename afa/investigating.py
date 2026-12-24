@@ -35,7 +35,7 @@ NUMBERS = {"days": (1, 365, 30), "max_events": (100, 1000000, 20000), "max_hosts
 MOST_ENTRIES, MOST_INDICATORS, ROWS = 2000, 2000, 200
 REPORTS = ("report", "readout", "blocklist", "campaign", "targets", "findings", "sweep", "stack", "hunt", "attack-map", "checks")
 STEPS = {"scope": "Reading the scope", "hunt": "Collecting lightly from every machine", "compare": "Comparing the machines with each other", "first": "Collecting the first machine",
-         "analyze": "Analyzing everything collected so far", "check": "Looking for the indicators on the machines in scope", "collect": "Collecting the machines that came up", "finish": "Putting the answer together", "done": "Done"}
+         "analyze": "Analyzing everything collected so far", "check": "Looking for the indicators on the machines in scope", "collect": "Collecting the machines that came up", "again": "Collecting once more, further back in time", "finish": "Putting the answer together", "done": "Done"}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}\.?")
 _PATTERN = re.compile(r"[A-Za-z0-9_*?][A-Za-z0-9_.*?-]{0,252}")
 _DOMAIN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+")
@@ -270,7 +270,7 @@ class Investigations:
             rounds.append({"round": n, "indicators": x.get("indicators") or 0, "new_indicators": check.get("new_indicators") or 0, "checked": x.get("checked") or 0, "check": looked[:ROWS], "collect": rows(x.get("collect"))[:ROWS], "added": names(x.get("added"))})
         first = r.get("first") if isinstance(r.get("first"), dict) else {}
         hunt = r.get("hunt") if isinstance(r.get("hunt"), dict) else {}
-        lists = {k: rows(r.get(k))[:ROWS] for k in ("left", "out_of_scope", "could_not_collect", "not_answering", "ordinary")}
+        lists = {k: rows(r.get(k))[:ROWS] for k in ("left", "out_of_scope", "could_not_collect", "not_answering", "ordinary", "further", "not_again")}
         return {"now": {"step": step, "text": STEPS.get(step, step), "hosts": names(now.get("hosts"))[:ROWS], "since": str(now.get("since") or "")}, "in_scope": (r.get("scope") or {}).get("hosts") if isinstance(r.get("scope"), dict) else None,
                 "first": {"asked": names(first.get("asked")), "got": names(first.get("got"))}, "rounds": rounds, "stopped": str(r.get("stopped") or ""), "still_named": names(r.get("still_named")), "trouble": names(r.get("trouble")), **lists,
                 "hunt": {"asked": len(names(hunt.get("asked"))), "got": len(names(hunt.get("got"))), "no_package": names(hunt.get("no_package"))[:ROWS], "not_contacted": rows(hunt.get("not_contacted"))[:ROWS], "leads": hunt.get("leads") or 0,

@@ -2,6 +2,13 @@
 
 Newest entry first.
 
+## 2026-12-24: further back in time (v3.3, item 5)
+
+- **Two days before the attack shows, and at most twice for each machine.** The attack's beginning can move back once older records are there, so once may not be enough. More than twice would only follow a log that never becomes whole.
+- **The second collection is for the logs only**: no memory, no file scan, no journal. The first one has them, and the time on a compromised machine is better spent on its logs.
+- **"The log itself begins later" now rests on the log's own oldest record.** Until now "Is it complete?" took a collection of too few days for a log that holds no more, and said that nothing could be done. It also took a rare kind of record for a short log.
+- **It is on without a question.** The person allowed the machine when the scope was set, and it is one that was collected already.
+
 ## 2026-12-24: two collections of one host (v3.3, item 4)
 
 - **Pictures of the running host are judged for each collection by itself.** Process numbers and names are given out again, so a parent, a connection or a finding is never put together from two moments. The logs are joined first, so that each picture is held against all records.

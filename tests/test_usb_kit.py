@@ -87,13 +87,15 @@ class TestOnTheComputer:
         (["med-*"], ["med-7"], ["10.0.4.7"]), (["MED-7"], ["med-7", "med-7.corp.example"], []), (["med-7.corp.example"], ["med-7"], []),
         (["*.plant.example"], ["x", "x.plant.example"], []), (["plant.example"], ["x", "x.plant.example"], []), (["med-*.corp.example"], ["med-7"], []),
         (["10.0.9.0/24"], ["x"], ["10.0.4.7", "10.0.9.200"]), (["10.0.9.7"], ["x"], ["10.0.9.7"]), (["10.0.8.0/22"], ["x"], ["10.0.11.255"]), (["fd00:9::/32"], ["x"], ["fd00:9::1"]),
-        (["10.0.9.0/99"], ["x"], ["10.0.4.7"]), (["what is this"], ["x"], [])])
+        (["10.0.9.0/99"], ["x"], ["10.0.4.7"]), (["what is this"], ["x"], []),
+        (["10.0.9.0/24"], ["x"], ["127.0.0.1", "::1", "169.254.3.4", "fe80::1"]), (["*.plant.example"], ["hmi1"], ["10.0.4.7"]), (["*.ot.*"], ["hmi1"], []), (["*lab.example"], ["hmi1"], []),
+        (["::ffff:10.0.9.7"], ["x"], ["10.0.9.7"]), (["::ffff:10.0.9.0/120"], ["x"], ["10.0.9.8"])])
     def test_an_excluded_computer_is_left_alone(self, tmp_path, rules, names, addresses):
         r = self.go(tmp_path, rules, names, addresses)
         assert r.returncode == 3 and "STOP" in r.stdout and not (tmp_path / "collections").exists(), r.stdout + r.stderr
 
     def test_the_others_are_collected_with_what_was_chosen(self, tmp_path):
-        r = self.go(tmp_path, ["med-*", "10.0.9.0/24", "web-2", "*.plant.example", "10.0.12.0/22"], ["web-1", "web-1.corp.example"], ["10.0.4.7", "10.0.11.255", "::1"])
+        r = self.go(tmp_path, ["med-*", "10.0.9.0/24", "web-2", "*.plant.example", "med-*.corp.example", "10.0.12.0/22"], ["web-1", "web-1.corp.example"], ["10.0.4.7", "10.0.11.255", "::1"])
         assert r.returncode == 0, r.stdout + r.stderr
         assert (tmp_path / "collections" / "one" / "manifest.json").read_text(encoding="utf-8-sig").strip() == "IR-1 5 True False"
 
@@ -101,10 +103,10 @@ class TestOnTheComputer:
         r = self.go(tmp_path, None, ["web-1"], [])
         assert r.returncode and not (tmp_path / "collections").exists()
 
-    @pytest.mark.parametrize("name, at_", [("med-7.corp.example", "10.0.4.7"), ("web-1.corp.example", "10.0.9.3"), ("web-1.corp.example", "10.0.4.7"), ("a.plant.example", "10.0.4.7")])
+    @pytest.mark.parametrize("name, at_", [("med-7.corp.example", "10.0.4.7"), ("web-1.corp.example", "10.0.9.3"), ("web-1.corp.example", "10.0.4.7"), ("a.plant.example", "10.0.4.7"), ("hmi1", "10.0.4.7"), ("web-1.corp.example", "")])
     def test_the_console_and_the_drive_agree(self, tmp_path, name, at_):
         rules = ["med-*", "10.0.9.0/24", "*.plant.example"]
-        assert (self.go(tmp_path, rules, [name.split(".")[0], name], [at_]).returncode == 3) == (eng.off_limits(name, [at_], rules) == "yes")
+        assert (self.go(tmp_path, rules, [name.split(".")[0], name], [at_] if at_ else ["127.0.0.1"]).returncode == 3) == bool(eng.off_limits(name, [at_] if at_ else [], rules))
 
 
 class TestTaking:
@@ -131,12 +133,62 @@ class TestTaking:
         (collected(kit) / "events.json").write_text("[]")
         with pytest.raises(ValueError, match="does not pass its check"):
             usbkit.take(ir, {}, str(kit), "A")
+        (kit / "collections" / "nameless").mkdir()
+        (kit / "collections" / "nameless" / "manifest.json").write_text(json.dumps({"schema": "afa-collection/1", "host": {"computer": "N"}, "files": [{"sha256": "0"}], "case_id": "x"}))
         assert not list((tmp_path / "ir-collections").iterdir()) and not adding.sources_of(ir)
+
+    def test_a_damaged_one_does_not_hold_the_others_back(self, ir, tmp_path):
+        kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
+        (collected(kit) / "events.json").write_text("[]")
+        good = collected(kit, "db-02")
+        (good / "notes.txt").write_text("not from the collector")
+        got = usbkit.take(ir, {}, str(kit), "A")
+        assert len(got["taken"]) == 1 and any("does not pass" in x for x in got["left"]) and any("notes.txt" in x for x in got["left"])
+        assert not (tmp_path / "ir-collections" / good.name / "notes.txt").exists()
+        assert [p["state"] for p in usbkit.status(ir)["kits"][0]["packages"] if p["name"] == good.name] == ["taken"]
+
+    def test_a_link_brings_nothing_along(self, ir, tmp_path):
+        kit, own = usbkit.write(ir, tmp_path / "usb", "map", {}, "A"), tmp_path / "own"
+        own.mkdir()
+        (own / "private.txt").write_text("mine")
+        try:
+            (collected(kit) / "extra").symlink_to(own, target_is_directory=True)
+        except OSError:
+            pytest.skip("this account may not make links")
+        with pytest.raises(ValueError, match="holds a link"):
+            usbkit.take(ir, {}, str(kit), "A")
+        assert not list((tmp_path / "ir-collections").rglob("private.txt"))
+
+    def test_a_copy_that_never_reached_the_case_is_still_new(self, ir, tmp_path, monkeypatch):
+        kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
+        pkg = collected(kit)
+        real = adding.add
+
+        def fails(*a, **k):
+            raise ValueError("it could not be read")
+        monkeypatch.setattr(adding, "add", fails)
+        with pytest.raises(ValueError, match="could not be read"):
+            usbkit.take(ir, {}, str(kit), "A")
+        assert (tmp_path / "ir-collections" / pkg.name).exists() and usbkit.status(ir)["kits"][0]["new"] == 1
+        monkeypatch.setattr(adding, "add", real)
+        assert usbkit.take(ir, {}, str(kit), "A")["taken"] and usbkit.status(ir)["kits"][0]["new"] == 0
+
+    def test_a_list_that_changed_afterwards(self, ir, tmp_path):
+        c = at(ir)
+        kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
+        collected(kit)
+        assert not usbkit.status(ir)["kits"][0]["stale"]
+        eng.answer(ir, {"exclude": "web-01"})
+        row = usbkit.status(ir)["kits"][0]
+        assert row["stale"] and row["packages"][0]["state"] == "excluded by the customer" and not row["new"]
+        assert c.post("/api/kits/list", json={"path": str(kit)}).status_code == 200
+        assert json.loads((kit / "settings.json").read_text())["exclude"] == ["web-01"] and not usbkit.status(ir)["kits"][0]["stale"]
+        assert c.post("/api/kits/list", json={"path": str(tmp_path)}).status_code == 409
 
     def test_a_host_of_the_case_is_not_taken_twice(self, ir, tmp_path):
         kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
         collected(kit)
-        with pytest.raises(ValueError, match="nothing new.*in the case already"):
+        with pytest.raises(ValueError, match="nothing new.*of this name is in the case"):
             usbkit.take(ir, {}, str(kit), "A", hosts=["WEB-01"])
 
     def test_only_a_drive_of_this_engagement(self, ir, tmp_path):

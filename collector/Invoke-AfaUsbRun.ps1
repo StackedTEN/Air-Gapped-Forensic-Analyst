@@ -12,6 +12,7 @@
 param(
   [Parameter(Mandatory = $true)] [string]$Settings,
   [string]$Collector,
+  [switch]$Hold,              # keep the window open at the end, when it was opened only for this
   [string[]]$Names,           # the next two are for the tests: what this computer calls itself, and where it is
   [string[]]$Addresses
 )
@@ -29,9 +30,15 @@ function Get-MyAddresses {
   return @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | ForEach-Object { $_.GetIPProperties().UnicastAddresses } | ForEach-Object { ("$($_.Address)" -split '%')[0] } | Select-Object -Unique)
 }
 function Get-Short([string]$name) { return ($name -split '\.')[0] }
+# An address that says where this computer stands. A computer that was cut off has none left.
+function Test-Telling([string]$text) {
+  $a = $null
+  return [System.Net.IPAddress]::TryParse($text, [ref]$a) -and -not [System.Net.IPAddress]::IsLoopback($a) -and -not $a.IsIPv6LinkLocal -and "$a" -notmatch '^(169\.254\.|0\.0\.0\.0$)'
+}
 
 # Why this computer is on the customer's list, or ''. A rule nobody can read stops the run: it may have been meant for this one.
 function Get-Exclusion([string[]]$rules, [string[]]$names, [string[]]$addresses) {
+  $placed = @($addresses | Where-Object { Test-Telling $_ }).Count
   foreach ($rule in $rules) {
     $x = "$rule".Trim().TrimEnd('.').ToLower()
     if (-not $x) { continue }
@@ -41,6 +48,8 @@ function Get-Exclusion([string[]]$rules, [string[]]$names, [string[]]$addresses)
       $nb = $net.GetAddressBytes(); $most = 8 * $nb.Length
       if ($null -eq $bits) { $bits = $most }
       if ("$bits" -notmatch '^\d{1,3}$' -or [int]$bits -gt $most) { return "$rule cannot be read, and it may mean this computer" }
+      if ($net.IsIPv4MappedToIPv6) { $net = $net.MapToIPv4(); $nb = $net.GetAddressBytes(); $bits = [math]::Max([int]$bits - 96, 0) }
+      if (-not $placed) { return "it has no address on a network now, so it cannot be told whether $rule means it" }
       foreach ($a in $addresses) {
         $mine = $null
         if (-not [System.Net.IPAddress]::TryParse($a, [ref]$mine)) { continue }
@@ -64,14 +73,14 @@ function Get-Exclusion([string[]]$rules, [string[]]$names, [string[]]$addresses)
       $short = $n -notmatch '\.'
       $hit = $n -like $x -or (Get-Short $n) -like $x
       if (-not $wild) { $hit = $hit -or $n.EndsWith(".$x") -or ((Get-Short $x) -eq (Get-Short $n) -and ($short -or $x -notmatch '\.')) }
-      elseif ($short -and -not $domain -and (Get-Short $x) -ne '*') { $hit = $hit -or $n -like (Get-Short $x) }
+      elseif ($short -and -not $domain -and $x -match '\.' -and $n.StartsWith(($x -split '[*?.]')[0])) { return "it is in no domain, so it cannot be told whether $rule means it" }
       if ($hit) { return "$n is meant by $rule" }
     }
   }
   return ''
 }
 
-$utf8 = New-Object System.Text.UTF8Encoding($false)
+try {
 $kit = Split-Path -Parent (Resolve-Path -LiteralPath $Settings).ProviderPath
 $s = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $Settings).ProviderPath) | ConvertFrom-Json
 if (-not $Names) { $Names = Get-MyNames }
@@ -81,7 +90,7 @@ if ($null -eq $s.exclude) { throw 'settings.json does not say what must never be
 $why = Get-Exclusion @($s.exclude) $Names $Addresses
 if ($why) {
   Write-Host ''
-  Write-Host "  STOP. The customer said that this computer must not be touched: $why." -ForegroundColor Red
+  Write-Host "  STOP. This computer is, or may be, one that the customer said must not be touched: $why." -ForegroundColor Red
   Write-Host '  Nothing was collected and nothing was changed. Take the drive out.'
   exit 3
 }
@@ -99,3 +108,9 @@ if (-not $made.Count) { Write-Host '  NOTHING WAS COLLECTED. The lines above say
 Write-Host "  Done: $($made[0].Name)" -ForegroundColor Green
 Write-Host '  Eject the drive properly. The next computer can follow with the same drive.'
 exit 0
+} catch {
+  Write-Host "  NOTHING WAS FINISHED. $($_.Exception.Message)" -ForegroundColor Red
+  exit 1
+} finally {
+  if ($Hold) { [void](Read-Host '  Press Enter to close this window') }
+}

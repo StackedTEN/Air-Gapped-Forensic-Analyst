@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 from pathlib import Path
 
 from . import adding
@@ -27,12 +28,11 @@ _CMD = r"""@echo off
 rem Written by the Air-Gapped Forensic Analyst. It collects from the computer it is started on and only reads there.
 setlocal
 title AFA: collecting from this computer
-set "AFA_SELF=%~f0"
 set "AFA_KIT=%~dp0"
 fltmc >nul 2>&1
 if errorlevel 1 (
     echo   Windows asks for administrator rights now, because the security log can be read only with them.
-    powershell -NoProfile -Command "Start-Process -FilePath $env:AFA_SELF -Verb RunAs"
+    powershell -NoProfile -Command "$q=[char]34; $k=$env:AFA_KIT; Start-Process powershell.exe -Verb RunAs -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File '+$q+$k+'collector\Invoke-AfaUsbRun.ps1'+$q+' -Hold -Settings '+$q+$k+'settings.json'+$q)"
     if errorlevel 1 pause
     exit /b
 )
@@ -48,8 +48,9 @@ _README = """Collecting from a computer with this drive (case {case})
 3. Wait until the window says "Done". On a busy server that can take an hour or two.
 4. Eject the drive and go on to the next computer.
 
-It only reads, and writes to this drive only. If it says STOP, this computer is on the list of what must not be touched:
-take the drive out.
+It only reads, and writes to this drive only. If it says STOP, this computer is on the list of what must not be touched, or
+that cannot be told: take the drive out and ask. It knows a computer only by its own name and its present addresses. If
+somebody moved it to another network, or you know better, do not start the file.
 
 Afterwards this drive holds copies of event logs and command lines. Somebody may have typed a password there.
 Keep the drive with you, and wipe it once the console has taken what is on it.
@@ -107,10 +108,48 @@ def _home(engagement) -> Path:
     return e.parent / f"{e.name}-collections"
 
 
+def _linked(p: Path) -> bool:
+    """A link, or a junction of Windows. What is behind one is not from the drive."""
+    s = os.lstat(p)
+    return stat.S_ISLNK(s.st_mode) or bool(getattr(s, "st_file_attributes", 0) & 0x400)
+
+
+def _rules(engagement) -> list[str]:
+    said = (eng.scope(engagement)["answers"].get("exclude") or {}).get("value", eng.UNKNOWN)
+    return [] if said == eng.UNKNOWN else said
+
+
+def _stale(engagement, kit: Path) -> bool:
+    """Does the drive carry another list of what must never be touched than the engagement now has?"""
+    try:
+        return json.loads((kit / "settings.json").read_text(encoding="utf-8")).get("exclude") != _rules(engagement)
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return True
+
+
+def renew(engagement, path: str) -> None:
+    """Write the present list onto a drive that has an older one."""
+    if path not in {k["path"] for k in _kits(engagement)}:
+        raise ValueError("That drive was not written for this engagement.")
+    if (eng.scope(engagement)["answers"].get("exclude") or {}).get("value", eng.UNKNOWN) == eng.UNKNOWN:
+        raise ValueError("Nobody has asked the customer yet what must never be touched.")
+    p = Path(path) / "settings.json"
+    try:
+        s = json.loads(p.read_text(encoding="utf-8"))
+        s["exclude"] = _rules(engagement)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"{p} is damaged. Write a new drive.") from exc
+    half = p.with_suffix(".new")
+    half.write_text(json.dumps(s, indent=1) + "\n", encoding="utf-8")
+    os.replace(half, p)
+
+
 def _packages(kit: Path) -> list[dict]:
     out = []
     try:
-        folders = sorted(p for p in (kit / "collections").iterdir() if p.is_dir() and not p.is_symlink())
+        if _linked(kit / "collections"):
+            return []
+        folders = sorted(p for p in (kit / "collections").iterdir() if p.is_dir() and not _linked(p))
     except OSError:
         return []
     for p in folders:
@@ -128,11 +167,20 @@ def _known(name: str, hosts) -> bool:
 
 def status(engagement, hosts=()) -> dict:
     """Every drive that was written for this engagement, and what lies on those that are here now."""
-    rows, home = [], _home(engagement)
+    rows, home, used, rules = [], _home(engagement), set(adding.paths_of(adding.sources_of(engagement))), _rules(engagement)
+
+    def state(p: dict) -> str:
+        if not p["whole"]:
+            return "not finished"
+        if str(home / p["name"]) in used:
+            return "taken"
+        if eng.off_limits(p["host"], [], rules) == "yes":
+            return "excluded by the customer"
+        return "a host of this name is in the case" if _known(p["host"], hosts) else "new"
     for k in _kits(engagement):
         there = (Path(k["path"]) / "settings.json").is_file()
-        packages = [{**p, "state": "not finished" if not p["whole"] else "taken" if (home / p["name"]).exists() else "in the case already" if _known(p["host"], hosts) else "new"} for p in (_packages(Path(k["path"])) if there else [])]
-        rows.append({**k, "there": there, "packages": packages, "new": sum(p["state"] == "new" for p in packages)})
+        packages = [{**p, "state": state(p)} for p in (_packages(Path(k["path"])) if there else [])]
+        rows.append({**k, "there": there, "stale": there and _stale(engagement, Path(k["path"])), "packages": packages, "new": sum(p["state"] == "new" for p in packages)})
     return {"kits": rows, "home": str(home)}
 
 
@@ -148,30 +196,67 @@ def take(engagement, spec: dict, path: str, by: str, say=lambda text="": None, h
         if p["state"] != "new":
             left += [f"{p['name']}: {p['state']}"] if p["state"] != "taken" else []
         elif p["host"].split(".")[0].lower() in names:
-            left.append(f"{p['name']}: a second collection of {p['host']}. Two of one host cannot be read together yet")
+            left.append(f"{p['name']}: a second collection of a host called {p['host']}. Two of one name cannot be read together yet")
         else:
             names.add(p["host"].split(".")[0].lower())
             fresh.append(p)
     if not fresh:
         raise ValueError("There is nothing new on the drive." + (f" {'; '.join(left)}." if left else ""))
-    home, copied = _home(engagement), []
+    home, copied, taken = _home(engagement), [], []
     home.mkdir(exist_ok=True)
+    for p in fresh:                     # one damaged package never holds the others back
+        say(f"Copying {p['host']} from the drive")
+        try:
+            left += _copy(Path(path) / "collections" / p["name"], home)
+        except (ValueError, OSError) as exc:
+            left.append(f"{p['name']}: {exc}")
+            continue
+        copied.append(str(home / p["name"]))
+        taken.append(p["host"])
+    if not copied:
+        raise ValueError(f"Nothing could be taken. {'; '.join(left)}. It is still on the drive.")
+    # A copy stays when the adding fails: the register may name it already. It counts as taken only once the case has it.
+    got = adding.add(engagement, spec, "packages", copied, {"by": by, "via": "USB drive", "note": f"copied from {path}"}, say, hosts)
+    return {**got, "taken": taken, "left": left}
+
+
+def _sound(folder: Path) -> str:
+    """'' when every file is as its manifest says, else what is wrong."""
     try:
-        for p in fresh:
-            say(f"Copying {p['host']} from the drive")
-            half = home / f".{p['name']}.new"
-            shutil.rmtree(half, ignore_errors=True)
-            shutil.copytree(Path(path) / "collections" / p["name"], half)
-            v = verify_package(half)
-            if not v["ok"]:
-                shutil.rmtree(half)
-                raise ValueError(f"{p['name']} does not pass its check after copying ({', '.join(f['name'] for f in v['files'] if not f['ok'])[:300]}). It stays on the drive and was not added.")
-            os.replace(half, home / p["name"])
-            copied.append(home / p["name"])
-        got = adding.add(engagement, spec, "packages", [str(c) for c in copied], {"by": by, "via": "USB drive", "note": f"copied from {path}"}, say, hosts)
-    except BaseException:
-        for c in copied:                # what did not get into the case is not called taken
-            if str(c) not in adding.paths_of(adding.sources_of(engagement)):
-                shutil.rmtree(c, ignore_errors=True)
-        raise
-    return {**got, "taken": [p["host"] for p in fresh], "left": left}
+        v = verify_package(folder)
+        return "" if v["ok"] else "does not pass its check: " + (", ".join(str(f["name"]) for f in v["files"] if not f["ok"])[:300] or "its manifest names no files")
+    except Exception as exc:            # whatever a damaged or made-up manifest leads to
+        return f"its manifest cannot be used ({type(exc).__name__})"
+
+
+def _copy(src: Path, home: Path) -> list[str]:
+    """One package, whole and checked, or an error. Returns what was left out: files the manifest does not name."""
+    goal = home / src.name
+    if goal.exists():                   # from a run that ended before the case had it
+        if (goal / "manifest.json").read_bytes() != (src / "manifest.json").read_bytes() or _sound(goal):
+            raise ValueError(f"another or a damaged copy lies in {goal}. Look at it, and move it away")
+        return []
+    files = []
+    for folder, subs, names in os.walk(src):
+        for n in subs + names:
+            if _linked(Path(folder) / n):
+                raise ValueError(f"it holds a link ({n}), which no collection has")
+        files += [(Path(folder) / n).relative_to(src) for n in names]
+    try:
+        named = {str(f["name"]).replace("\\", "/") for f in json.loads((src / "manifest.json").read_text(encoding="utf-8-sig"))["files"]} | {"manifest.json"}
+    except (ValueError, KeyError, TypeError, RecursionError) as exc:
+        raise ValueError("its manifest cannot be used") from exc
+    half = home / f".{src.name}.new"
+    shutil.rmtree(half, ignore_errors=True)
+    try:
+        for f in files:
+            if f.as_posix() in named:
+                (half / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src / f, half / f)
+        if wrong := _sound(half):
+            raise ValueError(wrong)
+        os.replace(half, goal)
+    finally:
+        shutil.rmtree(half, ignore_errors=True)
+    extra = [f.as_posix() for f in files if f.as_posix() not in named]
+    return [f"{src.name}: {len(extra)} files that its manifest does not name ({', '.join(extra)[:200]})"] if extra else []

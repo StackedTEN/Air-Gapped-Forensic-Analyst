@@ -613,7 +613,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                     r["facts"].append(("history switched off", f"{src} is a link to {_show(to) or 'another file'}, so no typed command is kept there", f"{src} -> {_show(to)}"))
                 elif not _of_ours(src)[0] and not re.search(r"/\.(?:ssh|config)(?:/|$)", src):
                     pass                             # a link of a kind that is not read
-                elif not (_of_ours(src)[0] == "unit" and _PLACES.match(posixpath.normpath(posixpath.join(posixpath.dirname(src), to)))) and src != "/etc/init.d":      # an enabled unit is a link to a packaged one
+                elif not (_of_ours(src)[0] == "unit" and _PLACES.match(posixpath.normpath(posixpath.join(posixpath.dirname(src), to))) or posixpath.normpath(posixpath.join(posixpath.dirname(src), to)) in {f["name"] for f in r["files"]}) and src != "/etc/init.d":      # an enabled unit is a link to a packaged one
                     r["notes"].append(f"{src} is a link to {_show(to) or 'another file'} and was not followed.")
     except broken as exc:
         r["notes"].append(f"{_clean(p.name)} could not be read to its end ({type(exc).__name__}). What it holds after the {len(r['files'])} file(s) that were read is not known.")
@@ -704,43 +704,75 @@ def _local(e: dict) -> int | None:
         return None
 
 
-def _once(rows: list[dict]) -> tuple[list[dict], list[dict]]:
-    """The journal and auth.log write the same record each: (rows, logins that only the journal has while auth.log was being written). A row that both have counts once and takes the time of the one that gives a year and a zone.
-    Rejected logins are one row for each address and minute in both, so of those only what the text log does not have is added."""
-    have: dict[tuple, list[dict]] = {}
-    times = []
+def _once(rows: list[dict], notes: list[str]) -> tuple[list[dict], list[dict]]:
+    """The journal and auth.log write the same record each: (rows, logins that are missing in the text log). A row that both have counts once, and takes the time of the one that gives a year and a zone.
+    Two records are one by their instant, or by the host's wall clock when the text line gives no year. Rejected logins are one row for each address and minute in both, so of those only what the text log lacks is added."""
+    told = ("login", "command", "account", "failed")
+    epoch = lambda e: int(t.timestamp()) if e["ts"] and (t := timeutil.parse(e["ts"])) else None       # noqa: E731
+    who = lambda e: (e["what"], e["user"], e["ip"], e["how"], e["text"])         # noqa: E731
+    step = lambda e, at: at // 60 * 60 if e["what"] == "failed" else at       # noqa: E731
+    dated: dict[tuple, list] = {}
+    written: dict[tuple, list] = {}
+    texts = [e for e in rows if re.match(r"/var/log/(?:auth|secure)", e["source"])]
+    journal = [e for e in rows if e["source"].startswith(JOURNAL) and e["what"] in told]
+    if not texts or not journal:
+        return rows, []
+    for e in texts:
+        if e["what"] in told:
+            at = epoch(e)
+            if (here := at if at is not None else _local(e)) is not None:
+                (dated if at is not None else written).setdefault((who(e), step(e, here)), []).append(e)
+    left = {id(e): e["n"] for e in (*texts, *journal)}
+    both = set()
 
-    def key(e, by=0):
-        at = _local(e)
-        return e["what"], e["user"], e["ip"], e["how"], e["text"], at // 60 if at is not None and e["what"] == "failed" else at if at is None else at + by
-    for e in rows:
-        if not e["source"].startswith(JOURNAL) and re.match(r"/var/log/(?:auth|secure)", e["source"]):
-            if (at := _local(e)) is not None:
-                times.append(at)
-            if e["what"] in ("login", "command", "account", "failed"):
-                have.setdefault(key(e), []).append(e)
-    out, lone = [], []
-    left = {id(e): e["n"] for same in have.values() for e in same}
-    for e in rows:
-        if e["source"].startswith(JOURNAL) and e["what"] in ("login", "command", "account", "failed") and _local(e) is not None:
-            n = e["n"]
-            for by in (0, -1, 1) if e["what"] != "failed" else (0,):
-                for text in have.get(key(e, by), ()):
-                    if n and left[id(text)]:
-                        took = min(n, left[id(text)])
-                        n, left[id(text)] = n - took, left[id(text)] - took
-                        text["ts"] = text["ts"] or e["ts"]
-            if not n:
-                continue
-            e = {**e, "n": n}
-            if e["what"] == "login" and times and min(times) <= _local(e) <= max(times):
-                lone.append(e)
-        out.append(e)
-    return out, lone
+    def pair(shift=0):
+        for e in journal:
+            for table, at in ((dated, epoch(e)), (written, _local(e))):
+                for by in ((0,) if e["what"] == "failed" else (0, -1, 1)) if at is not None else ():
+                    same = table.get((who(e), step(e, at + shift + by)), [])
+                    while same and left[id(e)]:             # one that is used up goes, so that a flood of equal lines stays quick
+                        text = same[-1]
+                        took = min(left[id(e)], left[id(text)])
+                        left[id(e)] -= took
+                        left[id(text)] -= took
+                        both.add(id(e))
+                        text["ts"] = e["ts"] if shift else text["ts"] or e["ts"]
+                        if not left[id(text)]:
+                            same.pop()
+    pair()
+    # the same records a whole number of quarter hours apart: one of the two logs was written in another zone
+    apart: Counter = Counter()
+    spare: dict[tuple, list[int]] = {}
+    for table in (dated, written):
+        for (k, at), es in table.items():
+            if k[0] == "login" and any(left[id(e)] for e in es):
+                spare.setdefault((k, table is dated), []).append(at)
+    alone = [e for e in journal if e["what"] == "login" and left[id(e)]]
+    for e in alone[:300]:
+        for full in (True, False):
+            at = epoch(e) if full else _local(e)
+            apart.update({round((t - at) / 900) * 900 for t in spare.get((who(e), full), [])[:300] if at is not None and 0 < abs(t - at) <= 14 * 3600 + 1 and abs((t - at + 450) % 900 - 450) <= 1})
+    shift, n = max(apart.items(), key=lambda x: (x[1], -abs(x[0])), default=(0, 0))
+    if shift and n >= 3 and n * 2 >= len(alone[:300]):
+        pair(shift)
+        notes.append(f"The text log and the systemd journal write the same logins {abs(shift) / 3600:g} hour(s) apart, so one of them uses another zone. They were counted once, with the journal's times.")
+    # each text log covers the time from its first to its last record, and nothing between two files
+    reach: dict[str, list[int]] = {}
+    for e in texts:
+        if (at := epoch(e)) is not None:
+            reach.setdefault(e["source"].rpartition(" line ")[0], []).append(at)
+    within = lambda e: (at := epoch(e)) is not None and any(min(x) <= at <= max(x) for x in spans)        # noqa: E731
+    spans = [(min(x), max(x)) for x in reach.values()]
+    logins = [e for e in journal if e["what"] == "login" and within(e)]
+    lone, known = [e for e in logins if id(e) not in both], sum(id(e) in both for e in logins)
+    if lone and (shift and n >= 3 or known < len(lone)):          # the two logs do not go together well enough to accuse anybody
+        notes.append(f"{len(lone)} login(s) are in the systemd journal only.")
+        lone = []
+    return [e if id(e) not in both else {**e, "n": left[id(e)]} for e in rows if id(e) not in both or left[id(e)] or not e["source"].startswith(JOURNAL)], lone
 
 
 def assess(r: dict) -> dict:
-    r["rows"], lone = _once(r["rows"])
+    r["rows"], lone = _once(r["rows"], r["notes"])
     rows, leads, by, shown = r.pop("rows"), list(r["live"].pop("leads", [])), {}, []
     commands = [e for e in rows if e["what"] == "command"]
     for e in commands:

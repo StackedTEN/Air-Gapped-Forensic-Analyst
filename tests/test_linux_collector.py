@@ -291,6 +291,26 @@ class TestTheReader:
         assert lead["statement"].startswith("1 login(s)") and lead["ts"] == "2026-05-02T09:00:00Z" and "journal line 2" in lead["evidence"][0]
         assert not host(tmp_path, ("live:journal", "read", "", old.replace("+00:00", "+0000")), ("file:/var/log/auth.log", "read", "", old.encode()))["leads"]
 
+    def test_the_two_logs_of_an_ordinary_host_accuse_nobody(self, tmp_path):
+        from datetime import datetime, timedelta, timezone
+        begin = datetime(2025, 12, 1, 9, tzinfo=timezone.utc)
+        days = [begin + timedelta(days=n, minutes=n) for n in range(39)]
+        line = lambda t, z, old=False: (f"{t:%b} {t.day:2} {t:%H:%M:%S}" if old else f"{t:%Y-%m-%dT%H:%M:%S}{z}") + " web-9 sshd[7]: Accepted publickey for ann from 192.0.2.7 port 40 ssh2"       # noqa: E731
+        two = timedelta(hours=2)
+        berlin = "\n".join(line(t + two, "+0200") for t in days)
+        utc = "\n".join(line(t, "+0000") for t in days)
+        log = lambda n, some, z="+00:00", old=False, by=timedelta(): (f"file:/var/log/auth.log{n}", "read", "", "\n".join(line(t + by, z, old) for t in some).encode())      # noqa: E731
+        zone = ("file:/etc/timezone", "read", "", "Etc/UTC")
+        for name, journal, logs in (("new year", utc, [log("", days[10:])]), ("new year, no year in the lines", utc, [zone, log("", days[10:], old=True)]), ("the text log in UTC", berlin, [log("", days)]),
+                                    ("an old zone in the text log", berlin, [("file:/etc/timezone", "read", "", "Etc/GMT-2"), log("", days, old=True)]), ("a file in the middle is missing", utc, [log("", days[30:]), log(".2.gz", days[:15])])):
+            logs = [(n, s, d, __import__("gzip").compress(b)) if n.endswith(".gz") else (n, s, d, b) for n, s, d, b in logs]
+            h = host(tmp_path, ("live:journal", "read", "", journal), *logs)
+            assert not h["leads"], (name, h["leads"])
+            assert sum(x["count"] for x in h["logins"]) == 39 and h["logins"][0]["first"] == "2025-12-01T09:00:00Z", (name, h["logins"])
+        # and with one of them taken out it is a lead
+        h = host(tmp_path, ("live:journal", "read", "", utc), zone, log("", days[10:20] + days[21:], old=True))
+        assert [(i["kind"], i["ts"][:10]) for i in h["leads"]] == [("missing in a log", "2025-12-21")]
+
     def test_rejected_logins_of_two_days_are_two(self, tmp_path):
         many = lambda day, z: "\n".join(f"2026-05-{day}T10:00:0{n}{z} web-9 sshd[7]: Failed password for root from 203.0.113.9 port 40 ssh2" for n in range(9))        # noqa: E731
         h = host(tmp_path, ("live:journal", "read", "", many(20, "+0000")), ("file:/var/log/auth.log", "read", "", many(10, "+00:00").encode()))
@@ -344,6 +364,10 @@ class TestTheReader:
     def test_a_big_one_is_quick(self, tmp_path):
         procs = "\n".join(process(n, "/usr/bin/x", "x " * 50, ppid=n - 1, sockets=str(n)) for n in range(1000, 9000))
         tcp = "head\n" + "\n".join(f" {n}: 0B0200C0:9C40 0C0200C0:01BB 01 0:0 0:0 0 0 0 {n} 1" for n in range(1000, 9000))
+        t = time.time()
+        flood = "\n".join("2026-05-02T09:00:00+0000 web-9 sudo:   ann : TTY=pts/0 ; PWD=/ ; USER=root ; COMMAND=/usr/bin/id" for _ in range(60_000))
+        assert host(tmp_path, ("live:journal", "read", "", flood), ("file:/var/log/auth.log", "read", "", flood.replace("+0000", "+00:00").encode()))["command_count"] == 60_000
+        assert time.time() - t < 40
         t = time.time()
         host(tmp_path, ("live:processes", "read", "", procs), ("live:tcp", "read", "", tcp), ("live:host2", "read", "", ""))
         assert time.time() - t < 10

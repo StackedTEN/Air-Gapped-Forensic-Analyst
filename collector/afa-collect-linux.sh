@@ -119,14 +119,14 @@ home() {
 }
 homes() {
   echo /root                    # first: an account with a full home must not push it out
-  { cut -d: -f6 /etc/passwd; for h in /home/*; do case "$h" in *"$NL"*) echo '//odd 1' ;; *) printf '%s\n' "$h" ;; esac; done; } | sort -u | grep -vx /root
+  { cut -d: -f6 /etc/passwd | sed 's,/*$,,'; for h in /home/*; do case "$h" in *"$NL"*) echo '//odd 1' ;; *) printf '%s\n' "$h" ;; esac; done; } | sort -u | grep -vx /root
 }
 files_at_home() {
   homes | while IFS= read -r h; do
     case "$h" in
       '//odd '*) printf '%s\n' "$h" ;;
       */../*|*/..|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*|[!/]*) ;;
-      *) home "${h%/}" ;;
+      *) home "$h" ;;
     esac
   done
 }

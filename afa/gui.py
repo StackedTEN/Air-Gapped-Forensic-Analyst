@@ -17,6 +17,10 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
+
+from . import collecting
 from .brief import build_brief, render_brief
 from .execution import amcache_entries, execution_evidence, srum_usage
 from .exfil import staging_exfiltration
@@ -124,9 +128,6 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
 
 
 def create_app(source: dict | None = None):
-    from fastapi import FastAPI, HTTPException
-    from fastapi.responses import HTMLResponse
-
     source = source or {}
     case_mode = bool(source.get("packages"))
     app = FastAPI(title="Air-Gapped Forensic Analyst", docs_url=None, redoc_url=None)
@@ -229,6 +230,64 @@ def create_app(source: dict | None = None):
     def _need_case():
         if not case_mode:
             raise HTTPException(status_code=404, detail="not a case: start with --packages")
+
+    # ---- collecting memory at the push of a button (collecting.py says what guards it) ----
+    runs = source.get("runs") or collecting.Runs(source.get("out") or Path.cwd() / "afa-collections", source.get("collect", True))
+
+    def _only_here(request: Request, press: bool = False):
+        host = request.headers.get("host", "")
+        name = host.rsplit(":", 1)[0] if host.count(":") == 1 or host.startswith("[") and not host.endswith("]") else host
+        origin, peer = request.headers.get("origin"), request.client.host if request.client else ""
+        if peer not in ("127.0.0.1", "::1") or name.lower() not in collecting.LOOPBACK or (origin is not None and origin.lower() != f"http://{host}".lower()):
+            raise HTTPException(status_code=403, detail="Collecting works only from the computer on which the console runs.")
+        if press and not collecting.secrets.compare_digest(request.headers.get("x-afa-token", "").encode(), runs.token.encode()):
+            raise HTTPException(status_code=403, detail="This page is from an earlier start of the console. Load it again.")
+
+    def _asked_host(name: str) -> dict:
+        page = _host_page(name) if case_mode else _single_payload()
+        if page is None or name.lower() != str(page["host"]).lower():
+            raise HTTPException(status_code=404, detail=f"unknown host: {name}")
+        return page["collect_memory"]
+
+    @lru_cache(maxsize=8)
+    def _collected(run: str, host: str):
+        path = runs.package(run, host)
+        if path is None:
+            return None
+        v = verify_package(path)
+        ev, manifest = load_package(path, verify=False)     # a broken seal is shown, not hidden
+        return {**host_payload(ev, manifest, {"ok": v["ok"], "files": v["files"]}), "run": {"id": run, "folder": str(path.parent), "collected_at": manifest.get("collected_at", "")}}
+
+    @app.get("/api/collect")
+    def collect_state(request: Request, host: str):
+        _only_here(request)
+        line = _asked_host(host)
+        return {"token": runs.token, "why_not": runs.why_not(), "target": line["target"], "here": runs.on_this_computer(line["host"]),
+                "finished": runs.finished(line["host"], line["case_id"]), "running": next((r for r in map(runs.state, list(runs._live)) if r["state"] in collecting.OPEN), None)}
+
+    @app.post("/api/collect")
+    def collect_start(request: Request, body: dict = Body(...)):
+        _only_here(request, press=True)
+        try:
+            return runs.start(_asked_host(str(body.get("host", ""))), str(body.get("check", "")), body.get("ask_account") is not False)
+        except collecting.Refused as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+
+    @app.get("/api/collect/{run}")
+    def collect_follow(request: Request, run: str):
+        _only_here(request)
+        if not (s := runs.state(run)):
+            raise HTTPException(status_code=404, detail="unknown collection")
+        return s
+
+    @app.get("/api/collect/{run}/host/{name}")
+    def collect_result(request: Request, run: str, name: str):
+        _only_here(request)
+        line = _asked_host(name)
+        payload = _collected(run, line["host"])
+        if payload is None:
+            raise HTTPException(status_code=404, detail="That collection has no package of this host.")
+        return {**payload, "collect_memory": line}
 
     # ---- routes -----------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)

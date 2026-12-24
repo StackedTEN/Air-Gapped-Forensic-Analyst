@@ -1,4 +1,4 @@
-"""The Memory page's box: the line it writes, and the lines it must never write."""
+"""What the Memory page may collect from a host: the machine and the lines, and what must never get through."""
 
 import re
 import shutil
@@ -51,7 +51,7 @@ class TestLines:
     @pytest.mark.parametrize("bad", ["web01'; calc #", "web01;calc", "$(calc)", "web 01", "-Credential", "web01\ncalc", "web`01", "web\u2019; calc", "", "web,01", "w\u0435b01", "web01-"])
     def test_a_name_that_is_no_name_gives_no_line(self, bad):
         r = memory_lines(bad, _m(host={"domain_joined": False}))
-        assert r["lines"] == {} and "no line" in r["why_not"]
+        assert r["lines"] == {} and not r["target"] and "nothing is collected" in r["why_not"]
 
     @pytest.mark.parametrize("bad", ["corp.example; calc", "corp.example'", "$(x).y"])
     def test_nor_does_such_a_domain(self, bad):
@@ -61,7 +61,7 @@ class TestLines:
     def test_such_a_case_id_is_left_out_and_said(self, bad):
         r = memory_lines("WEB-01", _m(case_id=bad))
         assert all("-CaseId" not in x and "calc" not in x for p in r["lines"].values() for x in p.values())
-        assert any("-CaseId" in n for n in r["notes"])
+        assert r["case_id"] == "" and any("no usable case ID" in n for n in r["notes"])
 
     @pytest.mark.parametrize("days", ["7; calc", True, 0, 9999, None, 7.5, [7]])
     def test_a_strange_number_of_days_is_left_out(self, days):
@@ -78,7 +78,7 @@ class TestLines:
     @pytest.mark.parametrize("said", ["yes", "unsure", "not asked"])
     def test_no_line_for_what_must_not_be_touched(self, said):
         r = memory_lines("WEB-01", _m(), said)
-        assert r["lines"] == {} and "no line" in r["why_not"]
+        assert r["lines"] == {} and not r["target"] and "nothing is collected" in r["why_not"]
 
     def test_a_domain_controller_is_named_as_one(self):
         assert any("domain controller" in n for n in memory_lines("DC-01", _m(host={"domain_role": 5}))["notes"])
@@ -108,7 +108,3 @@ class TestConsole:
         assert not get("DB-02")["lines"] and "never be touched" in get("DB-02")["why_not"] and get("WEB-01")["lines"]
         eng.answer(folder, {"exclude": "none"})
         assert get("DB-02")["lines"]
-
-    def test_the_console_still_has_no_way_to_start_a_collection(self):
-        posts = [r.path for r in create_app({"packages": CASE}).routes if "POST" in (getattr(r, "methods", None) or ())]
-        assert posts == ["/api/ask"]

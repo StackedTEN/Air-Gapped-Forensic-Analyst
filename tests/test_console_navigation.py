@@ -161,24 +161,3 @@ class TestInABrowser:
                 page.evaluate("v => show(v)", v)
                 look(f"{host}/{v}")
         assert not wide and not page.errors
-
-    @pytest.mark.parametrize("width, phone", [(390, True), (1280, False)])
-    def test_the_memory_box_writes_what_is_ticked(self, browser, case_url, width, phone):
-        page = _open(browser, case_url + "#host/DB-02/memory", width, phone=phone)
-        line = lambda: page.inner_text("#cm-line")
-        assert "-ComputerName 'DB-02.corp.example'" in line() and "-LiveMemorySeconds" in line() and "-ProcessMemorySeconds" in line()
-        page.click("label:has(#cm-skip)")
-        assert line().count("-NoLsassRead") == 1
-        page.click("label:has(input[value=local])")
-        assert line().startswith("powershell ") and "-ComputerName" not in line() and "-NoLsassRead" in line()
-        page.click("label:has(#cm-read)")
-        assert "-ProcessMemorySeconds" not in line() and "-NoLsassRead" not in line() and page.is_disabled("#cm-skip")
-        page.context.grant_permissions(["clipboard-read", "clipboard-write"])
-        page.click("#cm-copy")
-        page.wait_for_function("() => document.querySelector('#cm-copy').textContent === 'Copied'")
-        assert page.evaluate("navigator.clipboard.readText()") == line()
-        page.click("label:has(#cm-map)")
-        assert "Tick" in line() and not page.is_visible("#cm-copy") and page.is_disabled("#cm-read")
-        page.click("label:has(#cm-map)")
-        assert "-LiveMemorySeconds" in line() and not page.errors
-        assert max(page.evaluate("[document.documentElement.scrollWidth, innerWidth]")) <= width

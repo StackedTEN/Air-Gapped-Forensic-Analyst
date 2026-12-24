@@ -133,10 +133,21 @@
   .collect label small{display:block;font-weight:400;font-size:12.5px;line-height:1.5;color:var(--text-soft);margin-top:2px}
   .collect input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ember)}
   .collect input:disabled+span{opacity:.55}
-  .collect .copy{all:unset;box-sizing:border-box;cursor:pointer;min-height:40px;display:inline-flex;align-items:center;padding:0 16px;
-    border:1px solid var(--ember);border-radius:8px;color:var(--ember);font-weight:600}
-  .collect .copy[hidden]{display:none}
-  .collect .cmd{user-select:all}
+  .collect .go{all:unset;box-sizing:border-box;cursor:pointer;min-height:46px;display:inline-flex;align-items:center;padding:8px 22px;
+    border-radius:9px;background:var(--ember);color:var(--ink);font-weight:700;font-size:14.5px;overflow-wrap:anywhere}
+  .collect .go:hover{filter:brightness(.94)}
+  .collect .go:disabled{cursor:default;filter:none;background:var(--ink2);color:var(--muted);border:1px solid var(--line)}
+  .collect #cm-line{user-select:all}
+  .byhand{margin-top:16px} .byhand>summary{padding:6px 0!important;font-weight:400!important;font-size:12.5px;color:var(--muted)!important}
+  .runbox{border:1px solid var(--line);border-left:3px solid var(--ember);border-radius:8px;padding:13px 16px;margin-top:14px;background:var(--ink2)}
+  .runbox b{color:var(--text-strong)} .runbox p{margin:6px 0 0;font-size:12.5px;line-height:1.55;color:var(--text-soft)} .runbox .t{font-family:var(--mono);font-weight:400;margin-left:8px;color:var(--muted)}
+  .runbox .cmd{background:var(--panel);margin-bottom:0}
+  .spin{display:inline-block;width:11px;height:11px;border:2px solid var(--line);border-top-color:var(--ember);border-radius:50%;margin-right:10px;vertical-align:-1px;animation:spin 1s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){.spin{animation:none}}
+  .runs{margin:-12px 0 26px;font-size:13px} .runs div{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:4px 0}
+  .runs button,.shown button,#runchip{all:unset;box-sizing:border-box;cursor:pointer;min-height:36px;display:inline-flex;align-items:center;padding:0 13px;border:1px solid var(--ember);border-radius:8px;color:var(--ember);font-weight:600;white-space:nowrap}
+  #runchip[hidden]{display:none} .runs button:focus-visible,.shown button:focus-visible,#runchip:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
+  .shown{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
   .dnone{font-family:var(--mono);font-size:11px;color:var(--faint);padding:9px 0 4px}
   .tagrow{margin-top:4px}
   .tagrow .tag{margin:5px 5px 0 0;display:inline-block}
@@ -352,6 +363,7 @@
       <button id="menubtn" aria-expanded="false" onclick="toggleMenu()">Menu</button>
       <button id="homebtn" onclick="goHome()">Main screen</button>
       <span class="where" id="where" aria-live="polite"></span>
+      <button id="runchip" onclick="openRun()" hidden></button>
     </div>
     <main id="main"></main>
   </div>
@@ -495,7 +507,9 @@ function show(id){
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b.dataset.v===id));
   const banner=(HOSTVIEW&&CASE&&CASE.corrected&&!id.startsWith("c_"))?
     `<div class="clocknote">⏱ ${esc(CASE.clock_text)} Times on these pages are on the case's reference clock; the Events table also shows the host's own stamp.</div>`:"";
-  $("#main").innerHTML=`<div class="view active">${banner}${RENDER[id]()}</div>`;
+  const fresh=(CASE&&CASE.run&&!id.startsWith("c_"))?
+    `<div class="clocknote shown"><span>You are looking at what was collected from ${esc(CASE.host)} at ${esc(when(CASE.run.collected_at))}, on that host's own clock. The case's pages and Ask still rest on the first collection.</span><button onclick="showFirst()">Back to the first collection</button></div>`:"";
+  $("#main").innerHTML=`<div class="view active">${fresh}${banner}${RENDER[id]()}</div>`;
   if(id==="ask"||id==="c_ask"){
     wireAsk();
     // a link can carry a question: ?q=...#c_ask runs it once when the page opens
@@ -510,6 +524,7 @@ function show(id){
   if(id==="c_hunt") wireHunt();
   if(id==="c_targets") wireTargets();
   if(id==="memory") wireCollect();
+  drawRun();
   const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
   arrived("#"+addr);
   window.scrollTo(0,0);
@@ -564,44 +579,110 @@ async function wireHunt(){
     catch(e){ box.textContent="Could not load the hunt."; return; } }
   if(box.isConnected) box.innerHTML=huntHtml(s);
 }
-// ---- the Memory page's box: tick what to check, copy the line. Nothing here contacts a machine. ----
+// ---- the Memory page's box: tick what to check, press the button. The console starts the collector,
+//      Windows asks for the account in its own window, and the result opens here. ----
+let RUN=null, RUNTIMER=null;            // the collection that is running, or the last one that ended
+const clockOf=s=>`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`;
+const when=t=>{ const d=new Date(t); return isNaN(d)?String(t||""):d.toLocaleString([], {dateStyle:"medium",timeStyle:"short"}); };
 function collectBox(){
   const c=CASE.collect_memory; if(!c) return "";
-  const shut=(c.before||[]).length===2;
+  const had=(c.before||[]).length, shut=had===2||!!CASE.run;
   const tick=(id,on,t,d)=>`<label><input type="checkbox" id="${id}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
-  const at=(v,on,t,d)=>`<label><input type="radio" name="cm-where" value="${v}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
-  return `<details class="collect"${shut?"":" open"}><summary>Collect memory from ${esc(c.host)}</summary><div class="in">
-    ${(c.before||[]).length?`<p class="subnote" style="margin:0 0 6px">${c.before.map(esc).join(" ")}</p>`:`<p class="subnote" style="margin:0 0 6px">Memory was not collected from this host. It is off unless you ask for it.</p>`}
+  return `<details class="collect" id="cm-box"${shut?"":" open"}><summary>Collect memory from ${esc(c.host)}</summary><div class="in">
+    <p class="subnote" style="margin:0 0 6px">${had?c.before.map(esc).join(" "):"Memory was not collected from this host. It is off unless you ask for it."}</p>
     ${c.why_not?`<div class="clocknote">${esc(c.why_not)}</div>`:`
     ${tick("cm-map",true,"Map memory","Finds executable memory that no file explains, and threads that start in it. No memory is read. Up to 2 minutes.")}
     ${tick("cm-read",true,"Read memory and compare it with the files on disk","Finds hidden programs, replaced programs and changed code. It needs the map. Up to 5 minutes more.")}
     ${tick("cm-skip",false,"Leave LSASS out","For a host where a security product would stop the collection over it. Of LSASS only code is read, never credentials.")}
-    <h2 class="sec">Where you run it</h2>
-    ${at("network",true,"On my workstation, over the network","It needs WinRM on the host, and asks for an account that is an administrator there.")}
-    ${at("local",false,"On the host itself","Copy the collector folder to a USB drive, and open PowerShell there as administrator.")}
-    <div class="clocknote" style="margin:12px 0">Tell the customer's SOC first. A security product may report it.${(c.notes||[]).map(n=>" "+esc(n)).join("")}</div>
-    <div class="cmd" id="cm-line" tabindex="0" aria-live="polite"></div>
-    <button class="copy" id="cm-copy">Copy the line</button>
-    <p class="subnote" style="margin:14px 0 0">The console contacts no machine. Paste the line into PowerShell in the folder that holds <b>collector</b>, and run it yourself. It shows memory as it is then, not as it was during the attack, and a restart erases it. The new package goes to <b>afa-collections</b>. Open it by itself with <b>afa gui --package</b>: in a case folder, two packages of one host would count as two hosts.</p>`}
-  </div></details>`;
+    <div id="cm-who" hidden>${tick("cm-ask",true,"Ask me for an account","Windows asks in its own window for an administrator of that host. The console never sees the password. Without the tick, the account you are signed in with is used.")}</div>
+    <div class="clocknote" style="margin:12px 0">Tell the customer's SOC first. A security product may report it.${(c.notes||[]).map(n=>" "+esc(n)).join("")} It shows memory as it is now, not as it was during the attack.</div>
+    <button class="go" id="cm-go" disabled>Collect memory from ${esc(c.target)}</button>
+    <div id="cm-say" aria-live="polite"></div>
+    <details class="byhand"><summary>If the host cannot be reached over the network</summary>
+      <p class="subnote" style="margin:4px 0 8px">Take the collector folder to the host on a USB drive, open PowerShell there as administrator, and run this line. Then open the package it makes with <b>afa gui --package</b>.</p>
+      <div class="cmd" id="cm-line" tabindex="0"></div></details>`}
+  </div></details><div id="cm-runs"></div>`;
 }
-function wireCollect(){
-  const line=$("#cm-line"); if(!line) return;
-  const c=CASE.collect_memory, map=$("#cm-map"), read=$("#cm-read"), skip=$("#cm-skip"), copy=$("#cm-copy");
+const apiJson=async(u,o)=>{ const r=await fetch(u,o); let d={}; try{ d=await r.json(); }catch(e){} if(!r.ok) throw new Error(typeof d.detail==="string"?d.detail:"The console did not answer as expected."); return d; };
+async function wireCollect(){
+  const c=CASE.collect_memory; if(!c) return;
+  const box=$("#cm-box"), go=$("#cm-go"), say=$("#cm-say");
+  let s=null, bad="";
+  try{ s=await apiJson("/api/collect?host="+encodeURIComponent(c.host)); }catch(e){ bad=e.message; }
+  if(!box.isConnected) return;
+  if(s&&s.running&&!RUN) follow(s.running);
+  const old=((s&&s.finished)||[]);
+  $("#cm-runs").innerHTML=old.length?`<div class="runs">${old.map(r=>`<div><span>Collected with this button: ${esc(when(r.started_at))}</span>${CASE.run&&CASE.run.id===r.id?"<b>shown now</b>":`<button data-run="${esc(r.id)}">Show it</button>`}</div>`).join("")}</div>`:"";
+  $("#cm-runs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>showRun(b.dataset.run,c.host)));
+  if(!go) return;
+  const why=bad||s.why_not, map=$("#cm-map"), read=$("#cm-read"), skip=$("#cm-skip"), ask=$("#cm-ask");
+  $("#cm-who").hidden=!s||s.here;
+  if(s&&s.here) go.textContent="Collect memory from this computer";
+  const check=()=>!map.checked?"":!read.checked?"map":skip.checked?"read_not_lsass":"read";
   const draw=()=>{
     read.disabled=!map.checked; skip.disabled=!map.checked||!read.checked;
-    const check=!map.checked?"":!read.checked?"map":skip.checked?"read_not_lsass":"read";
-    const where=document.querySelector("input[name=cm-where]:checked").value;
-    line.textContent=check?c.lines[check][where]:"Tick at least the map to get a line."; copy.hidden=!check; copy.textContent="Copy the line";
+    go.disabled=!!why||!check()||!!(RUN&&!RUN.over);
+    $("#cm-line").textContent=check()?c.lines[check()].local:"Tick at least the map.";
+    if(why) say.innerHTML=`<p class="subnote">${esc(why)}</p>`; else drawRun();
   };
-  [map,read,skip,...document.querySelectorAll("input[name=cm-where]")].forEach(x=>x.addEventListener("change",draw));
-  copy.addEventListener("click",async()=>{
-    let ok=false;
-    try{ await navigator.clipboard.writeText(line.textContent); ok=true; }
-    catch(e){ const r=document.createRange(); r.selectNodeContents(line); const s=getSelection(); s.removeAllRanges(); s.addRange(r); try{ ok=document.execCommand("copy"); }catch(e2){} }
-    copy.textContent=ok?"Copied":"The line is selected: press Ctrl+C";
+  box.redraw=draw;
+  [map,read,skip].forEach(x=>x.addEventListener("change",draw));
+  go.addEventListener("click",async()=>{
+    go.disabled=true; say.innerHTML=`<p class="subnote">Starting\u2026</p>`;
+    try{ follow(await apiJson("/api/collect",{method:"POST",headers:{"Content-Type":"application/json","X-AFA-Token":s.token},body:JSON.stringify({host:c.host,check:check(),ask_account:ask.checked})})); }
+    catch(e){ if(say.isConnected){ draw(); say.innerHTML=`<div class="runbox bad"><b>Nothing was collected.</b><p>${esc(e.message)}</p></div>`; } }
   });
   draw();
+}
+const OPENRUN=["starting","account","running"];
+function follow(r){
+  RUN={...r,over:!OPENRUN.includes(r.state)}; clearTimeout(RUNTIMER); drawRun();
+  if(RUN.over){ ended(); return; }
+  RUNTIMER=setTimeout(async()=>{
+    let n=null; try{ n=await apiJson("/api/collect/"+encodeURIComponent(RUN.id)); RUN.lost=0; }catch(e){ RUN.lost=(RUN.lost||0)+1; }
+    if(n) follow(n); else if(RUN.lost<15){ const lost=RUN.lost; follow(RUN); RUN.lost=lost; } else follow({...RUN,state:"failed",detail:"The console stopped answering. If the collector's window is still open, it carries on. Start the console again to see the result."});
+  },2000);
+}
+const onItsPage=()=>RUN&&CASE&&CASE.host===RUN.host&&!!$("#cm-box");
+async function ended(){
+  if(RUN.told) return; RUN.told=true;
+  if(RUN.state==="done"&&onItsPage()) await showRun(RUN.id,RUN.host);   // still waiting on that page: open the result there
+}
+function drawRun(){
+  const chip=$("#runchip"), r=RUN; if(!r){ return; }
+  const say=$("#cm-say"), box=$("#cm-box"), mine=onItsPage();
+  chip.hidden=mine||(r.over&&r.seen);
+  chip.textContent=!r.over?`${r.host}: collecting ${clockOf(r.seconds)}`:r.state==="done"?`${r.host}: memory collected`:`${r.host}: not collected`;
+  if(!mine||!say) return;
+  if(r.over) r.seen=true;
+  const go=$("#cm-go"); if(go&&!r.over) go.disabled=true;
+  const log=(r.lines||[]).length?`<div class="cmd">${r.lines.map(esc).join("\n")}</div>`:"";
+  if(!r.over){
+    box.open=true;
+    const what={starting:"Starting the collector in a window of its own",account:"Windows is asking for the account",running:`Collecting from ${esc(r.local?"this computer":r.computer)}`}[r.state];
+    const hint={starting:r.local?"Windows may ask whether the collector may run as administrator.":"",account:"Type it into the window that Windows opened. If you do not see it, it is behind this one.",
+      running:`Reading memory takes up to ${Math.ceil(r.memory_seconds/60)} minutes, and the logs and files take their time besides. Keep the collector's window open. You can use the other pages meanwhile.`}[r.state];
+    say.innerHTML=`<div class="runbox"><b><i class="spin"></i>${what} <span class="t">${clockOf(r.seconds)}</span></b><p>${esc(hint)}</p>${log}</div>`;
+  }else if(r.state==="failed"){
+    say.innerHTML=`<div class="runbox bad"><b>Nothing was collected from ${esc(r.host)}.</b><p>${esc(r.detail)}</p>${/session|WinRM|connect/i.test(r.detail)?`<p>The host has to be on, reachable, and have Windows remoting (WinRM) switched on. Outside a domain, your workstation also has to list it in TrustedHosts.</p>`:""}${log}</div>`;
+    if(box.redraw&&go) go.disabled=false;
+  }
+}
+async function showRun(id,host){
+  let p; try{ p=await apiJson(`/api/collect/${encodeURIComponent(id)}/host/${encodeURIComponent(host)}`); }
+  catch(e){ const r=$("#cm-runs"); if(r) r.insertAdjacentHTML("beforeend",`<p class="subnote">${esc(e.message)}</p>`); return; }
+  CASE=p; if(MODE==="case") HOSTVIEW=p.host; if(RUN&&RUN.id===id) RUN.seen=true;
+  renderMeta(); renderNav(); show("memory"); drawRun();
+}
+async function showFirst(){
+  if(MODE==="case"){ await openHost(CASE.host,"memory"); return; }
+  try{ CASE=await apiJson("/api/case"); }catch(e){ return; }
+  renderMeta(); renderNav(); show("memory");
+}
+async function openRun(){
+  if(!RUN) return;
+  if(RUN.state==="done"){ await showRun(RUN.id,RUN.host); return; }
+  if(MODE==="case"&&HOSTVIEW!==RUN.host) await openHost(RUN.host,"memory"); else show("memory");
 }
 async function wireTargets(){
   const box=$("#targets"); let s=window.__targets;

@@ -1,6 +1,6 @@
 # Progress
 
-Newest entry first. **Next: v3.3, item 1** (the Collect page); item 6 (the USB drive) is built. v2.9 to v3.2 are built. What needs the owner is in `owner-actions.md`.
+Newest entry first. **Next for a scheduled run: v3.3, item 4** (two collections of one host are one host), then 5 and 6. Items 1 to 3 (Investigate and Hunt on their own) are being built in the owner's session, on `owner/` branches; item 7 (the USB drive) is built. v2.9 to v3.2 are built. What needs the owner is in `owner-actions.md`.
 
 ## 2026-12-24, asked by the owner: "How do I hunt?"
 

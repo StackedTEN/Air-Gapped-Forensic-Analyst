@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from test_console_navigation import _open, _serve, browser  # noqa: F401  (browser is a fixture)
 from test_sweep import FAKE, PWSH, needs_pwsh
 
 from afa import engagement as eng
@@ -215,3 +216,69 @@ class TestIsTheTimelineComplete:
         for r in case.evidence["DB-02"].coverage["events"]:
             r["oldest_read"] = "2026-05-02T09:45:00Z"
         assert "a new collection cannot bring more" in " ".join({q["id"]: q for q in judge(case)["questions"]}["reach"]["next"])
+
+
+@needs_pwsh
+class TestThePages:
+    def test_from_one_name_to_the_report_with_one_press(self, browser, tmp_path):  # noqa: F811
+        """The start page, one machine and a scope: everything after the press happens by itself, up to the answers and the report."""
+        inv = Investigations(tmp_path / "out", start=launcher(tmp_path), ready=lambda: "")
+        server, url = _serve({"start": True, "out": tmp_path / "out", "investigations": inv})
+        try:
+            page = _open(browser, url, 1280, 900)
+            page.click("text=Investigate from one machine")
+            page.wait_for_selector("#au-go")
+            page.click("#au-go")
+            page.wait_for_selector("#au-say .runbox.bad")
+            assert "in scope" in page.inner_text("#au-say")                                    # nothing starts without a scope
+            page.fill("#au-host", "web-01")
+            page.fill("#au-scope", "web-01\ndb-02\ndc-01\nhmi-1")
+            page.click("#au-go")
+            page.wait_for_function("document.querySelector('#au-say').innerText.includes('never be touched')")
+            page.fill("#au-exclude", "hmi-*")
+            page.fill("#au-by", "A. Analyst")
+            page.fill("#au-case", "IR-11")
+            page.click("summary:has-text('More choices')")
+            page.uncheck("#au-account")
+            page.click("#au-go")
+            page.wait_for_selector("#au-run")
+            page.click("#nav [data-v=s_start]")                                                # another page meanwhile: the chip leads back
+            page.wait_for_function("!document.querySelector('#runchip').hidden&&/Investigating/.test(document.querySelector('#runchip').innerText)", timeout=60000)
+            page.click("#runchip")
+            page.wait_for_function("document.querySelector('#au-run')&&/named by|light check/.test(document.querySelector('#au-run').innerText)||!!document.querySelector('#complete')", timeout=240000)
+            if shots := os.environ.get("AFA_PICTURES"):
+                page.screenshot(path=f"{shots}/investigate-running.png", full_page=True)
+            page.wait_for_selector("#complete .find", timeout=240000)                          # it opened the case by itself
+            said = page.inner_text("#main")
+            assert "Its report, readout and block list are written" in said and "It began on WEB-01" in said and "outside the scope" in said
+            assert page.evaluate("CAMP.hosts.length") == 3
+            page.click("#nav [data-v=s_results]")
+            page.wait_for_selector("#res-files .line:has-text('report.pdf')")
+            page.click("#nav [data-v=s_inv]")
+            page.wait_for_selector("#au-run")
+            page.wait_for_timeout(300)
+            assert "db-02" in page.inner_text("#au-run") and "Left alone although the evidence names them" in page.inner_text("#au-run")
+            if shots:
+                page.screenshot(path=f"{shots}/investigate-done.png", full_page=True)
+            assert "hmi-1" not in (tmp_path / "log").read_text() and not page.errors
+        finally:
+            server.should_exit = True
+
+    def test_a_hunt_on_a_phone(self, browser, tmp_path):  # noqa: F811
+        inv = Investigations(tmp_path / "out", start=launcher(tmp_path, case=FLEET), ready=lambda: "")
+        server, url = _serve({"start": True, "out": tmp_path / "out", "investigations": inv})
+        try:
+            page = _open(browser, url + "#s_wide", 390, 800)
+            page.wait_for_selector("#au-form")
+            page.fill("#au-scope", "\n".join(sorted(p.name for p in FLEET.iterdir() if p.is_dir())))
+            page.check("#au-none")
+            page.uncheck("#au-follow")
+            page.fill("#au-by", "A. Analyst")
+            page.click("summary:has-text('More choices')")
+            page.uncheck("#au-account")
+            page.click("#au-go")
+            page.wait_for_selector("#hunt .find", timeout=240000)                              # it opened the leads by itself
+            assert "9 lead(s) to check" in page.inner_text("#hunt") and page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            assert (tmp_path / "log").read_text().count("\n") == 1 and not page.errors
+        finally:
+            server.should_exit = True

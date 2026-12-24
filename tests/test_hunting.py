@@ -210,7 +210,7 @@ class TestTheSampleFleet:
         assert at("svc_deploy logged onto 6 hosts") < at("svc_backup logged onto 8 hosts")
         assert at("inv.exe sent") < at("agent.exe sent") and "far more than its peers" in say[at("inv.exe sent")]
         assert at("C:\\Users\\Public\\r.bat") < at("ipconfig.exe /flushdns")
-        assert "APP-16: neither Sysmon nor SRUM" in r["note"] and len(say) < 15
+        assert "APP-16: neither Sysmon nor SRUM" in r["note"] and len(say) == 19
 
     def test_a_single_host_still_gets_its_own_history(self):
         ev, _ = load_package(f"{FLEET}/app-15")

@@ -453,12 +453,29 @@ Each round asks the hosts of the scope whether the case's indicators show on the
 
 Some things stand out only by how they behave. `afa hunt` looks for a program that calls out at a steady interval, a program that sends far more than usual, one account on many hosts within an hour, many failed logons from one address, and commands that only one or two hosts ever ran. It compares each host with its own history and with hosts of the same role.
 
+Fourteen tests in four families stand behind it: **frequency** (rare commands, unusual parents), **time series** (steady connections, traffic in every hour, sudden bursts, logons at a new hour), **anomaly detection** (large transfers, direction of traffic, one account on many hosts, failed logons, random names by entropy, several numbers at once) and **clustering** (groups of commands, hosts that are alike). They are the methods of model-assisted threat hunting (M-ATH, PEAK) that need no training. The page and the reports list every test with the data it had and what came of it.
+
 ```bash
 python -m afa.cli hunt --packages examples/sample-fleet
 python -m afa.cli hunt --package examples/sample-fleet/app-15      # one host, against its own history
 ```
 
 There is no model and no training: fixed rules over the case's own records, so the same packages always give the same answer. Every lead shows the value, what is usual on that host and what its peers have. A lead never changes a conclusion. The sample fleet has one planted case of each kind and its everyday twin. The [field guide](docs/field-guides/v2.18.md) says what each rule needs and how to collect for a hunt.
+
+### Investigate: one machine in, the whole timeline out
+
+On the page **Investigate** you name the first machine, the scope, and what must never be touched, and press once. AFA collects that machine, analyzes it, looks for its indicators on every machine in scope, collects those where they show and those that the records name, and goes round again with the old and the new indicators until nothing new comes. Then it puts everything into one case, records each file in an evidence register and writes the report. The page shows every round, with the record that led to each machine.
+
+At the end, **Is it complete?** answers eight fixed questions, such as whether the logs reach back to before the attack and whether every machine answered. The timeline is called complete only when all eight are a yes.
+
+**Hunt the enterprise** starts from nothing: every machine in scope is collected lightly and compared by fourteen statistical tests, and the strong leads can start an investigation by themselves.
+
+```powershell
+.\collector\Invoke-AfaSweep.ps1 -Packages .\case -StartWith web-01 -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
+.\collector\Invoke-AfaSweep.ps1 -Packages .\case -Hunt -FollowLeads -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
+```
+
+It reads and never contains anything, it works on Windows machines, and it has not yet run on a real network of several machines. The [field guide](docs/field-guides/v3.3-investigate.md) has the steps and the limits.
 
 ## The engagement: from the first call to the report
 

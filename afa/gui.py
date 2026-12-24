@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import socket
 import sys
 from functools import cached_property, lru_cache
 from pathlib import Path
@@ -26,7 +27,7 @@ from urllib.parse import quote
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from . import adding, collecting, opening, results, usbkit
+from . import adding, collecting, investigating, opening, results, usbkit
 from .brief import build_brief, render_brief
 from .capture import from_manifest
 from .capture import rows as capture_rows
@@ -199,7 +200,7 @@ class View:
         from copy import deepcopy
         from .case_tools import seed_indicators
         from .hostcheck import beside
-        values = [i["value"] for i in seed_indicators(self.case, None, True)]
+        values = [i["value"] for i in seed_indicators(self.case, None, True, pivot=True)]
         return {"folders": [beside(deepcopy(c), self.case, values) for c in self.source.get("checks") or []]}
 
     @property
@@ -753,6 +754,100 @@ def create_app(source: dict | None = None):
         ev, manifest = load_package(path, verify=False)     # a broken seal is shown, not hidden
         return {**host_payload(ev, manifest, {"ok": v["ok"], "files": v["files"]}), "run": {"id": run, "folder": str(path.parent), "collected_at": manifest.get("collected_at", "")}}
 
+    # ---- investigating and hunting on its own (investigating.py says what fences it) ----
+    def _busy() -> str:
+        going = next((r for r in map(runs.state, list(runs._live)) if r["state"] in collecting.OPEN), None)
+        return f"A collection from {going['host']} is still running. One at a time." if going else ""
+
+    inv = source.get("investigations") or investigating.Investigations(runs.out, runs.allowed)
+    inv._busy = _busy
+
+    def _fence(view: View) -> dict | None:
+        """The engagement's own answers, read again each time."""
+        if not (folder := view.source.get("engagement")):
+            return None
+        from .engagement import UNKNOWN, scope
+        s = _said(scope, folder)
+        say = lambda k: (s["answers"].get(k) or {}).get("value", UNKNOWN)       # noqa: E731
+        return {"case_id": s["case_id"], "exclude": say("exclude"), "domain": "" if say("domain") == UNKNOWN else say("domain")}
+
+    @app.get("/api/investigate")
+    def investigate_state(request: Request):
+        gate.here(request, "Investigating")
+        view = _view(request)
+        live = [inv.state(r) for r in reversed(list(inv._live))]
+        return {"token": gate.token, "allowed": gate.allowed, "why_not": inv.why_not(), "runs": live, "earlier": inv.earlier(), "engagement": _fence(view), "folder": str(inv.out), "numbers": investigating.NUMBERS, "computer": socket.gethostname(),
+                "case": {"case_id": str(view.case.campaign["case_id"] or ""), "hosts": sorted(view.case.evidence)} if view.mode == "case" else None, "person": person["name"], "sample": source.get("sample") is True}
+
+    @app.post("/api/investigate")
+    def investigate_start(request: Request, body: dict = Body(...)):
+        view = _press(request, "Investigating")
+        try:
+            if name := " ".join(str(body.get("by") or "").split())[:100]:
+                person["name"] = name
+            want = investigating.asked({**body, "by": person["name"]}, _fence(view), view.mode == "case")
+            if want["start"] == "case" and not want["case_id"]:
+                want["case_id"] = str(view.case.campaign["case_id"] or "")
+            return inv.start(want, person["name"], sorted(view.case.packages.values()) if want["start"] == "case" else [])
+        except collecting.Refused as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+
+    @app.get("/api/investigate/{run}")
+    def investigate_follow(request: Request, run: str):
+        gate.here(request, "Investigating")
+        if not (s := inv.state(run)):
+            raise HTTPException(status_code=404, detail="unknown run")
+        return s
+
+    @app.post("/api/investigate/{run}/stop")
+    def investigate_stop(request: Request, run: str):
+        gate.change(request, "Stopping")
+        if not (s := inv.stop(run)):
+            raise HTTPException(status_code=404, detail="unknown run")
+        return s
+
+    @app.post("/api/investigate/{run}/open")
+    def investigate_open(request: Request, run: str, body: dict = Body(...)):
+        """What a run brought, on the screen. In an open engagement of the same case it goes into the register first, like all evidence."""
+        view, hunt = _press(request, "Opening a case"), body.get("hunt") is True
+        s = inv.state(run)
+        if not s or not (s["can_open_hunt"] if hunt else s["can_open"]):
+            raise HTTPException(status_code=409, detail="There is nothing to open from that run.")
+        spec, folder = inv.spec(run, hunt), view.source.get("engagement")
+        into = folder and not hunt and (_fence(view) or {}).get("case_id") == s["case_id"]
+        if into and not (person["name"] or s["operator"]):
+            raise HTTPException(status_code=409, detail="Say who you are first: the name stands in the evidence register.")
+
+        def do(say):
+            if into:
+                had = {str(Path(p)).lower() for p in adding.paths_of(view.spec)}
+                new = [p for p in inv.new_packages(run) if str(Path(p)).lower() not in had]
+                now, got = view.spec, None
+                note = {"from": "AFA", "via": "the network, by Investigate", "note": f"Investigation {run}", "by": person["name"] or s["operator"]}
+                for kind, paths in (("packages", new), ("checks", [c for c in spec.get("checks", []) if str(Path(c)).lower() not in had])):
+                    if paths:
+                        got = adding.add(folder, now, kind, paths, note, say, sorted(view.case.evidence) if view.mode == "case" else ())
+                        now = got["spec"]
+                if got:
+                    _show(got)
+                return {"kind": "engagement", "case_id": s["case_id"], "added": len(new)}
+            if hunt:
+                got = {**opening.read_case(spec, say), "kind": "case"}
+                opening.remember(spec["packages"], "case", got["case"].campaign["case_id"])
+            else:
+                got = inv.settle(run, person["name"], say)
+                opening.remember(got["engagement"], "engagement", s["case_id"])
+                person["name"] = person["name"] or s["operator"]
+            _show(got)
+            return {"kind": got["kind"], "case_id": got["case"].campaign["case_id"], "added": 0}
+        return _begin("Opening the light packages" if hunt else "Putting the case together", do)
+
+    @app.get("/api/complete")
+    def complete_(request: Request):
+        from .complete import judge
+        view = _need_case(request)
+        return judge(view.case, inv.record_for(list(view.case.packages.values())))
+
     @app.get("/api/collect")
     def collect_state(request: Request, host: str):
         gate.here(request, "Collecting")
@@ -768,6 +863,8 @@ def create_app(source: dict | None = None):
         gate.press(request, "Collecting")
         view, more = _view(request), body.get("others") if isinstance(body.get("others"), list) else []
         try:                    # each host is looked up and held against the exclusions by itself
+            if going := inv.running():
+                raise collecting.Refused(f"{'A hunt' if going['kind'] == 'hunt' else 'An investigation'} is still running. One at a time.")
             return runs.start(view.asked_host(str(body.get("host", ""))), str(body.get("check", "")), body.get("ask_account") is not False, options=body.get("options"), capture=body.get("capture"),
                               others=[view.asked_host(str(h)) for h in more[:collecting.MOST_HOSTS]])
         except collecting.Refused as e:

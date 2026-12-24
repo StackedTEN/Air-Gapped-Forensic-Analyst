@@ -16,8 +16,9 @@ from . import timeutil
 from .loader import Evidence
 from . import coverage as _coverage
 from . import exfil as _exfil
+from .journal import ARCHIVES, PROGRAMS
 from .tools import (_is_external, SUSPICIOUS_PATHS, TACTIC_ORDER, _is_suspicious_path,
-                    _alarming, _remote_host, account_changes, analyze_command_intent,
+                    _alarming, _command_records, _remote_host, account_changes, analyze_command_intent,
                     browser_history, corroborated_c2, detect_antiforensics,
                     detect_lolbins, detect_timestomping,
                     filesystem_timeline, list_autoruns, map_attack, shimcache_entries, wmi_persistence)
@@ -195,7 +196,25 @@ def _initial_access(ev: Evidence, origin=None):
             f"{name}{when}{via}.{firstrun}", conf, when_ts, parent in LATERAL_PARENTS)
 
 
-def extract_iocs(ev: Evidence) -> dict:
+# a file that runs, or that other files come in
+_CARRIES = (*PROGRAMS, *ARCHIVES, ".vbe", ".py", ".jar", ".ocx", ".cpl", ".chm", ".one", ".vhd", ".vhdx", ".aspx", ".ashx", ".asmx", ".asp", ".jsp", ".php")
+
+
+def extract_iocs(ev: Evidence, files_from: str | None = None) -> dict:
+    """What on this host counts as an indicator. A file that was written into a folder where users can write is one only as evidence of an attack:
+    every ordinary machine has hundreds. `files_from` takes only those written from that time on, and none when it is "". Of these it takes what can run or
+    carry something, and what a command on this host names: a browser alone writes hundreds of others into such a folder while the machine is in use."""
+    said = "\n".join(r["text"] for r in _command_records(ev)).lower() if files_from else ""
+
+    def counts(f):
+        if files_from is None:
+            return True
+        # either time will do: one of the two may have been set back to hide the file
+        if not files_from or not any(timeutil.parse(f.get(k)) and timeutil.key(f[k]) >= timeutil.key(files_from) for k in ("created", "modified", "ts")):
+            return False
+        path = f["path"].lower()
+        name = path.rpartition("\\")[2]
+        return name.endswith(_CARRIES) or path in said or "." in name and len(name) > 4 and name in said
     paths, accounts, persistence = set(), set(), []
     hashes = set()
     c2_list = corroborated_c2(ev)
@@ -222,7 +241,7 @@ def extract_iocs(ev: Evidence) -> dict:
         if s.get("path"):
             paths.add(s["path"])
     for f in filesystem_timeline(ev)["dropped_files"]:
-        if f.get("path"):
+        if f.get("path") and counts(f):
             paths.add(f["path"])
     autoruns = list_autoruns(ev)
     for s in autoruns["suspicious"]:
@@ -237,7 +256,7 @@ def extract_iocs(ev: Evidence) -> dict:
         accounts.add((a.get("detail") or "").split(":")[-1].strip())
     # deleted dropper records ($MFT InUse=false) in user-writable paths are IOCs too
     for d in filesystem_timeline(ev).get("deleted_suspicious", []):
-        if d.get("path"):
+        if d.get("path") and counts(d):
             paths.add(d["path"])
     # download cradles (LOLBin + decoded PowerShell) carry their own URLs
     download_urls = {d.get("url", "") for d in browser_history(ev)["executable_downloads"] if d.get("url")}

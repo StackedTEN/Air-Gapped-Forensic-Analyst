@@ -226,8 +226,10 @@ def test_the_collector_reads_a_list_as_the_analyzer_does(tmp_path):
 
 # The loop, with a stand-in for the collector that answers from the sample case and writes down every host it is given.
 FAKE = r"""
-param([string[]]$ComputerName, [string]$Sweep, [int]$SweepSeconds, [int]$Days, [string]$OutputPath, [string]$CaseId, [string]$Operator, [int]$ThrottleLimit, $Credential, [int]$MaxEvents, [int]$HostTimeoutSeconds)
-Add-Content -Path "$env:FAKE_LOG" -Value "$(if ($Sweep) { 'check' } else { "collect$MaxEvents" }) $($ComputerName -join ',')"
+param([string[]]$ComputerName, [string]$Sweep, [int]$SweepSeconds, [int]$Days, [string]$OutputPath, [string]$CaseId, [string]$Operator, [int]$ThrottleLimit, $Credential, [int]$MaxEvents, [int]$HostTimeoutSeconds, [int]$FileScanSeconds, [int]$JournalSeconds, [switch]$NoEventLogFiles, [string]$StopFile)
+Add-Content -Path "$env:FAKE_LOG" -Value "$(if ($Sweep) { 'check' } elseif ($NoEventLogFiles) { 'light' } else { "collect$MaxEvents" }) $($ComputerName -join ',')"
+if ($env:FAKE_STOP -and $StopFile -and -not $Sweep) { Set-Content -LiteralPath $StopFile -Value '' }
+if ($NoEventLogFiles) { foreach ($c in $ComputerName) { if (Test-Path "$env:FAKE_FLEET/$c") { Copy-Item -Recurse "$env:FAKE_FLEET/$c" "$OutputPath/$c" } }; return }
 if (-not $Sweep) { foreach ($c in $ComputerName) { if (Test-Path "$env:FAKE_CASE/$c") { Copy-Item -Recurse "$env:FAKE_CASE/$c" "$OutputPath/$c" } }; return }
 $values = @(Get-Content $Sweep)
 $no = @()
@@ -235,6 +237,7 @@ foreach ($c in $ComputerName) {
   if ($c -like 'off-*') { $no += @{ target = $c; reason = 'no answer' }; continue }
   $dir = New-Item -ItemType Directory -Force -Path "$OutputPath/checks/SWEEP_$($c)_$([guid]::NewGuid().ToString('N'))"
   $hits = @(if ($env:FAKE_HITS -and ($env:FAKE_HITS -split ',') -contains $c) { @{ value = '203.0.113.45'; type = 'ipv4'; source = 'network connections'; row = @{ remote = 'x' } } })
+  if ($env:FAKE_COMMON -and $c -like $env:FAKE_COMMON) { $hits += @{ value = 'C:\Windows\Temp\setup.exe'; type = 'path'; source = 'named paths'; row = @{ path = 'C:\Windows\Temp\setup.exe' } } }
   $j = ConvertTo-Json -Depth 6 @{ host = @{ computer = $c.ToUpper() }; finished_at = '2026-05-03T00:00:00Z'; sources = @(@{ source = 'network connections'; state = 'read'; count = 1 }); hits = $hits; indicators = @() }
   [System.IO.File]::WriteAllText("$dir/sweep.json", $j)
   ConvertTo-Json -Depth 6 @{ kind = 'light check'; target = $c; files = @(@{ name = 'sweep.json'; sha256 = (Get-FileHash "$dir/sweep.json").Hash }) } | Set-Content "$dir/manifest.json"
@@ -244,7 +247,7 @@ ConvertTo-Json -Depth 6 @{ asked = $ComputerName; not_reached = $no; finished_at
 """
 
 
-def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False):
+def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False, stop=False, case=CASE, common=""):
     import os
     import sys
     pk = tmp_path / "packages"
@@ -258,7 +261,7 @@ def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=Fals
         next(x for x in d["files"] if x["name"] == "events.json")["sha256"] = hashlib.sha256(f.read_bytes()).hexdigest().upper()
         m.write_text(json.dumps(d), encoding="utf-8")
     (tmp_path / "fake.ps1").write_text(FAKE.replace("if (-not $Sweep) {", "throw 'made to fail'; if (-not $Sweep) {") if broken else FAKE, encoding="utf-8")
-    env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_CASE": str(CASE.resolve()), "FAKE_HITS": hits}
+    env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_CASE": str(Path(case).resolve()), "FAKE_HITS": hits, "FAKE_FLEET": str((CASE.parent / "sample-fleet").resolve()), "FAKE_STOP": "1" if stop else "", "FAKE_COMMON": common}
     r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
                         f"& ./{LOOP} -Packages '{pk}' -OutputPath '{tmp_path}/run' -Collector '{tmp_path}/fake.ps1' -Python '{sys.executable}' -CaseId T {args}"],
                        capture_output=True, text=True, timeout=timeout, env=env)
@@ -316,6 +319,74 @@ class TestTheLoop:
         (tmp_path / "i.txt").write_text(f"{C2}\n")
         r, log, run = loop(tmp_path, f"-Scope db-02,app-7 -Iocs '{tmp_path}/i.txt'", start=(), hits="db-02")
         assert r.returncode == 0 and log[:2] == ["check db-02,app-7", "collect0 db-02"], r.stdout + r.stderr
+
+
+@needs_pwsh
+class TestAnInvestigationOnItsOwn:
+    """v3.3, items 1 to 3: one machine and a scope, and the rest happens by itself."""
+
+    def test_from_one_name_to_the_whole_path(self, tmp_path):
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01,hmi-1 -Exclude 'hmi-*'", start=())
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert log[0] == "collect0 web-01" and run["first"] == {"asked": ["web-01"], "got": ["web-01"]}
+        assert {h for x in log for h in x.split(" ")[1].split(",")} == {"web-01", "db-02", "dc-01"}
+        assert sorted(p.name for p in (tmp_path / "packages").iterdir()) == ["db-02", "dc-01", "web-01"] and run["now"]["step"] == "done"
+        said = {q["id"]: q for q in json.loads((tmp_path / "run/complete.json").read_text(encoding="utf-8"))["questions"]}
+        assert said["beginning"]["state"] == "yes" and "WEB-01" in said["beginning"]["because"][0]
+        assert said["searched"]["state"] == "yes" and said["answered"]["state"] == "yes"
+        assert said["named"]["state"] == "no" and "outside the scope" in " ".join(said["named"]["because"])       # fs-03: named, and not in the scope
+
+    def test_a_first_machine_outside_the_scope_or_excluded_is_never_contacted(self, tmp_path):
+        r, log, run = loop(tmp_path, "-StartWith web-01,evil-1 -Scope db-02,web-01 -Exclude web-01", start=())
+        assert log == [] and {x["host"] for x in run["left"]} == {"web-01", "evil-1"} and "nothing to go on from" in run["stopped"], r.stdout + r.stderr
+
+    def test_a_first_machine_that_is_silent_ends_it_with_the_reason(self, tmp_path):
+        r, log, run = loop(tmp_path, "-StartWith app-7 -Scope app-7,db-02", start=())
+        assert log == ["collect0 app-7"] and run["could_not_collect"][0]["host"] == "app-7" and "nothing to go on from" in run["stopped"], r.stdout + r.stderr
+
+    def test_what_many_machines_have_does_not_pull_them_all_in(self, tmp_path):
+        many = ",".join(f"app-{n}" for n in range(1, 13))
+        r, log, run = loop(tmp_path, f"-StartWith web-01 -Scope web-01,db-02,dc-01,{many}", start=(), common="app-*", hits="app-3")
+        assert r.returncode == 0, r.stdout + r.stderr
+        asked = {h for x in log if x.startswith("collect") for h in x.split(" ")[1].split(",")}
+        assert asked == {"web-01", "db-02", "dc-01", "app-3"}                               # app-3 also shows the attacker's address
+        assert run["ordinary"][0]["value"] == "C:\\Windows\\Temp\\setup.exe" and run["ordinary"][0]["hosts"] == 12
+        assert {x["host"] for x in run["left"]} == {f"app-{n}" for n in range(1, 13)} - {"app-3"} and "many machines have" in run["left"][0]["reason"]
+        said = {q["id"]: q for q in json.loads((tmp_path / "run/complete.json").read_text(encoding="utf-8"))["questions"]}["searched"]
+        assert said["state"] == "unsure" and "setup.exe (on 12 of" in " ".join(said["because"])
+
+    def test_what_a_person_gave_is_never_ordinary(self, tmp_path):
+        (tmp_path / "i.txt").write_text("C:\\Windows\\Temp\\setup.exe\n", encoding="utf-8")
+        many = ",".join(f"app-{n}" for n in range(1, 9))
+        r, log, run = loop(tmp_path, f"-Scope {many} -Iocs '{tmp_path}/i.txt'", start=(), common="app-*")
+        assert log[1].startswith("collect") and len(log[1].split(",")) == 8 and not run["ordinary"], r.stdout + r.stderr
+
+    def test_stop_ends_it_before_the_next_contact(self, tmp_path):
+        r, log, run = loop(tmp_path, f"-StartWith web-01 -Scope web-01,db-02,dc-01 -StopFile '{tmp_path}/stop'", start=(), stop=True)
+        assert log == ["collect0 web-01"] and run["stopped"] == "the operator stopped it" and run["finished_at"], r.stdout + r.stderr
+
+    def test_a_hunt_collects_the_scope_lightly_and_ends(self, tmp_path):
+        names = ",".join(p.name for p in sorted((CASE.parent / "sample-fleet").iterdir()) if p.is_dir())
+        r, log, run = loop(tmp_path, f"-Hunt -Scope {names},off-9 -Exclude dc-11", start=())
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert len(log) == 1 and log[0].startswith("light ") and "dc-11" not in log[0]
+        assert run["stopped"] == "the hunt is done" and run["hunt"]["leads"] >= 8 and run["hunt"]["no_package"] == ["off-9"] and run["hunt"]["not_contacted"][0]["host"] == "dc-11"
+        assert not list((tmp_path / "packages").iterdir())                                 # the light packages are never mixed with a case's own
+
+    def test_a_hunt_that_follows_its_strong_leads(self, tmp_path):
+        names = ",".join(p.name for p in sorted((CASE.parent / "sample-fleet").iterdir()) if p.is_dir())
+        r, log, run = loop(tmp_path, f"-Hunt -FollowLeads -Scope {names}", start=(), case=CASE.parent / "sample-fleet")
+        assert r.returncode == 0, r.stdout + r.stderr
+        followed = {h["host"] for h in run["hunt"]["followed"]}
+        assert "APP-15" in followed and "BKP-18" not in followed                             # the backup server's one-off command has no second sign
+        assert log[0].startswith("light ") and log[1].startswith("collect0 ") and "app-15" in log[1] and "bkp-18" not in log[1]
+        assert "203.0.113.77" in {i["value"] for i in run["hunt"]["indicators"]}
+        shown = (tmp_path / "run/round-01/indicators.txt").read_text(encoding="utf-8")
+        assert "203.0.113.77" in shown and "svc_backup" not in (tmp_path / "run/hunt/indicators.txt").read_text(encoding="utf-8")
+
+    def test_a_hunt_keeps_to_its_limit_and_names_the_rest(self, tmp_path):
+        r, log, run = loop(tmp_path, "-Hunt -MaxHuntHosts 2 -Scope app-15,app-16,web-13", start=())
+        assert log == ["light app-15,app-16"] and run["hunt"]["not_contacted"] == [{"host": "web-13", "reason": "the limit of 2 host(s) for the hunt"}], r.stdout + r.stderr
 
 
 @needs_pwsh

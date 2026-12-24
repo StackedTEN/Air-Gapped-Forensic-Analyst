@@ -2,6 +2,18 @@
 
 Newest entry first.
 
+## 2026-12-24: investigating and hunting on its own (v3.3, items 1 to 3)
+
+- **No question between the rounds.** The owner wants the whole investigation to run by itself. What a person decides, once and before it starts, is the scope and what must never be touched. "Ask me before each step" stays as a choice.
+- **The end is an engagement.** A report needs a register and a scope, so the run makes one around what it brought. Exclusions go along. An OU among them cannot be told from a name later, so then that question stays open there, and nothing more is collected until somebody answers it.
+- **The packages of an open case are copied into a new run.** The loop adds packages to its folder, and a case's own folder must stay as it was recorded.
+- **Usual limits: 100 machines, 100 rounds, 30 days, 20,000 events.** A limit that ends a run is said, and the timeline is then not complete.
+- **Following a lead is a choice, on by default on the page of the hunt.** Until now a lead never went into a sweep. The owner asked for a hunt that collects by itself. Only leads with a second sign are followed, never an account, and never a program that most machines have.
+- **The hunt collects its own light packages** and keeps them apart. A host that matters is collected again in full.
+- **Thresholds of the statistics** (`afa/measures.py`), chosen on the sample fleet and to stay quiet on everyday work: a burst is 30 records in an hour, because fewer are an ordinary logon script; an account's hours are known after 20 logons on 5 days; 4 hours away, because shifts move by two or three; 40 names of 20 characters or more with 3 bits per character, because content networks use shorter ones; 12 domains that look drawn at random, by vowels and by turns between letters and digits, because entropy alone does not tell them from long names made of words; three numbers at once, because one is often far off.
+- **What the loop goes by.** On GitHub's clean Windows machine the first version took 427 files of the temporary folders as indicators. On a real network that collects ordinary machines, or all of them. So a file counts only on a compromised host and from an hour before the attack there (by either of its two times, because one can be set back), and only when it can run or carry something or a command there names it (a second live run gave 203, because a browser was open on the machine and its cache files were new), a shared account only when the attack used it, and a weak indicator that shows on a quarter of the machines, and five or more, is ordinary. An address, a domain and a hash are never ordinary: when every machine has the attacker's address, every machine is hit.
+- **"This computer" is collected first and never by the loop.** The loop's rule that it does not contact its own workstation stays.
+
 ## 2026-12-24: the USB drive (v3.3, item 6)
 
 - **Item 6 came before item 1.** It contacts no other machine, and it gives a new case its first host. The Collect page contacts customers' machines, and its fence should not be written at the end of a run.

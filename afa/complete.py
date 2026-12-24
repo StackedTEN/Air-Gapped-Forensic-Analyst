@@ -1,0 +1,212 @@
+"""Is the timeline complete? What an investigation still does not know, asked as fixed questions (plan, v3.3 item 2).
+
+A case that stopped growing is not the same as a case that is understood. Each question here is answered from the
+packages' own records, and from the run of the investigation when there was one:
+
+  yes      the records say so
+  no       the records say that something is missing, and `next` says what would settle it
+  unsure   it cannot be told from what was collected
+
+The timeline is called complete only when every question is answered with yes. Nothing here changes a finding, the attack
+path or the host order, and a machine that did not answer is never clean.
+"""
+
+from __future__ import annotations
+
+from . import coverage as _coverage
+from . import timeutil
+from .lateral import norm_ip, split_endpoint
+from .targets import CAME, REACHED, find_targets
+
+# the records that carry a story: logons, started programs, services, tasks. The same event numbers in Sysmon's log are its own.
+_KEY = {(4624, False): "logons", (4688, False): "started programs", (7045, False): "installed services", (1, True): "started programs (Sysmon)"}
+SHOWN = 12
+LIMITS = [
+    "Yes means that the records at hand answer the question. A record that was forged or never written cannot be seen here.",
+    "Only Windows hosts with a package count for how far back the records reach.",
+]
+
+
+def _some(names) -> str:
+    names = list(dict.fromkeys(names))
+    return ", ".join(names[:SHOWN]) + (f" and {len(names) - SHOWN} more" if len(names) > SHOWN else "")
+
+
+def _plain(v) -> str:
+    return "".join(c if c.isprintable() else "?" for c in str(v or ""))[:300]
+
+
+def _rows(v) -> list[dict]:
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else [v] if isinstance(v, dict) and v else []
+
+
+def _beginning(c: dict) -> tuple:
+    entry = next((h for h in c["hosts"] if h["host"] == c["entry_host"]), None)
+    if not entry or not entry["compromised"]:
+        if any(h["compromised"] for h in c["hosts"]):
+            return "no", ["Hosts here are compromised, and no record says on which one it began."], ["Collect the machines that the records name (Hosts to collect)."]
+        return "unsure", ["No host in this case is compromised as far as the records show, so there is no beginning to find."], ["Start from a machine where something was noticed, or hunt."]
+    if entry["root_cause_lateral"]:
+        return "no", [f"{entry['host']} is the first host of the path, and the attacker came to it from another machine."], ["Collect the machine that reached it (Hosts to collect)."]
+    if c["other_footholds"]:
+        return "unsure", [f"The path begins on {entry['host']}. {len(c['other_footholds'])} other host(s) show an attack with no way that leads to them, so there may be a second beginning: {_some(_plain(f.get('host') if isinstance(f, dict) else f) for f in c['other_footholds'])}."], ["Read those hosts' own pages: what is the first thing that happened there?"]
+    if entry["root_cause_confidence"] not in ("high", "medium"):
+        return "unsure", [f"It began on {entry['host']} at {c['entry_ts'] or 'an unknown time'}, and how it came in rests on weak evidence."], [f"Collect {entry['host']} again with more days, or add the logs of what lets people in: VPN, mail, web."]
+    return "yes", [f"It began on {entry['host']} at {c['entry_ts']}. {_plain(entry['root_cause'])}"], []
+
+
+def _reach(case) -> tuple:
+    c, short, none, fine = case.campaign, [], [], []
+    for h in c["hosts"]:
+        if not h["compromised"] or not h["attack_start"]:
+            continue
+        ev, start = case.evidence[h["host"]], h["attack_start"]
+        rows = [r for r in _coverage.event_rows(ev) if (r["event_id"], "sysmon" in str(r["log"]).lower()) in _KEY and not r["error"]]
+        if not rows:
+            none.append(h["host"])
+            continue
+        late = []
+        for r in rows:
+            what = _KEY[(r["event_id"], "sysmon" in str(r["log"]).lower())]
+            begins = max((t for t in (r["complete_back_to"], r["oldest_read"]) if timeutil.parse(t)), key=timeutil.key, default="")
+            if begins and timeutil.key(begins) >= timeutil.key(start):
+                gone = timeutil.parse(r["oldest_read"]) and timeutil.key(r["oldest_read"]) >= timeutil.key(start)
+                late.append((what, begins, bool(gone)))
+        if late:
+            short.append((h["host"], start, late))
+        else:
+            fine.append(h["host"])
+    if not (short or none or fine):
+        return "unsure", ["No host here is compromised as far as the records show, so there is no start to reach back to."], []
+    because, nxt = [], []
+    for host, start, late in short:
+        because.append(f"{host}: the attack shows from {start}, and its records of {_some(f'{w} are whole only back to {t}' for w, t, _ in late)}.")
+        again = [w for w, _, gone in late if not gone]
+        if again:
+            nxt.append(f"Collect {host} again with more days and more events kept in full.")
+        if len(again) < len(late):
+            nxt.append(f"{host}'s log itself begins later than that, so a new collection cannot bring more. Older records are only in a backup of the host or in a central log store.")
+    if none:
+        because.append(f"{_some(none)}: the package does not say how far back its event logs were read.")
+        nxt.append(f"Collect {_some(none)} with this version of the collector.")
+    if short:
+        return "no", because, nxt
+    if none:
+        return "unsure", because, nxt
+    return "yes", [f"On {_some(fine)} the logs were read whole from before the attack shows there."], []
+
+
+def _named(case, run: dict) -> tuple:
+    why = {str(r.get("host") or "").lower(): _plain(r.get("reason")) for k in ("left", "out_of_scope", "could_not_collect") for r in _rows(run.get(k))}
+    t = find_targets(case)
+    open_ = [x for x in t["items"] if x["tier"] in (REACHED, CAME)]
+    rest = [x for x in t["items"] if x["tier"] not in (REACHED, CAME)]
+    more = [f"{len(rest)} more machine(s) are named without a sign that the attacker was there: {_some(x['target'] for x in rest)}."] if rest else []
+    if not open_:
+        return "yes", ["Every machine that the attacker reached, or came from, as far as the records name it, has a package here."] + more, []
+    because = [f"{x['target']}: {x['why']}." + (f" Not collected: {why[x['target'].lower()]}." if x["target"].lower() in why else "") for x in open_[:SHOWN]]
+    if len(open_) > SHOWN:
+        because.append(f"And {len(open_) - SHOWN} more.")
+    return "no", because + more, ["Collect these machines, or write down who decided not to and why."]
+
+
+def _answered(run: dict) -> tuple:
+    if not run:
+        return "unsure", ["No investigation has looked beyond the hosts of this case."], ["Run Investigate with a scope."]
+    silent = [(str(r.get("host") or "?"), _plain(r.get("reason"))) for k in ("not_answering", "could_not_collect") for r in _rows(run.get(k))]
+    hosts = (run.get("scope") or {}).get("hosts") if isinstance(run.get("scope"), dict) else None
+    if silent:
+        return "no", [f"{h}: {w}." if w else f"{h} did not answer." for h, w in dict(silent[:SHOWN]).items()] + ([f"And {len(silent) - SHOWN} more."] if len(silent) > SHOWN else []), ["A machine that did not answer is not clean. Find out whether it is switched off, unknown or closed, and collect it with a USB drive if need be."]
+    if isinstance(run.get("scope"), dict) and run["scope"].get("targets_only"):
+        return "unsure", ["Only the machines that the evidence names were looked at, not the whole scope."], ["Run Investigate over the whole scope."]
+    return "yes", [f"Every machine of the scope that was contacted answered. The scope held {hosts} name(s) or addresses." if hosts else "Every machine that was contacted answered."], []
+
+
+def _searched(run: dict) -> tuple:
+    if not run:
+        return "unsure", ["The indicators of this case were not looked for on other machines."], ["Run Investigate with a scope."]
+    stopped = _plain(run.get("stopped"))
+    if "names no further host" in stopped or "added no host" in stopped:
+        last = _rows(run.get("rounds"))[-1:]
+        weak = [str(r.get("host") or "?") for r in _rows(run.get("left")) if "many machines have" in str(r.get("reason"))]
+        if weak:
+            return "unsure", [f"{len(weak)} machine(s) show something that was looked for, and only things that many machines have, so they were not collected: {_some(weak)}.", "As ordinary counted: " + _some(f"{_plain(r.get('value'))} (on {r.get('hosts')} of {r.get('of')})" for r in _rows(run.get("ordinary"))) + "."], [
+                "Look at the list of what counted as ordinary. If one of these things is the attacker's, start again with it as an indicator: then it counts everywhere."]
+        return "yes", [f"The last round looked for every indicator known by then and brought no new host ({stopped})."] + ([f"It looked for {last[0]['indicators']} indicator(s)."] if last and last[0].get("indicators") else []), []
+    if not run.get("finished_at"):
+        return "no", ["The investigation is still running, or it was cut off."], ["Let it finish, or start it again: it goes on from the packages that are there."]
+    return "no", [f"The investigation ended before it ran out of new hosts: {stopped or 'no reason was written'}."], ["Start it again from this case, with a higher limit if a limit ended it."]
+
+
+def _clocks(c: dict) -> tuple:
+    rows = c["clock"]["hosts"]
+    lost = [r["host"] for r in rows if not r.get("measured")]
+    if len(rows) < 2:
+        return "yes", ["One host, one clock."], []
+    if lost:
+        return "unsure", [f"The clock of {_some(lost)} was not measured at collection, so the order of events against the other hosts rests on clocks that may disagree."], ["Collect over the network, or with -TimeReference, so that the clock is measured."]
+    fixed = c["clock"]["corrected"]
+    return "yes", ["Every host's clock was measured at collection." + (f" {_some(fixed)} was off, and its times are corrected." if fixed else "")], []
+
+
+def _erased(case) -> tuple:
+    bad = set()
+    for h in case.campaign["hosts"]:
+        ev = case.evidence[h["host"]]
+        for e in ev.events:
+            if isinstance(e, dict) and e.get("event_id") in (1102, 104) and "terminalservices" not in str(e.get("channel") or "").lower() and "rdpclient" not in str(e.get("channel") or "").lower():
+                bad.add(f"{h['host']}: the {'Security' if e['event_id'] == 1102 else _plain(e.get('target_info')) or 'System'} log was cleared at {e.get('ts') or 'an unknown time'}.")
+    denied = [f"{h['host']}: {_plain(r.get('source'))} ({_plain(r.get('state'))})" for h in case.campaign["hosts"] if h["compromised"]
+              for r in _coverage.source_rows(case.evidence[h["host"]]) if r.get("state") in ("denied", "locked", "failed")]
+    if bad:
+        return "no", sorted(bad)[:SHOWN] + ([f"Not read on a compromised host: {_some(denied)}."] if denied else []), ["What was in a cleared log is gone from that host. Look for it in a central log store, in the domain controllers' logs and on the other end of each connection."]
+    if denied:
+        return "unsure", [f"Not read on a compromised host: {_some(denied)}."], ["Find out what refused it. A security product may have to allow the collector."]
+    return "yes", ["No log was cleared as far as the records show, and nothing was refused on a compromised host."], []
+
+
+def _over(case) -> tuple:
+    live = []
+    for h in case.campaign["hosts"]:
+        bad = {norm_ip(x) for x in h["c2"]}
+        for n in case.evidence[h["host"]].network:
+            if isinstance(n, dict) and str(n.get("state") or "").lower().startswith("estab") and norm_ip(split_endpoint(str(n.get("remote") or ""))[0]) in bad:
+                live.append(f"{h['host']} was connected to {_plain(n.get('remote'))} when it was collected ({_plain(n.get('process')) or 'program unknown'}).")
+    if live:
+        return "no", list(dict.fromkeys(live))[:SHOWN], ["Contain these hosts, then collect them once more: what happens between now and then belongs to the timeline."]
+    if not any(h["compromised"] for h in case.campaign["hosts"]):
+        return "yes", ["No host here is compromised as far as the records show."], []
+    return "yes", ["No host was connected to an attacker's address when it was collected."], []
+
+
+QUESTIONS = (
+    ("beginning", "Is it known where and how it began?"),
+    ("reach", "Do the logs go back to before the attack on every compromised host?"),
+    ("named", "Is every machine collected that the attacker reached or came from?"),
+    ("answered", "Did every machine in the scope answer?"),
+    ("searched", "Was every indicator looked for everywhere, until nothing new came?"),
+    ("clocks", "Can the events of all hosts be put in one order?"),
+    ("erased", "Is nothing missing because it was erased or refused?"),
+    ("over", "Had the attack stopped when the hosts were collected?"),
+)
+
+
+def judge(case, run: dict | None = None) -> dict:
+    """The questions with their answers. `run` is what Invoke-AfaSweep.ps1 wrote about itself (sweep-run.json)."""
+    run, c = run if isinstance(run, dict) else {}, case.campaign
+    said = {"beginning": _beginning(c), "reach": _reach(case), "named": _named(case, run), "answered": _answered(run), "searched": _searched(run), "clocks": _clocks(c), "erased": _erased(case), "over": _over(case)}
+    rows = [{"id": k, "question": q, "state": said[k][0], "because": said[k][1], "next": said[k][2]} for k, q in QUESTIONS]
+    yes = sum(r["state"] == "yes" for r in rows)
+    whole = yes == len(rows)
+    times = [t for t in (r.get("ts") for r in c["timeline"] if isinstance(r, dict)) if timeutil.parse(t)]
+    return {"complete": whole, "yes": yes, "of": len(rows), "questions": rows, "hosts": len(c["hosts"]), "first": min(times, key=timeutil.key, default=""), "last": max(times, key=timeutil.key, default=""), "limits": LIMITS,
+            "text": f"The timeline is complete as far as these {len(c['hosts'])} host(s) can show: all {len(rows)} questions are answered." if whole else f"The timeline is not complete yet: {yes} of {len(rows)} questions are answered with yes."}
+
+
+def render_terminal(r: dict) -> str:
+    mark = {"yes": "yes    ", "no": "NO     ", "unsure": "unsure "}
+    out = [r["text"], ""]
+    for q in r["questions"]:
+        out.append(f"  {mark[q['state']]}{q['question']}")
+        out += [f"           {x}" for x in q["because"]] + [f"           Next: {x}" for x in q["next"]]
+    return "\n".join(out)

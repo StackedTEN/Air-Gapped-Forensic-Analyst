@@ -375,7 +375,7 @@ class TestHuntFromThePage:
             page = _open(browser, url, 1280)
             page.click("#nav [data-v=c_hunt]")
             page.wait_for_selector("#hunt .find")
-            assert "9 lead(s) to check" in page.inner_text("#hunt") and not page.evaluate("document.querySelector('#how-to-hunt').open")
+            assert "19 lead(s) to check" in page.inner_text("#hunt") and not page.evaluate("document.querySelector('#how-to-hunt').open")
             asked = page.evaluate("[...document.querySelectorAll('#hunt [data-look]')].map(b=>b.dataset.look)")
             assert "203.0.113.77\nC:\\ProgramData\\Microsoft\\WpnHost\\wpnhost.exe" in asked and "account:svc_deploy" in asked and "inv.exe" in asked
             assert not any("ipconfig" in a or a == "cmd.exe" for a in asked)              # Windows' own programs are on every machine

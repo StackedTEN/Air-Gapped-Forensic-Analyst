@@ -128,6 +128,9 @@ def render_hunt_section(r: dict | None, whose: str = "against its own history") 
     rows = "".join(f'<div class="tc"><span class="tn">{esc(i["host"] or "case")}</span><span class="ta">{esc(i["statement"])} {esc(i["caveat"])} It still needs: {esc("; ".join(i["needs"]))}.<br>{"<br>".join(esc(x) for x in i["evidence"][:4])}</span>'
                    f'<span class="tr">{esc(" · ".join(x for x in (i.get("value", ""), i.get("own", ""), i.get("peers", "")) if x))}</span></div>' for i in r["items"][:40])
     more = f'<p class="sub">{r["count"] - 40} more are not shown here; the console lists them.</p>' if r["count"] > 40 else ""
+    came = {"leads": lambda t: f"{t['leads']} lead(s)", "quiet": lambda t: t.get("came") or "nothing stands out", "thin": lambda t: f"too little to go on; it takes {t['needs']}"}
+    tests = "".join(f'<div class="tc"><span class="tn">{esc(t["family"])}</span><span class="ta"><b>{esc(t["name"])}</b>: {esc(t["what"])}</span><span class="tr">{esc(t["on"])} · {esc(came[t["state"]](t))}</span></div>' for t in r.get("tests") or [])
+    more += f'<p class="sub">The tests behind this, each computed from these records alone and without training:</p><div class="prov">{tests}</div>' if tests else ""
     return (f'<section class="attack-wrap"><div class="attack-head"><h2>Hunting without an indicator</h2><span class="attack-meta">{r["count"]} lead(s) {esc(whose)}; none changes a conclusion</span></div>'
             f'<div class="prov">{rows}</div>{more}<p class="sub">{esc(r["quiet"])} {esc(r["note"])}</p><p class="sub">What each host could show: {esc(" ".join(x["text"] for x in r["reach"]))}</p><p class="sub">What this cannot show: {esc(" ".join(r["limits"]))}</p></section>')
 
@@ -218,7 +221,7 @@ def render_sources_section(ev: Evidence) -> str:
     p = m.get("parameters") or {}
     stage = m.get("raw_logs_staging") or {}
     settings = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in (
-        ("days", p.get("days")), ("max events", p.get("max_events")), ("raw logs", p.get("raw_logs")),
+        ("days", p.get("days")), ("max events", p.get("max_events")), ("raw logs", p.get("raw_logs")), ("event log files", p.get("event_log_files")),
         ("live memory seconds", p.get("live_memory_seconds")), ("process memory seconds", p.get("process_memory_seconds")), ("throttle limit", p.get("throttle_limit")), ("hash all", p.get("hash_all"))) if v not in (None, ""))
     method_rows = [
         ("Collector", f"Invoke-AfaCollect.ps1 {m.get('collector_version') or '?'}"
@@ -229,7 +232,7 @@ def render_sources_section(ev: Evidence) -> str:
         ("Collected", f"{m.get('collection_method') or '?'} from {m.get('workstation') or '?'} as "
                       f"{m.get('account') or '?'}, {m.get('started_at') or '?'} to {m.get('finished_at') or '?'}"),
         ("Settings", f"profile {m.get('profile') or '?'}" + (f", {settings}" if settings else "")),
-        ("Raw event logs", stage.get("note") or ("exported" if ev.raw_logs else
+        ("Raw event logs", "left on the host (-NoEventLogFiles): the events were read, their original files were not copied" if p.get("raw_logs") and p.get("event_log_files") is False else stage.get("note") or ("exported" if ev.raw_logs else
                                                   "not in this package (collector before 2.8, or -NoRawLogs)")),
     ]
     if stage.get("mode") == "remote-temp":
@@ -1183,7 +1186,9 @@ def render_hunt_terminal(result: dict, top: int = 25) -> str:
         out += [f"      record: {x}" for x in i["evidence"][:3]] + [f"      {i['caveat']}", f"      check: {'; '.join(i['needs'])}"]
     if result["count"] > top:
         out.append(f"{result['count'] - top} more, later in reading order (--top, or --out for all of them)")
-    return "\n".join(out + [x for x in [result["quiet"]] if x] + [""] + [f"  {n}" for n in result["notes"]] + ["", "WHAT EACH HOST COULD SHOW"] + [f"  {r['text']}" for r in result["reach"]])
+    mark = {"leads": lambda t: f"{t['leads']} lead(s)", "quiet": lambda t: t.get("came") or "nothing stands out", "thin": lambda t: f"too little to go on, it takes {t['needs']}"}
+    said = ["", "THE TESTS"] + [f"  {t['family']}, {t['name'].lower()}: {mark[t['state']](t)}  ({t['on']})" for t in result.get("tests") or []]
+    return "\n".join(out + [x for x in [result["quiet"]] if x] + (said if result.get("tests") else []) + [""] + [f"  {n}" for n in result["notes"]] + ["", "WHAT EACH HOST COULD SHOW"] + [f"  {r['text']}" for r in result["reach"]])
 
 
 def render_stack_html(result: dict, case_id: str = "") -> str:

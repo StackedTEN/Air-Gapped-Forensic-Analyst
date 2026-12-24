@@ -5,11 +5,13 @@ The hunt starts from no indicator. It uses three of the four methods of model-as
 own records. Nothing is trained and nothing is carried from one case to the next: the same packages
 always give the same answer.
 
+The tests that need numbers rather than a rule are in measures.py, which also lists every test that ran.
+
   hunt_host   one host against its own history: SRUM's hours and the events of the collection window
   hunt_fleet  hosts of one role against each other, counted by frequency stacking's rules
 
 Everything here is a LEAD. Nothing maps to ATT&CK or changes a verdict, the attack path or the host
-order, and no lead seeds the sweep. An answer shows the value, what is usual on this host and what
+order. A lead seeds a sweep only when somebody chose that (follow()). An answer shows the value, what is usual on this host and what
 its peers have, side by side: never a score or a probability. Every threshold is a constant below,
 with its reason in docs/build-plan/decisions.md.
 """
@@ -60,6 +62,7 @@ LIMITS = [
     "Sysmon and the event logs keep the newest records. On a busy host they can cover only the last hours.",
     "SRUM counts bytes per hour and program on any network, inside or outside, and names no destination.",
 ]
+RANDOM = "names that look random"         # measures.py finds them; the same program on several hosts is one lead here
 NO_PEERS = "No other host was compared, so this shows only what is unusual for this host itself."
 WRONG_FOLDER = "it has the name of a Windows program and runs from another folder"
 USUAL_FOLDER = "on most hosts a program of that name runs from "
@@ -120,7 +123,8 @@ def _order(i: dict) -> tuple:
     """Stacking's order: a usual name running something else, a file users can write to, then the rest. Timing with nothing else beside it comes last."""
     name = any(s == WRONG_FOLDER or s.startswith(USUAL_FOLDER) for s in i["signs"])
     place = 0 if name else 1 if WRITABLE in i["signs"] else 2 if i["signs"] else 4 if i["kind"] in (TIMING, HOURS) else 3
-    return place, i.get("again", 0) > 0, [SPREAD, BYTES, FAILED, COMMAND, TIMING, HOURS].index(i["kind"]), i["host"], i["ts"], i["statement"]
+    kinds = [SPREAD, BYTES, FAILED, COMMAND, TIMING, HOURS]             # the later tests stand between the commands and the rhythms
+    return place, i.get("again", 0) > 0, kinds.index(i["kind"]) if i["kind"] in kinds else 3.5, i["kind"], i["host"], i["ts"], i["statement"]
 
 
 # ---- what each host recorded ------------------------------------------------
@@ -453,18 +457,68 @@ def reach(ev) -> dict:
             "judged": sum(map(len, _streams(ev).values())) >= MIN_TIMES or len(hours) >= MIN_HOURS or len(cmds) >= MIN_COMMANDS and any(c["whole"] for c in cmds), "collected": bool(ev.coverage), "text": f"{ev.host}: " + "; ".join(said) + "."}
 
 
-def _finish(items: list[dict], reaches: list[dict], notes: list[str], compared: set | None = None, host: str = "", **more) -> dict:
+def look_for(i: dict) -> list[str]:
+    """What of a lead can be looked for on other machines, as an indicator list takes it: an outside address or name, an account,
+    a program outside the Windows folder. Windows' own programs are on every machine, so they lead nowhere."""
+    path, out = str(i.get("path") or ""), []
+    to = str(i.get("to") or "")
+    if to and " in turn " not in to:
+        out.append(re.sub(r":\d+$", "", to) if to.count(":") == 1 else re.sub(r"^\[?([0-9a-fA-F:]+?)\]?:\d+$", r"\1", to))
+    if i.get("account"):
+        out.append(f"account:{i['account']}")
+    if re.match(r"(?i)\\device\\", path):          # the drive has another name on each machine
+        out.append(file_name(path))
+    elif re.match(r"(?i)[a-z]:\\(?!windows\\)", path):
+        out.append(path)
+    return [x for x in out if x and x.isprintable() and "#" not in x]
+
+
+def follow(result: dict) -> dict:
+    """The leads worth following without being asked: those with a second sign. {hosts: [{host, why}], indicators: [...]}
+
+    An account is not looked for: a service account is on every machine it serves. A followed lead stays a lead."""
+    hosts, indicators = {}, {}
+    for i in result.get("items") or []:
+        if not i.get("signs"):
+            continue
+        for h in [i["host"]] if i.get("host") else i.get("hosts") or []:
+            hosts.setdefault(h, []).append(i["statement"])
+        own = any(s in (WRITABLE, WRONG_FOLDER, RARE) or s.startswith(USUAL_FOLDER) for s in i["signs"])
+        for x in i.get("look_for") or []:
+            # an address or a domain, and a program only when it is not one that every machine has: looking for that would collect them all
+            if not x.startswith("account:") and (own or x != file_name(str(i.get("path") or "")) and x != i.get("path")):
+                indicators.setdefault(x, i["statement"])
+    return {"hosts": [{"host": h, "why": w[:5]} for h, w in hosts.items()], "indicators": [{"value": v, "why": w} for v, w in indicators.items()]}
+
+
+def write_follow(folder, result: dict) -> dict:
+    """follow.json with the reasons, and indicators.txt as the sweep takes it."""
+    import json
+    from pathlib import Path
+    from .intel import parse_intel
+    f, folder = follow(result), Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    f["indicators"] = [i for i in f["indicators"] if len(back := parse_intel([i["value"] + "  # hunt lead"])) == 1 and back[0]["value"] == i["value"]]
+    (folder / "follow.json").write_text(json.dumps(f, indent=1) + "\n", encoding="utf-8", newline="\n")
+    (folder / "indicators.txt").write_text("".join(f"{i['value']}  # hunt lead\n" for i in f["indicators"]), encoding="utf-8", newline="\n")
+    return f
+
+
+def _finish(items: list[dict], reaches: list[dict], notes: list[str], compared: set | None = None, host: str = "", stats: dict | None = None, **more) -> dict:
     if host:            # before anything is cut, or what belongs to this host could be cut for another's
         items = [i for i in items if host in (i["host"], *i.get("hosts", ()))]
         reaches = [r for r in reaches if r["host"] == host]
     items = _fold(items)
     items.sort(key=_order)
+    if stats:                   # every test with what it came to, and the numbers of each host beside its peers'
+        more.update(tests=stats["tests"](items), numbers=stats["numbers"])
+    from .measures import FAMILY
     kinds, kept = Counter(i["kind"] for i in items), Counter()
     shown = []
     for i in items:
         kept[i["kind"]] += 1
         if kept[i["kind"]] <= KEEP:
-            shown.append({k: v for k, v in i.items() if k not in ("text", "size")})
+            shown.append({**{k: v for k, v in i.items() if k not in ("text", "size")}, "look_for": look_for(i), "family": FAMILY.get(i["kind"], "")})
     notes = [n for n in notes if n] + [f"{n - KEEP} more lead(s) of the kind '{k}', the last in reading order, are counted and not listed." for k, n in sorted(kinds.items()) if n > KEEP]
     blind = [r["host"] for r in reaches if r["blind"]]
     if blind:
@@ -479,8 +533,10 @@ def _finish(items: list[dict], reaches: list[dict], notes: list[str], compared: 
 
 def hunt_host(ev) -> dict:
     """Hunting without an indicator on one host, against its own history: steady connections, unusual transfers, failed logons and commands seen once. Leads only."""
+    from .measures import add
     once, said = _once(ev, _patterns(ev))
-    return _finish(_timing(ev) + _hourly(ev) + _bytes_own(ev) + _failed({ev.host: ev}) + once, [reach(ev)], [NO_PEERS, said])
+    items = _timing(ev) + _hourly(ev) + _bytes_own(ev) + _failed({ev.host: ev}) + once
+    return _finish(items, [reach(ev)], [NO_PEERS, said], stats=add({ev.host: ev}, items, _group({ev.host: ev})))
 
 
 def _fold(items: list[dict]) -> list[dict]:
@@ -489,7 +545,7 @@ def _fold(items: list[dict]) -> list[dict]:
     Two programs on one host are never one, although their folders level the same (one per user)."""
     out, groups = [], {}
     for i in items:
-        if i["kind"] not in (TIMING, HOURS, BYTES, COMMAND) or FAR_MORE in i["signs"]:
+        if i["kind"] not in (TIMING, HOURS, BYTES, COMMAND, RANDOM) or FAR_MORE in i["signs"]:
             out.append(i)
             continue
         where = _drive(i["path"])
@@ -672,4 +728,6 @@ def hunt_fleet(evidence: dict, host: str = "") -> dict:
         by, hours = _sent(ev)
         have = {i["path"] for i in items if i["kind"] == HOURS and i["host"] == h}
         items += [i for path, sent in by.items() if path not in have and (h, level(_drive(path), h)) in rare and (i := _hours_lead(h, path, sent, hours, [RARE]))]
-    return _finish(items, [reach(ev) for ev in evidence.values()], notes, compared, host, groups=groups, host_count=len(evidence))
+    from .measures import add
+    stats = add(evidence, items, roles)
+    return _finish(items, [reach(ev) for ev in evidence.values()], notes, compared, host, stats, groups=groups, host_count=len(evidence))

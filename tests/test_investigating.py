@@ -1,0 +1,339 @@
+"""One press, and the machines are picked, collected and analyzed by themselves (plan, v3.3, items 1 to 3)."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from test_console_navigation import _open, _serve, browser  # noqa: F401  (browser is a fixture)
+from test_sweep import FAKE, PWSH, needs_pwsh
+
+from afa import engagement as eng
+from afa import investigating, opening
+from afa.collecting import Refused
+from afa.complete import judge
+from afa.correlate import open_case
+from afa.gui import create_app
+from afa.investigating import Investigations, asked, entries
+
+ROOT = Path(__file__).resolve().parent.parent
+CASE, FLEET = ROOT / "examples/sample-case", ROOT / "examples/sample-fleet"
+OK = {"kind": "investigate", "first": "host", "host": "web-01", "scope": "web-01, db-02\ndc-01", "exclude": "hmi-*", "by": "A. Analyst"}
+
+
+@pytest.fixture(autouse=True)
+def own_memory(tmp_path, monkeypatch):
+    monkeypatch.setenv("AFA_STATE_DIR", str(tmp_path / "state"))
+
+
+def launcher(tmp_path, hits="", stop=False, case=CASE):
+    """The real runner and the real loop, with the sweep's stand-in for the collector."""
+    fake = tmp_path / "fake.ps1"
+    fake.write_text(FAKE, encoding="utf-8")
+    env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_CASE": str(case), "FAKE_FLEET": str(FLEET), "FAKE_HITS": hits, "FAKE_STOP": "1" if stop else ""}
+    return lambda job, elevated: subprocess.Popen([PWSH, "-NoProfile", "-NonInteractive", "-File", str(ROOT / "collector/Invoke-AfaInvestigateRun.ps1"), "-Job", str(job), "-Collector", str(fake)], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def wait(inv, run, limit=240):
+    until = time.monotonic() + limit
+    while (s := inv.state(run))["state"] in ("starting", "account", "running") and time.monotonic() < until:
+        time.sleep(0.2)
+    return s
+
+
+class TestWhatWasAsked:
+    def test_nothing_starts_without_a_scope_and_an_answer_about_what_to_leave_alone(self):
+        for change, words in (({"scope": ""}, "in scope"), ({"exclude": ""}, "never be touched"), ({"kind": "x"}, "investigate or to hunt"), ({"host": ""}, "first machine"), ({"first": "case"}, "No case is open"),
+                              ({"first": "indicators"}, "at least one indicator"), ({"by": " "}, "who you are"), ({"domain": "corp"}, "full name"), ({"max_hosts": 0}, "max hosts"), ({"days": "7"}, "days"), ({"host": "10.0.0.0/24"}, "a name or an address"),
+                              ({"case_id": "../x"}, "case number"), ({"memory": "all"}, "memory")):
+            with pytest.raises(Refused, match=words):
+                asked({**OK, **change})
+        assert asked({**OK, "exclude": "", "nothing_excluded": True})["exclude"] == []
+
+    def test_an_entry_that_fences_nothing_is_refused_by_name(self):
+        for x in ("10.0.4.*", "10.0.4.40-60", "$(calc)", "a;b|c", "10.0.0.0/33"):
+            with pytest.raises(Refused):
+                entries(x, "Never touch", True)
+        with pytest.raises(Refused, match="only where machines are left out"):
+            entries("web-*", "The scope")
+        with pytest.raises(Refused, match="1,024"):
+            entries("10.0.0.0/16", "The scope")
+        assert entries("OU=Servers,DC=corp,DC=example\ndb-02, 10.0.4.0/24 # the lab", "The scope") == ["OU=Servers,DC=corp,DC=example", "db-02", "10.0.4.0/24"]
+
+    def test_the_engagements_own_answer_counts_and_not_the_pages(self):
+        s = {"exclude": ["hmi-*"], "domain": "", "case_id": "IR-1"}
+        want = asked({**OK, "exclude": "", "nothing_excluded": True, "case_id": "OTHER"}, s)
+        assert want["exclude"] == ["hmi-*"] and want["case_id"] == "IR-1"
+        with pytest.raises(Refused, match="page Questions"):
+            asked(OK, {**s, "exclude": eng.UNKNOWN})
+
+
+class TestStartAndFollow:
+    def test_it_says_why_it_cannot_start(self, tmp_path):
+        inv = Investigations(tmp_path, True)
+        if sys.platform != "win32":
+            assert "Windows workstation" in inv.why_not()
+        with pytest.raises(Refused, match="view-only"):
+            Investigations(tmp_path, False).start(asked(OK))
+
+    def test_the_window_that_was_closed_and_the_one_that_never_came(self, tmp_path):
+        class Gone:
+            def poll(self): return 0
+        inv = Investigations(tmp_path, start=lambda j, e: Gone(), ready=lambda: "")
+        s = inv.start(asked(OK), "A. Analyst")
+        assert s["state"] == "failed" and "window was closed" in s["detail"] and not s["can_open"]
+        with pytest.raises(Refused, match="busy"):
+            Investigations(tmp_path, start=lambda j, e: Gone(), ready=lambda: "", busy=lambda: "busy").start(asked(OK))
+
+    def test_going_on_from_a_case_copies_it_and_leaves_it_alone(self, tmp_path):
+        inv = Investigations(tmp_path / "out", start=lambda j, e: None, ready=lambda: "")
+        s = inv.start(asked({**OK, "first": "case"}, None, True), "A. Analyst", [str(CASE / "web-01"), str(CASE / "db-02")])
+        job = json.loads((Path(s["folder"]) / "job.json").read_text(encoding="utf-8"))
+        assert s["packages"] == 2 and job["copied"] == ["web-01", "db-02"] and inv.new_packages(s["id"]) == []
+        with pytest.raises(Refused, match="still running"):
+            inv.start(asked(OK))
+        assert inv._folder("../x") is None and inv.state("investigate-20260101-000000-zzzzzz") == {}
+
+    def test_a_package_and_its_zip_are_one(self, tmp_path):
+        inv = Investigations(tmp_path, start=lambda j, e: None, ready=lambda: "")
+        s = inv.start(asked(OK), "A. Analyst")
+        for name in ("web-01", "db-02"):
+            shutil.copytree(CASE / name, Path(s["folder"]) / "packages" / name)
+        shutil.make_archive(str(Path(s["folder"]) / "packages" / "web-01"), "zip", CASE / "web-01")
+        shutil.make_archive(str(Path(s["folder"]) / "packages" / "dc-01"), "zip", CASE / "dc-01")
+        assert inv.state(s["id"])["packages"] == 3 and [Path(p).name for p in inv.new_packages(s["id"])] == ["db-02", "dc-01.zip", "web-01"]
+
+    def test_a_password_has_no_place_in_the_job(self, tmp_path):
+        inv = Investigations(tmp_path, start=lambda j, e: None, ready=lambda: "")
+        s = inv.start(asked({**OK, "password": "x-secret", "credential": "x-secret"}), "A. Analyst")
+        assert "x-secret" not in (Path(s["folder"]) / "job.json").read_text(encoding="utf-8")
+
+
+@needs_pwsh
+class TestAWholeInvestigation:
+    def desk(self, tmp_path, **how):
+        inv = Investigations(tmp_path / "out", start=launcher(tmp_path, **how), ready=lambda: "")
+        c = TestClient(create_app({"start": True, "out": tmp_path / "out", "investigations": inv}), base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
+        c.headers["X-AFA-Token"] = c.get("/api/investigate").json()["token"]
+        return inv, c
+
+    def finish(self, c, r):
+        r = r.json()
+        until = time.monotonic() + 240
+        while r.get("state") == "running" and time.monotonic() < until:
+            time.sleep(0.1)
+            r = c.get("/api/work/" + r["id"]).json()
+        return r
+
+    def test_from_a_name_to_a_written_report(self, tmp_path):
+        inv, c = self.desk(tmp_path)
+        assert c.get("/api/investigate").json()["case"] is None
+        r = c.post("/api/investigate", json={**OK, "ask_account": False, "case_id": "IR-7"})
+        assert r.status_code == 200, r.text
+        s = wait(inv, r.json()["id"])
+        assert s["state"] == "done", s
+        assert s["first"] == {"asked": ["web-01"], "got": ["web-01"]} and s["packages"] == 3 and {h for x in s["rounds"] for h in x["added"]} == {"db-02", "dc-01"}
+        assert any("named by WEB-01" in x["reason"] or "light check" in x["reason"] for x in s["rounds"][0]["collect"]) and s["complete"]["of"] == 8 and s["can_open"]
+        got = self.finish(c, c.post(f"/api/investigate/{s['id']}/open", json={}))
+        assert got["state"] == "done", got
+        assert c.get("/api/mode").json()["engagement"] is True and c.get("/api/campaign").json()["entry_host"] == "WEB-01"
+        home = Path(s["folder"]) / "IR-7"
+        for name in ("report.docx", "report.pdf", "readout.pdf", "results/campaign.html", "results/sweep.html", "block-list"):
+            assert (home / name).exists(), name
+        reg = c.get("/api/evidence").json()
+        assert reg["register"]["ok"] and reg["register"]["count"] and not reg["unrecorded"] and reg["register"]["rows"][0]["recorded_by"] == "A. Analyst"
+        assert eng.scope(home)["answers"]["exclude"]["value"] == ["hmi-*"]                          # what must not be touched stays with the case
+        said = {q["id"]: q for q in c.get("/api/complete").json()["questions"]}
+        assert said["searched"]["state"] == "yes" and "outside the scope" in " ".join(said["named"]["because"])
+        before = (home / "report.pdf").stat().st_mtime_ns
+        assert self.finish(c, c.post(f"/api/investigate/{s['id']}/open", json={}))["state"] == "done" and (home / "report.pdf").stat().st_mtime_ns == before
+        again = Investigations(tmp_path / "out")                                                      # another start of the console finds it
+        assert again.earlier()[0]["id"] == s["id"] and again.earlier()[0]["can_open"] and again.record_for([str(home.parent / "packages" / "web-01")])["finished_at"]
+
+    def test_stop(self, tmp_path):
+        inv, c = self.desk(tmp_path, stop=True)
+        s = wait(inv, c.post("/api/investigate", json={**OK, "ask_account": False}).json()["id"])
+        assert s["state"] == "done" and s["stopped"] == "the operator stopped it" and s["packages"] == 1 and s["can_open"]
+        assert (tmp_path / "log").read_text().split() == ["collect20000", "web-01"]
+
+    def test_a_hunt_that_goes_on_by_itself(self, tmp_path):
+        inv, c = self.desk(tmp_path, case=FLEET)
+        names = ",".join(sorted(p.name for p in FLEET.iterdir() if p.is_dir()))
+        s = wait(inv, c.post("/api/investigate", json={"kind": "hunt", "scope": names, "nothing_excluded": True, "follow": True, "by": "A. Analyst", "ask_account": False}).json()["id"])
+        assert s["state"] == "done" and s["hunt"]["got"] == 8 and s["hunt"]["leads"] >= 8 and s["can_open_hunt"] and s["can_open"], s
+        assert "APP-15" in {h["host"] for h in s["hunt"]["followed"]} and s["first"]["got"]
+        assert self.finish(c, c.post(f"/api/investigate/{s['id']}/open", json={"hunt": True}))["state"] == "done"
+        assert len(c.get("/api/mode").json()["hosts"]) == 8
+
+    def test_what_comes_back_joins_the_open_engagement(self, tmp_path):
+        inv, c = self.desk(tmp_path)
+        home = tmp_path / "IR-9"
+        eng.start(home, "IR-9")
+        self.finish(c, c.post("/api/open", json={"path": str(home)}))
+        assert "page Questions" in c.post("/api/investigate", json=OK).json()["detail"]
+        eng.answer(home, {"exclude": "dc-01"})
+        s = wait(inv, c.post("/api/investigate", json={**OK, "ask_account": False}).json()["id"])
+        assert "dc-01" not in (tmp_path / "log").read_text() and s["case_id"] == "IR-9" and s["packages"] == 2           # the engagement's answer counts, not the page's
+        got = self.finish(c, c.post(f"/api/investigate/{s['id']}/open", json={}))
+        assert got["state"] == "done" and got["result"]["added"] == 2, got
+        assert c.get("/api/mode").json()["hosts"] == ["DB-02", "WEB-01"] and len(json.loads((home / "sources.json").read_text())["packages"]) == 2
+
+
+class TestWhoMayPress:
+    def test_only_this_page_on_this_computer(self, tmp_path):
+        c = TestClient(create_app({"start": True, "out": tmp_path}), base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
+        assert c.post("/api/investigate", json=OK).status_code == 403
+        far = TestClient(create_app({"start": True, "out": tmp_path}), base_url="http://127.0.0.1", client=("10.0.0.9", 5000))
+        assert far.get("/api/investigate").status_code == 403
+        c.headers["X-AFA-Token"] = c.get("/api/investigate").json()["token"]
+        assert c.post("/api/investigate/investigate-20260101-000000-abcdef/stop").status_code == 404
+        if sys.platform != "win32":
+            assert "Windows" in c.post("/api/investigate", json=OK).json()["detail"]
+
+
+class TestWhatIsLookedForElsewhere:
+    """A search that goes out to machines and collects where something shows must not go by everyday things."""
+
+    def test_only_files_of_the_attack_and_accounts_that_it_used(self):
+        from afa.case_tools import gather_case_indicators
+        case = open_case(str(CASE))
+        ev = case.evidence["WEB-01"]
+        ev.filesystem += [{"path": f"C:\\Users\\jdoe\\AppData\\Local\\Temp\\inst{n}.exe", "created": f"2026-04-{n + 10}T08:00:00Z", "modified": f"2026-04-{n + 10}T08:00:00Z"} for n in range(15)]
+        ev.filesystem += [{"path": "C:\\Users\\Public\\late.exe", "created": "2020-01-01T00:00:00Z", "modified": "2026-05-02T09:20:00Z"}]        # its first time was set back
+        every, out = ({i["value"] for i in gather_case_indicators(case, p)} for p in (False, True))
+        assert any("inst3.exe" in v for v in every) and not any("inst" in v for v in out)
+        assert "C:\\Users\\Public\\late.exe" in out and {"203.0.113.45", "C:\\Users\\Public\\svchost.exe", "C:\\Users\\jdoe\\Downloads\\svchost.exe", "svc_backup"} <= out
+
+    def test_a_browser_in_use_on_the_attacked_machine_adds_nothing(self):
+        """Seen on a live Windows machine: 200 cache files of a browser, written while the attack ran, became 200 things to look for on every machine."""
+        from afa.case_tools import gather_case_indicators
+        case = open_case(str(CASE))
+        ev, temp = case.evidence["WEB-01"], "C:\\Users\\jdoe\\AppData\\Local\\Temp\\"
+        before = {i["value"] for i in gather_case_indicators(case, True)}
+        new = [f"profile\\Default\\{n}\\{f}" for n in range(40) for f in ("LOCK", "CURRENT", "000003.log", "index", "Preferences")]
+        ev.filesystem += [{"path": temp + n, "created": "2026-05-02T09:30:00Z"} for n in [*new, "loot.7z", "shell.aspx", "out.dat", "secret.dat"]]
+        ev.processes.append({"name": "rundll32.exe", "cmdline": "rundll32.exe %TEMP%\\OUT.dat,Start index", "pid": 9, "path": "C:\\Windows\\System32\\rundll32.exe"})
+        # an archive, a script, and the file whose name means nothing but which a command started
+        assert {i["value"] for i in gather_case_indicators(case, True)} - before == {temp + "loot.7z", temp + "shell.aspx", temp + "out.dat"}
+
+    def test_a_quiet_fleet_gives_nothing_to_chase(self):
+        from afa.case_tools import gather_case_indicators
+        assert gather_case_indicators(open_case(str(FLEET)), True) == []                       # svc_backup is on every server, because that is its job
+        assert {i["type"] for i in gather_case_indicators(open_case(str(FLEET)))} == {"account"}        # and adm.north is no domain
+
+    def test_ordinary_is_only_what_is_weak_and_wide(self):
+        from afa.hostcheck import _ordinary
+        host = lambda n, *v: {"target": f"h{n}", "values": [x for _, x in v], "hits": [{"type": t, "value": x} for t, x in v]}      # noqa: E731
+        c2, path = ("ipv4", "203.0.113.45"), ("path", "C:\\Windows\\Temp\\a.exe")
+        hosts = [host(n, c2, path) if n < 2 else host(n, path) if n < 10 else host(n) for n in range(20)]
+        assert [(r["value"], r["hosts"], r["of"]) for r in _ordinary(hosts, [])] == [(path[1], 10, 20)] and [h["ordinary_only"] for h in hosts].count(True) == 8
+        assert _ordinary([host(n, c2) for n in range(20)], []) == []                              # the attacker's address on every machine is the attack
+        assert _ordinary(hosts, [path[1].upper()]) == [] and _ordinary(hosts[:4], []) == []
+
+
+class TestIsTheTimelineComplete:
+    def said(self, run=None, case=CASE):
+        r = judge(open_case(str(case)), run)
+        return r, {q["id"]: q for q in r["questions"]}
+
+    def test_the_sample_case_says_what_it_lacks(self):
+        r, q = self.said()
+        assert not r["complete"] and q["beginning"]["state"] == q["reach"]["state"] == q["clocks"]["state"] == "yes"
+        assert q["named"]["state"] == "no" and "fs-03" in q["named"]["because"][0] and "log was cleared" in q["erased"]["because"][0]
+        assert q["over"]["state"] == "no" and q["answered"]["state"] == q["searched"]["state"] == "unsure"
+
+    def test_a_silent_machine_a_limit_and_a_run_cut_off_are_never_a_yes(self):
+        done = {"finished_at": "x", "stopped": "round 2 names no further host that can be collected", "rounds": [{"indicators": 5}], "scope": {"hosts": 9}}
+        assert {k: v["state"] for k, v in self.said(done)[1].items() if k in ("answered", "searched")} == {"answered": "yes", "searched": "yes"}
+        assert self.said({**done, "not_answering": {"host": "off-9", "reason": "no answer"}})[1]["answered"]["state"] == "no"       # a list of one, written as the one
+        q = self.said({**done, "not_answering": [{"host": "off-9", "reason": "no answer"}], "stopped": "the limit of 3 collected host(s) was reached"})[1]
+        assert q["answered"]["state"] == "no" and "off-9: no answer." in q["answered"]["because"] and q["searched"]["state"] == "no"
+        assert self.said({**done, "finished_at": ""} | {"stopped": ""})[1]["searched"]["state"] == "no"
+
+    def test_a_log_that_begins_after_the_attack(self, tmp_path):
+        case = open_case(str(CASE))
+        for r in case.evidence["DB-02"].coverage["events"]:
+            if r["event_id"] == 4688:
+                r.update(complete=False, complete_since="2026-05-02T09:45:00Z", first_of_combination=3)
+        r = {q["id"]: q for q in judge(case)["questions"]}["reach"]
+        assert r["state"] == "no" and "started programs are whole only back to 2026-05-02T09:45:00Z" in r["because"][0] and "with more days" in r["next"][0]
+        for r in case.evidence["DB-02"].coverage["events"]:
+            r["oldest_read"] = "2026-05-02T09:45:00Z"
+        assert "a new collection cannot bring more" in " ".join({q["id"]: q for q in judge(case)["questions"]}["reach"]["next"])
+
+
+@needs_pwsh
+class TestThePages:
+    def test_from_one_name_to_the_report_with_one_press(self, browser, tmp_path):  # noqa: F811
+        """The start page, one machine and a scope: everything after the press happens by itself, up to the answers and the report."""
+        inv = Investigations(tmp_path / "out", start=launcher(tmp_path), ready=lambda: "")
+        server, url = _serve({"start": True, "out": tmp_path / "out", "investigations": inv})
+        try:
+            page = _open(browser, url, 1280, 900)
+            page.click("text=Investigate from one machine")
+            page.wait_for_selector("#au-go")
+            page.click("#au-go")
+            page.wait_for_selector("#au-say .runbox.bad")
+            assert "in scope" in page.inner_text("#au-say")                                    # nothing starts without a scope
+            page.fill("#au-host", "web-01")
+            page.fill("#au-scope", "web-01\ndb-02\ndc-01\nhmi-1")
+            page.click("#au-go")
+            page.wait_for_function("document.querySelector('#au-say').innerText.includes('never be touched')")
+            page.fill("#au-exclude", "hmi-*")
+            page.fill("#au-by", "A. Analyst")
+            page.fill("#au-case", "IR-11")
+            page.click("summary:has-text('More choices')")
+            page.uncheck("#au-account")
+            page.click("#au-go")
+            page.wait_for_selector("#au-run")
+            page.click("#nav [data-v=s_start]")                                                # another page meanwhile: the chip leads back
+            page.wait_for_function("!document.querySelector('#runchip').hidden&&/Investigating/.test(document.querySelector('#runchip').innerText)", timeout=60000)
+            page.click("#runchip")
+            page.wait_for_function("document.querySelector('#au-run')&&/named by|light check/.test(document.querySelector('#au-run').innerText)||!!document.querySelector('#complete')", timeout=240000)
+            if shots := os.environ.get("AFA_PICTURES"):
+                page.screenshot(path=f"{shots}/investigate-running.png", full_page=True)
+            page.wait_for_selector("#complete .find", timeout=240000)                          # it opened the case by itself
+            said = page.inner_text("#main")
+            assert "Its report, readout and block list are written" in said and "It began on WEB-01" in said and "outside the scope" in said
+            assert page.evaluate("CAMP.hosts.length") == 3
+            page.click("#nav [data-v=s_results]")
+            page.wait_for_selector("#res-files .line:has-text('report.pdf')")
+            page.click("#nav [data-v=s_inv]")
+            page.wait_for_selector("#au-run")
+            page.wait_for_timeout(300)
+            assert "db-02" in page.inner_text("#au-run") and "Left alone although the evidence names them" in page.inner_text("#au-run")
+            if shots:
+                page.screenshot(path=f"{shots}/investigate-done.png", full_page=True)
+            assert "hmi-1" not in (tmp_path / "log").read_text() and not page.errors
+        finally:
+            server.should_exit = True
+
+    def test_a_hunt_on_a_phone(self, browser, tmp_path):  # noqa: F811
+        inv = Investigations(tmp_path / "out", start=launcher(tmp_path, case=FLEET), ready=lambda: "")
+        server, url = _serve({"start": True, "out": tmp_path / "out", "investigations": inv})
+        try:
+            page = _open(browser, url + "#s_wide", 390, 800)
+            page.wait_for_selector("#au-form")
+            page.fill("#au-scope", "\n".join(sorted(p.name for p in FLEET.iterdir() if p.is_dir())))
+            page.check("#au-none")
+            page.uncheck("#au-follow")
+            page.fill("#au-by", "A. Analyst")
+            page.click("summary:has-text('More choices')")
+            page.uncheck("#au-account")
+            page.click("#au-go")
+            page.click("[data-stopauto]")
+            page.wait_for_selector("#au-again", timeout=120000)                                # stopped: the form is back with what was typed
+            assert page.evaluate("Math.max(...[...document.querySelectorAll('#au-run td')].map(x=>x.getBoundingClientRect().right),0)<=innerWidth")   # the reasons are on the screen
+            assert "topped" in page.inner_text("#au-run") and page.input_value("#au-by") == "A. Analyst"
+            page.click("#au-again>summary")
+            page.click("#au-go")
+            page.wait_for_selector("#hunt .find", timeout=240000)                              # it opened the leads by itself
+            assert "19 lead(s) to check" in page.inner_text("#hunt") and page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            assert (tmp_path / "log").read_text().count("\n") <= 2 and not page.errors
+        finally:
+            server.should_exit = True

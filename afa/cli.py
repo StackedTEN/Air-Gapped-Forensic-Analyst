@@ -113,7 +113,7 @@ _VPN = typer.Option(None, "--vpn", help="VPN logs of the case: a file (repeatabl
 _VPN_ZONE = typer.Option("", "--vpn-zone", help="the zone of VPN lines that give none, e.g. -06:00 or America/Chicago")
 _VPN_YEAR = typer.Option("", "--vpn-year", help="the year of VPN lines that give none: the year of each file's first line, e.g. 2026, or 2026,vpn-2027*=2027 for files of different years")
 _ESXI = typer.Option(None, "--esxi", help="ESXi logs of the case: a folder per host, or a support bundle (.tgz). Repeatable")
-_LINUX = typer.Option(None, "--linux", help="Linux hosts of the case: a UAC archive per host, or a folder of them. Repeatable")
+_LINUX = typer.Option(None, "--linux", help="Linux hosts of the case: a file of AFA's own collector or a UAC archive per host, or a folder of them. Repeatable")
 _VCENTER = typer.Option(None, "--vcenter", help="vCenter Server of the case: its audit_events.log and an event export (CSV or JSON), or a folder with them. Repeatable")
 _LINUX_ZONE = typer.Option("", "--linux-zone", help="the zone of Linux log lines that give none, when the host's own /etc/timezone was not collected")
 _LINUX_YEAR = typer.Option("", "--linux-year", help="the year of Linux log lines that give none: that of each file's first line, e.g. 2026, or 2026,*.log.1=2025")
@@ -717,10 +717,10 @@ def vcenter(logs: list[Path] = typer.Argument(..., help="audit_events.log and an
 
 
 @app.command()
-def linux(collections: list[Path] = typer.Argument(..., help="UAC archives (.tar.gz, .tar, .zip), their unpacked folders, or a folder of them"),
+def linux(collections: list[Path] = typer.Argument(..., help="files of collector/afa-collect-linux.sh (.afa), UAC archives (.tar.gz, .tar, .zip), their unpacked folders, or a folder of them"),
           linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR,
           commands: bool = typer.Option(False, "--commands", help="also list the commands that stand out")):
-    """Read Linux hosts collected with UAC: logins, typed commands, what runs by itself. Use `case --linux` to read them beside the Windows hosts."""
+    """Read Linux hosts collected with AFA's own script or with UAC: logins, typed commands, what runs by itself, and with our own what was running. Use `case --linux` to read them beside the Windows hosts."""
     from .linux import lines, summary
     v = summary(_linux_hosts(collections, linux_zone, linux_year))
     for h in v["hosts"]:

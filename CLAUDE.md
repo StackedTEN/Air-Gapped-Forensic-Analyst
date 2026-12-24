@@ -360,7 +360,19 @@ to survive another examiner checking it. These are invariants, each with a test:
 - A login from a case host is shown beside the attack path and is **never a pivot**: the ESXi host has no package and its clock was not measured. Within five minutes the order is not established.
 - What was left out (missing or empty logs, links, archives inside, lines without a time) is named. A log whose lines could not be read is never quiet.
 
-### Linux hosts from UAC (`afa/linux.py`, `afa linux`, `case --linux`)
+### AFA's own Linux collector (`collector/afa-collect-linux.sh`, `afa/linuxlive.py`)
+
+- One POSIX script that only reads and writes one stream to its output, nothing on the host. It attaches to no process and reads no memory. A test lists every command it can run and every place a redirection leads to: a new command goes there with a thought.
+- Never `/etc/shadow`, a private key, or a process's environment beyond `LD_PRELOAD`, `LD_LIBRARY_PATH` and `LD_AUDIT`.
+- Every line from the host stands behind a `|` or is encoded, so that no file name, command or log line can look like the stream's own. A name goes on a stream line only after the check for line breaks. The reader says when the last line is missing.
+- **An account on the host prepares its own home folder.** Every list of files goes through `names()`, which leaves out names with a line break, and every file through `one_file`, which refuses `/proc`, `/sys`, `/dev` and `/etc/shadow`, follows no link and reads no second name of a file from a home. No here-documents: an older bash writes them to `/tmp`.
+- The reader splits at line feeds only (`_rows`, never `splitlines`), takes each key of a process once, and drops the rest of a line that is too long.
+- A source ends in a state (`read`, `partial`, `denied`, `absent`, `link`), and what is not `read` is said beside the answer.
+- The journal and the text logs hold the same records: `_once()` in `linux.py` counts each once and keeps what only the journal has.
+- **Leads and facts only.** A program whose file was replaced is a count, because every update does that. Lists are called different only when both were read.
+- Everything it shows of a command goes through `linux._show`.
+
+### Linux hosts, ours or UAC's (`afa/linux.py`, `afa linux`, `case --linux`)
 
 - AFA reads a UAC archive or its unpacked folder. It never runs UAC and unpacks nothing to disk. What was read before an archive breaks off is kept, and the break is said.
 - **Leads and facts only, no technique**, and a login is never a pivot. The entry, the path and all confidence stay as they are.
@@ -369,7 +381,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 - A syslog time without a year counts only with `--linux-year`; its zone comes from the host's own `/etc/timezone` or `--linux-zone`. The hour that a clock change repeats is said.
 - `auth.log` and `btmp` record the same rejected login: take the larger count, never the sum.
 - A new pattern in `_DOES` needs its everyday twin in `test_everyday_commands_are_quiet`. Case matters there (`curl -F` sends, `curl -f` does not). Long commands are read in overlapping pieces, because padding hid them.
-- What is in the collection and not read (journal, audit log, sudoers) is named, and so is every cap that was reached.
+- What is in the collection and not read (UAC's journal, the audit log, sudoers) is named, and so is every cap that was reached.
 
 ### vCenter Server (`afa/vcenter.py`, `afa vcenter`, `case --vcenter`)
 
@@ -540,7 +552,8 @@ afa/journal.py    the change journal our collector saved (or a Velociraptor coll
 afa/vpn.py        VPN logs of five vendors: sessions, inside addresses, rejected logins, the 4624s behind them; leads
 afa/esxi.py       ESXi host logs: logins, commands (secrets left out), servers stopped; one finding rule, leads
 afa/vcenter.py    vCenter Server: sign-in log and event export; leads only
-afa/linux.py      Linux hosts from UAC collections: logins, commands, cron, units, keys, accounts; leads only
+afa/linux.py      Linux hosts from our own script or UAC: logins, commands, cron, units, keys, accounts; leads only
+afa/linuxlive.py  our own script's stream read back: processes, connections, modules, SUID programs; leads only
 afa/further.py    which hosts to collect once more, because their logs were read only from after the attack there
 afa/targets.py    which hosts to collect next, from the case's own records; places to look, never pivots
 afa/engagement.py scoping answers, the first plan, evidence requests, exclusions; afa/runbooks/*.md are the customer's pages
@@ -581,7 +594,7 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs; test_capture.py: capturing memory; test_vcenter.py: vCenter Server; test_start_page.py: starting without a command, who may press; test_runs_and_answerer.py: what runs, stopping it, who answers; test_collecting_more.py: several hosts, every choice, a memory image, Stop; test_add_evidence.py: evidence into an open case; test_engage_pages.py: the engagement and the reports from the pages, a whole case with the mouse; test_usb_kit.py: the USB drive; test_joined.py: several collections of one host; test_further.py: which hosts are collected once more; test_engagement.py: scope, plan, requests, runbooks, documents; test_casebook.py: findings, reviews, advice, block list, report)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_linux_collector.py: our own Linux script and its reader; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs; test_capture.py: capturing memory; test_vcenter.py: vCenter Server; test_start_page.py: starting without a command, who may press; test_runs_and_answerer.py: what runs, stopping it, who answers; test_collecting_more.py: several hosts, every choice, a memory image, Stop; test_add_evidence.py: evidence into an open case; test_engage_pages.py: the engagement and the reports from the pages, a whole case with the mouse; test_usb_kit.py: the USB drive; test_joined.py: several collections of one host; test_further.py: which hosts are collected once more; test_engagement.py: scope, plan, requests, runbooks, documents; test_casebook.py: findings, reviews, advice, block list, report)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -654,7 +667,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **2516 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
+Current status: **2566 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

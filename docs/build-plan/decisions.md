@@ -2,6 +2,18 @@
 
 Newest entry first.
 
+## 2026-12-24: our own collector for Linux (v3.4, item 1)
+
+- **One stream to standard output, no archive and no folder on the host.** It works through any SSH session, a pipe or a USB drive, and leaves nothing to clean up. The plan allows a folder where a stream will not do. So far one does.
+- **A form of our own instead of tar.** `tar` cannot carry what was never a file, writes names as they are, and says nothing about a source that was refused. Every line from the host stands behind a `|`, so a crafted file name or log line cannot look like the stream's own.
+- **Logs of the last 30 days, by the file's last change.** Older ones are counted and said.
+- **No here-documents, and no list of files in a variable.** An older bash writes each of them to a file in `/tmp`, and with a full disk it would have skipped most sources without a word. A review found it.
+- **Names with a line break are counted and never read**, links are named and not followed, and a second name (hard link) of another file is not read from a home folder. Otherwise any account could have made root read `/etc/shadow` into the file.
+- **The journal and `auth.log` are one source for one login.** What both have counts once. What only the journal has, while the text log was being written before and after it, is a lead: someone may have cleaned the text file. The journal's time also gives an old-style line its year. An ordinary host must not be accused: records are matched by their instant, each text log speaks only for the time between its own first and last record, and two logs that are whole quarter hours apart are one record in two zones.
+- **A program whose file was replaced is a count, not a lead.** Every update does that to every service that was not started again. When nothing is at that place any more, it is a lead.
+- **The script does not measure its own hash.** Whoever could change the stream could change the hash too. The register takes it when the file arrives.
+- **Left for the next runs:** the console's button over SSH, `audit.log`, the package manager's own check, containers by name, the memory checks and the clock over the connection.
+
 ## 2026-12-24: collecting chosen machines (v3.3, item 6)
 
 - **It is the investigation's own script with a switch**, not a second way to contact machines. The fence, the lists and the reasons are the same ones, and there is one place to get them right.

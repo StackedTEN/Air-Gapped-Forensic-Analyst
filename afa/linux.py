@@ -1,5 +1,6 @@
-"""Linux hosts from a UAC collection: who logged in, what was typed, what runs by itself, and which of it stands out.
+"""Linux hosts from AFA's own collector or from a UAC collection: who logged in, what was typed, what runs by itself, and which of it stands out.
 
+AFA's own collector (collector/afa-collect-linux.sh) gives one file, read by afa/linuxlive.py, with the running host in it.
 UAC (Unix-like Artifacts Collector, Apache-2.0) is run by the operator. AFA reads its archive (.tar.gz, .tar, .zip) or its
 unpacked folder and never runs UAC. Copied files lie under `[root]` in it (UAC documentation, "Artifacts definition").
 A folder with the same tree (var/log, etc, home) is read as well. From it, by path:
@@ -27,6 +28,7 @@ import gzip
 import hashlib
 import io
 import lzma
+import posixpath
 import re
 import struct
 import tarfile
@@ -38,7 +40,7 @@ from functools import lru_cache
 from ipaddress import IPv6Address
 from pathlib import Path
 
-from . import timeutil
+from . import linuxlive, timeutil
 from .esxi import _KNOWN as _WORDS, _ip, _safe
 from .findings import item
 from .vpn import _Clock, _year_for, _years, zone_of
@@ -46,6 +48,7 @@ from .vpn import _Clock, _year_for, _years, zone_of
 MAX_FILE, MAX_ALL = 256 << 20, 1 << 30                    # bytes of one file, and of all wanted files together, once unpacked
 MAX_LINE, MAX_ROWS, MAX_FILES, KEEP = 1 << 16, 200_000, 20_000, 500      # bytes of a line; rows of one file (rejected logins: one per address and minute); files; rows shown
 MAX_TYPED, MAX_LINES = 5000, 2_000_000                    # commands that stand out, and lines, of one history
+JOURNAL = "the systemd journal"
 MANY = 10                                                 # rejected logins from one address before an accepted one. A judgment
 _USERS = r"(?:root|home/[^/]{1,64}|var/lib/[^/]{1,64}|export/home/[^/]{1,64})"
 KINDS = [(k, re.compile(p)) for k, p in (
@@ -53,7 +56,7 @@ KINDS = [(k, re.compile(p)) for k, p in (
     ("history", r"(?:.{1,300}/)?\.(?:bash|zsh|sh|ash|ksh)_history|" + _USERS + r"/\.history"),
     ("cron", r"etc/(?:crontab|anacrontab|cron\.d/[^/]{1,128})|var/spool/cron/(?:crontabs/|tabs/)?[^/]{1,128}"),
     ("unit", r"(?:(?:etc|usr/lib|lib|run|usr/local/lib)/systemd/(?:system|user)|" + _USERS + r"/\.config/systemd/user)/(?:[^/]{1,200}/)?[^/]{1,200}\.(?:service|timer|conf)"),
-    ("script", r"etc/cron\.(?:hourly|daily|weekly|monthly)/[^/]{1,128}|var/spool/(?:at|cron/atjobs)/[^/]{1,128}|etc/init\.d/[^/]{1,128}"),
+    ("script", r"etc/cron\.(?:hourly|daily|weekly|monthly)/[^/]{1,128}|var/spool/(?:at|cron/atjobs)/[^/]{1,128}|etc/(?:rc\.d/)?init\.d/[^/]{1,128}"),
     ("startup", r"etc/(?:rc\.local|rc\.d/rc\.local|profile|bash\.bashrc|bashrc|zsh/zshrc|zshrc|profile\.d/[^/]{1,128}\.sh)|" + _USERS + r"/\.(?:bashrc|bash_profile|bash_login|profile|zshrc)"),
     ("keys", _USERS + r"/\.ssh/authorized_keys2?"), ("passwd", r"etc/passwd"), ("preload", r"etc/ld\.so\.preload"),
     ("hostname", r"etc/hostname"), ("timezone", r"etc/timezone"))]
@@ -114,7 +117,7 @@ LIMITS = ["Root can change every one of these files. A copy that a syslog server
           "The host's clock was not measured, so its times can be off by its clock error.",
           "Any local account can write a line into the system log under another program's name.",
           "Commands are shown by their known words, options, paths and addresses only, because any other word can be a secret.",
-          "Files that UAC was not asked to collect are not known here. The live response part of the collection, the systemd journal and the audit log are not read yet."]
+          "Files that were not collected are not known here. The audit log is not read yet. Of a UAC collection, its live response part and the systemd journal are not read either."]
 
 
 @lru_cache(maxsize=20_000)
@@ -166,6 +169,31 @@ def _kind(path: str) -> tuple[str, str]:
         if cut:
             return _kind(cut[1])
     return "", ""
+
+
+def _unzipped(src: str, data: bytes, notes: list[str]) -> bytes:
+    """The content of a rotated log. What can be unpacked is kept."""
+    if not src.endswith((".gz", ".xz", ".bz2")):
+        return data
+    opened = {".gz": gzip.open, ".xz": lzma.open, "bz2": bz2.open}[src[-3:]]
+    whole = _Whole(opened(io.BytesIO(data)))
+    out = whole.read(MAX_FILE)
+    if len(out) == MAX_FILE:
+        notes.append(f"{src} is larger than {MAX_FILE >> 20} MB once unpacked. What comes after that was not read.")
+    if whole.error:
+        notes.append(f"{src} could not be unpacked to its end.")
+    return out
+
+
+_HOME = {k: re.compile(r"(?:/[^\n]{1,1000})?/" + p) for k, p in (("history", r"\.(?:(?:bash|zsh|sh|ash|ksh)_)?history"), ("startup", r"\.(?:bashrc|bash_profile|bash_login|profile|zshrc)"),
+         ("keys", r"\.ssh/authorized_keys2?"), ("unit", r"\.config/systemd/user/(?:[^/\n]{1,200}/)?[^/\n]{1,200}\.(?:service|timer|conf)"))}
+_PLACES = re.compile(r"/(?:usr/lib|lib|etc|run|usr/local/lib)/systemd/(?:system|user)/|/dev/null$")
+
+
+def _of_ours(path: str) -> tuple[str, str]:
+    """(kind, path to show) for a file of our own collector. It gives whole paths, and reads homes outside /home too (the folder is in /etc/passwd)."""
+    kind = "" if ".." in path.split("/") else next((k for k, rx in KINDS if path[:1] == "/" and rx.fullmatch(path[1:])), "") or next((k for k, rx in _HOME.items() if rx.fullmatch(path)), "")
+    return kind, _clean(path)
 
 
 class _Member(tarfile.TarInfo):
@@ -456,23 +484,56 @@ def _twice(rows: list[dict], clock: _Clock) -> int:
 def read_host(path, zone: str = "", year: str = "") -> dict:
     """One collection, or one folder with a host's files. What was read before an archive breaks off is kept."""
     p = Path(path)
-    r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0}
+    r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0, "live": {}}
+    stream, live, linked = p.is_file() and linuxlive.is_stream(p), {}, []
+
+    def files(notes, unread, only=None):
+        """The files of the collection, whichever collector made it."""
+        if not stream:
+            yield from _members(p, notes, unread, only)
+            return
+        room, count = MAX_ALL, 0
+        for name, state, detail, data in linuxlive.sections(p, notes):
+            where, _, path = name.partition(":")
+            if where == "live" and not only:
+                live[path] = (state, detail, live[path][2] + data if path in ("odd", "more") and path in live else data)
+                if path == "journal" and data.strip():
+                    yield "auth", JOURNAL, data
+            elif where == "file":
+                kind, src = _of_ours(path)
+                if only and kind not in only or not kind and state != "link":
+                    continue
+                if state in ("read", "partial"):
+                    data = _unzipped(src, data, notes)
+                    room, count = room - len(data), count + 1
+                    if room < 0 or count > MAX_FILES:
+                        notes.append(f"The collection holds more than is read at once. What comes after {src} was not read.")
+                        return
+                    yield kind, src, data
+                if only:
+                    continue
+                if state == "link":
+                    linked.append((src, data.decode("utf-8", "replace").strip()))
+                elif state != "read":
+                    notes.append(f"{src}: {_clean(detail) or state}.")
     broken = (tarfile.TarError, lzma.LZMAError, zipfile.BadZipFile, OSError, EOFError, zlib.error, RuntimeError, NotImplementedError)
     first: dict[str, bytes] = {}
     unread: set[str] = set()
     try:                                                 # the host's name and zone first: they can come after the logs in an archive
-        for kind, _, data in _members(p, [], set(), ("hostname", "timezone")):
+        for kind, _, data in files([], set(), ("hostname", "timezone")):
             first.setdefault(kind, data)
     except broken:
         pass                                             # said below, where the rest is read
     said = _clean(first.get("hostname", b"")[:1000].decode("utf-8", "replace").strip())[:255]
+    if stream:
+        r["collector"] = "AFA's own"
     named = re.match(r"uac-(.{1,255})-(?:linux|esxi|freebsd|netbsd|openbsd|macos|solaris|aix|netscaler|haos)-\d{8,14}", p.name)
     r["host"] = said or _clean(named[1] if named else p.name)
     own = _clean(first.get("timezone", b"")[:1000].decode("utf-8", "replace").strip())[:64]
     clock, how = _Clock(zone), f"the zone {zone} that was given" if zone else ""
     if own and not zone:
         try:
-            clock.zone, how = zone_of(own), f"the zone {own}, set on the host itself (/etc/timezone)"
+            clock.zone, how = zone_of(own), f"the zone {own}, set on the host itself ({'/etc/timezone or /etc/localtime' if stream else '/etc/timezone'})"
         except ValueError:
             r["notes"].append(f"/etc/timezone names '{own}', which is no zone known here.")
     names: Counter = Counter()
@@ -542,8 +603,18 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
             r["reach"][src] = (min(times, key=timeutil.key), max(times, key=timeutil.key))
         r["files"].append({"name": src, "sha256": hashlib.sha256(data).hexdigest().upper(), "used": used, "lines": max(total, used)})
     try:
-        for got in _members(p, r["notes"], unread):
+        for got in files(r["notes"], unread):
             one(*got)
+        if stream:
+            r["live"] = linuxlive.read(live, _show)
+            r["notes"] += r["live"].pop("notes")
+            for src, to in linked:
+                if _of_ours(src)[0] == "history":
+                    r["facts"].append(("history switched off", f"{src} is a link to {_show(to) or 'another file'}, so no typed command is kept there", f"{src} -> {_show(to)}"))
+                elif not _of_ours(src)[0] and not re.search(r"/\.(?:ssh|config)(?:/|$)", src):
+                    pass                             # a link of a kind that is not read
+                elif not (_of_ours(src)[0] == "unit" and _PLACES.match(posixpath.normpath(posixpath.join(posixpath.dirname(src), to))) or posixpath.normpath(posixpath.join(posixpath.dirname(src), to)) in {f["name"] for f in r["files"]}) and src != "/etc/init.d":      # an enabled unit is a link to a packaged one
+                    r["notes"].append(f"{src} is a link to {_show(to) or 'another file'} and was not followed.")
     except broken as exc:
         r["notes"].append(f"{_clean(p.name)} could not be read to its end ({type(exc).__name__}). What it holds after the {len(r['files'])} file(s) that were read is not known.")
     if any(f["name"].endswith(".gz") for f in r["files"]):
@@ -570,7 +641,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
 
 
 def load(paths, zone: str = "", year: str = "") -> list[dict]:
-    """One entry per host: a UAC archive, its unpacked folder, or a folder with several of either."""
+    """One entry per host: a file of AFA's own collector, a UAC archive, its unpacked folder, or a folder with several of either."""
     if zone:
         zone_of(zone)
     _year_for("", year)
@@ -579,7 +650,7 @@ def load(paths, zone: str = "", year: str = "") -> list[dict]:
         if not p.exists():
             raise FileNotFoundError(f"no such file or folder: {p}")
         inside = sorted(p.iterdir()) if p.is_dir() else []
-        packed = [x for x in inside if x.is_file() and re.search(r"\.(?:tar\.gz|tgz|tar|zip)$", x.name, re.I)]
+        packed = [x for x in inside if x.is_file() and re.search(r"\.(?:tar\.gz|tgz|tar|zip|afa)$", x.name, re.I)]
         whole = any(x.name in ("[root]", "etc", "var", "home", "root", "live_response", "uac.log") for x in inside)
         units += [p] if not inside or whole else [*packed, *(x for x in inside if x.is_dir())] or [p]
     out, taken = [], Counter()
@@ -624,8 +695,85 @@ def _group(rows: list[dict], what: str) -> list[dict]:
     return sorted(by.values(), key=lambda x: (not x["times"], timeutil.key(x["times"][0] if x["times"] else "")))
 
 
+def _local(e: dict) -> int | None:
+    """Seconds since the start of a leap year, on the host's own clock: the journal and the text logs both write that, with a year or without."""
+    m = re.fullmatch(r"(?:\d{4}-)?(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d).{0,20}", e["stated"])
+    try:
+        return int((datetime(2000, *map(int, m.groups())) - datetime(2000, 1, 1)).total_seconds()) if m else None
+    except ValueError:
+        return None
+
+
+def _once(rows: list[dict], notes: list[str]) -> tuple[list[dict], list[dict]]:
+    """The journal and auth.log write the same record each: (rows, logins that are missing in the text log). A row that both have counts once, and takes the time of the one that gives a year and a zone.
+    Two records are one by their instant, or by the host's wall clock when the text line gives no year. Rejected logins are one row for each address and minute in both, so of those only what the text log lacks is added."""
+    told = ("login", "command", "account", "failed")
+    epoch = lambda e: int(t.timestamp()) if e["ts"] and (t := timeutil.parse(e["ts"])) else None       # noqa: E731
+    who = lambda e: (e["what"], e["user"], e["ip"], e["how"], e["text"])         # noqa: E731
+    step = lambda e, at: at // 60 * 60 if e["what"] == "failed" else at       # noqa: E731
+    dated: dict[tuple, list] = {}
+    written: dict[tuple, list] = {}
+    texts = [e for e in rows if re.match(r"/var/log/(?:auth|secure)", e["source"])]
+    journal = [e for e in rows if e["source"].startswith(JOURNAL) and e["what"] in told]
+    if not texts or not journal:
+        return rows, []
+    for e in texts:
+        if e["what"] in told:
+            at = epoch(e)
+            if (here := at if at is not None else _local(e)) is not None:
+                (dated if at is not None else written).setdefault((who(e), step(e, here)), []).append(e)
+    left = {id(e): e["n"] for e in (*texts, *journal)}
+    both = set()
+
+    def pair(shift=0):
+        for e in journal:
+            for table, at in ((dated, epoch(e)), (written, _local(e))):
+                for by in ((0,) if e["what"] == "failed" else (0, -1, 1)) if at is not None else ():
+                    same = table.get((who(e), step(e, at + shift + by)), [])
+                    while same and left[id(e)]:             # one that is used up goes, so that a flood of equal lines stays quick
+                        text = same[-1]
+                        took = min(left[id(e)], left[id(text)])
+                        left[id(e)] -= took
+                        left[id(text)] -= took
+                        both.add(id(e))
+                        text["ts"] = e["ts"] if shift else text["ts"] or e["ts"]
+                        if not left[id(text)]:
+                            same.pop()
+    pair()
+    # the same records a whole number of quarter hours apart: one of the two logs was written in another zone
+    apart: Counter = Counter()
+    spare: dict[tuple, list[int]] = {}
+    for table in (dated, written):
+        for (k, at), es in table.items():
+            if k[0] == "login" and any(left[id(e)] for e in es):
+                spare.setdefault((k, table is dated), []).append(at)
+    alone = [e for e in journal if e["what"] == "login" and left[id(e)]]
+    for e in alone[:300]:
+        for full in (True, False):
+            at = epoch(e) if full else _local(e)
+            apart.update({round((t - at) / 900) * 900 for t in spare.get((who(e), full), [])[:300] if at is not None and 0 < abs(t - at) <= 14 * 3600 + 1 and abs((t - at + 450) % 900 - 450) <= 1})
+    shift, n = max(apart.items(), key=lambda x: (x[1], -abs(x[0])), default=(0, 0))
+    if shift and n >= 3 and n * 2 >= len(alone[:300]):
+        pair(shift)
+        notes.append(f"The text log and the systemd journal write the same logins {abs(shift) / 3600:g} hour(s) apart, so one of them uses another zone. They were counted once, with the journal's times.")
+    # each text log covers the time from its first to its last record, and nothing between two files
+    reach: dict[str, list[int]] = {}
+    for e in texts:
+        if (at := epoch(e)) is not None:
+            reach.setdefault(e["source"].rpartition(" line ")[0], []).append(at)
+    within = lambda e: (at := epoch(e)) is not None and any(min(x) <= at <= max(x) for x in spans)        # noqa: E731
+    spans = [(min(x), max(x)) for x in reach.values()]
+    logins = [e for e in journal if e["what"] == "login" and within(e)]
+    lone, known = [e for e in logins if id(e) not in both], sum(id(e) in both for e in logins)
+    if lone and (shift and n >= 3 or known < len(lone)):          # the two logs do not go together well enough to accuse anybody
+        notes.append(f"{len(lone)} login(s) are in the systemd journal only.")
+        lone = []
+    return [e if id(e) not in both else {**e, "n": left[id(e)]} for e in rows if id(e) not in both or left[id(e)] or not e["source"].startswith(JOURNAL)], lone
+
+
 def assess(r: dict) -> dict:
-    rows, leads, by, shown = r.pop("rows"), [], {}, []
+    r["rows"], lone = _once(r["rows"], r["notes"])
+    rows, leads, by, shown = r.pop("rows"), list(r["live"].pop("leads", [])), {}, []
     commands = [e for e in rows if e["what"] == "command"]
     for e in commands:
         found = signs(e["text"])
@@ -644,6 +792,9 @@ def assess(r: dict) -> dict:
         leads.append(_lead("runs by itself", "", f"{x['path']} on {r['host']} {'; '.join(x['words'])}", [f"{x['text']} [{x['source']}]"], "", ["when the file was written, and by which account"]))
     for kind, text, evidence in r.pop("facts")[:KEEP]:
         leads.append(_lead(kind, "", f"{text}, on {r['host']}", [evidence], "Some appliances and monitoring tools are set up this way.", ["when it was set, and by which account"]))
+    if lone:
+        leads.append(_lead("missing in a log", lone[0]["ts"], f"{len(lone)} login(s) to {r['host']} are in the systemd journal and not in the text log, which has records from before and after", [_cite({**e, "text": f"logged in by {e['how']} from {e['ip'] or 'an address not recorded'}"}) for e in lone[:5]],
+                           "The program that writes the text log also leaves out lines when it is flooded or restarted.", ["the same time in a log kept on another machine", "who could write to the text log"]))
     changes = [e for e in rows if e["what"] == "account"]
     made = [e for e in changes if e.get("much")]
     if made:
@@ -662,7 +813,8 @@ def assess(r: dict) -> dict:
             guessed.add((x["user"], x["ip"]))
             leads.append(_lead("guessed login", x["times"][0], f"{x['user']} logged in to {r['host']} from {x['ip']} after {before} rejected logins from that address", [f"{x['times'][0]} {x['how']} [{x['source']}]"],
                                "Someone who mistypes, or a program with an old password, leaves the same trace.", ["whether the user knows this login", "who holds that address"]))
-    order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login"])}
+    order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "runs from memory", "lists disagree", "runs as its owner", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login", "missing in a log"])}
+    order |= {"program removed": 20, "library forced into a program": 21}
     leads.sort(key=lambda i: order.get(i["kind"], 10))
     if len(shown) > KEEP or len(changes) > KEEP or len(r["starts"]) > KEEP:
         r["notes"].append(f"Too many to list: {max(0, len(shown) - KEEP):,} more commands that stand out, {max(0, len(changes) - KEEP):,} more account changes, {max(0, len(r['starts']) - KEEP):,} more entries that run by themselves.")
@@ -692,6 +844,7 @@ def lines(h: dict) -> list[str]:
     if len(h["leads"]) > 40:
         out.append(f"{len(h['leads']) - 40} more lead(s)")
     first = sorted(h["logins"], key=lambda x: (-x.get("after_compromise", 0), not x.get("from"), not x["ip"]))
+    out += linuxlive.lines(h["live"]) if h.get("live") else []
     out += [f"login: {x['user']} by {x['how']} from {x['ip'] or 'an address not recorded'}" + (f" ({'; '.join(x['from'])})" if x.get("from") else "")
             + f", {x['count']} time(s), {x['first']} to {x['last'] or '?'} [{x['source']}]" for x in first[:20]]
     out += [f"{len(first) - 20} more login source(s)"] if len(first) > 20 else []

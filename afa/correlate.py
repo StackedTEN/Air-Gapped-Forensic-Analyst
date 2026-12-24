@@ -1090,7 +1090,7 @@ def render_case_terminal(campaign: dict) -> str:
         lines += [f"  ! {n}" for n in campaign["esxi"]["limits"]] + [""]
     if campaign.get("linux"):
         from .linux import lines as told
-        lines.append("Linux hosts, from their UAC collections:")
+        lines.append("Linux hosts, from their collections:")
         for h in campaign["linux"]["hosts"]:
             head, *rest = told(h)
             lines += [f"  {head}"] + [f"    {x}" for x in rest]

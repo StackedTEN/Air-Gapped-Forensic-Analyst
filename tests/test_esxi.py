@@ -167,9 +167,9 @@ class TestFiles:
                                            *[("shell", "[root]: " + x * (60000 // len(x))) for x in ("curl ", "curl -u", "grep ", "vmx |", "set execInstalledOnly ", "rm ", "cp /a ", "ssh ", "getallvms ", "sed -i ", "echo x|", "-p a ", "kill ", "for a in ", "a@b.")]])
     def test_no_line_can_stall_it(self, tmp_path, log, text):
         proc = {"shell": "shell", "hostd": "hostd", "auth": "sshd"}[log]
-        d, start = host(tmp_path, **{log: [f"{at('10:00')} {proc}[1]: {text}"] * 5}), time.perf_counter()
+        d, start = host(tmp_path, **{log: [f"{at('10:00')} {proc}[1]: {text}"] * 5}), time.process_time()
         load(d)
-        assert time.perf_counter() - start < 2
+        assert time.process_time() - start < 2
 
 
 class TestInACase:

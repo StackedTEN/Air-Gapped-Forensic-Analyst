@@ -2,22 +2,25 @@
 
 For: the Linux administrator. Time: 20 minutes for each server. You need: root, and a second disk or a share to write to.
 
-We use UAC, a free, open collection script that only reads the server and packs its logs.
+We send you one small script, `afa-collect-linux.sh`. It is plain text, so you can read it first. It only reads the server and puts everything into one file. It installs nothing and changes nothing. It leaves out password hashes, private keys and the settings that programs were started with. Command lines and shell histories are in it as they were typed.
 
 ## Steps
 
 1. **Do not restart the server** and do not clean up any files or users.
-2. On another computer, download UAC from its project page, https://github.com/tclahr/uac/releases, and unpack it onto a USB drive or a share.
-3. On the server, connect that drive. Write to it and not to the server's own disk.
-4. Run it as root from its folder:
+2. Connect a USB drive or a share. Write to it and not to the server's own disk.
+3. Copy the script there and run it as root. Give the file the server's name:
 
 ```bash
-./uac -p ir_triage /mnt/usb
+sudo sh /mnt/usb/afa-collect-linux.sh 90 > /mnt/usb/web-01.afa
 ```
 
-5. Send us the `.tar.gz` file and the `.log` file beside it, as they are.
-6. Tell us the server's time zone, and its time next to your own at the same moment.
-7. Hand the files over as the runbook "How to hand files to us" says.
+4. Wait until the prompt comes back. The last line of the file then begins with `Z`. You can check it with `tail -n 1 /mnt/usb/web-01.afa`.
+5. Tell us the server's time zone, and its time next to your own at the same moment.
+6. Hand the file over as the runbook "How to hand files to us" says.
+
+## If you use UAC already
+
+UAC is a free, open collection script (https://github.com/tclahr/uac/releases). We can read its archive as well. Run `./uac -p ir_triage /mnt/usb` as root from its folder, and send us the `.tar.gz` file and the `.log` file beside it.
 
 ## If you cannot run a script there
 

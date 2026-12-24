@@ -218,7 +218,7 @@ def render_sources_section(ev: Evidence) -> str:
     p = m.get("parameters") or {}
     stage = m.get("raw_logs_staging") or {}
     settings = ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in (
-        ("days", p.get("days")), ("max events", p.get("max_events")), ("raw logs", p.get("raw_logs")),
+        ("days", p.get("days")), ("max events", p.get("max_events")), ("raw logs", p.get("raw_logs")), ("event log files", p.get("event_log_files")),
         ("live memory seconds", p.get("live_memory_seconds")), ("process memory seconds", p.get("process_memory_seconds")), ("throttle limit", p.get("throttle_limit")), ("hash all", p.get("hash_all"))) if v not in (None, ""))
     method_rows = [
         ("Collector", f"Invoke-AfaCollect.ps1 {m.get('collector_version') or '?'}"
@@ -229,7 +229,7 @@ def render_sources_section(ev: Evidence) -> str:
         ("Collected", f"{m.get('collection_method') or '?'} from {m.get('workstation') or '?'} as "
                       f"{m.get('account') or '?'}, {m.get('started_at') or '?'} to {m.get('finished_at') or '?'}"),
         ("Settings", f"profile {m.get('profile') or '?'}" + (f", {settings}" if settings else "")),
-        ("Raw event logs", stage.get("note") or ("exported" if ev.raw_logs else
+        ("Raw event logs", "left on the host (-NoEventLogFiles): the events were read, their original files were not copied" if p.get("raw_logs") and p.get("event_log_files") is False else stage.get("note") or ("exported" if ev.raw_logs else
                                                   "not in this package (collector before 2.8, or -NoRawLogs)")),
     ]
     if stage.get("mode") == "remote-temp":

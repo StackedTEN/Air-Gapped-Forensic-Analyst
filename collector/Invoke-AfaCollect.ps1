@@ -53,6 +53,12 @@
   package's raw\ folder, and are not collected with -NoRawLogs. Use this switch only when
   nothing may be written on a remote target.
 
+.PARAMETER NoEventLogFiles
+  Leave the raw .evtx files on the host, and still copy SRUDB.dat, Amcache.hve and the DHCP
+  and DNS server logs. For wide collections that are made to compare hosts with each other
+  (Invoke-AfaSweep.ps1 -Hunt): the events themselves are read as always. A host that turns
+  out to matter is collected again without this switch.
+
 .PARAMETER FileScanSeconds
   How long the file scan may take on each host (default 120; 0 turns it off). It walks the
   fixed drives reading names, sizes and times, to find large archives, the usual attacker
@@ -161,6 +167,7 @@ param(
   [switch]$HashAll,
   [string]$TimeReference,
   [switch]$NoRawLogs,
+  [switch]$NoEventLogFiles,
   [ValidateRange(0, 86400)] [int]$FileScanSeconds = 120,
   [ValidateRange(0, 86400)] [int]$JournalSeconds = 120,
   [ValidateRange(0, 86400)] [int]$LiveMemorySeconds = 0,
@@ -181,7 +188,7 @@ param(
   [string]$OutputPath = (Join-Path (Get-Location) 'afa-collections')
 )
 
-$CollectorVersion = '2.17.0'
+$CollectorVersion = '2.18.0'
 
 # The live memory tier is its own script. Its text always goes along, so that script blocks an
 # earlier run of it left in the PowerShell log are recognized; it only runs with -LiveMemorySeconds.
@@ -383,7 +390,7 @@ $EventTargets = @(
 # ---- the collection scriptblock; runs locally or on a remote host ----
 $CollectCore = {
   # $ExportRawLogs, not $RawLogs: PowerShell names are case-insensitive, and $rawLogs below is the list
-  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, $NoLsassRead, $SweepCheckCode, $MemoryCaptureCode)
+  param($CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, $ExportRawLogs, $StageDir, $FileStageDir, $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, $NoLsassRead, $SweepCheckCode, $MemoryCaptureCode, $LeaveEventLogFiles)
 
   $SelfText = "$($MyInvocation.MyCommand.ScriptBlock)`n$LiveMemoryCode`n$ProcessMemoryCode`n$SweepCheckCode`n$MemoryCaptureCode"   # this code, to recognize its own script blocks
   $warnings = New-Object System.Collections.ArrayList
@@ -2596,7 +2603,7 @@ $CollectCore = {
       $rawStage = ''
     }
     if ($rawStage) {
-      foreach ($li in $logInfos) {
+      foreach ($li in $(if ($LeaveEventLogFiles) { @() } else { $logInfos })) {      # -NoEventLogFiles: SRUM, Amcache and the other files below still come along
         if ($li.error) { continue }   # the log is not on this host: nothing to export
         $file = ("$($li.log)" -replace '/', '%4') + '.evtx'   # the name Windows itself gives the file
         $dest = Join-Path $rawStage $file
@@ -2944,7 +2951,7 @@ $CollectorSha256 = ''
 try { if ($PSCommandPath) { $CollectorSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash } } catch { }
 $Parameters = [ordered]@{
   profile = $CollectionProfile; case_id = $CaseId; operator = $Operator; days = $Days; max_events = $MaxEvents
-  file_scan_seconds = $FileScanSeconds; journal_seconds = $JournalSeconds; live_memory_seconds = $LiveMemorySeconds; process_memory_seconds = $ProcessMemorySeconds; no_lsass_read = [bool]$NoLsassRead; hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); throttle_limit = $ThrottleLimit; capture_memory = "$CaptureMemory"; memory_on_host_disk = [bool]$MemoryOnHostDisk
+  file_scan_seconds = $FileScanSeconds; journal_seconds = $JournalSeconds; live_memory_seconds = $LiveMemorySeconds; process_memory_seconds = $ProcessMemorySeconds; no_lsass_read = [bool]$NoLsassRead; hash_all = [bool]$HashAll; raw_logs = (-not $NoRawLogs); event_log_files = (-not $NoRawLogs -and -not $NoEventLogFiles); throttle_limit = $ThrottleLimit; capture_memory = "$CaptureMemory"; memory_on_host_disk = [bool]$MemoryOnHostDisk
   time_reference = "$TimeReference"; computer_name = @($ComputerName | Where-Object { $_ })
   credential_user = $(if ($Credential) { $Credential.UserName } else { '' }); output_path = "$OutputPath"
 }
@@ -3355,7 +3362,7 @@ if ($PSBoundParameters.ContainsKey('Sweep')) {
     $started = (Get-Date).ToUniversalTime().ToString('o')
     $stageName = $(if ($NoRawLogs) { '' } else { 'AFA-' + [guid]::NewGuid().ToString('N').Substring(0, 12) })
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
-      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), $stageName, '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead), $SweepCheckCode, $MemoryCaptureCode
+      -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), $stageName, '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead), $SweepCheckCode, $MemoryCaptureCode, ([bool]$NoEventLogFiles)
     $most = $(if ($HostTimeoutSeconds) { [int][math]::Min(2000000, [math]::Ceiling($sessions.Count / $ThrottleLimit) * $HostTimeoutSeconds) } else { 0 })
     $ended = 'did not finish in the time allowed'
     if ($StopFile) {
@@ -3407,7 +3414,7 @@ if ($PSBoundParameters.ContainsKey('Sweep')) {
   }
   $dir = New-PackageDir $env:COMPUTERNAME
   $stage = if ($NoRawLogs) { '' } else { Join-Path $dir 'evtx' }
-  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode $JournalSeconds ([bool]$NoLsassRead) $SweepCheckCode $MemoryCaptureCode
+  $res = & $CollectCore $CollectionProfile $Days $MaxEvents $EventTargets $HashAll (-not $NoRawLogs) $stage $(if ($NoRawLogs) { '' } else { Join-Path $dir 'raw' }) $FileScanSeconds $ToolNames $LiveMemorySeconds $LiveMemoryCode $ProcessMemorySeconds $ProcessMemoryCode $JournalSeconds ([bool]$NoLsassRead) $SweepCheckCode $MemoryCaptureCode ([bool]$NoEventLogFiles)
   $raw = Get-LocalRawLogs $res $dir
   Write-Package $res $dir $clock $collection $raw | Out-Null
 }

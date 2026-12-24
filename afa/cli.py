@@ -414,6 +414,7 @@ def hunt(package: Path = typer.Option(None, "--package", help="one host's collec
          packages: str = typer.Option(None, "--packages", help="a folder of packages, or a glob: hosts are compared with each other"),
          host: str = typer.Option(None, help="with --packages: only what this host is in"),
          top: int = typer.Option(25, help="how many leads to print"),
+         follow: Path = typer.Option(None, "--follow", help="a folder for what the leads with a second sign point to: follow.json and indicators.txt, as Invoke-AfaSweep.ps1 -FollowLeads uses them"),
          out: Path = typer.Option(None, help="optional JSON file with every lead")):
     """Hunt without an indicator: what stands out by its timing, its numbers or its command. Leads to check, never verdicts."""
     import json
@@ -434,6 +435,31 @@ def hunt(package: Path = typer.Option(None, "--package", help="one host's collec
     if out:
         out.write_text(json.dumps(result, indent=1, default=str), encoding="utf-8", newline="\n")
         typer.echo(f"  wrote every lead -> {out}")
+    if follow:
+        from .hunting import write_follow
+        f = write_follow(follow, result)
+        typer.echo(f"  {len(f['hosts'])} host(s) have a lead with a second sign -> {follow}")
+
+
+@app.command()
+def complete(packages: str = _CASE_PKGS,
+             run: Path = typer.Option(None, "--run", exists=True, dir_okay=False, help="sweep-run.json of the investigation, for what was asked beyond these hosts"),
+             out: Path = typer.Option(None, help="optional JSON file with the answers")):
+    """Is the timeline complete? Eight fixed questions, each answered with its reason and with what would settle it."""
+    import json
+    from .complete import judge, render_terminal
+    said = None
+    if run:
+        try:
+            said = json.loads(run.read_text(encoding="utf-8-sig"))
+        except ValueError:
+            typer.echo(f"{run} is not the record of an investigation")
+            raise typer.Exit(1) from None
+    result = judge(_open_case_or_exit(packages), said)
+    typer.echo("\n" + render_terminal(result) + "\n")
+    if out:
+        out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
+        typer.echo(f"  wrote the answers -> {out}")
 
 
 @app.command()

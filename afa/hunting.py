@@ -453,6 +453,51 @@ def reach(ev) -> dict:
             "judged": sum(map(len, _streams(ev).values())) >= MIN_TIMES or len(hours) >= MIN_HOURS or len(cmds) >= MIN_COMMANDS and any(c["whole"] for c in cmds), "collected": bool(ev.coverage), "text": f"{ev.host}: " + "; ".join(said) + "."}
 
 
+def look_for(i: dict) -> list[str]:
+    """What of a lead can be looked for on other machines, as an indicator list takes it: an outside address or name, an account,
+    a program outside the Windows folder. Windows' own programs are on every machine, so they lead nowhere."""
+    path, out = str(i.get("path") or ""), []
+    to = str(i.get("to") or "")
+    if to and " in turn " not in to:
+        out.append(re.sub(r":\d+$", "", to) if to.count(":") == 1 else re.sub(r"^\[?([0-9a-fA-F:]+?)\]?:\d+$", r"\1", to))
+    if i.get("account"):
+        out.append(f"account:{i['account']}")
+    if re.match(r"(?i)\\device\\", path):          # the drive has another name on each machine
+        out.append(file_name(path))
+    elif re.match(r"(?i)[a-z]:\\(?!windows\\)", path):
+        out.append(path)
+    return [x for x in out if x and x.isprintable() and "#" not in x]
+
+
+def follow(result: dict) -> dict:
+    """The leads worth following without being asked: those with a second sign. {hosts: [{host, why}], indicators: [...]}
+
+    An account is not looked for: a service account is on every machine it serves. A followed lead stays a lead."""
+    hosts, indicators = {}, {}
+    for i in result.get("items") or []:
+        if not i.get("signs"):
+            continue
+        for h in [i["host"]] if i.get("host") else i.get("hosts") or []:
+            hosts.setdefault(h, []).append(i["statement"])
+        for x in i.get("look_for") or []:
+            if not x.startswith("account:"):
+                indicators.setdefault(x, i["statement"])
+    return {"hosts": [{"host": h, "why": w[:5]} for h, w in hosts.items()], "indicators": [{"value": v, "why": w} for v, w in indicators.items()]}
+
+
+def write_follow(folder, result: dict) -> dict:
+    """follow.json with the reasons, and indicators.txt as the sweep takes it."""
+    import json
+    from pathlib import Path
+    from .intel import parse_intel
+    f, folder = follow(result), Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    f["indicators"] = [i for i in f["indicators"] if len(back := parse_intel([i["value"] + "  # hunt lead"])) == 1 and back[0]["value"] == i["value"]]
+    (folder / "follow.json").write_text(json.dumps(f, indent=1) + "\n", encoding="utf-8", newline="\n")
+    (folder / "indicators.txt").write_text("".join(f"{i['value']}  # hunt lead\n" for i in f["indicators"]), encoding="utf-8", newline="\n")
+    return f
+
+
 def _finish(items: list[dict], reaches: list[dict], notes: list[str], compared: set | None = None, host: str = "", **more) -> dict:
     if host:            # before anything is cut, or what belongs to this host could be cut for another's
         items = [i for i in items if host in (i["host"], *i.get("hosts", ()))]
@@ -464,7 +509,7 @@ def _finish(items: list[dict], reaches: list[dict], notes: list[str], compared: 
     for i in items:
         kept[i["kind"]] += 1
         if kept[i["kind"]] <= KEEP:
-            shown.append({k: v for k, v in i.items() if k not in ("text", "size")})
+            shown.append({**{k: v for k, v in i.items() if k not in ("text", "size")}, "look_for": look_for(i)})
     notes = [n for n in notes if n] + [f"{n - KEEP} more lead(s) of the kind '{k}', the last in reading order, are counted and not listed." for k, n in sorted(kinds.items()) if n > KEEP]
     blind = [r["host"] for r in reaches if r["blind"]]
     if blind:

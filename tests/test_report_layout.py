@@ -79,3 +79,45 @@ def test_the_console_and_the_reports_use_the_same_names():
     page = Path("afa/static/index.html").read_text(encoding="utf-8")
     labels = dict(re.findall(r'(\w+):"([^"]*)"', re.search(r"const labels=\{(remote_thread.*?)\};", page).group(1)))
     assert labels == sysmon.NAMES
+
+
+def test_no_column_of_the_console_is_squeezed(browser):
+    """A login's "how" once stood in a column of a few letters beside a long "from"."""
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    from afa import esxi
+    from afa.gui import create_app
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(create_app({"packages": CASES["case"], "esxi": esxi.load([Path("examples/sample-esxi")])}), host="127.0.0.1", port=port, log_level="error"))
+    threading.Thread(target=server.run, daemon=True).start()
+    until = time.monotonic() + 20
+    while not server.started and time.monotonic() < until:
+        time.sleep(0.05)
+    wrong = {}
+    try:
+        for size, (w, h) in SIZES.items():
+            page = browser.new_page(viewport={"width": w, "height": h})
+            page.goto(f"http://127.0.0.1:{port}/")
+            page.wait_for_selector("#nav button[data-host]", state="attached")
+            names = page.evaluate("[...document.querySelectorAll('#nav button[data-v]')].map(b=>b.dataset.v)")
+            page.goto(f"http://127.0.0.1:{port}/#host/WEB-01/overview")
+            page.reload()
+            page.wait_for_selector(".back-btn", state="attached")
+            names += ["host/WEB-01/" + v for v in page.evaluate("[...document.querySelectorAll('#nav button[data-v]')].map(b=>b.dataset.v)")]
+            for name in dict.fromkeys(names):
+                page.goto("about:blank")
+                page.goto(f"http://127.0.0.1:{port}/#{name}")
+                page.wait_for_function("document.querySelector('#main').innerText.trim().length>20")
+                page.wait_for_timeout(150)
+                if bad := [x for x in page.evaluate(MEASURE, w) if x.startswith("squeezed")]:
+                    wrong[f"{size} {name}"] = bad[:3]
+            page.close()
+    finally:
+        server.should_exit = True
+    assert wrong == {}

@@ -29,6 +29,8 @@ rem Written by the Air-Gapped Forensic Analyst. It collects from the computer it
 setlocal
 title AFA: collecting from this computer
 set "AFA_KIT=%~dp0"
+rem Started from PowerShell 7, Windows PowerShell would inherit its modules and find its own no more.
+set "PSModulePath="
 fltmc >nul 2>&1
 if errorlevel 1 (
     echo   Windows asks for administrator rights now, because the security log can be read only with them.

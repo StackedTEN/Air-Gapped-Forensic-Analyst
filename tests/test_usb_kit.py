@@ -41,6 +41,7 @@ class TestWriting:
         assert kit.name == "AFA-IR-2026-045" and s["exclude"] == ["med-*", "10.0.9.0/24"] and s["days"] == 20
         assert s["live_memory_seconds"] and not s["process_memory_seconds"]
         assert {p.name for p in (kit / "collector").iterdir()} == set(usbkit.SCRIPTS)
+        assert b'set "PSModulePath="' in (kit / usbkit.START).read_bytes()       # a start from PowerShell 7 once lost Get-FileHash
         assert b"\r\n" in (kit / usbkit.START).read_bytes() and not list((tmp_path / "usb").glob(".*"))
         assert all((kit / "collector" / n).read_bytes() == (usbkit.COLLECTOR / n).read_bytes() for n in usbkit.SCRIPTS)
 

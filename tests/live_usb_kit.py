@@ -31,7 +31,7 @@ for exclude, code in (("med-*, 10.99.0.0/24", 0), (os.environ["COMPUTERNAME"], 3
     line = next(x for x in usbkit._CMD.splitlines() if "-Verb RunAs" in x).strip().replace("-Verb RunAs", "-Wait").replace(" -Hold", "")
     before = len(list((kit / "collections").iterdir()))
     probe = t / "probe.cmd"
-    probe.write_text(f"@echo off\r\n{line}\r\n", newline="")
+    probe.write_text(f"@echo off\r\nset PSModulePath=\r\n{line}\r\n", newline="")
     subprocess.run(f'"{os.environ["COMSPEC"]}" /s /c ""{probe}""', env={**os.environ, "AFA_KIT": str(kit) + os.sep}, stdin=subprocess.DEVNULL, timeout=900)
     if len(list((kit / "collections").iterdir())) <= before:
         sys.exit("the line that asks for administrator rights does not start the collector")

@@ -7,3 +7,7 @@ examples/sample-case/**/*.json -text
 examples/sample-case/**/raw/* -text
 examples/sample-fleet/**/*.json -text
 examples/sample-velociraptor/*.zip binary
+# the start files: cmd.exe needs its own line endings, a shell cannot take them
+*.cmd text eol=crlf
+*.sh text eol=lf
+*.command text eol=lf

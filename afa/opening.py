@@ -1,0 +1,257 @@
+"""The console's start page: what lies in a folder of this computer, and opening it.
+
+A browser cannot hand a path over, so the console lists folders itself: names only, never what is in a file. The one thing it
+looks into is whether a folder or a .zip is a collection package (its manifest.json) or an engagement (its scope.json).
+
+What was opened lately is remembered in one small file of the person who is signed in, and a button clears it. It holds paths
+and case numbers, nothing from the evidence.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import string
+import sys
+import zipfile
+from pathlib import Path
+
+from . import engagement as eng
+
+ROWS = 1500                 # names shown of one folder; what is over is counted
+PEEK = 300                  # .zip files, and folders, looked into in one folder
+MANIFEST_MOST = 20_000_000
+SAMPLES = Path(__file__).resolve().parent.parent / "examples" / "sample-case"
+KEYS = ("packages", "velociraptor", "vpn", "vpn_zone", "vpn_year", "esxi", "linux", "linux_zone", "linux_year", "vcenter")
+
+
+# ---- what a folder is ----------------------------------------------------------------
+
+def _is_package(folder: Path) -> bool:
+    p = folder / "manifest.json"
+    try:
+        if not p.is_file():
+            return False
+        if p.stat().st_size > MANIFEST_MOST:
+            return True
+        m = json.loads(p.read_text(encoding="utf-8-sig"))
+        return isinstance(m, dict) and isinstance(m.get("files"), list) and m.get("kind") != "light check"
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
+def _zip_is_package(path: Path) -> bool:
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = [n.replace("\\", "/") for n in z.namelist()]
+    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError):
+        return False
+    return any(n == "manifest.json" or n.endswith("/manifest.json") and n.count("/") == 1 for n in names)
+
+
+def _is_engagement(folder: Path) -> bool:
+    try:
+        return (folder / "scope.json").is_file()
+    except OSError:
+        return False
+
+
+def _holds_packages(folder: Path) -> bool:
+    """A quick look for a folder in a list: is a package among its first names? Opening the folder looks at all of them."""
+    try:
+        with os.scandir(folder) as it:
+            for n, e in enumerate(it):
+                if n >= 60:
+                    return False
+                if e.is_dir() and (Path(e.path) / "manifest.json").is_file() and _is_package(Path(e.path)) or e.name.lower().endswith(".zip") and n < 20 and _zip_is_package(Path(e.path)):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def _showable(name: str) -> bool:
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:          # not a name in this system's writing: it could not come back from the page unchanged
+        return False
+    return not name.startswith((".", "$"))
+
+
+def places() -> list[dict]:
+    """Where to begin: the person's own folders, where the console was started, and the drives. No drive is opened to make this list."""
+    home = Path.home()
+    out = [("Home folder", home)] + [(n, home / n) for n in ("Desktop", "Documents", "Downloads")] + [("Where AFA was started", Path.cwd())]
+    if sys.platform == "win32":
+        import ctypes
+        bits = ctypes.windll.kernel32.GetLogicalDrives()
+        drives = [(f"Drive {c}:", Path(f"{c}:\\")) for i, c in enumerate(string.ascii_uppercase) if bits >> i & 1]
+    else:
+        drives = [("Whole computer", Path("/"))] + [(str(p), p) for p in (Path("/media"), Path("/mnt"), Path("/Volumes")) if p.is_dir()]
+    seen, rows = set(), []
+    for name, p in out:
+        if str(p) not in seen and p.is_dir():
+            seen.add(str(p))
+            rows.append({"name": name, "path": str(p)})
+    return rows + [{"name": n, "path": str(p)} for n, p in drives if str(p) not in seen]
+
+
+def _folder(path) -> Path:
+    text = str(path or "").strip().strip('"')
+    if not text or "\0" in text:
+        raise ValueError("say which folder")
+    p = Path(text).expanduser()
+    if not p.is_absolute():
+        raise ValueError("write the whole path of the folder")
+    return Path(os.path.abspath(p))
+
+
+def look(path, files: bool = False) -> dict:
+    """The names in a folder, what each folder is, and what this one can be opened as."""
+    p = _folder(path)
+    if not p.exists():
+        raise ValueError(f"there is no folder {p}")
+    if not p.is_dir():
+        raise ValueError(f"{p} is a file, not a folder")
+    folders, plain, zips, hidden = [], [], 0, 0
+    try:
+        with os.scandir(p) as it:
+            entries = sorted(it, key=lambda e: e.name.lower())
+    except OSError as exc:
+        raise ValueError(f"this folder cannot be read: {exc.strerror or exc}") from None
+    for e in entries:
+        if not _showable(e.name):
+            hidden += 1
+            continue
+        try:
+            is_dir = e.is_dir()
+        except OSError:
+            continue
+        full = p / e.name
+        if is_dir:
+            folders.append((e.name, full))
+        elif e.name.lower().endswith(".zip"):
+            zips += 1
+            plain.append({"name": e.name, "path": str(full), "is": "package" if zips <= PEEK and _zip_is_package(full) else ""})
+        elif files:
+            plain.append({"name": e.name, "path": str(full), "is": ""})
+    rows = [{"name": n, "path": str(f), "is": "engagement" if _is_engagement(f) else "package" if _is_package(f) else "case" if i < PEEK and _holds_packages(f) else ""} for i, (n, f) in enumerate(folders[:ROWS])]
+    if not files:
+        plain = [f for f in plain if f["is"]]
+    packages = sum(r["is"] == "package" for r in rows) + sum(f["is"] == "package" and not (Path(f["path"]).with_suffix("") / "manifest.json").exists() for f in plain)
+    kind = "engagement" if _is_engagement(p) else "package" if _is_package(p) else "case" if packages else ""
+    return {"path": str(p), "name": p.name or str(p), "parent": str(p.parent) if p.parent != p else "", "is": kind, "packages": packages, "folders": rows, "files": plain[:ROWS],
+            "more": max(len(folders) - ROWS, 0) + max(len(plain) - ROWS, 0), "hidden": hidden}
+
+
+# ---- opening -------------------------------------------------------------------------
+
+def sources_of(folder: Path) -> dict:
+    """The case behind an engagement, as `afa engage use` or the console wrote it down ({} when nothing was named yet)."""
+    p = Path(folder) / "sources.json"
+    if not p.exists():
+        return {}
+    try:
+        s = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (ValueError, RecursionError):
+        raise ValueError(f"{p} is not a list of sources") from None
+    if not isinstance(s, dict):
+        raise ValueError(f"{p} is not a list of sources")
+    return s
+
+
+def read_case(spec: dict, say=lambda text: None) -> dict:
+    """Read everything a list of sources names. Returns what the console needs: the case, and the logs beside it as they were read."""
+    from . import esxi, linux, vcenter, vpn
+    from .correlate import open_case
+    got: dict = {}
+    if spec.get("vpn"):
+        say("Reading the VPN logs")
+        got["vpn"] = vpn.load(spec["vpn"], spec.get("vpn_zone") or "", spec.get("vpn_year") or "")
+    if spec.get("esxi"):
+        say("Reading the ESXi logs")
+        got["esxi"] = esxi.load(spec["esxi"])
+    if spec.get("linux"):
+        say("Reading the Linux collections")
+        got["linux"] = linux.load(spec["linux"], spec.get("linux_zone") or "", spec.get("linux_year") or "")
+    if spec.get("vcenter"):
+        say("Reading the vCenter files")
+        got["vcenter"] = vcenter.load(spec["vcenter"])
+    say("Checking the hashes and reading the packages")
+    velociraptor = Path(spec["velociraptor"]) if spec.get("velociraptor") else None
+    case = open_case(spec["packages"], velociraptor=velociraptor, **got)
+    if not case.campaign["hosts"]:
+        why = [f"{Path(r['package']).name}: {r['reason']}" for r in case.campaign["rejected"]]
+        raise ValueError("No package here can be used. " + ("; ".join(why[:5]) + (f"; and {len(why) - 5} more" if len(why) > 5 else "") if why else "None was found."))
+    return {**got, "packages": spec["packages"], "velociraptor": velociraptor, "case": case, "spec": spec}
+
+
+def open_path(path, say=lambda text: None) -> dict:
+    """What the console shows after this folder or .zip was opened. A single package opens as a case of one host, so that other evidence can come beside it."""
+    p = _folder(path)
+    if not p.exists():
+        raise ValueError(f"{p} is not there any more. If it is on another drive, connect that first.")
+    if p.is_dir() and _is_engagement(p):
+        s = eng.scope(p)
+        got = {"kind": "engagement", "engagement": p, "case_id": s["case_id"]}
+        try:
+            spec = sources_of(p)
+            if spec.get("packages"):
+                got.update(read_case(spec, say))
+        except (OSError, ValueError) as exc:        # the evidence may lie on a drive that is not connected: the engagement still opens
+            got["problem"] = f"The case behind this engagement could not be read: {exc}"
+        return got
+    if p.is_dir() and _is_package(p) or p.is_file() and p.suffix.lower() == ".zip" and _zip_is_package(p):
+        kind = "package"
+    elif p.is_dir() and look(p)["is"] == "case":
+        kind = "case"
+    else:
+        raise ValueError(f"{p} is no package, no case and no engagement")
+    got = read_case({"packages": str(p)}, say)
+    return {**got, "kind": kind, "case_id": got["case"].campaign["case_id"]}
+
+
+def begin(folder, case_id: str, customer: str = "") -> Path:
+    """A new engagement: a folder named after its case number, inside the folder that was chosen."""
+    p = _folder(folder)
+    if not p.is_dir():
+        raise ValueError(f"there is no folder {p}")
+    case_id = eng._case_id(str(case_id).strip())
+    new = p / case_id
+    if new.exists() and (not new.is_dir() or any(new.iterdir())):
+        raise ValueError(f"{new} exists already and is not empty")
+    eng.start(new, case_id, str(customer or ""))
+    return new
+
+
+# ---- what was opened lately ----------------------------------------------------------
+
+def _memory() -> Path:
+    if own := os.environ.get("AFA_STATE_DIR"):
+        return Path(own) / "recent.json"
+    base = os.environ.get("LOCALAPPDATA") if sys.platform == "win32" else os.environ.get("XDG_STATE_HOME")
+    return Path(base or (Path.home() / ("AppData/Local" if sys.platform == "win32" else ".local/state"))) / "air-gapped-forensic-analyst" / "recent.json"
+
+
+def recent() -> list[dict]:
+    try:
+        rows = json.loads(_memory().read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return []
+    keep = ("path", "kind", "case_id", "at")
+    return [{k: r[k] for k in keep} for r in rows if isinstance(r, dict) and all(isinstance(r.get(k), str) for k in keep)][:12] if isinstance(rows, list) else []
+
+
+def remember(path, kind: str, case_id: str) -> None:
+    p, row = _memory(), {"path": str(_folder(path)), "kind": kind, "case_id": case_id, "at": eng.now_utc()}
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        rows = [row] + [r for r in recent() if r["path"] != row["path"]]
+        p.write_text(json.dumps(rows[:12], indent=1) + "\n", encoding="utf-8")
+        p.chmod(0o600)
+    except OSError:                 # only a convenience: a case opens without it
+        pass
+
+
+def forget() -> None:
+    _memory().unlink(missing_ok=True)

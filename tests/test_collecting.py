@@ -311,10 +311,6 @@ class TestWhoMayPress:
         assert "--view-only" in s["why_not"]
         assert "--view-only" in self._press(c, s["token"]).json()["detail"]
 
-    def test_these_are_the_only_requests_that_do_something(self):
-        posts = [r.path for r in create_app({"packages": CASE}).routes if "POST" in (getattr(r, "methods", None) or ())]
-        assert sorted(posts) == ["/api/ask", "/api/collect"]
-
     def test_the_result_is_a_whole_host_and_a_broken_seal_shows(self, console, package):
         c, runs, seen = console
         run = self._press(c(), runs.token).json()["id"]

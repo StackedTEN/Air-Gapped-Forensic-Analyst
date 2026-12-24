@@ -519,18 +519,20 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
         view_only: bool = typer.Option(False, "--view-only", help="only look: the console cannot start a collection from a host"),
         out: Path = typer.Option(Path("afa-collections"), "--out", help="where the packages go that the console's Collect memory button brings"),
         mode: str = _MODE, model: str = _MODEL,
-        port: int = typer.Option(8420, help="local port"),
+        port: int = typer.Option(8420, help="local port (0: any free one)"),
+        open_page: bool = typer.Option(False, "--open", help="also open the page in this computer's browser, on another free port when this one is taken"),
         host: str = typer.Option("127.0.0.1", help="bind address (localhost only by default)")):
-    """Launch the local web GUI on 127.0.0.1. It sends no evidence anywhere. On Windows its Collect memory button can run the collector."""
+    """Launch the local web GUI on 127.0.0.1. It sends no evidence anywhere. With nothing to open it shows a start page. On Windows its Collect memory button can run the collector."""
     from .gui import serve
+    nothing = not any((evidence, events, registry, package, prefetch, shimcache, mft, browser, wmi, packages))
     vpn_logs = _vpn_logs(vpn, vpn_zone, vpn_year)
     esxi_logs, linux_hosts = _esxi_logs(esxi), _linux_hosts(linux, linux_zone, linux_year)
     vcenter_logs = _vcenter_logs(vcenter)
     if (vpn_logs or esxi_logs or linux_hosts or vcenter_logs) and not packages:
         typer.secho("\n  --vpn, --esxi, --linux and --vcenter go with --packages: they are read beside the hosts of a case\n", fg=typer.colors.RED)
         raise typer.Exit(1)
-    if engagement and not packages:
-        typer.secho("\n  --engagement goes with --packages\n", fg=typer.colors.RED)
+    if engagement and not packages and not nothing:
+        typer.secho("\n  --engagement goes with --packages, or alone: then it opens the case it names itself\n", fg=typer.colors.RED)
         raise typer.Exit(1)
     if packages:
         _open_case_or_exit(packages, velociraptor)   # fail fast on an empty or unreadable case
@@ -540,9 +542,22 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
     src = {"collect": not view_only, "out": out, "dir": evidence, "events": events, "registry": registry, "package": package,
            "prefetch": prefetch, "shimcache": shimcache, "mft": mft, "browser": browser, "wmi": wmi,
            "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "vpn": vpn_logs, "esxi": esxi_logs, "linux": linux_hosts, "vcenter": vcenter_logs, "engagement": engagement, "mode": mode, "model": model}
-    what = f"case at {packages}" if packages else "one host"
-    typer.echo(f"\n  Air-Gapped Forensic Analyst ({what}) — http://{host}:{port}\n  (Ctrl+C to stop)\n")
-    serve(src, host=host, port=port)
+    if nothing:
+        if view_only and not engagement:
+            typer.secho("\n  --view-only shows what is open and opens nothing: say what to open, e.g. with --packages\n", fg=typer.colors.RED)
+            raise typer.Exit(1)
+        src["start"] = True
+        if engagement:
+            from .engage_cli import _safely
+            from .opening import open_path
+            src.update(_safely(open_path, engagement.resolve()))
+            if src.get("problem"):
+                typer.secho(f"\n  {src['problem']}\n", fg=typer.colors.YELLOW)
+    try:
+        serve(src, host=host, port=port, open_page=open_page)
+    except OSError as exc:
+        typer.secho(f"\n  the console cannot use port {port}: {exc.strerror or exc}. Another console may be running. --port 0 takes a free one\n", fg=typer.colors.RED)
+        raise typer.Exit(1)
 
 
 @app.command()

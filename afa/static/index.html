@@ -59,6 +59,7 @@
   .brand h1{font-family:var(--serif);font-weight:600;font-size:18px;margin:0;line-height:1.2;color:var(--text-strong)}
   /* the case strip under the bar: which case this is, and whether its evidence holds */
   .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px;padding:9px 40px;border-bottom:1px solid var(--line);font-size:12.5px;background:var(--panel)}
+  .meta:empty{display:none}
   .meta .row{display:flex;gap:7px;align-items:baseline}
   .meta .k{color:var(--faint)}
   .meta .v{color:var(--text-strong);font-weight:600;word-break:break-word}
@@ -349,6 +350,37 @@
   .hchip.on{border-color:var(--ember);color:var(--text)}
   .clocknote{font-size:12.5px;line-height:1.5;color:var(--med-fg);background:var(--med-bg);border-radius:10px;
     padding:9px 13px;margin-bottom:16px}
+
+  /* forms, buttons and lists of the pages that open, add and write something */
+  .btn{all:unset;box-sizing:border-box;cursor:pointer;min-height:42px;display:inline-flex;align-items:center;justify-content:center;padding:7px 18px;border-radius:9px;
+    background:var(--ember);color:var(--on-accent);font-weight:600;font-size:14px;overflow-wrap:anywhere}
+  .btn:hover{filter:brightness(.94)} .btn:focus-visible,.linkbtn:focus-visible,.pick:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
+  .btn.quiet{background:var(--ink);color:var(--text-strong);border:1px solid var(--line)} .btn.quiet:hover{border-color:var(--ember);color:var(--ember);filter:none}
+  .btn:disabled{cursor:default;filter:none;background:var(--ink2);color:var(--muted);border:1px solid var(--line)}
+  .linkbtn{all:unset;cursor:pointer;color:var(--ember);font-weight:600;font-size:13px;padding:8px 0;min-height:24px}
+  .panel{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:18px 20px;margin:0 0 18px;max-width:1080px}
+  .panel>h2{font-size:16px;font-weight:600;color:var(--text-strong);margin:0 0 4px} .panel>p{margin:0 0 12px;font-size:13.5px;color:var(--text-soft);line-height:1.6;max-width:95ch}
+  .field{display:block;margin:0 0 13px;font-size:13.5px;font-weight:600;color:var(--text-strong)}
+  .field small{display:block;font-weight:400;font-size:12.5px;line-height:1.5;color:var(--muted);margin:1px 0 0}
+  .field input,.field select,.field textarea{display:block;box-sizing:border-box;width:100%;max-width:560px;min-height:42px;margin-top:6px;background:var(--ink);border:1px solid var(--line);border-radius:9px;
+    padding:9px 12px;color:var(--text);font-family:var(--sans);font-size:14px;font-weight:400;outline:none}
+  .field textarea{min-height:70px;resize:vertical;line-height:1.5} .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--ember)}
+  .acts{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-top:12px}
+  .picker{border:1px solid var(--line);border-radius:10px;background:var(--ink);overflow:hidden;margin-top:8px}
+  .picker .at{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);font-size:13px;color:var(--text-strong);overflow-wrap:anywhere}
+  .picker .at b{flex:1 1 200px;min-width:0;font-weight:600}
+  .picker .rows{max-height:330px;overflow-y:auto}
+  .pick{all:unset;box-sizing:border-box;cursor:pointer;display:flex;gap:10px;align-items:center;width:100%;min-height:40px;padding:7px 13px;border-bottom:1px solid var(--line);font-size:13.5px;color:var(--text);overflow-wrap:anywhere}
+  .pick:last-child{border-bottom:none} .pick:hover{background:var(--ink2)} .pick:focus-visible{outline-offset:-2px} .pick span:first-child{flex:1 1 auto;min-width:0}
+  .pick .tag{flex:none} .picker .none{padding:13px;font-size:13px;color:var(--muted)}
+  .picker .foot{border-top:1px solid var(--line);padding:11px 13px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px;color:var(--text-soft);background:var(--panel)}
+  .picker .foot>span{flex:1 1 220px} .places{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 0}
+  .places button{all:unset;box-sizing:border-box;cursor:pointer;min-height:36px;display:inline-flex;align-items:center;padding:4px 13px;border:1px solid var(--line);border-radius:18px;font-size:13px;color:var(--text)}
+  .places button:hover{border-color:var(--ember)} .places button:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
+  .line{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-size:13.5px} .line:last-child{border-bottom:none}
+  .line .w{flex:1 1 260px;min-width:0;overflow-wrap:anywhere} .line .w small{display:block;color:var(--muted);font-size:12.5px;line-height:1.5}
+  #stale{position:sticky;top:56px;z-index:28;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:11px 40px;background:var(--med-bg);color:var(--med-fg);border-bottom:1px solid var(--line);font-size:13.5px;font-weight:600;backdrop-filter:blur(8px)} #stale[hidden]{display:none}
+  @media(max-width:820px){#stale{padding:11px 22px} .panel{padding:15px 16px}}
 </style>
 </head>
 <body>
@@ -369,6 +401,7 @@
       <button id="runchip" onclick="openRun()" hidden></button>
       <button class="theme-btn" id="themebtn" onclick="toggleTheme()">Dark theme</button>
     </div>
+    <div id="stale" role="alert" hidden><span>Something else was opened in this console since this page was loaded. What stands here is from before.</span><button class="btn" onclick="freshPage()">Load the page again</button></div>
     <div class="meta" id="meta"></div>
     <main id="main"></main>
   </div>
@@ -381,7 +414,12 @@ const PRIVATE = /^(10\.|192\.168\.|127\.|169\.254\.|0\.0\.0\.0|::1?$|fe80|172\.(
 const remoteHost = r => (r||"").split(":").length===2 ? (r||"").split(":")[0] : (r||"");
 const isExternal = r => { const h=remoteHost(r).trim(); return h && !PRIVATE.test(h); };
 
-let CASE=null, CAMP=null, MODE="host", HOSTVIEW="";
+let CASE=null, CAMP=null, MODE="host", HOSTVIEW="", OPENED="", ENGAGED=false;
+// every question says which case this page shows. The console gives no answer about another one, and the page says so.
+const plainFetch=window.fetch.bind(window);
+window.fetch=async(u,o={})=>{ const r=await plainFetch(u,{...o,headers:{...(o.headers||{}),...(OPENED?{"X-AFA-Opened":OPENED}:{})}});
+  if(r.status===409&&r.headers.get("X-AFA-Stale")) $("#stale").hidden=false; return r; };
+function freshPage(){ try{ history.replaceState(null,"",location.pathname); }catch(e){} location.reload(); }
 const NAV_GROUPS=[
   ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware"],["memory","Memory"],["journal","File system journal"],["hunt","Hunt without intel"],["ask","Ask the analyst"]]],
   ["Artifacts",[["processes","Processes"],["network","Network"],["persistence","Persistence"],["events","Events"],
@@ -397,6 +435,10 @@ const CAMP_NAV=[
   ["Other systems",[["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_vcenter","vCenter Server"]]],
   ["Evidence",[["c_coverage","Collection coverage"],["c_clocks","Host clocks"],["c_custody","Chain of custody"]]]
 ];
+const ENGAGE_NAV=["Engagement",[["e_home","Engagement"]]], CONSOLE_NAV=["Console",[["s_start","Open another case"]]];
+// which pages there are, by what is open
+const canShow=id=>!!RENDER[id]&&(id==="s_start"||(id.startsWith("e_")?ENGAGED:id.startsWith("c_")?MODE==="case":MODE==="host"||!!HOSTVIEW));
+const firstPage=()=>MODE==="start"?"s_start":MODE==="engagement"?"e_home":MODE==="case"?"c_overview":"overview";
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
   "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds","journal"];
 
@@ -425,11 +467,11 @@ async function boot(){
   let saved="light"; try{ saved=localStorage.getItem("afa-theme")||"light"; }catch(e){}
   if(new URLSearchParams(location.search).get("still")) document.documentElement.dataset.still="1";
   applyTheme(new URLSearchParams(location.search).get("theme")||saved);
-  try{ MODE=(await (await fetch("/api/mode")).json()).mode||"host"; }catch(e){ MODE="host"; }
+  try{ const m=await (await fetch("/api/mode")).json(); MODE=m.mode||"host"; OPENED=m.opened||""; ENGAGED=MODE==="engagement"||!!m.engagement; }catch(e){ MODE="host"; }
   if(MODE==="case"){
     try{ CAMP=await (await fetch("/api/campaign")).json(); }
     catch(e){ $("#main").innerHTML="<p>Could not load the case.</p>"; return; }
-  }else{
+  }else if(MODE==="host"){
     try{ CASE=await (await fetch("/api/case")).json(); }
     catch(e){ $("#main").innerHTML="<p>Could not load the case.</p>"; return; }
     renderMeta(); renderNav();
@@ -443,10 +485,13 @@ async function openAddress(){
     if(!CAMP) return;
     const m=hash.match(/^host\/([^/]+)(?:\/(\w+))?$/);
     if(m&&await openHost(m[1], m[2])) return;
-    campaignHome(RENDER[hash]&&hash.startsWith("c_")?hash:"c_overview"); return;
+    HOSTVIEW=""; campaignHome(canShow(hash)?hash:"c_overview"); return;
   }
-  if(CASE) show(RENDER[hash]&&!hash.startsWith("c_")?hash:"overview");
+  if(MODE==="host"){ if(CASE) show(canShow(hash)?hash:"overview"); return; }
+  $("#meta").innerHTML=""; renderPlainNav(); show(canShow(hash)?hash:firstPage());
 }
+function navHtml(groups){ return groups.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join("")+`</div>`).join(""); }
+function renderPlainNav(){ $("#nav").innerHTML=navHtml(MODE==="start"?[["Start",[["s_start","Open or begin"]]]]:[ENGAGE_NAV,CONSOLE_NAV]); }
 
 // hosts in the order the attack reached them: entry, the path, then the rest
 function attackOrder(){
@@ -483,8 +528,8 @@ function renderCampaignMeta(){
 }
 function renderCampaignNav(){
   const hosts=attackOrder().map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("");
-  $("#nav").innerHTML=CAMP_NAV.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
-    (items?items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join(""):hosts)+`</div>`).join("");
+  $("#nav").innerHTML=(ENGAGED?navHtml([ENGAGE_NAV]):"")+CAMP_NAV.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
+    (items?items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join(""):hosts)+`</div>`).join("")+navHtml([CONSOLE_NAV]);
 }
 function renderMeta(){
   const m=CASE.manifest, c=CASE.custody;
@@ -502,7 +547,7 @@ function renderNav(){
     `<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
     items.map(([id,label])=>
       `<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join("")+
-    `</div>`).join("");
+    `</div>`).join("")+(MODE==="host"?navHtml([CONSOLE_NAV]):"");
 }
 function show(id){
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b.dataset.v===id));
@@ -525,6 +570,8 @@ function show(id){
   if(id==="c_hunt") wireHunt();
   if(id==="c_targets") wireTargets();
   if(id==="memory") wireCollect();
+  if(id==="s_start") wireStart();
+  if(id==="e_home") wireEngagement();
   drawRun();
   const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
   arrived("#"+addr);
@@ -533,7 +580,7 @@ function show(id){
 
 // ---- moving around: the browser's Back button undoes one page, and the bar says where you are ----
 let opened=false, returning=false, returns=Promise.resolve(), sidebarOf=null;
-function goHome(){ if(MODE==="case"&&CAMP) campaignHome("c_overview"); else if(CASE) show("overview"); }
+function goHome(){ if(MODE==="case"){ if(CAMP) campaignHome("c_overview"); } else if(MODE!=="host"||CASE) show(firstPage()); }
 function menuToTop(){ document.querySelector("aside").scrollTop=0; $("#nav").scrollTop=0; }
 function toggleMenu(open){
   const root=document.documentElement, b=$("#menubtn");
@@ -683,7 +730,95 @@ async function showFirst(){
 async function openRun(){
   if(!RUN) return;
   if(RUN.state==="done"){ await showRun(RUN.id,RUN.host); return; }
-  if(MODE==="case"&&HOSTVIEW!==RUN.host) await openHost(RUN.host,"memory"); else show("memory");
+  if(MODE==="case"&&HOSTVIEW!==RUN.host) await openHost(RUN.host,"memory"); else if(canShow("memory")) show("memory");
+}
+// ---- opening a case, and what else is pressed: the token comes with /api/console, only for this computer's own page ----
+let CON=null;
+async function theConsole(){ if(!CON) CON=await apiJson("/api/console"); return CON; }
+const press=async(u,body)=>apiJson(u,{method:"POST",headers:{"Content-Type":"application/json","X-AFA-Token":(await theConsole()).token},body:JSON.stringify(body||{})});
+const wrong=(el,m,title)=>{ if(el&&el.isConnected) el.innerHTML=`<div class="runbox bad"><b>${esc(title||"That did not work.")}</b><p>${esc(m)}</p></div>`; };
+// follows a piece of work until it ends; what it says stands in `el`
+async function follow_work(job,el){
+  let lost=0;
+  for(;;){
+    if(el&&el.isConnected) el.innerHTML=`<div class="runbox"><b><i class="spin"></i>${esc(job.title)} <span class="t">${clockOf(job.seconds)}</span></b><p>${esc(job.step||"")}</p></div>`;
+    if(job.state==="done") return job.result;
+    if(job.state==="failed") throw new Error(job.detail);
+    await new Promise(r=>setTimeout(r,job.seconds<3?250:1000));
+    try{ job=await apiJson("/api/work/"+encodeURIComponent(job.id)); lost=0; }catch(e){ if(++lost>15) throw new Error("The console stopped answering."); }
+  }
+}
+// a list of folders to choose from. want: "open" (a case, package or engagement), "folder" or "files"
+function picker(el,want,onPick){
+  const chosen=new Map();
+  const draw=d=>{
+    const mark={engagement:"Engagement",package:"Package",case:"Case"};
+    const rows=d.folders.map(f=>`<button class="pick" data-go="${esc(f.path)}"><span>${esc(f.name)}</span>${f.is?`<span class="tag ok">${mark[f.is]}</span>`:`<span aria-hidden="true">\u203a</span>`}</button>`)
+      .concat(d.files.map(f=>`<button class="pick" data-file="${esc(f.path)}" aria-pressed="${chosen.has(f.path)}"><span>${esc(f.name)}</span><span class="tag ${chosen.has(f.path)?"susp":"ok"}">${chosen.has(f.path)?"Chosen":f.is?"Package":"File"}</span></button>`));
+    const what={case:`This folder holds ${d.packages===1?"one package":d.packages+" packages"}.`,package:"This folder is a collection package of one host.",engagement:"This folder is an engagement."}[d.is];
+    const foot=want==="open"?(d.is?`<span>${what}</span><button class="btn" data-take="1">Open this ${esc(d.is)}</button>`:`<span>Nothing here can be opened as it is. Go to the folder of a case, a package or an engagement.</span>`)
+      :want==="folder"?`<span>${esc(d.path)}</span><button class="btn quiet" data-take="1">Use this folder</button>`
+      :`<span>${chosen.size?`${chosen.size} file(s) chosen`:d.is?what:"Choose files, or take the whole folder."}</span><button class="btn quiet" data-take="1">${chosen.size?"Take these files":"Take this folder"}</button>`;
+    el.innerHTML=`<div class="picker"><div class="at">${d.parent?`<button class="btn quiet" data-go="${esc(d.parent)}">Up</button>`:""}<b>${esc(d.path)}</b></div>
+      <div class="rows">${rows.join("")||`<div class="none">There is no folder in here${want==="files"?" and no file":""}.</div>`}</div>
+      ${d.more||d.hidden?`<div class="none">${d.more?`${d.more} more are not shown. `:""}${d.hidden?`${d.hidden} hidden or unreadable name(s) are left out.`:""}</div>`:""}
+      <div class="foot">${foot}</div></div>`;
+    el.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.go)));
+    el.querySelectorAll("[data-file]").forEach(b=>b.addEventListener("click",()=>{
+      if(want==="open"){ onPick([b.dataset.file]); return; }
+      chosen.has(b.dataset.file)?chosen.delete(b.dataset.file):chosen.set(b.dataset.file,1); const y=el.querySelector(".rows").scrollTop; draw(d); el.querySelector(".rows").scrollTop=y; }));
+    const take=el.querySelector("[data-take]"); if(take) take.addEventListener("click",()=>onPick(chosen.size?[...chosen.keys()]:[d.path]));
+  };
+  const go=async p=>{ try{ const d=await press("/api/folder",{path:p,files:want==="files"}); if(el.isConnected) draw(d); }
+    catch(e){ const old=el.querySelector(".foot"); if(old) old.innerHTML=`<span>${esc(e.message)}</span>`; else wrong(el,e.message,"That folder cannot be shown."); } };
+  return go;
+}
+const placesHtml=l=>`<div class="places">${l.map(p=>`<button data-place="${esc(p.path)}">${esc(p.name)}</button>`).join("")}</div>`;
+const typed=(id,l)=>`<label class="field">Or write where it is<input id="${id}" placeholder="${esc(l)}" autocomplete="off" spellcheck="false"></label>`;
+function wirePlaces(root,go,input){
+  root.querySelectorAll("[data-place]").forEach(b=>b.addEventListener("click",()=>go(b.dataset.place)));
+  if(input) input.addEventListener("keydown",e=>{ if(e.key==="Enter"&&input.value.trim()) go(input.value.trim()); });
+}
+async function wireStart(){
+  const box=$("#start"); let c;
+  try{ CON=null; c=await theConsole(); }catch(e){ wrong(box,e.message,"Nothing can be opened from here."); return; }
+  if(!box.isConnected) return;
+  if(!c.allowed){ box.innerHTML=`<div class="dnone">This console was started with --view-only, so it only shows what is open.</div>`; return; }
+  const kinds={case:"Case",package:"One host",engagement:"Engagement"};
+  box.innerHTML=`${c.recent.length?`<section class="panel" id="lately"><h2>Opened lately</h2>${c.recent.map(r=>`<div class="line"><div class="w"><b>${esc(r.case_id)}</b><small>${esc(kinds[r.kind]||"")}, ${esc(when(r.at))}<br>${esc(r.path)}</small></div><button class="btn quiet" data-open="${esc(r.path)}">Open</button></div>`).join("")}
+      <button class="linkbtn" id="forget">Clear this list</button></section>`:""}
+    <div id="start-say" aria-live="polite"></div>
+    <section class="panel"><h2>Open what is on this computer</h2><p>Go to the folder with the packages, to one package, or to an engagement. The console shows names only and reads nothing until you open it.</p>
+      ${placesHtml(c.places)}<div id="start-pick"></div><div style="height:12px"></div>${typed("start-path","the whole path of a folder or a .zip")}
+      ${c.sample?`<div class="acts"><button class="btn quiet" data-open="${esc(c.sample)}">Look at the sample case</button><span class="subnote" style="margin:0">Three made-up hosts, to see what AFA shows.</span></div>`:""}</section>
+    <section class="panel"><h2>Begin a new engagement</h2><p>An engagement is a folder that keeps the customer's answers, the plan, what arrived with its hashes, and who reviewed what. Evidence can come later.</p>
+      <label class="field">Case number<small>Letters, digits, dot, dash and underscore.</small><input id="new-case" maxlength="64" autocomplete="off" placeholder="IR-2026-045"></label>
+      <label class="field">Customer<small>As the report should show it. It can stay empty.</small><input id="new-customer" maxlength="200" autocomplete="off"></label>
+      <div class="field">Where to put it<small id="new-where">Choose a folder. AFA makes a new one in it, named after the case number.</small></div>
+      ${placesHtml(c.places)}<div id="new-pick"></div>
+      <div class="acts"><button class="btn" id="new-go" disabled>Begin the engagement</button></div><div id="new-say" aria-live="polite"></div></section>`;
+  const say=$("#start-say");
+  const open=async p=>{ say.scrollIntoView({block:"center"}); try{ await follow_work(await press("/api/open",{path:p}),say); freshPage(); }catch(e){ wrong(say,e.message,"It was not opened."); } };
+  box.querySelectorAll("[data-open]").forEach(b=>b.addEventListener("click",()=>open(b.dataset.open)));
+  const path=$("#start-path"), go=picker($("#start-pick"),"open",l=>open(l[0]));
+  wirePlaces(box.querySelectorAll(".panel")[c.recent.length?1:0],p=>/\.zip$/i.test(p)?open(p):go(p),path);
+  if($("#forget")) $("#forget").addEventListener("click",async()=>{ try{ await press("/api/forget"); $("#lately").remove(); }catch(e){ wrong(say,e.message); } });
+  let where=""; const num=$("#new-case"), begin=$("#new-go"), ready=()=>{ begin.disabled=!where||!num.value.trim(); };
+  const pickNew=picker($("#new-pick"),"folder",l=>{ where=l[0]; $("#new-where").textContent=`In ${where}`; $("#new-pick").innerHTML=""; ready(); });
+  wirePlaces($("#new-pick").parentElement,pickNew); num.addEventListener("input",ready);
+  begin.addEventListener("click",async()=>{ begin.disabled=true;
+    try{ await follow_work(await press("/api/new",{folder:where,case:num.value.trim(),customer:$("#new-customer").value}),$("#new-say")); freshPage(); }
+    catch(e){ wrong($("#new-say"),e.message,"It was not begun."); ready(); } });
+}
+async function wireEngagement(){
+  const box=$("#engagement"); let s;
+  try{ s=await apiJson("/api/engagement"); }catch(e){ wrong(box,e.message,"Could not load the engagement."); return; }
+  if(!box.isConnected) return;
+  $("#e-title").textContent=`Engagement ${s.case_id}`;
+  box.innerHTML=`${s.problem?`<div class="clocknote">${esc(s.problem)}</div>`:""}${s.problems.length?`<div class="callout"><span class="lab">Check failed</span><p>${esc(s.problems.join("; "))}</p></div>`:""}
+    ${tileRow([["Customer",s.customer||"not named",`started ${when(s.started)}`],["Questions answered",`${s.questions-s.open} of ${s.questions}`,s.open?"the rest is still open":"nothing is open"],
+      ["Requests waiting",String(s.waiting),s.overdue?`${s.overdue} overdue`:`${s.requests} made so far`],["Evidence",MODE==="case"?`${CAMP.host_count} host(s)`:"none yet",MODE==="case"?"read and checked":"nothing was opened with it"]])}
+    <p class="subnote">Kept in ${esc(s.folder)}</p>`;
 }
 async function wireTargets(){
   const box=$("#targets"); let s=window.__targets;
@@ -1005,6 +1140,8 @@ const RENDER={
   },
 
   // ---- the campaign: every view reads the correlated case, nothing else ----
+  s_start(){ return `<header class="vhead"><h1>${MODE==="start"?"Open a case or begin one":"Open another case"}</h1><p>Everything stays on this computer</p></header><div id="start">Looking\u2026</div>`; },
+  e_home(){ return `<header class="vhead"><h1 id="e-title">Engagement</h1><p>what the customer said, what was asked for and what arrived</p></header><div id="engagement">Reading\u2026</div>`; },
   c_overview(){
     const c=CAMP, hit=c.hosts.filter(h=>h.compromised), last=(c.pivot_chain||[]).filter(x=>x.kind==="pivot"&&x.ts).slice(-1)[0], ok=c.custody.filter(x=>x.ok).length;
     const took=last&&c.entry_ts?(Date.parse(last.ts)-Date.parse(c.entry_ts))/1000:0, a=c.attack||{};

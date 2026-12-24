@@ -318,6 +318,8 @@ To know whether code was really put into a process or changed there, the memory 
 
 It reads the start of executable memory that no file explains, and compares the code of every loaded program file with the file on disk. It only reads: there is no code to write, inject, suspend, dump or load a driver. In LSASS it reads only code and the first page of each loaded file, **never the data pages where credentials live**, and `-NoLsassRead` leaves LSASS out. No memory content is kept, only addresses, sizes, hashes and what each check found. A finding is a process whose own program was replaced in memory, or code of one of Windows' own files replaced right where a thread starts. Security products change Windows' functions too, so short jumps into an installed program are listed and not counted. On a clean Windows Server 2022 test machine it read 118 processes in about 31 seconds (37 MiB), and nothing there stood out. A security product may report it, the read of LSASS above all, so tell the customer's SOC first. Keep `collector/AfaProcessMemory.ps1` beside the other two files.
 
+You need not remember the switches: on each host's **Memory** page, the console has a "Collect memory" box. Tick what to check and where you run it, and copy the line. The console contacts no machine, so you run the line yourself. With an engagement open, a machine the customer excluded gets no line, and none does until somebody asked what must never be touched. Open the new package by itself: in a case folder, two packages of one host count as two hosts.
+
 ```bash
 python -m afa.cli ask "Was code changed in memory?" --package examples/sample-case/web-01
 ```
@@ -574,6 +576,7 @@ afa/engagement.py scoping answers, the first plan, the customer's pages (afa/run
 afa/casebook.py   the findings register: each finding, its records, its confidence, who reviewed it
 afa/advice.py     containment advice tied to findings · afa/blocklist.py  what to block, what to hold, what to search
 afa/casereport.py the readout and the report · afa/document.py  one writer for Word, PDF, HTML and text
+afa/memory_line.py the line that collects memory from one host, for the console to show
 afa/gui.py        local FastAPI web console (127.0.0.1, no egress) + static/ SPA
 artifacts/        synthetic Windows evidence: registry.json + events.jsonl
 afa/tools.py      the forensic tool belt — the deterministic oracle the agent must use

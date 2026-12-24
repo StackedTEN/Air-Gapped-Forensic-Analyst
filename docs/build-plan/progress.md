@@ -6,6 +6,14 @@ Every release of the plan is built. Later runs pull, run the tests and end. What
 
 Newest entry first.
 
+## 2026-12-23, asked for by the owner: collecting memory from the console's own page
+
+- **A "Collect memory" box on each host's Memory page.** Tick the checks and where they are run, and copy the PowerShell line with that host's name and case ID in it. The console still contacts no machine.
+- **What it refuses:** a name with characters that do not belong in one, a machine the customer excluded or that cannot be told from one, and every machine of an engagement until somebody asked what must never be touched.
+- **Tests:** 45 new. The full suite, 2029 tests, passes with PowerShell 7.4 on Linux and a real browser, and none are skipped. The lines were read by PowerShell's own parser. They were not run against a Windows host.
+
+Known limit: two packages of one host in a case folder count as two hosts. The box says to open the new one by itself.
+
 ## 2026-12-23, asked for by the owner: getting around the console
 
 - **There is always a way back.** Inside a host, "Campaign" could be scrolled out of view, and nothing else led back to the first page. A bar that stays in view now holds "Main screen" and says which page this is.

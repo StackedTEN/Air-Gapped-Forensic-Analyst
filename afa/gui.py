@@ -27,6 +27,7 @@ from .lsa import lsa_packages
 from .lsass import lsass_dump
 from .loader import load_evidence
 from .memory import memory_analysis
+from .memory_line import memory_lines
 from .package import load_package, verify_package
 from .privesc import privilege_escalation
 from .ransom import encryption_activity
@@ -151,7 +152,7 @@ def create_app(source: dict | None = None):
     @lru_cache(maxsize=1)
     def _single_payload():
         ev, manifest, custody = _evidence()
-        return host_payload(ev, manifest, custody)
+        return {**host_payload(ev, manifest, custody), "collect_memory": memory_lines(ev.host, manifest, "", ev.live_memory, ev.process_memory)}
 
     # ---- a case ---------------------------------------------------------
     @lru_cache(maxsize=1)
@@ -212,6 +213,19 @@ def create_app(source: dict | None = None):
                             view.get("clock_text", ""),
                             corrected=bool(view.get("clock", {}).get("applied_seconds")))
 
+    def _host_page(name: str):
+        # what must never be touched is read again each time: the answer can change while the console is open
+        payload = _host_view(name)
+        if payload is None:
+            return None
+        said, folder, ev = "", source.get("engagement"), _case().evidence[payload["host"]]
+        if folder:
+            from .engagement import UNKNOWN, kept_off, scope
+            s = scope(folder)
+            asked = (s["answers"].get("exclude") or {}).get("value", UNKNOWN) != UNKNOWN
+            said = kept_off(s, _case().campaign).get(payload["host"], "") if asked else "not asked"
+        return {**payload, "collect_memory": memory_lines(payload["host"], payload["manifest"], said, ev.live_memory, ev.process_memory)}
+
     def _need_case():
         if not case_mode:
             raise HTTPException(status_code=404, detail="not a case: start with --packages")
@@ -233,7 +247,7 @@ def create_app(source: dict | None = None):
     def case():
         if case_mode:   # the entry host's pages; /api/host/<name> for any other host
             c = _case().campaign
-            return _host_view(c["entry_host"] or c["hosts"][0]["host"])
+            return _host_page(c["entry_host"] or c["hosts"][0]["host"])
         return _single_payload()
 
     @app.get("/api/campaign")
@@ -269,7 +283,7 @@ def create_app(source: dict | None = None):
     @app.get("/api/host/{name}")
     def host(name: str):
         _need_case()
-        payload = _host_view(name)
+        payload = _host_page(name)
         if payload is None:
             raise HTTPException(status_code=404, detail=f"unknown host: {name}")
         return payload

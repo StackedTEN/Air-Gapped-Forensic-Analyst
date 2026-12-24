@@ -124,6 +124,19 @@
     border:1px solid var(--line);border-radius:8px;padding:8px 11px;margin:9px 0;
     white-space:pre-wrap;word-break:break-word;line-height:1.5}
   .cmd .lbl{display:block;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ember);margin-bottom:5px}
+  /* the line that collects memory: the console writes it, a person runs it */
+  .collect{border:1px solid var(--line);border-radius:14px;background:var(--panel);margin:0 0 26px}
+  .collect summary{cursor:pointer;padding:14px 20px;font-weight:600;color:var(--text-strong);border-radius:14px}
+  .collect summary:focus-visible,.collect button:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
+  .collect .in{padding:0 20px 18px;max-width:860px}
+  .collect label{display:flex;gap:11px;align-items:flex-start;padding:9px 0;cursor:pointer;font-weight:600;color:var(--text)}
+  .collect label small{display:block;font-weight:400;font-size:12.5px;line-height:1.5;color:var(--text-soft);margin-top:2px}
+  .collect input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ember)}
+  .collect input:disabled+span{opacity:.55}
+  .collect .copy{all:unset;box-sizing:border-box;cursor:pointer;min-height:40px;display:inline-flex;align-items:center;padding:0 16px;
+    border:1px solid var(--ember);border-radius:8px;color:var(--ember);font-weight:600}
+  .collect .copy[hidden]{display:none}
+  .collect .cmd{user-select:all}
   .dnone{font-family:var(--mono);font-size:11px;color:var(--faint);padding:9px 0 4px}
   .tagrow{margin-top:4px}
   .tagrow .tag{margin:5px 5px 0 0;display:inline-block}
@@ -496,6 +509,7 @@ function show(id){
   if(id==="c_findings") wireFindings();
   if(id==="c_hunt") wireHunt();
   if(id==="c_targets") wireTargets();
+  if(id==="memory") wireCollect();
   const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
   arrived("#"+addr);
   window.scrollTo(0,0);
@@ -549,6 +563,45 @@ async function wireHunt(){
   if(!s){ try{ const a=await fetch("/api/hunt"); if(!a.ok) throw 0; s=window.__hunt=await a.json(); }
     catch(e){ box.textContent="Could not load the hunt."; return; } }
   if(box.isConnected) box.innerHTML=huntHtml(s);
+}
+// ---- the Memory page's box: tick what to check, copy the line. Nothing here contacts a machine. ----
+function collectBox(){
+  const c=CASE.collect_memory; if(!c) return "";
+  const shut=(c.before||[]).length===2;
+  const tick=(id,on,t,d)=>`<label><input type="checkbox" id="${id}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
+  const at=(v,on,t,d)=>`<label><input type="radio" name="cm-where" value="${v}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
+  return `<details class="collect"${shut?"":" open"}><summary>Collect memory from ${esc(c.host)}</summary><div class="in">
+    ${(c.before||[]).length?`<p class="subnote" style="margin:0 0 6px">${c.before.map(esc).join(" ")}</p>`:`<p class="subnote" style="margin:0 0 6px">Memory was not collected from this host. It is off unless you ask for it.</p>`}
+    ${c.why_not?`<div class="clocknote">${esc(c.why_not)}</div>`:`
+    ${tick("cm-map",true,"Map memory","Finds executable memory that no file explains, and threads that start in it. No memory is read. Up to 2 minutes.")}
+    ${tick("cm-read",true,"Read memory and compare it with the files on disk","Finds hidden programs, replaced programs and changed code. It needs the map. Up to 5 minutes more.")}
+    ${tick("cm-skip",false,"Leave LSASS out","For a host where a security product would stop the collection over it. Of LSASS only code is read, never credentials.")}
+    <h2 class="sec">Where you run it</h2>
+    ${at("network",true,"On my workstation, over the network","It needs WinRM on the host, and asks for an account that is an administrator there.")}
+    ${at("local",false,"On the host itself","Copy the collector folder to a USB drive, and open PowerShell there as administrator.")}
+    <div class="clocknote" style="margin:12px 0">Tell the customer's SOC first. A security product may report it.${(c.notes||[]).map(n=>" "+esc(n)).join("")}</div>
+    <div class="cmd" id="cm-line" tabindex="0" aria-live="polite"></div>
+    <button class="copy" id="cm-copy">Copy the line</button>
+    <p class="subnote" style="margin:14px 0 0">The console contacts no machine. Paste the line into PowerShell in the folder that holds <b>collector</b>, and run it yourself. It shows memory as it is then, not as it was during the attack, and a restart erases it. The new package goes to <b>afa-collections</b>. Open it by itself with <b>afa gui --package</b>: in a case folder, two packages of one host would count as two hosts.</p>`}
+  </div></details>`;
+}
+function wireCollect(){
+  const line=$("#cm-line"); if(!line) return;
+  const c=CASE.collect_memory, map=$("#cm-map"), read=$("#cm-read"), skip=$("#cm-skip"), copy=$("#cm-copy");
+  const draw=()=>{
+    read.disabled=!map.checked; skip.disabled=!map.checked||!read.checked;
+    const check=!map.checked?"":!read.checked?"map":skip.checked?"read_not_lsass":"read";
+    const where=document.querySelector("input[name=cm-where]:checked").value;
+    line.textContent=check?c.lines[check][where]:"Tick at least the map to get a line."; copy.hidden=!check; copy.textContent="Copy the line";
+  };
+  [map,read,skip,...document.querySelectorAll("input[name=cm-where]")].forEach(x=>x.addEventListener("change",draw));
+  copy.addEventListener("click",async()=>{
+    let ok=false;
+    try{ await navigator.clipboard.writeText(line.textContent); ok=true; }
+    catch(e){ const r=document.createRange(); r.selectNodeContents(line); const s=getSelection(); s.removeAllRanges(); s.addRange(r); try{ ok=document.execCommand("copy"); }catch(e2){} }
+    copy.textContent=ok?"Copied":"The line is selected: press Ctrl+C";
+  });
+  draw();
 }
 async function wireTargets(){
   const box=$("#targets"); let s=window.__targets;
@@ -811,6 +864,7 @@ const RENDER={
       ${(d.other_dumps||[]).length?`<h3 class="sec">Other memory dumps on disk</h3><table><thead><tr><th>File</th><th>What it is</th><th>Of</th><th>Written</th></tr></thead><tbody>${d.other_dumps.map(o=>`<tr><td>${esc(o.path)}</td><td>${esc(o.kind)}</td><td>${esc(o.of||o.note||"not known")}</td><td>${esc(o.written)}</td></tr>`).join("")}</tbody></table>`:""}
       <p class="subnote" style="margin-top:14px">${esc(d.note||"")}</p>${(d.protection||[]).length?`<p class="subnote">How LSASS was protected, which says what was possible: ${esc(d.protection.join(" "))}</p>`:""}${lim(d.limits)}`;
     return `<p class="vhead">Memory \u2014 findings and leads; executable memory alone is never a finding</p>
+      ${collectBox()}
       <h2 class="sec">Was LSASS dumped?</h2>${dump}
       <h2 class="sec">What a reboot erases</h2>${gone}
       <h2 class="sec">At collection, from Windows itself</h2>${live}<h2 class="sec">Code in process memory, compared with the files on disk</h2>${code}<h2 class="sec">What Windows is told to load into LSASS</h2>${lsa}<h2 class="sec">In a memory image, from Volatility 3</h2>${image}`; },

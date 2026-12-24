@@ -122,6 +122,10 @@
   With -ComputerName: stop waiting for a host after this long (default 0: wait until it ends). With
   more hosts than -ThrottleLimit the time counts once per turn. A host that was given up is named.
 
+.PARAMETER StopFile
+  With -ComputerName: when this file appears, the hosts that are not finished are given up, their
+  staging folders are removed, and what is finished is written. The console's Stop button makes it.
+
 .PARAMETER Sweep
   A light check instead of a collection (v2.16): a list of indicators, one per line, as
   `afa targets --out` writes it. Each host is asked whether they show in its running processes
@@ -166,6 +170,7 @@ param(
   [string]$Sweep,
   [ValidateRange(10, 3600)] [int]$SweepSeconds = 120,
   [ValidateRange(0, 604800)] [int]$HostTimeoutSeconds = 0,
+  [string]$StopFile,
   [ValidateSet('Windows', 'Tool')] [string]$CaptureMemory,
   [string]$MemoryPath,
   [switch]$MemoryOnHostDisk,
@@ -3351,10 +3356,19 @@ if ($PSBoundParameters.ContainsKey('Sweep')) {
     $stageName = $(if ($NoRawLogs) { '' } else { 'AFA-' + [guid]::NewGuid().ToString('N').Substring(0, 12) })
     $job = Invoke-Command -Session $sessions -ScriptBlock $CollectCore -ThrottleLimit $ThrottleLimit -AsJob `
       -ArgumentList $CollectionProfile, $Days, $MaxEvents, $EventTargets, $HashAll, (-not $NoRawLogs), $stageName, '', $FileScanSeconds, $ToolNames, $LiveMemorySeconds, $LiveMemoryCode, $ProcessMemorySeconds, $ProcessMemoryCode, $JournalSeconds, ([bool]$NoLsassRead), $SweepCheckCode, $MemoryCaptureCode
-    if ($HostTimeoutSeconds) { Wait-Job -Job $job -Timeout ([int][math]::Min(2000000, [math]::Ceiling($sessions.Count / $ThrottleLimit) * $HostTimeoutSeconds)) | Out-Null } else { Wait-Job -Job $job | Out-Null }
+    $most = $(if ($HostTimeoutSeconds) { [int][math]::Min(2000000, [math]::Ceiling($sessions.Count / $ThrottleLimit) * $HostTimeoutSeconds) } else { 0 })
+    $ended = 'did not finish in the time allowed'
+    if ($StopFile) {
+      $allowed = [System.Diagnostics.Stopwatch]::StartNew()
+      while (@($job.ChildJobs | Where-Object { "$($_.State)" -in 'NotStarted', 'Running' }).Count) {
+        if (Test-Path -LiteralPath $StopFile) { $ended = 'was stopped by the operator'; break }
+        if ($most -and $allowed.Elapsed.TotalSeconds -gt $most) { break }
+        Start-Sleep -Milliseconds 500
+      }
+    } elseif ($most) { Wait-Job -Job $job -Timeout $most | Out-Null } else { Wait-Job -Job $job | Out-Null }
     foreach ($child in @($job.ChildJobs)) {
       $cn = $child.Location
-      if ("$($child.State)" -in 'NotStarted', 'Running') { Write-Warning "  ${cn}: given up, it did not finish in the time allowed"; Stop-Job -Job $child -ErrorAction SilentlyContinue; Remove-Staging $cn $stageName; continue }
+      if ("$($child.State)" -in 'NotStarted', 'Running') { Write-Warning "  ${cn}: given up, it $ended"; Stop-Job -Job $child -ErrorAction SilentlyContinue; Remove-Staging $cn $stageName; continue }
       $session = @($sessions | Where-Object { $_.ComputerName -eq $cn })[0]
       $got = @(Receive-Job -Job $child -ErrorAction SilentlyContinue -ErrorVariable jobErrors)
       foreach ($je in @($jobErrors)) { Write-Warning "  ${cn}: $(Get-PlainText "$($je.Exception.Message)")" }

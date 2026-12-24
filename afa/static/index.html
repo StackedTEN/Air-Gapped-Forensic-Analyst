@@ -136,9 +136,9 @@
   .collect summary{cursor:pointer;padding:14px 20px;font-weight:600;color:var(--text-strong);border-radius:14px}
   .collect summary:focus-visible,.collect button:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
   .collect .in{padding:0 20px 18px;max-width:860px}
-  .collect label{display:flex;gap:11px;align-items:flex-start;padding:9px 0;cursor:pointer;font-weight:600;color:var(--text)}
-  .collect label small{display:block;font-weight:400;font-size:12.5px;line-height:1.5;color:var(--text-soft);margin-top:2px}
-  .collect input{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ember)}
+  .collect label:not(.field){display:flex;gap:11px;align-items:flex-start;padding:9px 0;cursor:pointer;font-weight:600;color:var(--text)}
+  .collect label:not(.field) small{display:block;font-weight:400;font-size:12.5px;line-height:1.5;color:var(--text-soft);margin-top:2px}
+  .collect input[type=checkbox]{width:18px;height:18px;margin:1px 0 0;flex:none;accent-color:var(--ember)}
   .collect input:disabled+span{opacity:.55}
   .collect .go{all:unset;box-sizing:border-box;cursor:pointer;min-height:46px;display:inline-flex;align-items:center;padding:8px 22px;
     border-radius:9px;background:var(--ember);color:var(--ink);font-weight:700;font-size:14.5px;overflow-wrap:anywhere}
@@ -656,6 +656,8 @@ function collectBox(){
     ${tick("cm-read",true,"Read memory and compare it with the files on disk","Finds hidden programs, replaced programs and changed code. It needs the map. Up to 5 minutes more.")}
     ${tick("cm-skip",false,"Leave LSASS out","For a host where a security product would stop the collection over it. Of LSASS only code is read, never credentials.")}
     <div id="cm-who" hidden>${tick("cm-ask",true,"Ask me for an account","Windows asks in its own window for an administrator of that host. The console never sees the password. Without the tick, the account you are signed in with is used.")}</div>
+    <details class="byhand" id="cm-more"><summary>More choices: other hosts, how far back, how long${(CASE.collect_memory||{}).profile==="full"?", and the full profile is set":""}</summary><div id="cm-opts" style="padding-top:8px"></div></details>
+    <div id="cm-image"></div>
     <div class="clocknote" style="margin:12px 0">Tell the customer's SOC first. A security product may report it.${(c.notes||[]).map(n=>" "+esc(n)).join("")} It shows memory as it is now, not as it was during the attack.</div>
     <button class="go" id="cm-go" disabled>Collect memory from ${esc(c.target)}</button>
     <div id="cm-say" aria-live="polite"></div>
@@ -676,25 +678,61 @@ async function wireCollect(){
   $("#cm-runs").innerHTML=old.length?`<div class="runs">${old.map(r=>`<div><span>Collected with this button: ${esc(when(r.started_at))}</span>${CASE.run&&CASE.run.id===r.id?"<b>shown now</b>":`<button data-run="${esc(r.id)}">Show it</button>`}</div>`).join("")}</div>`:"";
   $("#cm-runs").querySelectorAll("button").forEach(b=>b.addEventListener("click",()=>showRun(b.dataset.run,c.host)));
   if(!go) return;
+  if(s) collectChoices(c,s);
   const why=bad||s.why_not||(s.running&&s.running.other_case?`A collection from ${s.running.host} of another case is still running. One at a time.`:""), map=$("#cm-map"), read=$("#cm-read"), skip=$("#cm-skip"), ask=$("#cm-ask");
   $("#cm-who").hidden=!s||s.here;
-  if(s&&s.here) go.textContent="Collect memory from this computer";
-  const check=()=>!map.checked?"":!read.checked?"map":skip.checked?"read_not_lsass":"read";
+  const plain=()=>($("#co-plain")||{}).checked, more=()=>[...document.querySelectorAll("#co-hosts input:checked")].map(x=>x.value);
+  const check=()=>plain()?"none":!map.checked?"":!read.checked?"map":skip.checked?"read_not_lsass":"read";
   const draw=()=>{
-    read.disabled=!map.checked; skip.disabled=!map.checked||!read.checked;
+    map.disabled=!!plain(); read.disabled=plain()||!map.checked; skip.disabled=plain()||!map.checked||!read.checked;
     go.disabled=!!why||!check()||!!(RUN&&!RUN.over);
-    $("#cm-line").textContent=check()?c.lines[check()].local:"Tick at least the map.";
+    const n=more().length; go.textContent=`Collect ${plain()?"":"memory "}from ${s&&s.here?"this computer":n?`${n+1} hosts`:c.target}`;
+    $("#cm-line").textContent=check()&&c.lines[check()]?c.lines[check()].local:plain()?"Tick the memory checks to see the line for them.":"Tick at least the map.";
     if(why) say.innerHTML=`<p class="subnote">${esc(why)}</p>`; else drawRun();
   };
   box.redraw=draw;
-  [map,read,skip].forEach(x=>x.addEventListener("change",draw));
+  [map,read,skip].forEach(x=>x.addEventListener("change",draw)); $("#cm-opts").addEventListener("change",draw);
   go.addEventListener("click",async()=>{
     go.disabled=true; say.innerHTML=`<p class="subnote">Starting\u2026</p>`;
-    try{ follow(await apiJson("/api/collect",{method:"POST",headers:{"Content-Type":"application/json","X-AFA-Token":s.token},body:JSON.stringify({host:c.host,check:check(),ask_account:ask.checked})})); }
+    try{ const o=collectOptions(); follow(await apiJson("/api/collect",{method:"POST",headers:{"Content-Type":"application/json","X-AFA-Token":s.token},body:JSON.stringify({host:c.host,check:check(),ask_account:ask.checked,others:more(),options:o.options,capture:o.capture})})); }
     catch(e){ if(say.isConnected){ draw(); say.innerHTML=`<div class="runbox bad"><b>Nothing was collected.</b><p>${esc(e.message)}</p></div>`; } }
   });
   draw();
 }
+// everything else the collector can be asked for, with the usual choice made
+function collectChoices(c,s){
+  const L=s.limits, num=(id,k,label,hint,unit=1)=>`<label class="field">${label}<small>${hint}</small><input type="number" id="${id}" data-k="${k}" data-unit="${unit}" min="${Math.ceil(L[k][0]/unit)}" max="${Math.floor(L[k][1]/unit)}" value="${k==="days"?c.days||L[k][2]:L[k][2]/unit}"></label>`;
+  const tick=(id,t,d)=>`<label><input type="checkbox" id="${id}"><span>${t}<small>${d}</small></span></label>`;
+  const others=MODE==="case"&&!s.here?attackOrder().map(h=>h.host).filter(h=>h!==c.host):[];
+  $("#cm-opts").innerHTML=`${others.length?`<div class="field">Also from<small>In the same run, with the same account. Each host gets its own package.</small></div><div id="co-hosts">${others.map(h=>`<label><input type="checkbox" value="${esc(h)}"><span>${esc(h)}</span></label>`).join("")}</div>`:""}
+    ${tick("co-plain","Leave memory out","Logs, files and lists only. This collects again what a first collection brings.")}
+    ${num("co-days","days","Days back","How far back the event logs are read.")}
+    ${num("co-files","file_scan_seconds","Minutes for the file scan","It looks for notes, renamed files and archives. 0 leaves it out.",60)}
+    ${num("co-journal","journal_seconds","Minutes for the change journal","Which files were made, renamed and deleted. 0 leaves it out.",60)}
+    ${num("co-map","live_memory_seconds","Minutes to map memory","Per host.",60)}${num("co-read","process_memory_seconds","Minutes to read memory","Per host.",60)}
+    ${num("co-events","max_events","Events kept in full for each event number","Above it, repeats are counted and the reach is said.")}
+    ${s.here?"":num("co-limit","host_timeout_seconds","Minutes to wait for a host","0 waits until it ends.",60)}
+    ${tick("co-full","The full profile","More logs, and it takes longer.")}${tick("co-hash","Hash every program on the lists","Slower on a busy host.")}${tick("co-noraw","Leave the raw logs out","Smaller, but then no line of the report can be checked against its original log.")}`;
+  $("#co-full").checked=c.profile==="full";
+  if(!s.here) return;
+  $("#cm-image").innerHTML=`<details class="byhand" id="ci-box"><summary>Take an image of this computer's whole memory first</summary><div style="padding-top:8px">
+    <div class="clocknote">An image holds passwords and keys. Store it encrypted. It never goes into a package, and AFA does not read it. Once it runs it cannot be stopped from here.</div>
+    <label class="field">How<select id="ci-way"><option value="">Do not take one</option><option value="Windows">Windows' own dump of the kernel's memory</option><option value="Tool">A capture tool that you bring</option></select></label>
+    <div id="ci-more" hidden><label class="field">Where it goes<small>A folder on an external drive or a share, as large as the memory.</small><input id="ci-place" autocomplete="off" spellcheck="false" placeholder="E:\\images"></label>
+      <div id="ci-tool" hidden><label class="field">The tool's .exe file<input id="ci-exe" autocomplete="off" spellcheck="false" placeholder="E:\\tools\\capture.exe"></label><label class="field">Its SHA-256, as its maker states it<small>AFA starts exactly this file or none. A wrong driver can crash the machine, so try the tool on the same Windows first.</small><input id="ci-sha" autocomplete="off" spellcheck="false" maxlength="64"></label>
+        <label class="field">Its arguments<small>{image} stands where the image's path goes.</small><input id="ci-args" autocomplete="off" spellcheck="false" value="{image}"></label></div>
+      ${tick("ci-disk","It may write to this computer's own disk","That can overwrite deleted evidence. Windows' own way always writes there first, so it needs this.")}</div></div></details>`;
+  const way=$("#ci-way"); way.addEventListener("change",()=>{ $("#ci-more").hidden=!way.value; $("#ci-tool").hidden=way.value!=="Tool"; });
+}
+function collectOptions(){
+  const options={}; document.querySelectorAll("#cm-opts input[data-k]").forEach(i=>{ options[i.dataset.k]=i.value===""?null:Math.round(Number(i.value)*Number(i.dataset.unit)); });
+  const on=id=>!!($("#"+id)||{}).checked, v=id=>($("#"+id)||{}).value||"", way=v("ci-way");
+  if($("#co-full")) Object.assign(options,{profile:on("co-full")?"full":"quick",hash_all:on("co-hash"),no_raw_logs:on("co-noraw")});
+  return {options,capture:way?{way,place:v("ci-place"),host_disk:on("ci-disk"),tool:v("ci-exe"),sha256:v("ci-sha").trim(),arguments:v("ci-args")}:null};
+}
+const eachHost=r=>(r.hosts||[]).length>1?r.hosts.map(h=>`<p><b>${esc(h.host)}</b>: ${h.state==="done"?"collected":h.state==="failed"?`not collected. ${esc(h.detail)}`:h.detail?esc(h.detail):"not finished yet"}</p>`).join(""):"";
+const stopRun=r=>r.can_stop===false?"":`<div class="acts"><button class="btn quiet" data-stoprun="${esc(r.id)}"${r.stopping?" disabled":""}>${r.stopping?"Stopping":"Stop"}</button></div>`;
+document.addEventListener("click",async e=>{ const b=e.target.closest("[data-stoprun]"); if(!b) return; b.disabled=true; b.textContent="Stopping"; try{ await press(`/api/collect/${encodeURIComponent(b.dataset.stoprun)}/stop`); }catch(x){ b.insertAdjacentHTML("afterend",`<span class="subnote" style="margin:0">${esc(x.message)}</span>`); } });
 const OPENRUN=["starting","account","running"];
 function follow(r){
   RUN={...r,over:!OPENRUN.includes(r.state)}; clearTimeout(RUNTIMER); drawRun();
@@ -707,7 +745,7 @@ function follow(r){
 const onItsPage=()=>RUN&&CASE&&CASE.host===RUN.host&&!!$("#cm-box");
 async function ended(){
   if(RUN.told) return; RUN.told=true;
-  if(RUN.state==="done"&&onItsPage()) await showRun(RUN.id,RUN.host);   // still waiting on that page: open the result there
+  if(RUN.state==="done"&&onItsPage()&&!(RUN.hosts||[]).some(h=>h.state!=="done")) await showRun(RUN.id,RUN.host);   // still waiting on that page: open the result there
 }
 function drawRun(){
   const chip=$("#runchip"), r=RUN; if(!r){ return; }
@@ -720,12 +758,15 @@ function drawRun(){
   const log=(r.lines||[]).length?`<div class="cmd">${r.lines.map(esc).join("\n")}</div>`:"";
   if(!r.over){
     box.open=true;
-    const what={starting:"Starting the collector in a window of its own",account:"Windows is asking for the account",running:`Collecting from ${esc(r.local?"this computer":r.computer)}`}[r.state];
+    const what={starting:"Starting the collector in a window of its own",account:"Windows is asking for the account",running:`Collecting from ${esc(r.local?"this computer":(r.hosts||[]).length>1?`${r.hosts.length} hosts`:r.computer)}`}[r.state];
     const hint={starting:r.local?"Windows may ask whether the collector may run as administrator.":"",account:"Type it into the window that Windows opened. If you do not see it, it is behind this one.",
       running:`Reading memory takes up to ${Math.ceil(r.memory_seconds/60)} minutes, and the logs and files take their time besides. Keep the collector's window open. You can use the other pages meanwhile.`}[r.state];
-    say.innerHTML=`<div class="runbox"><b><i class="spin"></i>${what} <span class="t">${clockOf(r.seconds)}</span></b><p>${esc(hint)}</p>${log}</div>`;
+    say.innerHTML=`<div class="runbox"><b><i class="spin"></i>${what} <span class="t">${clockOf(r.seconds)}</span></b><p>${esc(hint)}</p>${eachHost(r)}${log}${r.state==="account"?"":stopRun(r)}</div>`;
+  }else if(r.state==="done"&&(r.hosts||[]).some(h=>h.state!=="done")){      // some came, some did not: said here, and nobody is taken away from it
+    say.innerHTML=`<div class="runbox bad"><b>Not every host was collected</b>${eachHost(r)}<p>Each host's Memory page shows its new collection.</p>${log}</div>`;
+    if(box.redraw&&go) go.disabled=false;
   }else if(r.state==="failed"){
-    say.innerHTML=`<div class="runbox bad"><b>Nothing was collected from ${esc(r.host)}.</b><p>${esc(r.detail)}</p>${/session|WinRM|connect/i.test(r.detail)?`<p>The host has to be on, reachable, and have Windows remoting (WinRM) switched on. Outside a domain, your workstation also has to list it in TrustedHosts.</p>`:""}${log}</div>`;
+    say.innerHTML=`<div class="runbox bad"><b>Nothing was collected from ${esc((r.hosts||[]).length>1?`these ${r.hosts.length} hosts`:r.host)}.</b>${(r.hosts||[]).length>1?eachHost(r):`<p>${esc(r.detail)}</p>`}${/session|WinRM|connect/i.test(r.detail)?`<p>The host has to be on, reachable, and have Windows remoting (WinRM) switched on. Outside a domain, your workstation also has to list it in TrustedHosts.</p>`:""}${log}</div>`;
     if(box.redraw&&go) go.disabled=false;
   }
 }
@@ -742,7 +783,7 @@ async function showFirst(){
 }
 async function openRun(){
   if(!RUN) return;
-  if(RUN.state==="done"){ await showRun(RUN.id,RUN.host); return; }
+  if(RUN.state==="done"&&!(RUN.hosts||[]).some(h=>h.state!=="done")){ await showRun(RUN.id,RUN.host); return; }
   if(MODE==="case"&&HOSTVIEW) campaignHome("s_runs"); else show("s_runs");
 }
 // ---- opening a case, and what else is pressed: the token comes with /api/console, only for this computer's own page ----
@@ -1025,7 +1066,7 @@ async function wireRuns(){
   if(!box.isConnected) return;
   const word={running:"running",done:"done",failed:"failed",stopped:"stopped",starting:"starting",account:"waiting for the account","not finished":"not finished"}, tag=x=>`<span class="tag ${x==="done"?"ok":["failed","not finished"].includes(x)?"ext":"susp"}">${word[x]||esc(x)}</span>`;
   const w=s.work.map(j=>`<div class="line"><div class="w"><b>${esc(j.title)}</b> ${tag(j.state)}<small>${esc(when(j.at))}${j.by?`, ${esc(j.by)}`:""}, ${clockOf(j.seconds)}${j.state==="running"&&j.step?`. ${esc(j.step)}`:""}${j.detail?`. ${esc(j.detail)}`:""}</small></div>${j.state==="running"&&s.allowed?`<button class="btn quiet" data-stop="${esc(j.id)}"${j.stopping?" disabled":""}>${j.stopping?"Stopping":"Stop"}</button>`:""}</div>`).join("");
-  const c=[...s.collections,...s.earlier].map(r=>`<div class="line"><div class="w"><b>Collection from ${esc(r.host)}</b> ${tag(r.state)}<small>${esc(when(r.started_at))}, case ${esc(r.case_id||"without a number")}${r.seconds!==undefined?`, ${clockOf(r.seconds)}`:""}${r.detail&&r.state!=="done"?`. ${esc(r.detail)}`:""}<br>${esc(r.folder)}</small>${OPENRUN.includes(r.state)&&(r.lines||[]).length?`<div class="cmd">${r.lines.map(esc).join("\n")}</div>`:""}</div></div>`).join("");
+  const c=[...s.collections,...s.earlier].map(r=>`<div class="line"><div class="w"><b>Collection from ${esc((r.hosts||[]).length>1?`${r.hosts.length} hosts`:r.host)}</b> ${tag(r.state)}<small>${esc(when(r.started_at))}, case ${esc(r.case_id||"without a number")}${r.seconds!==undefined?`, ${clockOf(r.seconds)}`:""}${r.detail&&r.state!=="done"?`. ${esc(r.detail)}`:""}<br>${esc(r.folder)}</small>${eachHost(r)}${OPENRUN.includes(r.state)&&(r.lines||[]).length?`<div class="cmd">${r.lines.map(esc).join("\n")}</div>`:""}${OPENRUN.includes(r.state)&&r.state!=="account"&&s.allowed?stopRun(r):""}</div></div>`).join("");
   box.innerHTML=`<section class="panel"><h2>Collections</h2>${c||"<p>None yet. The Memory page of a host starts one.</p>"}</section><section class="panel"><h2>Other work since this start</h2>${w||"<p>Nothing yet.</p>"}</section>`;
   box.querySelectorAll("[data-stop]").forEach(b=>b.addEventListener("click",async()=>{ b.disabled=true; try{ await press(`/api/work/${b.dataset.stop}/stop`); }catch(e){} wireRuns(); }));
   if([...s.work,...s.collections].some(x=>x.state==="running"||OPENRUN.includes(x.state))) RUNSTIMER=setTimeout(()=>{ if(box.isConnected) wireRuns(); },1500);

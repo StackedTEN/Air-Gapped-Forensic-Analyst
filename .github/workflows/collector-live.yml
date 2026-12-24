@@ -44,6 +44,7 @@ on:
       - "afa/work.py"
       - "afa/opening.py"
       - "afa/start.py"
+      - "tests/test_collecting_more.py"
       - "Start-AFA.cmd"
       - "tests/test_start_page.py"
       - "tests/live_console_button.py"
@@ -396,7 +397,7 @@ jobs:
 
       - name: The button's own tests (Windows PowerShell 5.1, Chromium)
         shell: pwsh
-        run: python -m pytest -q -rs tests/test_collecting.py tests/test_memory_line.py tests/test_console_navigation.py tests/test_start_page.py
+        run: python -m pytest -q -rs tests/test_collecting.py tests/test_memory_line.py tests/test_console_navigation.py tests/test_start_page.py tests/test_collecting_more.py
 
       - name: The file to double-click starts the console, on another port when its own is taken
         shell: pwsh

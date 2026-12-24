@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -30,7 +31,12 @@ from .memory_line import LIVE, PROCESS
 
 COLLECTOR = Path(__file__).resolve().parent.parent / "collector"
 RUNNER, NEEDS = "Invoke-AfaConsoleRun.ps1", ("Invoke-AfaCollect.ps1", "AfaLiveMemory.ps1", "AfaProcessMemory.ps1")
-CHECKS = {"map": (LIVE, 0, False), "read": (LIVE, PROCESS, False), "read_not_lsass": (LIVE, PROCESS, True)}
+CHECKS = {"map": (LIVE, 0, False), "read": (LIVE, PROCESS, False), "read_not_lsass": (LIVE, PROCESS, True), "none": (0, 0, False)}
+# what else a person can choose, with the least, the most and the usual value. The collector has the same limits
+NUMBERS = {"days": (1, 365, 7), "file_scan_seconds": (0, 86400, 120), "journal_seconds": (0, 86400, 120), "live_memory_seconds": (30, 86400, LIVE), "process_memory_seconds": (60, 86400, PROCESS),
+           "max_events": (100, 1000000, 2000), "host_timeout_seconds": (0, 604800, 0)}
+SWITCHES = ("hash_all", "no_raw_logs")
+MOST_HOSTS = 50
 OPEN = {"starting", "account", "running"}
 START_LIMIT = 180        # seconds until the window has to have said that it is there
 CLOSED = "The collector's window was closed before it was finished. What it had collected so far is not used."
@@ -58,6 +64,47 @@ def windows_environment() -> dict[str, str]:
     """This environment without PowerShell 7's list of module folders. Started from there, Windows PowerShell would take over that
     list and fail to load its own modules, the one for signatures and accounts among them. Without it, it makes its own."""
     return {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+
+
+def chosen(given: dict | None, line: dict) -> dict:
+    """What was chosen on the page, checked: whole numbers inside the collector's own limits, and switches. The rest stays as usual."""
+    g, out = given if isinstance(given, dict) else {}, {}
+    if unknown := set(g) - set(NUMBERS) - set(SWITCHES) - {"profile"}:
+        raise Refused(f"The collector has no such choice: {', '.join(sorted(map(str, unknown)))[:80]}")
+    for k, (least, most, usual) in NUMBERS.items():
+        v = g.get(k)
+        if v is None:
+            v = (line.get("days") or usual) if k == "days" else usual
+        if type(v) is not int or not least <= v <= most:
+            raise Refused(f"{k.replace('_', ' ')}: a whole number from {least} to {most}")
+        out[k] = v
+    for k in SWITCHES:
+        out[k] = g.get(k) is True
+    out["profile"] = g.get("profile") or line.get("profile") or "quick"
+    if out["profile"] not in ("quick", "full"):
+        raise Refused("profile: quick or full")
+    return out
+
+
+def capture_of(given: dict | None) -> dict:
+    """A memory image, as it was asked for on the page ({} when it was not). The collector's own checks come after this one."""
+    if not given:
+        return {}
+    g = given if isinstance(given, dict) else {}
+    text = lambda k: str(g.get(k) or "").strip()     # noqa: E731
+    way = text("way")
+    if way not in ("Windows", "Tool"):
+        raise Refused("Say how the memory image is taken.")
+    if not text("place"):
+        raise Refused("Say where the memory image goes: a folder on an external drive or a share.")
+    if way == "Windows" and g.get("host_disk") is not True:
+        raise Refused("Windows writes its dump to this computer's own disk first, which can overwrite deleted evidence. Accept that, or use a capture tool.")
+    out = {"way": way, "place": text("place"), "host_disk": g.get("host_disk") is True}
+    if way == "Tool":
+        if not text("tool") or not re.fullmatch(r"[0-9a-fA-F]{64}", text("sha256")) or "{image}" not in text("arguments"):
+            raise Refused("A capture tool needs its .exe file, the SHA-256 that its maker states, and its arguments with {image} where the image's path goes.")
+        out.update(tool=text("tool"), sha256=text("sha256"), arguments=text("arguments")[:1000])
+    return out
 
 
 class _Elevated:
@@ -135,14 +182,26 @@ class Runs:
         return str(host).split(".")[0].lower() == socket.gethostname().split(".")[0].lower()
 
     # ---- start ------------------------------------------------------------
-    def start(self, line: dict, check: str, ask_account: bool = True, local: bool | None = None) -> dict:
-        """`line`: what `memory_lines` says about the host. A refusal there is one here."""
-        if why := self.why_not() or line.get("why_not"):
+    def start(self, line: dict, check: str, ask_account: bool = True, local: bool | None = None, options: dict | None = None, capture: dict | None = None, others: list[dict] = ()) -> dict:
+        """`line`: what `memory_lines` says about the host, and `others` the same about more hosts for the same run. A refusal there is one here."""
+        lines = [line, *others]
+        if why := self.why_not():
             raise Refused(why)
-        if check not in CHECKS or not line.get("target"):
+        for x in lines:
+            if x.get("why_not"):
+                raise Refused(f"{x['host']}: {x['why_not']}" if others else x["why_not"])
+        if check not in CHECKS or not all(x.get("target") for x in lines):
             raise Refused("Say what to check.")
+        if len(lines) > MOST_HOSTS or len({x["host"].lower() for x in lines}) < len(lines):
+            raise Refused(f"At most {MOST_HOSTS} different hosts in one go.")
         live, process, no_lsass = CHECKS[check]
-        local = self.on_this_computer(line["host"]) if local is None else local
+        opts, image = chosen(options, line), capture_of(capture)
+        live, process = live and opts["live_memory_seconds"], process and opts["process_memory_seconds"]
+        local = (len(lines) == 1 and self.on_this_computer(line["host"])) if local is None else local
+        if len(lines) > 1 and any(self.on_this_computer(x["host"]) for x in lines):
+            raise Refused("The computer on which the console runs is collected by itself, without the network. Leave it out here.")
+        if image and not local:
+            raise Refused("A memory image is taken only of the computer on which the console runs.")
         with self._lock:
             if busy := next((r for r in map(self.state, list(self._live)) if r["state"] in OPEN), None):
                 raise Refused(f"A collection from {busy['host']} is still running. One at a time.")
@@ -150,7 +209,7 @@ class Runs:
             run = f"console-{now:%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
             folder = (self.out / run).resolve()
             folder.mkdir(parents=True)
-            job = {"host": line["host"], "computer": line["target"], "local": local, "case_id": line.get("case_id") or "", "days": line.get("days") or 7, "profile": line.get("profile") or "quick",
+            job = {"host": line["host"], "computer": line["target"], "hosts": [{"host": x["host"], "computer": x["target"]} for x in lines], "local": local, "case_id": line.get("case_id") or "", **opts, "capture": image,
                    "live_memory_seconds": live, "process_memory_seconds": process, "no_lsass_read": no_lsass, "ask_account": bool(ask_account) and not local, "started_at": now.isoformat(timespec="seconds")}
             (folder / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
             try:
@@ -172,16 +231,58 @@ class Runs:
             state, detail = (str(s["state"]), str(s.get("detail") or "")) if s.get("state") in ("done", "failed") else ("failed", CLOSED)
         elif state == "starting" and seconds > START_LIMIT:
             state, detail = "failed", "The collector's window did not start. A security product may have stopped it."
-        if state == "done" and (wrong := self._wrong(r["folder"], detail, r["job"])):
+        if state == "done" and len(r["job"]["hosts"]) == 1 and (wrong := self._wrong(r["folder"], detail, r["job"])):
             state, detail = "failed", wrong
+        hosts = self._each(r["folder"], r["job"], state)
         if state not in OPEN and r["took"] is None:
             r["took"] = seconds
         try:
             lines = (r["folder"] / "run.log").read_text(encoding="utf-8", errors="replace").splitlines()[-6:]
         except OSError:
             lines = []
-        return {"id": run, "host": r["job"]["host"], "computer": r["job"]["computer"], "local": r["job"]["local"], "state": state, "detail": detail, "seconds": r["took"] if r["took"] is not None else seconds,
+        if state == "done" and not any(h["state"] == "done" for h in hosts):
+            state, detail = "failed", "; ".join(f"{h['host']}: {h['detail']}" for h in hosts[:5])
+        return {"id": run, "hosts": hosts, "stopping": state in OPEN and (r["folder"] / "stop").exists(), "can_stop": not r["job"]["capture"], "host": r["job"]["host"], "computer": r["job"]["computer"], "local": r["job"]["local"], "state": state, "detail": detail, "seconds": r["took"] if r["took"] is not None else seconds,
                 "lines": lines, "folder": str(r["folder"]), "started_at": r["job"]["started_at"], "memory_seconds": r["job"]["live_memory_seconds"] + r["job"]["process_memory_seconds"]}
+
+    def stop(self, run: str) -> dict:
+        """Asks the collector to end. It takes its staging folder off the hosts first, which closing its window would not."""
+        r = self._live.get(run)
+        if r and self.state(run)["state"] in OPEN:
+            if r["job"]["capture"]:
+                raise Refused("A memory image is being taken. Stopping in the middle could leave the tool's driver behind, so let it finish.")
+            (r["folder"] / "stop").write_text("", encoding="utf-8")
+        return self.state(run)
+
+    @staticmethod
+    def _packages(folder: Path) -> dict[str, str]:
+        """The packages of a run by the name that each machine gives itself."""
+        out: dict[str, str] = {}
+        try:
+            for p in sorted(folder.iterdir()):
+                meta = _json(p / "manifest.json").get("host") if p.is_dir() else None
+                if isinstance(meta, dict) and meta.get("computer"):
+                    out.setdefault(str(meta["computer"]).split(".")[0].lower(), p.name)
+        except OSError:
+            pass
+        return out
+
+    def _each(self, folder: Path, job: dict, state: str) -> list[dict]:
+        """How it went for each host. One without a package is never silently missing."""
+        have = self._packages(folder) if state not in ("starting", "account") else {}
+        try:
+            log = (folder / "run.log").read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            log = []
+        out = []
+        for h in job["hosts"]:
+            if name := have.get(h["host"].split(".")[0].lower()):
+                out.append({**h, "state": "done", "detail": name})
+                continue
+            named = [x for x in log if x.startswith(("WARNING", "ERROR")) and (h["computer"] in x or re.search(rf"(?<![\w.-]){re.escape(h['host'])}(?![\w-])", x))]
+            why = named[0].split(":", 1)[1].strip() if named else ""
+            out.append({**h, "state": state if state in OPEN else "failed", "detail": why or ("" if state in OPEN else "No package came from it.")})
+        return out
 
     @staticmethod
     def _wrong(folder: Path, name: str, job: dict) -> str:
@@ -198,8 +299,11 @@ class Runs:
             return None
         folder = self.out / run
         job, s = _json(folder / "job.json"), _json(folder / "state.json")
-        name = str(s.get("detail") or "")
-        if s.get("state") != "done" or job.get("host") != host or case_id is not None and job.get("case_id") != case_id or not name or Path(name).name != name or self._wrong(folder, name, job):
+        hosts = [h.get("host") for h in job["hosts"] if isinstance(h, dict)] if isinstance(job.get("hosts"), list) else [job.get("host")]
+        name = str(s.get("detail") or "") if len(hosts) == 1 else self._packages(folder).get(host.split(".")[0].lower(), "")
+        if len(hosts) > 1:
+            job = {**job, "host": host}
+        if s.get("state") != "done" or host not in hosts or case_id is not None and job.get("case_id") != case_id or not name or Path(name).name != name or self._wrong(folder, name, job):
             return None
         return folder / name
 
@@ -213,7 +317,7 @@ class Runs:
         for p in folders:
             job, s = _json(p / "job.json"), _json(p / "state.json")
             if job:
-                out.append({"id": p.name, "host": str(job.get("host") or ""), "case_id": str(job.get("case_id") or ""), "started_at": str(job.get("started_at") or ""), "folder": str(p.resolve()),
+                out.append({"id": p.name, "host": ", ".join(str(h.get("host")) for h in job["hosts"]) if isinstance(job.get("hosts"), list) else str(job.get("host") or ""), "case_id": str(job.get("case_id") or ""), "started_at": str(job.get("started_at") or ""), "folder": str(p.resolve()),
                             "state": str(s.get("state")) if s.get("state") in ("done", "failed") else "not finished", "detail": str(s.get("detail") or "")})
         return out
 
@@ -226,6 +330,6 @@ class Runs:
             return []
         for p in folders:
             job = _json(p / "job.json")
-            if job.get("host") == host and job.get("case_id") == case_id and self.package(p.name, host):
+            if job.get("case_id") == case_id and self.package(p.name, host):
                 out.append({"id": p.name, "started_at": job.get("started_at", ""), "folder": str(p.resolve())})
         return out[:20]

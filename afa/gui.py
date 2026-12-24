@@ -714,15 +714,28 @@ def create_app(source: dict | None = None):
         if going and runs._live[going["id"]]["job"]["case_id"] != line["case_id"]:       # said, and not followed on this case's pages
             going = {"other_case": True, "host": going["host"]}
         return {"token": runs.token, "why_not": runs.why_not(), "target": line["target"], "here": runs.on_this_computer(line["host"]),
-                "finished": runs.finished(line["host"], line["case_id"]), "running": going}
+                "limits": collecting.NUMBERS, "finished": runs.finished(line["host"], line["case_id"]), "running": going}
 
     @app.post("/api/collect")
     def collect_start(request: Request, body: dict = Body(...)):
         gate.press(request, "Collecting")
-        try:
-            return runs.start(_view(request).asked_host(str(body.get("host", ""))), str(body.get("check", "")), body.get("ask_account") is not False)
+        view, more = _view(request), body.get("others") if isinstance(body.get("others"), list) else []
+        try:                    # each host is looked up and held against the exclusions by itself
+            return runs.start(view.asked_host(str(body.get("host", ""))), str(body.get("check", "")), body.get("ask_account") is not False, options=body.get("options"), capture=body.get("capture"),
+                              others=[view.asked_host(str(h)) for h in more[:collecting.MOST_HOSTS]])
         except collecting.Refused as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
+
+    @app.post("/api/collect/{run}/stop")
+    def collect_stop(request: Request, run: str):
+        gate.change(request, "Stopping")
+        try:
+            s = runs.stop(run)
+        except collecting.Refused as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
+        if not s:
+            raise HTTPException(status_code=404, detail="unknown collection")
+        return s
 
     @app.get("/api/collect/{run}")
     def collect_follow(request: Request, run: str):

@@ -6,13 +6,17 @@ Every release of the plan is built. Later runs pull, run the tests and end. What
 
 Newest entry first.
 
-## 2026-12-23, asked for by the owner: collecting memory from the console's own page
+## 2026-12-23, asked for by the owner: collecting memory at the push of a button
 
-- **A "Collect memory" box on each host's Memory page.** Tick the checks and where they are run, and copy the PowerShell line with that host's name and case ID in it. The console still contacts no machine.
-- **What it refuses:** a name with characters that do not belong in one, a machine the customer excluded or that cannot be told from one, and every machine of an engagement until somebody asked what must never be touched.
-- **Tests:** 45 new. The full suite, 2029 tests, passes with PowerShell 7.4 on Linux and a real browser, and none are skipped. The lines were read by PowerShell's own parser. They were not run against a Windows host.
+- **A "Collect memory" button on each host's Memory page.** The console starts the collector, Windows asks for the account in its own window, the page shows how far it is, and the result opens there by itself as that host's second collection. The first version only wrote a line to copy, and the owner turned that down.
+- **What guards it** is in `CLAUDE.md` and in `afa/collecting.py`: only the console's own page on the same computer, only hosts of the case, nothing the customer excluded, no password in the console.
+- **Found on real Windows only:** Windows PowerShell 5.1 does not know a script's own folder in a parameter's default, and started from PowerShell 7 it takes over module folders that it cannot use. Both would have broken the button. Both have a test now.
+- **Tests:** the Windows workflow has a new job that presses the button in a real browser for the real collector, on this computer and over WinRM.
 
-Known limit: two packages of one host in a case folder count as two hosts. The box says to open the new one by itself.
+Known limits:
+
+- The button brings one host at a time.
+- The new collection is not merged into the case: the attack path, the findings register and Ask rest on the first one. In a case folder, two packages of one host count as two hosts.
 
 ## 2026-12-23, asked for by the owner: getting around the console
 

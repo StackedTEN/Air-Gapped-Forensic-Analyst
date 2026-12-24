@@ -104,8 +104,8 @@ def main(package: str, pictures: str) -> int:
     check("over WinRM: it went over WinRM", p and p["method"] == "winrm")
 
     # 3. over WinRM with another account
-    user, word = "afa-ci-admin", "Aa1!" + secrets.token_urlsafe(18)
-    subprocess.run(["net", "user", user, word, "/add"], check=True, capture_output=True)
+    user, word = "afa-ci-admin", "Aa1!" + secrets.token_hex(5)       # `net user` asks a question above 14 characters
+    check("a second administrator for the check", subprocess.run(["net", "user", user, word, "/add"], check=False, capture_output=True).returncode == 0)
     try:
         subprocess.run(["net", "localgroup", "Administrators", user, "/add"], check=True, capture_output=True)
         os.environ["AFA_CI_WORD"] = word

@@ -1,10 +1,11 @@
-PHASE COMPLETE
-
-Every release of the plan is built. Later runs pull, run the tests and end. What is left needs the owner: the lab check, and a first try of the engagement commands (`owner-actions.md`).
-
 # Progress
 
-Newest entry first.
+Newest entry first. **Next: v3.2, item 1** (the map of every command and its page). v2.9 to v3.1 are built. What needs the owner is in `owner-actions.md`.
+
+## 2026-12-23, asked for by the owner: the plan goes on
+
+- **New in the plan:** v3.2 (the console runs the whole tool), v3.3 (any Windows host, several at once, and a second collection joins the case), v3.4 (Linux), v3.5 (ESXi and vCenter), v3.6 (macOS, and what comes from devices).
+- **The public demo** now plays a full simulated collection and has its own check. The plan says when to rebuild it.
 
 ## 2026-12-23, asked for by the owner: a console that looks finished
 

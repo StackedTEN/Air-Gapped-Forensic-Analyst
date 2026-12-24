@@ -6,6 +6,14 @@ Every release of the plan is built. Later runs pull, run the tests and end. What
 
 Newest entry first.
 
+## 2026-12-23, asked for by the owner: a console that looks finished
+
+- **Same colors, new layout.** Every color stays, and a test pins them. The case, its custody check and the clock stand in a strip under the bar, which frees the whole sidebar for the menu. The menu is in five groups instead of one list of 19 pages.
+- **Pages have a real title.** Only the one conclusion of a page is set large. Notes and warnings are in normal text, and code type is kept for times, paths and records.
+- **Numbers first:** the case, each host and the Memory page open with the figures that matter. The Memory page names its findings at the top and says when there is no memory evidence, so that zero never reads as clean.
+- **Fixed on the way:** Sysmon findings showed the engine's code words, because the page's labels named keys that no longer exist. Findings and leads had their colors swapped on two pages.
+- The pictures in the README are new. All 2086 tests pass with PowerShell and Chromium, and none is skipped.
+
 ## 2026-12-23, asked for by the owner: collecting memory at the push of a button
 
 - **A "Collect memory" button on each host's Memory page.** The console starts the collector, Windows asks for the account in its own window, the page shows how far it is, and the result opens there by itself as that host's second collection. The first version only wrote a line to copy, and the owner turned that down.

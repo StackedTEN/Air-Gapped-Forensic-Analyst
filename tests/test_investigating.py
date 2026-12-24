@@ -316,6 +316,7 @@ class TestThePages:
             page.click("#au-go")
             page.click("[data-stopauto]")
             page.wait_for_selector("#au-again", timeout=120000)                                # stopped: the form is back with what was typed
+            assert page.evaluate("Math.max(...[...document.querySelectorAll('#au-run td')].map(x=>x.getBoundingClientRect().right),0)<=innerWidth")   # the reasons are on the screen
             assert "topped" in page.inner_text("#au-run") and page.input_value("#au-by") == "A. Analyst"
             page.click("#au-again>summary")
             page.click("#au-go")

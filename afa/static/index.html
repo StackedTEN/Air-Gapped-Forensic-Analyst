@@ -386,7 +386,8 @@
   .line{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-size:13.5px} .line:last-child{border-bottom:none}
   .line .w{flex:1 1 260px;min-width:0;overflow-wrap:anywhere} .line .w small{display:block;color:var(--muted);font-size:12.5px;line-height:1.5}
   #stale{position:sticky;top:56px;z-index:28;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:11px 40px;background:var(--med-bg);color:var(--med-fg);border-bottom:1px solid var(--line);font-size:13.5px;font-weight:600;backdrop-filter:blur(8px)} #stale[hidden]{display:none}
-  @media(max-width:820px){#stale{padding:11px 22px} .panel{padding:15px 16px}}
+  @media(max-width:820px){#stale{padding:11px 22px} .panel{padding:15px 16px}
+    main #au-run table{min-width:0} #au-run thead{display:none} #au-run tbody,#au-run tr,#au-run td{display:block} #au-run tr{padding:9px 0;border-bottom:1px solid var(--line)} #au-run td{padding:2px 0;border:0}}
 </style>
 </head>
 <body>
@@ -1183,7 +1184,7 @@ function autoView(r){
   const going=OPENRUN.includes(r.state), hunt=r.kind==="hunt", h=r.hunt, collected=r.rounds.flatMap(x=>x.added).concat(r.first.got), last=r.rounds[r.rounds.length-1];
   const now=r.state==="starting"?"Starting in a window of its own":r.state==="account"?"Windows is asking for the account":going?r.now.text:r.state==="failed"?(hunt?"The hunt ended early":"The investigation ended early"):hunt?"The hunt is done":"The investigation is done";
   const hint=r.state==="account"?"Type it into the window that Windows opened. If you do not see it, it is behind this one.":going?(r.now.hosts.length?listed(r.now.hosts,12):"Keep the window of the run open. You can use the other pages meanwhile."):r.detail;
-  const why=(t,l)=>l.length?`<details class="byhand"><summary>${t} (${l.length})</summary><table><thead><tr><th>Machine</th><th>Why</th></tr></thead><tbody>${l.map(x=>`<tr><td><b>${esc(x.host)}</b></td><td class="long">${esc(x.reason)}${x.wanted?` It came up because: ${esc(x.wanted)}`:""}</td></tr>`).join("")}</tbody></table></details>`:"";
+  const why=(t,l)=>l.length?`<details class="byhand"><summary>${t} (${l.length})</summary><table><thead><tr><th>Machine</th><th>Why</th></tr></thead><tbody>${l.map(x=>`<tr><td><b>${esc(x.host)}</b></td><td class="long">${esc(x.reason)}${x.wanted?`${/[.!?]$/.test(x.reason)?"":"."} It came up because: ${esc(x.wanted)}`:""}</td></tr>`).join("")}</tbody></table></details>`:"";
   const rows=[...(h?[["Hunt",`${plural(h.asked,"machine")} asked, ${h.got} brought a package`,h.leads?`${plural(h.leads,"lead")}${h.followed.length?`. Followed on ${listed(h.followed.map(x=>x.host),6)}`:""}`:going&&["hunt","compare"].includes(r.now.step)?"Not compared yet":"No lead"]]:[]),
     ...(r.first.asked.length?[["First machine",listed(r.first.asked,6),r.first.got.length?`Collected: ${listed(r.first.got,6)}`:going?"On its way":"No package came back"]]:[]),
     ...r.rounds.map(x=>[`Round ${x.round}`,`${plural(x.indicators,"indicator")}, ${x.new_indicators} of them new. ${x.checked?`${plural(x.checked,"machine")} checked for them`:"No further machine to check"}`,

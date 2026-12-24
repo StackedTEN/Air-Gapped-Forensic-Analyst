@@ -37,7 +37,7 @@ def _plain(v) -> str:
 
 
 def _rows(v) -> list[dict]:
-    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else [v] if isinstance(v, dict) and v else []
 
 
 def _beginning(c: dict) -> tuple:

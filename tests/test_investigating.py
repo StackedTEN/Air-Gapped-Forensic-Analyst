@@ -1,0 +1,217 @@
+"""One press, and the machines are picked, collected and analyzed by themselves (plan, v3.3, items 1 to 3)."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from test_sweep import FAKE, PWSH, needs_pwsh
+
+from afa import engagement as eng
+from afa import investigating, opening
+from afa.collecting import Refused
+from afa.complete import judge
+from afa.correlate import open_case
+from afa.gui import create_app
+from afa.investigating import Investigations, asked, entries
+
+ROOT = Path(__file__).resolve().parent.parent
+CASE, FLEET = ROOT / "examples/sample-case", ROOT / "examples/sample-fleet"
+OK = {"kind": "investigate", "first": "host", "host": "web-01", "scope": "web-01, db-02\ndc-01", "exclude": "hmi-*", "by": "A. Analyst"}
+
+
+@pytest.fixture(autouse=True)
+def own_memory(tmp_path, monkeypatch):
+    monkeypatch.setenv("AFA_STATE_DIR", str(tmp_path / "state"))
+
+
+def launcher(tmp_path, hits="", stop=False, case=CASE):
+    """The real runner and the real loop, with the sweep's stand-in for the collector."""
+    fake = tmp_path / "fake.ps1"
+    fake.write_text(FAKE, encoding="utf-8")
+    env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_CASE": str(case), "FAKE_FLEET": str(FLEET), "FAKE_HITS": hits, "FAKE_STOP": "1" if stop else ""}
+    return lambda job, elevated: subprocess.Popen([PWSH, "-NoProfile", "-NonInteractive", "-File", str(ROOT / "collector/Invoke-AfaInvestigateRun.ps1"), "-Job", str(job), "-Collector", str(fake)], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def wait(inv, run, limit=240):
+    until = time.monotonic() + limit
+    while (s := inv.state(run))["state"] in ("starting", "account", "running") and time.monotonic() < until:
+        time.sleep(0.2)
+    return s
+
+
+class TestWhatWasAsked:
+    def test_nothing_starts_without_a_scope_and_an_answer_about_what_to_leave_alone(self):
+        for change, words in (({"scope": ""}, "in scope"), ({"exclude": ""}, "never be touched"), ({"kind": "x"}, "investigate or to hunt"), ({"host": ""}, "first machine"), ({"first": "case"}, "No case is open"),
+                              ({"first": "indicators"}, "at least one indicator"), ({"by": " "}, "who you are"), ({"domain": "corp"}, "full name"), ({"max_hosts": 0}, "max hosts"), ({"days": "7"}, "days"), ({"host": "10.0.0.0/24"}, "a name or an address"),
+                              ({"case_id": "../x"}, "case number"), ({"memory": "all"}, "memory")):
+            with pytest.raises(Refused, match=words):
+                asked({**OK, **change})
+        assert asked({**OK, "exclude": "", "nothing_excluded": True})["exclude"] == []
+
+    def test_an_entry_that_fences_nothing_is_refused_by_name(self):
+        for x in ("10.0.4.*", "10.0.4.40-60", "$(calc)", "a;b|c", "10.0.0.0/33"):
+            with pytest.raises(Refused):
+                entries(x, "Never touch", True)
+        with pytest.raises(Refused, match="only where machines are left out"):
+            entries("web-*", "The scope")
+        with pytest.raises(Refused, match="1,024"):
+            entries("10.0.0.0/16", "The scope")
+        assert entries("OU=Servers,DC=corp,DC=example\ndb-02, 10.0.4.0/24 # the lab", "The scope") == ["OU=Servers,DC=corp,DC=example", "db-02", "10.0.4.0/24"]
+
+    def test_the_engagements_own_answer_counts_and_not_the_pages(self):
+        s = {"exclude": ["hmi-*"], "domain": "", "case_id": "IR-1"}
+        want = asked({**OK, "exclude": "", "nothing_excluded": True, "case_id": "OTHER"}, s)
+        assert want["exclude"] == ["hmi-*"] and want["case_id"] == "IR-1"
+        with pytest.raises(Refused, match="page Questions"):
+            asked(OK, {**s, "exclude": eng.UNKNOWN})
+
+
+class TestStartAndFollow:
+    def test_it_says_why_it_cannot_start(self, tmp_path):
+        inv = Investigations(tmp_path, True)
+        if sys.platform != "win32":
+            assert "Windows workstation" in inv.why_not()
+        with pytest.raises(Refused, match="view-only"):
+            Investigations(tmp_path, False).start(asked(OK))
+
+    def test_the_window_that_was_closed_and_the_one_that_never_came(self, tmp_path):
+        class Gone:
+            def poll(self): return 0
+        inv = Investigations(tmp_path, start=lambda j, e: Gone(), ready=lambda: "")
+        s = inv.start(asked(OK), "A. Analyst")
+        assert s["state"] == "failed" and "window was closed" in s["detail"] and not s["can_open"]
+        with pytest.raises(Refused, match="busy"):
+            Investigations(tmp_path, start=lambda j, e: Gone(), ready=lambda: "", busy=lambda: "busy").start(asked(OK))
+
+    def test_going_on_from_a_case_copies_it_and_leaves_it_alone(self, tmp_path):
+        inv = Investigations(tmp_path / "out", start=lambda j, e: None, ready=lambda: "")
+        s = inv.start(asked({**OK, "first": "case"}, None, True), "A. Analyst", [str(CASE / "web-01"), str(CASE / "db-02")])
+        job = json.loads((Path(s["folder"]) / "job.json").read_text(encoding="utf-8"))
+        assert s["packages"] == 2 and job["copied"] == ["web-01", "db-02"] and inv.new_packages(s["id"]) == []
+        with pytest.raises(Refused, match="still running"):
+            inv.start(asked(OK))
+        assert inv._folder("../x") is None and inv.state("investigate-20260101-000000-zzzzzz") == {}
+
+    def test_a_password_has_no_place_in_the_job(self, tmp_path):
+        inv = Investigations(tmp_path, start=lambda j, e: None, ready=lambda: "")
+        s = inv.start(asked({**OK, "password": "x-secret", "credential": "x-secret"}), "A. Analyst")
+        assert "x-secret" not in (Path(s["folder"]) / "job.json").read_text(encoding="utf-8")
+
+
+@needs_pwsh
+class TestAWholeInvestigation:
+    def desk(self, tmp_path, **how):
+        inv = Investigations(tmp_path / "out", start=launcher(tmp_path, **how), ready=lambda: "")
+        c = TestClient(create_app({"start": True, "out": tmp_path / "out", "investigations": inv}), base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
+        c.headers["X-AFA-Token"] = c.get("/api/investigate").json()["token"]
+        return inv, c
+
+    def finish(self, c, r):
+        r = r.json()
+        until = time.monotonic() + 240
+        while r.get("state") == "running" and time.monotonic() < until:
+            time.sleep(0.1)
+            r = c.get("/api/work/" + r["id"]).json()
+        return r
+
+    def test_from_a_name_to_a_written_report(self, tmp_path):
+        inv, c = self.desk(tmp_path)
+        assert c.get("/api/investigate").json()["case"] is None
+        r = c.post("/api/investigate", json={**OK, "ask_account": False, "case_id": "IR-7"})
+        assert r.status_code == 200, r.text
+        s = wait(inv, r.json()["id"])
+        assert s["state"] == "done", s
+        assert s["first"] == {"asked": ["web-01"], "got": ["web-01"]} and s["packages"] == 3 and {h for x in s["rounds"] for h in x["added"]} == {"db-02", "dc-01"}
+        assert any("named by WEB-01" in x["reason"] or "light check" in x["reason"] for x in s["rounds"][0]["collect"]) and s["complete"]["of"] == 8 and s["can_open"]
+        got = self.finish(c, c.post(f"/api/investigate/{s['id']}/open", json={}))
+        assert got["state"] == "done", got
+        assert c.get("/api/mode").json()["engagement"] is True and c.get("/api/campaign").json()["entry_host"] == "WEB-01"
+        home = Path(s["folder"]) / "IR-7"
+        for name in ("report.docx", "report.pdf", "readout.pdf", "results/campaign.html", "results/sweep.html", "block-list"):
+            assert (home / name).exists(), name
+        reg = c.get("/api/evidence").json()
+        assert reg["register"]["ok"] and reg["register"]["count"] and not reg["unrecorded"] and reg["register"]["rows"][0]["recorded_by"] == "A. Analyst"
+        assert eng.scope(home)["answers"]["exclude"]["value"] == ["hmi-*"]                          # what must not be touched stays with the case
+        said = {q["id"]: q for q in c.get("/api/complete").json()["questions"]}
+        assert said["searched"]["state"] == "yes" and "outside the scope" in " ".join(said["named"]["because"])
+        before = (home / "report.pdf").stat().st_mtime_ns
+        assert self.finish(c, c.post(f"/api/investigate/{s['id']}/open", json={}))["state"] == "done" and (home / "report.pdf").stat().st_mtime_ns == before
+        again = Investigations(tmp_path / "out")                                                      # another start of the console finds it
+        assert again.earlier()[0]["id"] == s["id"] and again.earlier()[0]["can_open"] and again.record_for([str(home.parent / "packages" / "web-01")])["finished_at"]
+
+    def test_stop(self, tmp_path):
+        inv, c = self.desk(tmp_path, stop=True)
+        s = wait(inv, c.post("/api/investigate", json={**OK, "ask_account": False}).json()["id"])
+        assert s["state"] == "done" and s["stopped"] == "the operator stopped it" and s["packages"] == 1 and s["can_open"]
+        assert (tmp_path / "log").read_text().split() == ["collect20000", "web-01"]
+
+    def test_a_hunt_that_goes_on_by_itself(self, tmp_path):
+        inv, c = self.desk(tmp_path, case=FLEET)
+        names = ",".join(sorted(p.name for p in FLEET.iterdir() if p.is_dir()))
+        s = wait(inv, c.post("/api/investigate", json={"kind": "hunt", "scope": names, "nothing_excluded": True, "follow": True, "by": "A. Analyst", "ask_account": False}).json()["id"])
+        assert s["state"] == "done" and s["hunt"]["got"] == 8 and s["hunt"]["leads"] >= 8 and s["can_open_hunt"] and s["can_open"], s
+        assert "APP-15" in {h["host"] for h in s["hunt"]["followed"]} and s["first"]["got"]
+        assert self.finish(c, c.post(f"/api/investigate/{s['id']}/open", json={"hunt": True}))["state"] == "done"
+        assert len(c.get("/api/mode").json()["hosts"]) == 8
+
+    def test_what_comes_back_joins_the_open_engagement(self, tmp_path):
+        inv, c = self.desk(tmp_path)
+        home = tmp_path / "IR-9"
+        eng.start(home, "IR-9")
+        self.finish(c, c.post("/api/open", json={"path": str(home)}))
+        assert "page Questions" in c.post("/api/investigate", json=OK).json()["detail"]
+        eng.answer(home, {"exclude": "dc-01"})
+        s = wait(inv, c.post("/api/investigate", json={**OK, "ask_account": False}).json()["id"])
+        assert "dc-01" not in (tmp_path / "log").read_text() and s["case_id"] == "IR-9" and s["packages"] == 2           # the engagement's answer counts, not the page's
+        got = self.finish(c, c.post(f"/api/investigate/{s['id']}/open", json={}))
+        assert got["state"] == "done" and got["result"]["added"] == 2, got
+        assert c.get("/api/mode").json()["hosts"] == ["DB-02", "WEB-01"] and len(json.loads((home / "sources.json").read_text())["packages"]) == 2
+
+
+class TestWhoMayPress:
+    def test_only_this_page_on_this_computer(self, tmp_path):
+        c = TestClient(create_app({"start": True, "out": tmp_path}), base_url="http://127.0.0.1", client=("127.0.0.1", 5000))
+        assert c.post("/api/investigate", json=OK).status_code == 403
+        far = TestClient(create_app({"start": True, "out": tmp_path}), base_url="http://127.0.0.1", client=("10.0.0.9", 5000))
+        assert far.get("/api/investigate").status_code == 403
+        c.headers["X-AFA-Token"] = c.get("/api/investigate").json()["token"]
+        assert c.post("/api/investigate/investigate-20260101-000000-abcdef/stop").status_code == 404
+        if sys.platform != "win32":
+            assert "Windows" in c.post("/api/investigate", json=OK).json()["detail"]
+
+
+class TestIsTheTimelineComplete:
+    def said(self, run=None, case=CASE):
+        r = judge(open_case(str(case)), run)
+        return r, {q["id"]: q for q in r["questions"]}
+
+    def test_the_sample_case_says_what_it_lacks(self):
+        r, q = self.said()
+        assert not r["complete"] and q["beginning"]["state"] == q["reach"]["state"] == q["clocks"]["state"] == "yes"
+        assert q["named"]["state"] == "no" and "fs-03" in q["named"]["because"][0] and "log was cleared" in q["erased"]["because"][0]
+        assert q["over"]["state"] == "no" and q["answered"]["state"] == q["searched"]["state"] == "unsure"
+
+    def test_a_silent_machine_a_limit_and_a_run_cut_off_are_never_a_yes(self):
+        done = {"finished_at": "x", "stopped": "round 2 names no further host that can be collected", "rounds": [{"indicators": 5}], "scope": {"hosts": 9}}
+        assert {k: v["state"] for k, v in self.said(done)[1].items() if k in ("answered", "searched")} == {"answered": "yes", "searched": "yes"}
+        assert self.said({**done, "not_answering": {"host": "off-9", "reason": "no answer"}})[1]["answered"]["state"] == "no"       # a list of one, written as the one
+        q = self.said({**done, "not_answering": [{"host": "off-9", "reason": "no answer"}], "stopped": "the limit of 3 collected host(s) was reached"})[1]
+        assert q["answered"]["state"] == "no" and "off-9: no answer." in q["answered"]["because"] and q["searched"]["state"] == "no"
+        assert self.said({**done, "finished_at": ""} | {"stopped": ""})[1]["searched"]["state"] == "no"
+
+    def test_a_log_that_begins_after_the_attack(self, tmp_path):
+        case = open_case(str(CASE))
+        for r in case.evidence["DB-02"].coverage["events"]:
+            if r["event_id"] == 4688:
+                r.update(complete=False, complete_since="2026-05-02T09:45:00Z", first_of_combination=3)
+        r = {q["id"]: q for q in judge(case)["questions"]}["reach"]
+        assert r["state"] == "no" and "started programs are whole only back to 2026-05-02T09:45:00Z" in r["because"][0] and "with more days" in r["next"][0]
+        for r in case.evidence["DB-02"].coverage["events"]:
+            r["oldest_read"] = "2026-05-02T09:45:00Z"
+        assert "a new collection cannot bring more" in " ".join({q["id"]: q for q in judge(case)["questions"]}["reach"]["next"])

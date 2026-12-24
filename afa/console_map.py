@@ -35,6 +35,7 @@ MAP: list[tuple[str, str, str, str]] = [
     ("linux", "c_linux", "yes", ""),
     ("vcenter", "c_vcenter", "yes", ""),
     ("sweep", "c_sweep", "yes", ""),
+    ("complete", "c_complete", "yes", ""),
     ("checks", "c_checks", "yes", ""),
     ("intake", "s_add", "yes", ""),
     ("register-verify", "s_add", "yes", ""),

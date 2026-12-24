@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from afa import adding, usbkit  # noqa: E402
 from afa import engagement as eng  # noqa: E402
 
-QUICK = {"days": 1, "file_scan_seconds": 0, "journal_seconds": 0, "no_raw_logs": True}
+QUICK = {"days": 1, "file_scan_seconds": 0, "journal_seconds": 0}
 for exclude, code in (("med-*, 10.99.0.0/24", 0), (os.environ["COMPUTERNAME"], 3)):
     t = Path(tempfile.mkdtemp()) / "a drive (with) spaces & more"
     t.mkdir()

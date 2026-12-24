@@ -20,7 +20,7 @@ from . import adding
 from . import engagement as eng
 from .collecting import CHECKS, COLLECTOR, Refused, chosen
 from .opening import _folder, _is_package
-from .package import verify_package
+from .package import load_package, verify_package
 
 SCRIPTS = ("Invoke-AfaCollect.ps1", "Invoke-AfaUsbRun.ps1", "AfaLiveMemory.ps1", "AfaProcessMemory.ps1", "AfaSweepCheck.ps1", "AfaMemoryCapture.ps1")
 START = "Collect-this-computer.cmd"
@@ -207,10 +207,12 @@ def take(engagement, spec: dict, path: str, by: str, say=lambda text="": None, h
     for p in fresh:                     # one damaged package never holds the others back
         say(f"Copying {p['host']} from the drive")
         try:
-            left += _copy(Path(path) / "collections" / p["name"], home)
-        except (ValueError, OSError) as exc:
-            left.append(f"{p['name']}: {exc}")
+            extra = _copy(Path(path) / "collections" / p["name"], home)
+            load_package(home / p["name"])
+        except Exception as exc:        # whatever a damaged or made-up package leads to
+            left.append(f"{p['name']}: {exc if isinstance(exc, (ValueError, OSError)) else type(exc).__name__}")
             continue
+        left += extra
         copied.append(str(home / p["name"]))
         taken.append(p["host"])
     if not copied:

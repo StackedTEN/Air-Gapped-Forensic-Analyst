@@ -26,7 +26,7 @@ We can bring or send you a USB drive that holds everything. On each machine: put
 Without such a drive, run it from a share, in a PowerShell window started as administrator. Copy the whole `collector` folder, not only one file. We give you the exact line with your case number. It looks like this:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File E:\collector\Invoke-AfaCollect.ps1 -CaseId <case number> -Days 30 -OutputPath E:\afa-collections
+powershell -ExecutionPolicy Bypass -File \\<server>\<share>\collector\Invoke-AfaCollect.ps1 -CaseId <case number> -Days 30 -OutputPath \\<server>\<share>\afa-collections
 ```
 
 Then send us the `.zip` file it wrote.

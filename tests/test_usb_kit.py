@@ -95,9 +95,18 @@ class TestOnTheComputer:
         assert r.returncode == 3 and "STOP" in r.stdout and not (tmp_path / "collections").exists(), r.stdout + r.stderr
 
     def test_the_others_are_collected_with_what_was_chosen(self, tmp_path):
-        r = self.go(tmp_path, ["med-*", "10.0.9.0/24", "web-2", "*.plant.example", "med-*.corp.example", "10.0.12.0/22"], ["web-1", "web-1.corp.example"], ["10.0.4.7", "10.0.11.255", "::1"])
+        r = self.go(tmp_path, ["med-*", "10.0.9.0/24", "web-2", "*.plant.example", "med-*.corp.example", "web-1.other.example", "10.0.12.0/22"], ["web-1", "web-1.corp.example"], ["10.0.4.7", "10.0.11.255", "::1"])
         assert r.returncode == 0, r.stdout + r.stderr
         assert (tmp_path / "collections" / "one" / "manifest.json").read_text(encoding="utf-8-sig").strip() == "IR-1 5 True False"
+
+    @pytest.mark.parametrize("culture", ["tr-TR", "az-Latn-AZ"])
+    def test_a_turkish_windows_knows_its_name(self, tmp_path, culture):
+        text = RUN.read_text(encoding="utf-8")
+        text = text[text.index("function Get-MyNames"):text.index("\ntry {\n$kit")]
+        probe = tmp_path / "probe.ps1"
+        probe.write_text(f"[System.Threading.Thread]::CurrentThread.CurrentCulture = '{culture}'\n{text}\n\"[$(Get-Exclusion @('MEDIC-1') @('MEDIC-1'.ToLowerInvariant()) @('10.1.1.1') $true)]\"\n", encoding="utf-8")
+        assert "medic-1 is meant by MEDIC-1" in subprocess.run([PS, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(probe)], capture_output=True, text=True, timeout=60).stdout
+        assert ".ToLower()" not in text
 
     def test_a_drive_without_the_list_collects_nothing(self, tmp_path):
         r = self.go(tmp_path, None, ["web-1"], [])
@@ -146,6 +155,17 @@ class TestTaking:
         assert len(got["taken"]) == 1 and any("does not pass" in x for x in got["left"]) and any("notes.txt" in x for x in got["left"])
         assert not (tmp_path / "ir-collections" / good.name / "notes.txt").exists()
         assert [p["state"] for p in usbkit.status(ir)["kits"][0]["packages"] if p["name"] == good.name] == ["taken"]
+
+    def test_one_that_cannot_be_read_does_not_either(self, ir, tmp_path):
+        import hashlib
+        kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
+        bad, good = collected(kit), collected(kit, "db-02")
+        (bad / "events.json").write_text("[{")
+        m = json.loads((bad / "manifest.json").read_text(encoding="utf-8-sig"))
+        next(f for f in m["files"] if f["name"] == "events.json")["sha256"] = hashlib.sha256(b"[{").hexdigest()
+        (bad / "manifest.json").write_text(json.dumps(m))
+        got = usbkit.take(ir, {}, str(kit), "A")
+        assert len(got["taken"]) == 1 and any(x.startswith(bad.name) for x in got["left"]) and adding.paths_of(adding.sources_of(ir)) == [str(tmp_path / "ir-collections" / good.name)]
 
     def test_a_link_brings_nothing_along(self, ir, tmp_path):
         kit, own = usbkit.write(ir, tmp_path / "usb", "map", {}, "A"), tmp_path / "own"

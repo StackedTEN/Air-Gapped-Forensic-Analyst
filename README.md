@@ -635,6 +635,10 @@ Next, in this order:
 - **v3.4, Linux hosts** over SSH with a read-only collector of our own, the memory checks included.
 - **v3.5, ESXi and vCenter**, and **v3.6, macOS**.
 
+Built for v3.3 so far:
+
+- **A USB drive for computers without a way in.** A page of the engagement writes it, one double click on each computer collects, and the same page takes what came back into the case. It stops on a computer that the customer excluded, or where that cannot be told. [Field guide](docs/field-guides/v3.3.md).
+
 Shipped in v3.2, the console runs the whole tool:
 
 - **No command line needed.** AFA starts with a double click, opens or begins a case, takes evidence into it, and goes through every step of an engagement up to the signed report. What each command does has its page, and the page and the command write the same files. `afa/console_map.py` lists them, with the few that only make sense in a terminal and the two where a model can write the text only from the command line.

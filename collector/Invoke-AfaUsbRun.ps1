@@ -24,10 +24,15 @@ function Get-MyNames {
   try { $p = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties(); if ($p.DomainName) { $own += "$($p.HostName).$($p.DomainName)" } } catch { }
   $cs = Get-CimInstance Win32_ComputerSystem      # when the domain cannot be read, the run stops: *.plant.example may mean this one
   if ($cs.PartOfDomain) { $own += "$($cs.Name).$($cs.Domain)" }
-  return @($own | Where-Object { $_ } | ForEach-Object { $_.ToLower() } | Select-Object -Unique)
+  return @($own | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique)
 }
 function Get-MyAddresses {
   return @([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | ForEach-Object { $_.GetIPProperties().UnicastAddresses } | ForEach-Object { ("$($_.Address)" -split '%')[0] } | Select-Object -Unique)
+}
+# Does a connection that is up and leads somewhere say where this computer stands? The switch of a virtual machine does not.
+function Test-Placed {
+  return [bool]@([System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { "$($_.OperationalStatus)" -eq 'Up' } | ForEach-Object { $_.GetIPProperties() } |
+    Where-Object { @($_.GatewayAddresses | Where-Object { "$($_.Address)" -notmatch '^(0\.0\.0\.0|::)$' }).Count -and @($_.UnicastAddresses | Where-Object { Test-Telling (("$($_.Address)" -split '%')[0]) }).Count }).Count
 }
 function Get-Short([string]$name) { return ($name -split '\.')[0] }
 # An address that says where this computer stands. A computer that was cut off has none left.
@@ -37,10 +42,9 @@ function Test-Telling([string]$text) {
 }
 
 # Why this computer is on the customer's list, or ''. A rule nobody can read stops the run: it may have been meant for this one.
-function Get-Exclusion([string[]]$rules, [string[]]$names, [string[]]$addresses) {
-  $placed = @($addresses | Where-Object { Test-Telling $_ }).Count
+function Get-Exclusion([string[]]$rules, [string[]]$names, [string[]]$addresses, [bool]$placed) {
   foreach ($rule in $rules) {
-    $x = "$rule".Trim().TrimEnd('.').ToLower()
+    $x = "$rule".Trim().TrimEnd('.').ToLowerInvariant()
     if (-not $x) { continue }
     $ip, $bits = $x -split '/', 2
     $net = $null
@@ -49,7 +53,6 @@ function Get-Exclusion([string[]]$rules, [string[]]$names, [string[]]$addresses)
       if ($null -eq $bits) { $bits = $most }
       if ("$bits" -notmatch '^\d{1,3}$' -or [int]$bits -gt $most) { return "$rule cannot be read, and it may mean this computer" }
       if ($net.IsIPv4MappedToIPv6) { $net = $net.MapToIPv4(); $nb = $net.GetAddressBytes(); $bits = [math]::Max([int]$bits - 96, 0) }
-      if (-not $placed) { return "it has no address on a network now, so it cannot be told whether $rule means it" }
       foreach ($a in $addresses) {
         $mine = $null
         if (-not [System.Net.IPAddress]::TryParse($a, [ref]$mine)) { continue }
@@ -64,6 +67,7 @@ function Get-Exclusion([string[]]$rules, [string[]]$names, [string[]]$addresses)
         }
         if ($same) { return "$a is in $rule" }
       }
+      if (-not $placed) { return "it has no connection that leads anywhere now, so it cannot be told whether $rule means it" }
       continue
     }
     if ($x -notmatch '^[a-z0-9_.*?-]+$') { return "$rule cannot be read, and it may mean this computer" }
@@ -72,8 +76,8 @@ function Get-Exclusion([string[]]$rules, [string[]]$names, [string[]]$addresses)
     foreach ($n in $names) {
       $short = $n -notmatch '\.'
       $hit = $n -like $x -or (Get-Short $n) -like $x
-      if (-not $wild) { $hit = $hit -or $n.EndsWith(".$x") -or ((Get-Short $x) -eq (Get-Short $n) -and ($short -or $x -notmatch '\.')) }
-      elseif ($short -and -not $domain -and $x -match '\.' -and $n.StartsWith(($x -split '[*?.]')[0])) { return "it is in no domain, so it cannot be told whether $rule means it" }
+      if (-not $wild) { $hit = $hit -or $n.EndsWith(".$x", [System.StringComparison]::Ordinal) -or ((Get-Short $x) -eq (Get-Short $n) -and (($short -and -not $domain) -or $x -notmatch '\.')) }
+      elseif ($short -and -not $domain -and $x -match '\.' -and $n.StartsWith(($x -split '[*?.]')[0], [System.StringComparison]::Ordinal)) { return "it is in no domain, so it cannot be told whether $rule means it" }
       if ($hit) { return "$n is meant by $rule" }
     }
   }
@@ -84,10 +88,10 @@ try {
 $kit = Split-Path -Parent (Resolve-Path -LiteralPath $Settings).ProviderPath
 $s = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $Settings).ProviderPath) | ConvertFrom-Json
 if (-not $Names) { $Names = Get-MyNames }
-if (-not $PSBoundParameters.ContainsKey('Addresses')) { $Addresses = Get-MyAddresses }
-$Names = @($Names | ForEach-Object { $_.ToLower() })
+if ($PSBoundParameters.ContainsKey('Addresses')) { $placed = [bool]@($Addresses | Where-Object { Test-Telling $_ }).Count } else { $Addresses = Get-MyAddresses; $placed = Test-Placed }
+$Names = @($Names | ForEach-Object { $_.ToLowerInvariant() })
 if ($null -eq $s.exclude) { throw 'settings.json does not say what must never be touched, so nothing is collected. Write the drive again from the console' }
-$why = Get-Exclusion @($s.exclude) $Names $Addresses
+$why = Get-Exclusion @($s.exclude) $Names $Addresses $placed
 if ($why) {
   Write-Host ''
   Write-Host "  STOP. This computer is, or may be, one that the customer said must not be touched: $why." -ForegroundColor Red
@@ -101,7 +105,9 @@ $give = @{ CaseId = "$($s.case_id)"; OutputPath = $out; CollectionProfile = "$($
 foreach ($k in @{ no_lsass_read = 'NoLsassRead'; hash_all = 'HashAll'; no_raw_logs = 'NoRawLogs' }.GetEnumerator()) { if ($s.($k.Key) -eq $true) { $give[$k.Value] = $true } }
 Write-Host "  Collecting from $($Names[0]) for case $($s.case_id). It only reads. Leave this window open and the drive in place."
 $before = @(Get-ChildItem -LiteralPath $out -Directory | ForEach-Object { $_.Name })
+$ErrorActionPreference = 'Continue'          # the collector is written for it: one unreadable thing is noted there and the rest goes on
 & $Collector @give
+$ErrorActionPreference = 'Stop'
 $made = @(Get-ChildItem -LiteralPath $out -Directory | Where-Object { $before -notcontains $_.Name -and (Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json')) })
 Write-Host ''
 if (-not $made.Count) { Write-Host '  NOTHING WAS COLLECTED. The lines above say why.' -ForegroundColor Red; exit 1 }

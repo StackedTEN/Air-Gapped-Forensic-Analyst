@@ -294,6 +294,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 - With an engagement its answer about what must never be touched counts, read again at each start, never what the page sends. Without one the page has to say it.
 - The password goes from Windows' own question to the collector. It is never in the job, a log or the browser.
 - Each list of machines, with a reason for each, is written before any of them is contacted. The page shows the same files.
+- What goes out as an indicator is narrower than what the analysis lists (`gather_case_indicators(pivot=True)`), and `hostcheck._ordinary` keeps common files, paths and accounts from collecting everybody. Never let an address, a domain, a hash or something a person gave become ordinary.
 - The loop never contacts the workstation it runs on. "This computer" as the first machine is collected locally.
 - The hunt's light packages (`run/hunt/packages`) and the case's own are never mixed: a light one lacks the raw logs.
 - `complete.py`: a question is `yes` only when the records say so. A machine that was silent, a limit, a stop and a run that was cut off are never a yes. A test covers each.

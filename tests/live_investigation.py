@@ -102,6 +102,9 @@ def main(other: str, pictures: str) -> int:
         if s["state"] != "done" or s["packages"] != 1:
             show(s["folder"])
         check("it ended by itself, with the first machine collected", s["state"] == "done" and s["first"]["got"] == [other] and s["packages"] == 1, json.dumps(s)[:2500])
+        found = (Path(s["folder"]) / "run/round-01/indicators.txt").read_text(encoding="utf-8", errors="replace").splitlines()
+        print("       what an ordinary machine gives to look for elsewhere:", len(found), *[f"\n         {x[:200]}" for x in found[:12]], flush=True)
+        check("an ordinary machine gives few indicators", len(found) < 60, str(len(found)))
         check("the silent machine is named and not called clean", any(x["host"] == "off-9" for x in s["not_answering"]), json.dumps(s["not_answering"]))
         home = Path(s["folder"]) / "CI-INV"
         check("its report is written", (home / "report.pdf").exists() and (home / "readout.docx").exists(), str(list(home.glob("*")))[:800])

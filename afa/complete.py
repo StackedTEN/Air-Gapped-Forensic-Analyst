@@ -128,6 +128,10 @@ def _searched(run: dict) -> tuple:
     stopped = _plain(run.get("stopped"))
     if "names no further host" in stopped or "added no host" in stopped:
         last = _rows(run.get("rounds"))[-1:]
+        weak = [str(r.get("host") or "?") for r in _rows(run.get("left")) if "many machines have" in str(r.get("reason"))]
+        if weak:
+            return "unsure", [f"{len(weak)} machine(s) show something that was looked for, and only things that many machines have, so they were not collected: {_some(weak)}.", "As ordinary counted: " + _some(f"{_plain(r.get('value'))} (on {r.get('hosts')} of {r.get('of')})" for r in _rows(run.get("ordinary"))) + "."], [
+                "Look at the list of what counted as ordinary. If one of these things is the attacker's, start again with it as an indicator: then it counts everywhere."]
         return "yes", [f"The last round looked for every indicator known by then and brought no new host ({stopped})."] + ([f"It looked for {last[0]['indicators']} indicator(s)."] if last and last[0].get("indicators") else []), []
     if not run.get("finished_at"):
         return "no", ["The investigation is still running, or it was cut off."], ["Let it finish, or start it again: it goes on from the packages that are there."]

@@ -237,6 +237,7 @@ foreach ($c in $ComputerName) {
   if ($c -like 'off-*') { $no += @{ target = $c; reason = 'no answer' }; continue }
   $dir = New-Item -ItemType Directory -Force -Path "$OutputPath/checks/SWEEP_$($c)_$([guid]::NewGuid().ToString('N'))"
   $hits = @(if ($env:FAKE_HITS -and ($env:FAKE_HITS -split ',') -contains $c) { @{ value = '203.0.113.45'; type = 'ipv4'; source = 'network connections'; row = @{ remote = 'x' } } })
+  if ($env:FAKE_COMMON -and $c -like $env:FAKE_COMMON) { $hits += @{ value = 'C:\Windows\Temp\setup.exe'; type = 'path'; source = 'named paths'; row = @{ path = 'C:\Windows\Temp\setup.exe' } } }
   $j = ConvertTo-Json -Depth 6 @{ host = @{ computer = $c.ToUpper() }; finished_at = '2026-05-03T00:00:00Z'; sources = @(@{ source = 'network connections'; state = 'read'; count = 1 }); hits = $hits; indicators = @() }
   [System.IO.File]::WriteAllText("$dir/sweep.json", $j)
   ConvertTo-Json -Depth 6 @{ kind = 'light check'; target = $c; files = @(@{ name = 'sweep.json'; sha256 = (Get-FileHash "$dir/sweep.json").Hash }) } | Set-Content "$dir/manifest.json"
@@ -246,7 +247,7 @@ ConvertTo-Json -Depth 6 @{ asked = $ComputerName; not_reached = $no; finished_at
 """
 
 
-def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False, stop=False, case=CASE):
+def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False, stop=False, case=CASE, common=""):
     import os
     import sys
     pk = tmp_path / "packages"
@@ -260,7 +261,7 @@ def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=Fals
         next(x for x in d["files"] if x["name"] == "events.json")["sha256"] = hashlib.sha256(f.read_bytes()).hexdigest().upper()
         m.write_text(json.dumps(d), encoding="utf-8")
     (tmp_path / "fake.ps1").write_text(FAKE.replace("if (-not $Sweep) {", "throw 'made to fail'; if (-not $Sweep) {") if broken else FAKE, encoding="utf-8")
-    env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_CASE": str(Path(case).resolve()), "FAKE_HITS": hits, "FAKE_FLEET": str((CASE.parent / "sample-fleet").resolve()), "FAKE_STOP": "1" if stop else ""}
+    env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_CASE": str(Path(case).resolve()), "FAKE_HITS": hits, "FAKE_FLEET": str((CASE.parent / "sample-fleet").resolve()), "FAKE_STOP": "1" if stop else "", "FAKE_COMMON": common}
     r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
                         f"& ./{LOOP} -Packages '{pk}' -OutputPath '{tmp_path}/run' -Collector '{tmp_path}/fake.ps1' -Python '{sys.executable}' -CaseId T {args}"],
                        capture_output=True, text=True, timeout=timeout, env=env)
@@ -342,6 +343,23 @@ class TestAnInvestigationOnItsOwn:
     def test_a_first_machine_that_is_silent_ends_it_with_the_reason(self, tmp_path):
         r, log, run = loop(tmp_path, "-StartWith app-7 -Scope app-7,db-02", start=())
         assert log == ["collect0 app-7"] and run["could_not_collect"][0]["host"] == "app-7" and "nothing to go on from" in run["stopped"], r.stdout + r.stderr
+
+    def test_what_many_machines_have_does_not_pull_them_all_in(self, tmp_path):
+        many = ",".join(f"app-{n}" for n in range(1, 13))
+        r, log, run = loop(tmp_path, f"-StartWith web-01 -Scope web-01,db-02,dc-01,{many}", start=(), common="app-*", hits="app-3")
+        assert r.returncode == 0, r.stdout + r.stderr
+        asked = {h for x in log if x.startswith("collect") for h in x.split(" ")[1].split(",")}
+        assert asked == {"web-01", "db-02", "dc-01", "app-3"}                               # app-3 also shows the attacker's address
+        assert run["ordinary"][0]["value"] == "C:\\Windows\\Temp\\setup.exe" and run["ordinary"][0]["hosts"] == 12
+        assert {x["host"] for x in run["left"]} == {f"app-{n}" for n in range(1, 13)} - {"app-3"} and "many machines have" in run["left"][0]["reason"]
+        said = {q["id"]: q for q in json.loads((tmp_path / "run/complete.json").read_text(encoding="utf-8"))["questions"]}["searched"]
+        assert said["state"] == "unsure" and "setup.exe (on 12 of" in " ".join(said["because"])
+
+    def test_what_a_person_gave_is_never_ordinary(self, tmp_path):
+        (tmp_path / "i.txt").write_text("C:\\Windows\\Temp\\setup.exe\n", encoding="utf-8")
+        many = ",".join(f"app-{n}" for n in range(1, 9))
+        r, log, run = loop(tmp_path, f"-Scope {many} -Iocs '{tmp_path}/i.txt'", start=(), common="app-*")
+        assert log[1].startswith("collect") and len(log[1].split(",")) == 8 and not run["ordinary"], r.stdout + r.stderr
 
     def test_stop_ends_it_before_the_next_contact(self, tmp_path):
         r, log, run = loop(tmp_path, f"-StartWith web-01 -Scope web-01,db-02,dc-01 -StopFile '{tmp_path}/stop'", start=(), stop=True)

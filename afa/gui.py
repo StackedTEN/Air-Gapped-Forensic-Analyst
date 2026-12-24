@@ -200,7 +200,7 @@ class View:
         from copy import deepcopy
         from .case_tools import seed_indicators
         from .hostcheck import beside
-        values = [i["value"] for i in seed_indicators(self.case, None, True)]
+        values = [i["value"] for i in seed_indicators(self.case, None, True, pivot=True)]
         return {"folders": [beside(deepcopy(c), self.case, values) for c in self.source.get("checks") or []]}
 
     @property

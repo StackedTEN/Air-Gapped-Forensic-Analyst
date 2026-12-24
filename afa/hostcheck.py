@@ -17,6 +17,9 @@ from . import timeutil
 LIMITS = ["Clean means that none of the indicators was in what this check read on that host. It is not a finding that the host is clean.",
           "Not reached says nothing about a host. Look at it another way: in the customer's EDR, or by a local collection."]
 _READ = ("read", "partial")
+# a file, a path or an account that shows on this many of the machines that answered is part of everyday work there. An
+# address, a domain or a hash that the analysis named never is, however many machines have it, and nothing a person gave is.
+WEAK, ORDINARY_HOSTS, ORDINARY_PART = {"path", "filename", "account", "registry"}, 5, 0.25
 
 
 def _text(v, most: int = 2000) -> str:
@@ -85,7 +88,22 @@ def _gaps(c: dict) -> list[str]:
     return out
 
 
-def load(folder) -> dict:
+def _ordinary(hosts: list[dict], given) -> list[dict]:
+    """What so many machines have that finding it says nothing: frequency stacking's thought, for the pivots. Marks the hosts on which nothing else was found."""
+    given, on, kind = {str(g).lower() for g in given}, {}, {}
+    for h in hosts:
+        for v in h["values"]:
+            on.setdefault(v.lower(), []).append(h["target"])
+        kind.update({x["value"].lower(): x["type"] for x in h["hits"]})
+    rows = [{"value": next(v for h in hosts for v in h["values"] if v.lower() == k), "type": kind.get(k, ""), "hosts": len(t), "of": len(hosts)} for k, t in on.items()
+            if kind.get(k) in WEAK and k not in given and len(t) >= ORDINARY_HOSTS and len(t) >= ORDINARY_PART * len(hosts)]
+    names = {r["value"].lower() for r in rows}
+    for h in hosts:
+        h["ordinary_only"] = bool(h["values"]) and all(v.lower() in names for v in h["values"])
+    return sorted(rows, key=lambda r: (-r["hosts"], r["value"].lower()))
+
+
+def load(folder, given=()) -> dict:
     """Every light check under a folder: one entry per host, with every round's hits, and the hosts not reached."""
     folder, found, rejected = Path(folder), [], []
     for d in sorted(p for p in folder.iterdir() if p.is_dir()):
@@ -145,7 +163,7 @@ def load(folder) -> dict:
     lost = [{"target": asked.get(k, k), "reason": v} for k, v in sorted(silent.items()) if k not in answered]
     out.sort(key=lambda h: (h["state"] != "hit", h["accounts_only"], h["target"].lower()))
     hit = sum(h["state"] == "hit" for h in out)
-    return {"asked": len(out) + len(lost), "hit": hit, "clean": len(out) - hit, "no_answer": len(lost), "hosts": out, "not_reached": lost, "rejected": rejected, "limits": LIMITS}
+    return {"ordinary": _ordinary(out, given), "asked": len(out) + len(lost), "hit": hit, "clean": len(out) - hit, "no_answer": len(lost), "hosts": out, "not_reached": lost, "rejected": rejected, "limits": LIMITS}
 
 
 def beside(result: dict, case, values: list[str]) -> dict:

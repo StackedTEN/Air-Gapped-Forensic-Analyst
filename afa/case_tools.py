@@ -467,11 +467,21 @@ def sweep_indicators(items: list[tuple], iocs: list) -> dict:
             "results": results}
 
 
-def gather_case_indicators(case: Case) -> list[dict]:
+def _attack_accounts(case: Case) -> set[str]:
+    """Accounts that the attack used, by the path and by what was changed on a compromised host. The others are on many hosts because they do their job there."""
+    from .correlate import _account_name
+    c = case.campaign or {}
+    return {_account_name(str(e.get("account") or "")).lower() for e in c.get("directed_edges", []) if e.get("on_attack_path")} | {_account_name(str(a)).lower() for h in c.get("hosts", []) if h.get("compromised") for a in h.get("accounts", [])}
+
+
+def gather_case_indicators(case: Case, pivot: bool = False) -> list[dict]:
     """The indicators the forensic analysis itself surfaced, each tagged with its origin:
     per-host IOC extraction (rootcause.extract_iocs) plus the campaign's cross-host shared
     indicators. Deduped by value, origins merged, so an indicator two sources name is marked once
-    with both. This is what seeds the auto-sweep, so analysis output becomes fleet-wide hunting."""
+    with both. This is what seeds the auto-sweep, so analysis output becomes fleet-wide hunting.
+
+    `pivot`: for a search that goes out to machines and collects where something shows. Then a file counts only on a
+    compromised host and from an hour before the attack there, and a shared account only when the attack used it."""
     from .rootcause import extract_iocs
     bag: dict[str, dict] = {}
     order: list[str] = []
@@ -489,8 +499,9 @@ def gather_case_indicators(case: Case) -> list[dict]:
         if origin not in slot["origins"]:
             slot["origins"].append(origin)
 
+    began = {h["host"]: timeutil.shift(h["attack_start"], -3600) if h["compromised"] and timeutil.parse(h["attack_start"]) else "" for h in (case.campaign or {}).get("hosts", [])}
     for host, ev in sorted(case.evidence.items()):
-        iocs = extract_iocs(ev)
+        iocs = extract_iocs(ev, str(began.get(host, "") or "")) if pivot else extract_iocs(ev)
         for ip in iocs.get("external_ips", []):
             add(ip, "ipv4", f"analysis of {host}: C2 / external address")
         for h in iocs.get("file_hashes", []):
@@ -502,16 +513,19 @@ def gather_case_indicators(case: Case) -> list[dict]:
         for u in iocs.get("download_urls", []):
             add(u, "url", f"analysis of {host}: download cradle")
     shared = (case.campaign or {}).get("shared_indicators", {})
-    for cat, lbl in (("c2", "shared C2 / address"), ("hash", "shared file hash"), ("account", "shared account")):
+    used = _attack_accounts(case) if pivot else set()
+    for cat, lbl, typ in (("c2", "shared C2 / address", None), ("hash", "shared file hash", None), ("account", "shared account", "account")):
         for item in shared.get(cat, []):
+            if pivot and cat == "account" and str(item.get("value", "")).lower() not in used:
+                continue
             where = ", ".join(sorted({m["host"] for m in item.get("hosts", [])}))
-            add(item.get("value", ""), None, f"shared across {where}: {lbl}")
+            add(item.get("value", ""), typ, f"shared across {where}: {lbl}")
     return [bag[k] for k in order]
 
 
-def seed_indicators(case: Case, iocs, from_analysis: bool, intel_path=None) -> list[dict]:
-    """What a sweep looks for: the analysis's own indicators, with the analyst's intel merged on top."""
-    seed = gather_case_indicators(case) if from_analysis else []
+def seed_indicators(case: Case, iocs, from_analysis: bool, intel_path=None, pivot: bool = False) -> list[dict]:
+    """What a sweep looks for: the analysis's own indicators, with the analyst's intel merged on top. `pivot`: for a sweep that goes out to other machines."""
+    seed = gather_case_indicators(case, pivot) if from_analysis else []
     by_value = {s["value"].lower(): s for s in seed}
     for a in _resolve_iocs(iocs, intel_path):
         v = str(a.get("value", "")).strip()

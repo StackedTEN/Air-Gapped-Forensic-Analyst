@@ -334,7 +334,7 @@ Write-Host "scope: $($inScope.Count) host(s) or addresses$(if ($outNames.Count +
 $run = [ordered]@{ case_id = $CaseId; operator = $Operator; started_at = (Get-Date).ToUniversalTime().ToString('o'); finished_at = ''
   sweep_sha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
   scope = [ordered]@{ domain = "$Domain"; scope = @($Scope | Where-Object { $_ }); exclude = @($Exclude | Where-Object { $_ }); hosts = $inScope.Count; targets_only = [bool]$TargetsOnly }
-  max_rounds = $MaxRounds; max_hosts = $MaxHosts; start_with = @($StartWith | Where-Object { $_ }); first = [ordered]@{ asked = @(); got = @() }; hunt = $null; now = [ordered]@{ step = 'scope'; hosts = @() }; rounds = @(); not_answering = @(); stopped = ''; left = @(); still_named = @(); out_of_scope = @(); could_not_collect = @(); trouble = @() }
+  max_rounds = $MaxRounds; max_hosts = $MaxHosts; start_with = @($StartWith | Where-Object { $_ }); first = [ordered]@{ asked = @(); got = @() }; hunt = $null; now = [ordered]@{ step = 'scope'; hosts = @() }; rounds = @(); not_answering = @(); ordinary = @(); stopped = ''; left = @(); still_named = @(); out_of_scope = @(); could_not_collect = @(); trouble = @() }
 $save = { Write-Json (Join-Path $OutputPath 'sweep-run.json') $run }
 $checks = Join-Path $OutputPath 'checks'
 $seen = @{}; $checked = @{}; $silent = @{}; $tried = @{}; $added = 0
@@ -497,14 +497,16 @@ for ($round = 1; -not $run.stopped; $round++) {
     foreach ($h in $toCheck.Keys) { $checked[$h] = $true }
   }
   # 4. what to collect, in a fixed order: other hits, what the attacker reached, what reached a compromised host, who asked DNS for an indicator, account-only hits, the rest
-  $wanted = @(); $who = @{}
+  $wanted = @(); $who = @{}; $everyday = @{}
   if (Test-Path -LiteralPath $checks) {
-    Invoke-Analyzer @('checks', $checks, '--out', (Join-Path $here 'checked.json'))
+    Invoke-Analyzer (@('checks', $checks, '--out', (Join-Path $here 'checked.json')) + $(if ($Iocs) { @('--given', $Iocs) }))
     $answer = Read-Json (Join-Path $here 'checked.json')
     foreach ($h in @($answer.not_reached | Where-Object { $_ })) { $silent["$($h.target)".ToLower()] = "$($h.reason)" }
     $run.not_answering = @($silent.Keys | Sort-Object | ForEach-Object { [ordered]@{ host = $_; reason = $silent[$_] } })
     foreach ($h in @($answer.hosts | Where-Object { $_ })) { $who["$($h.target)".ToLower()] = $h }
+    $run.ordinary = @($answer.ordinary | Where-Object { $_ })
     foreach ($h in @($answer.hosts | Where-Object { $_ -and $_.state -eq 'hit' })) {
+      if ($h.ordinary_only) { $everyday["$($h.target)".ToLower()] = @($h.values | Select-Object -First 5) -join ', '; continue }
       $wanted += @{ host = "$($h.target)".ToLower(); place = $(if ($h.accounts_only) { 5 } else { 1 }); why = "the light check found $(@($h.values | Select-Object -First 5) -join ', ')$(if ($h.accounts_only) { ' (accounts only)' })" }
     }
   }
@@ -527,6 +529,10 @@ for ($round = 1; -not $run.stopped; $round++) {
       elseif ($added + $collect.Count -ge $MaxHosts) { $left += [ordered]@{ host = $h; reason = "the limit of $MaxHosts collected host(s)"; wanted = $w.why } }
       else { $collect[$h] = $w.why }
     }
+  }
+  foreach ($h in @($everyday.Keys | Sort-Object)) {
+    if ($collect.Contains($h) -or $tried.ContainsKey($h) -or (& $isCollected $h) -or @($left | Where-Object { $_.host -eq $h }).Count) { continue }
+    $left += [ordered]@{ host = $h; reason = 'only things that many machines have were found on it'; wanted = "the light check found $($everyday[$h])" }
   }
   $run.left = @($startLeft | Where-Object { $_ }) + $left
   $rows = @($collect.Keys | ForEach-Object { [ordered]@{ host = $_; reason = $collect[$_] } })

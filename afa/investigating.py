@@ -270,7 +270,7 @@ class Investigations:
             rounds.append({"round": n, "indicators": x.get("indicators") or 0, "new_indicators": check.get("new_indicators") or 0, "checked": x.get("checked") or 0, "check": looked[:ROWS], "collect": rows(x.get("collect"))[:ROWS], "added": names(x.get("added"))})
         first = r.get("first") if isinstance(r.get("first"), dict) else {}
         hunt = r.get("hunt") if isinstance(r.get("hunt"), dict) else {}
-        lists = {k: rows(r.get(k))[:ROWS] for k in ("left", "out_of_scope", "could_not_collect", "not_answering")}
+        lists = {k: rows(r.get(k))[:ROWS] for k in ("left", "out_of_scope", "could_not_collect", "not_answering", "ordinary")}
         return {"now": {"step": step, "text": STEPS.get(step, step), "hosts": names(now.get("hosts"))[:ROWS], "since": str(now.get("since") or "")}, "in_scope": (r.get("scope") or {}).get("hosts") if isinstance(r.get("scope"), dict) else None,
                 "first": {"asked": names(first.get("asked")), "got": names(first.get("got"))}, "rounds": rounds, "stopped": str(r.get("stopped") or ""), "still_named": names(r.get("still_named")), "trouble": names(r.get("trouble")), **lists,
                 "hunt": {"asked": len(names(hunt.get("asked"))), "got": len(names(hunt.get("got"))), "no_package": names(hunt.get("no_package"))[:ROWS], "not_contacted": rows(hunt.get("not_contacted"))[:ROWS], "leads": hunt.get("leads") or 0,

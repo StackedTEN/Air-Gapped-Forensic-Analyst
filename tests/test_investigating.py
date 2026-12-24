@@ -196,6 +196,34 @@ class TestWhoMayPress:
             assert "Windows" in c.post("/api/investigate", json=OK).json()["detail"]
 
 
+class TestWhatIsLookedForElsewhere:
+    """A search that goes out to machines and collects where something shows must not go by everyday things."""
+
+    def test_only_files_of_the_attack_and_accounts_that_it_used(self):
+        from afa.case_tools import gather_case_indicators
+        case = open_case(str(CASE))
+        ev = case.evidence["WEB-01"]
+        ev.filesystem += [{"path": f"C:\\Users\\jdoe\\AppData\\Local\\Temp\\inst{n}.exe", "created": f"2026-04-{n + 10}T08:00:00Z", "modified": f"2026-04-{n + 10}T08:00:00Z"} for n in range(15)]
+        ev.filesystem += [{"path": "C:\\Users\\Public\\late.exe", "created": "2020-01-01T00:00:00Z", "modified": "2026-05-02T09:20:00Z"}]        # its first time was set back
+        every, out = ({i["value"] for i in gather_case_indicators(case, p)} for p in (False, True))
+        assert any("inst3.exe" in v for v in every) and not any("inst" in v for v in out)
+        assert "C:\\Users\\Public\\late.exe" in out and {"203.0.113.45", "C:\\Users\\Public\\svchost.exe", "C:\\Users\\jdoe\\Downloads\\svchost.exe", "svc_backup"} <= out
+
+    def test_a_quiet_fleet_gives_nothing_to_chase(self):
+        from afa.case_tools import gather_case_indicators
+        assert gather_case_indicators(open_case(str(FLEET)), True) == []                       # svc_backup is on every server, because that is its job
+        assert {i["type"] for i in gather_case_indicators(open_case(str(FLEET)))} == {"account"}        # and adm.north is no domain
+
+    def test_ordinary_is_only_what_is_weak_and_wide(self):
+        from afa.hostcheck import _ordinary
+        host = lambda n, *v: {"target": f"h{n}", "values": [x for _, x in v], "hits": [{"type": t, "value": x} for t, x in v]}      # noqa: E731
+        c2, path = ("ipv4", "203.0.113.45"), ("path", "C:\\Windows\\Temp\\a.exe")
+        hosts = [host(n, c2, path) if n < 2 else host(n, path) if n < 10 else host(n) for n in range(20)]
+        assert [(r["value"], r["hosts"], r["of"]) for r in _ordinary(hosts, [])] == [(path[1], 10, 20)] and [h["ordinary_only"] for h in hosts].count(True) == 8
+        assert _ordinary([host(n, c2) for n in range(20)], []) == []                              # the attacker's address on every machine is the attack
+        assert _ordinary(hosts, [path[1].upper()]) == [] and _ordinary(hosts[:4], []) == []
+
+
 class TestIsTheTimelineComplete:
     def said(self, run=None, case=CASE):
         r = judge(open_case(str(case)), run)

@@ -195,7 +195,12 @@ def _initial_access(ev: Evidence, origin=None):
             f"{name}{when}{via}.{firstrun}", conf, when_ts, parent in LATERAL_PARENTS)
 
 
-def extract_iocs(ev: Evidence) -> dict:
+def extract_iocs(ev: Evidence, files_from: str | None = None) -> dict:
+    """What on this host counts as an indicator. A file that was written into a folder where users can write is one only as evidence of an attack:
+    every ordinary machine has hundreds. `files_from` takes only those written from that time on, and none when it is ""."""
+    def counts(f):
+        # either time will do: one of the two may have been set back to hide the file
+        return files_from is None or bool(files_from) and any(timeutil.parse(f.get(k)) and timeutil.key(f[k]) >= timeutil.key(files_from) for k in ("created", "modified", "ts"))
     paths, accounts, persistence = set(), set(), []
     hashes = set()
     c2_list = corroborated_c2(ev)
@@ -222,7 +227,7 @@ def extract_iocs(ev: Evidence) -> dict:
         if s.get("path"):
             paths.add(s["path"])
     for f in filesystem_timeline(ev)["dropped_files"]:
-        if f.get("path"):
+        if f.get("path") and counts(f):
             paths.add(f["path"])
     autoruns = list_autoruns(ev)
     for s in autoruns["suspicious"]:
@@ -237,7 +242,7 @@ def extract_iocs(ev: Evidence) -> dict:
         accounts.add((a.get("detail") or "").split(":")[-1].strip())
     # deleted dropper records ($MFT InUse=false) in user-writable paths are IOCs too
     for d in filesystem_timeline(ev).get("deleted_suspicious", []):
-        if d.get("path"):
+        if d.get("path") and counts(d):
             paths.add(d["path"])
     # download cradles (LOLBin + decoded PowerShell) carry their own URLs
     download_urls = {d.get("url", "") for d in browser_history(ev)["executable_downloads"] if d.get("url")}

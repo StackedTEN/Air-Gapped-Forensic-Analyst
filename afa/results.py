@@ -183,7 +183,7 @@ def _targets(d: Desk, out: Path) -> None:
     r, first = targets_of(d.case, eng.scope(d.engagement) if d.engagement else None, [i["value"] for i in d.indicators if i["type"] == "domain"])
     if first:
         raise ValueError(first)
-    left = write_files(out / "next", r, seed_indicators(d.case, d.indicators or None, True))
+    left = write_files(out / "next", r, seed_indicators(d.case, d.indicators or None, True, pivot=True))
     d.said.append("Read the list before you collect from it: names in it come from log records.")
     d.said += [f"Left out: {x['target']} ({x['why']})." for x in r.get("left_out", [])]
     if left:

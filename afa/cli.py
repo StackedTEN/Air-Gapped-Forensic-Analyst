@@ -372,12 +372,14 @@ def sweep(packages: str = _CASE_PKGS,
 
 @app.command()
 def checks(folder: Path = typer.Argument(..., exists=True, file_okay=False, help="the folder with light checks (checks/ of a sweep)"),
+           given: Path = typer.Option(None, "--given", exists=True, dir_okay=False, help="the list a person gave: what is on it is never taken as ordinary"),
            out: Path = typer.Option(None, help="optional JSON file with the answer for every host")):
     """Read the light checks of many hosts (the collector's -Sweep): hit, clean in what was read, or not reached. Contacts nothing."""
     import json
     from .hostcheck import load
+    from .intel import parse_intel
     from .report import render_checks_terminal
-    result = load(folder)
+    result = load(folder, [i["value"] for i in parse_intel(str(given))] if given else [])
     typer.echo("\n" + render_checks_terminal(result) + "\n")
     if out:
         out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
@@ -402,7 +404,7 @@ def targets(packages: str = _CASE_PKGS,
     result = find_targets(case, [i["value"] for i in given if i["type"] == "domain"])
     typer.echo("\n" + render_targets_terminal(result, top) + "\n")
     if out:
-        seed = seed_indicators(case, given, True)
+        seed = seed_indicators(case, given, True, pivot=True)
         left = write_files(out, result, seed)
         typer.echo(f"  wrote targets.txt, targets.json and indicators.txt ({len(seed) - len(left)} indicators) -> {out}")
         if left:

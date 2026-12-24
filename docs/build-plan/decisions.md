@@ -2,6 +2,12 @@
 
 Newest entry first.
 
+## 2026-12-24: the end of v3.2 (item 10 and the rest)
+
+- **DB-02 of the sample case has no change journal of its own**: its first collection left it out, and the sample Velociraptor collection brings it. A made-up journal of its own would have said something else than that collection about the same drive.
+- **Missing evidence no longer names a collector version.** It says that a new collection brings it, which is what a reader can do.
+- **Two rows of the map stay "part":** a host report and a brief that a model writes are only on the command line. The page's own reports rest on the fixed rules, so that two readers get the same text.
+
 ## 2026-12-24: what runs, who answers, and what the button can do (v3.2, items 7 to 9)
 
 - **Stop asks, it does not kill.** Ending the collector's window leaves its staging folder on the hosts. A file tells it to stop, and it cleans up first. On this computer the run ends at once, because nothing lies outside its own folder.

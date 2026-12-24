@@ -27,6 +27,8 @@ python -m afa.cli gui --packages examples/sample-case        # a whole case (see
 
 Without a command line, double-click `Start-AFA.cmd` on Windows, `Start-AFA.command` on a Mac or `start-afa.sh` on Linux. It finds Python, says in plain words what is missing, asks before it downloads anything, and opens the start page in the browser. Only the console's own page on the same computer can open something, and `--view-only` switches that off.
 
+![The start page: open a case, a package or an engagement, or begin one](examples/gui_start.png)
+
 ![The local analyst console — root cause, attack chain, IOCs, custody](examples/gui_overview.png)
 
 You can ask it questions and it answers from the tools, showing exactly which ones — provenance, not vibes:
@@ -628,10 +630,16 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Next, in this order:
 
-- **v3.2, the console runs the whole tool.** Every command gets its page, and AFA starts with a double-click.
 - **v3.3, any Windows host from the console**, several at once. A second collection joins the case.
 - **v3.4, Linux hosts** over SSH with a read-only collector of our own, the memory checks included.
 - **v3.5, ESXi and vCenter**, and **v3.6, macOS**.
+
+Shipped in v3.2, the console runs the whole tool:
+
+- **No command line needed.** AFA starts with a double click, opens or begins a case, takes evidence into it, and goes through every step of an engagement up to the signed report. Every command has its page (`afa/console_map.py`), and the page and the command write the same files.
+- **What arrives is hashed first**, then checked, then the case is read again with it. What cannot be used stays in the register and changes nothing.
+- **The collection button** takes several hosts, every choice of the collector, and a memory image of this computer. Stop cleans up on the hosts.
+- **A local model stays local.** Questions go through no proxy and follow no redirect, and the models that Ollama would hand on to its cloud are refused.
 
 Shipped in v3.1, the engagement:
 

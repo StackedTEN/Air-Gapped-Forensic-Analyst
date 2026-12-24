@@ -583,6 +583,7 @@ function show(id){
   if(id==="s_runs") wireRuns();
   if(id==="c_sweep") wireSweep();
   if(id==="c_custody"||id==="custody") wireVerify();
+  if(id==="c_vpn"&&CAMP.vpn) wireVpn();
   if(id==="s_add") wireAdd();
   if(id==="c_checks") wireChecks();
   drawRun();
@@ -635,11 +636,12 @@ function huntHtml(s){
     <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
 }
 async function wireHunt(){
-  const box=$("#hunt"); let s=window.__hunt;
-  if(!s){ try{ const a=await fetch("/api/hunt"); if(!a.ok) throw 0; s=window.__hunt=await a.json(); }
-    catch(e){ box.textContent="Could not load the hunt."; return; } }
-  if(box.isConnected) box.innerHTML=huntHtml(s);
+  const box=$("#hunt"), draw=async()=>{ let s; try{ s=await apiJson("/api/hunt?host="+encodeURIComponent(only("hunt-host"))); }catch(e){ box.textContent="Could not load the hunt."; return; }
+    if(box.isConnected) box.innerHTML=huntHtml(s); };
+  $("#hunt-host").addEventListener("change",draw); draw();
 }
+const only=id=>($("#"+id)||{}).value||"";
+const hostPick=(id,t)=>`<label class="field" style="margin:0"><select id="${id}" aria-label="${t}"><option value="">Every host</option>${CAMP.hosts.map(h=>`<option>${esc(h.host)}</option>`).join("")}</select></label>`;
 // ---- the Memory page's box: tick what to check, press the button. The console starts the collector,
 //      Windows asks for the account in its own window, and the result opens here. ----
 let RUN=null, RUNTIMER=null;            // the collection that is running, or the last one that ended
@@ -1084,6 +1086,11 @@ async function wireAnswerer(){
     ${s.allowed&&list.length>1?`<label class="field" style="margin:0"><select id="who-answers" aria-label="Who answers">${list.map(([m,n,t])=>`<option value="${esc(JSON.stringify([m,n]))}"${m===s.mode&&(m!=="local"||n===s.model)?" selected":""}>${esc(t)}</option>`).join("")}</select></label>`:""}</div><div id="who-say"></div>`;
   const pick=$("#who-answers"); if(pick) pick.addEventListener("change",async()=>{ const [mode,model]=JSON.parse(pick.value); try{ await press("/api/answerer",{mode,model}); }catch(e){ wrong($("#who-say"),e.message,"It stays as it was."); return; } wireAnswerer(); });
 }
+async function wireVpn(){
+  const box=$("#vpn-all"); let s; try{ s=await apiJson("/api/vpn"); }catch(e){ return; }
+  if(!box||!box.isConnected||!s.count) return;
+  box.innerHTML=`<details class="byhand"><summary>Every session in the logs (${s.count})</summary>${s.count>s.rows.length?`<p>The first ${s.rows.length} are shown.</p>`:""}<table><thead><tr><th>Start</th><th>User</th><th>From</th><th>Inside address</th><th>Until</th><th>Source</th></tr></thead><tbody>${s.rows.map(r=>`<tr><td>${esc(r.start||r.stated+" (as written)")}</td><td>${esc(r.user)}<br>${esc(r.vendor)}</td><td>${esc(r.public_ip||"?")}</td><td>${esc(r.assigned_ip||"not in the log")}</td><td>${esc(r.end||(r.ended?r.end_stated+" (as written)":"not in the log"))}${r.note?`<br>${esc(r.note)}`:""}</td><td>${esc(r.source)}</td></tr>`).join("")}</tbody></table></details>`;
+}
 async function wireVerify(){
   const box=$("#verify"); if(!box) return; let c; try{ c=await theConsole(); }catch(e){ return; }
   if(!box.isConnected||!c.allowed||(CASE&&!CASE.manifest)) return;
@@ -1095,9 +1102,12 @@ async function wireVerify(){
     say.innerHTML=`<div class="runbox${d.ok&&(!d.image||d.image.ok)?"":" bad"}"><b>${d.ok?"Nothing changed since it was collected":"INTEGRITY FAILURE: do not rely on what is named here"}</b>${d.packages.map(p=>`<p>${esc(p.host)}: ${p.ok?`${p.files} files match`:p.left_out?`left out of the case: ${esc(p.left_out)}`:`changed: ${esc(p.bad.join(", "))}`}</p>`).join("")}${d.image?`<p>${d.image.ok?`The image is the one recorded as ${esc(d.image.recorded)}.`:`The image is NOT one that these packages recorded. Its SHA-256 is ${esc(d.image.sha256)}.`}</p>`:""}</div>`; }
     catch(e){ wrong(say,e.message); } });
 }
-async function wireTargets(){
+async function wireTargets(own){
   const box=$("#targets"); let s;
-  try{ s=await apiJson("/api/targets"); }catch(e){ box.textContent="Could not load the list."; return; }
+  if(own===undefined){ let c=null; try{ c=await theConsole(); }catch(e){}
+    if(c&&c.allowed&&$("#targets-own")){ $("#targets-own").innerHTML=`<details class="byhand" style="margin:0 0 16px"><summary>Look for your own indicators too</summary><label class="field" style="margin-top:8px">One on a line<small>A host that asked DNS for one of these domains joins the list. The file with the list gets them all.</small><textarea id="tg-list" rows="3" spellcheck="false"></textarea></label><div class="acts"><button class="btn quiet" id="tg-go">Look again</button>${ENGAGED?`<button class="btn quiet" id="tg-file">Write the lists</button>`:""}</div><div id="tg-say"></div></details>`;
+      $("#tg-go").addEventListener("click",()=>wireTargets($("#tg-list").value)); if($("#tg-file")) $("#tg-file").addEventListener("click",()=>writeResult({id:"targets",indicators:$("#tg-list").value},$("#tg-say"))); } }
+  try{ s=own?await press("/api/targets",{indicators:own}):await apiJson("/api/targets"); }catch(e){ if(own) wrong($("#tg-say"),e.message); else box.textContent="Could not load the list."; return; }
   if(!box.isConnected) return;
   const rec=x=>`<div class="fp">${esc(x.text)} ${esc(x.evidence)}</div>`;
   const item=(t,n)=>`<div class="find"><div class="ft"><b>${n+1}. ${esc(t.target)}</b> ${t.is_address?"no name known":esc(t.addresses.join(", "))}</div>
@@ -1131,6 +1141,7 @@ async function wireFindings(){
     <h2 class="sec">What to do</h2><p class="subnote">${esc(a.note)}</p>${a.steps.map(step).join("")}${a.notes.map(n=>`<p>${esc(n)}</p>`).join("")}
     <h2 class="sec">To block</h2><p class="subnote">${esc(b.limit)}</p><ul class="list">${b.block.map(row).join("")||"<li>nothing</li>"}</ul>
     ${b.hold.length?`<h2 class="sec">Held back, to be looked at first</h2><ul class="list">${b.hold.map(row).join("")}</ul>`:""}
+    ${can?`<details class="byhand" id="good-box"><summary>Things that are yours or known to be good</summary><label class="field" style="margin-top:8px">One on a line<small>Hashes, addresses, networks and sites. They never go on the block list. A change ends a sign-off.</small><textarea id="good-list" rows="4" spellcheck="false"></textarea></label><div class="acts"><button class="btn quiet" id="good-go">Save the list</button></div><div id="good-say"></div></details>`:""}
     ${s.engagement?`<section class="panel" id="sign" style="margin-top:26px"><h2>Sign off</h2>${g.signed.by?`<p><span class="custody ok">\u2713 Signed off by ${esc(g.signed.by)}, ${esc(when(g.signed.at))}</span></p><p>It holds until something in the case changes: a finding, a decision, a file or the list of known good things.</p>`
       :g.to_review?`<p>${g.to_review} finding(s) or lead(s) still wait for a review. Until then every report says DRAFT.</p>`
       :can?`<p>With a sign-off you say, by name, that you looked at this case as a whole: that every finding stands or was set aside with a reason, and that what is missing is named. The report then loses the word DRAFT and carries your name. It holds until something in the case changes.</p>
@@ -1138,12 +1149,14 @@ async function wireFindings(){
   const decide=async(url,body,say)=>{ try{ await sayWho(); await press(url,body); }catch(e){ wrong(say,e.message,"Nothing was recorded."); return; }
     const y=window.scrollY; if(box.isConnected){ await wireFindings(); window.scrollTo(0,y); } };
   box.querySelectorAll("[data-say-it]").forEach(x=>x.addEventListener("click",()=>{ const r=x.closest(".review"); decide("/api/review",{finding:r.dataset.f,digest:r.dataset.d,decision:x.dataset.sayIt,reason:r.querySelector("[data-why]").value},r.querySelector("[data-said]")); }));
+  const good=$("#good-box"); if(good){ good.addEventListener("toggle",async()=>{ if(good.open&&!good.dataset.read) try{ $("#good-list").value=(await apiJson("/api/known-good")).text; good.dataset.read=1; }catch(e){ wrong($("#good-say"),e.message); } });
+    $("#good-go").addEventListener("click",()=>good.dataset.read&&decide("/api/known-good",{text:$("#good-list").value},$("#good-say"))); }
   const ok=$("#sign-ok"); if(ok){ ok.addEventListener("change",()=>{ $("#sign-go").disabled=!ok.checked; }); $("#sign-go").addEventListener("click",()=>decide("/api/sign-off",{understood:ok.checked,state:g.state,note:$("#sign-note").value},$("#sign-say"))); }
 }
-async function wireRare(){
-  const box=$("#rare"); let s=window.__stack;
-  if(!s){ try{ const a=await fetch("/api/stack"); if(!a.ok) throw 0; s=window.__stack=await a.json(); }
-    catch(e){ box.textContent="Could not load the comparison."; return; } }
+async function wireRare(again){
+  const box=$("#rare"); let s;
+  if(!again) ["rare-host","rare-kind"].forEach(i=>$("#"+i).addEventListener("change",()=>wireRare(true)));
+  try{ s=await apiJson(`/api/stack?host=${encodeURIComponent(only("rare-host"))}&kind=${only("rare-kind")}`); }catch(e){ box.textContent="Could not load the comparison."; return; }
   if(!box.isConnected) return;
   const scope=s.kinds.map(k=>`<span class="chip">${esc(k.kind)}: ${k.distinct} different across ${esc(k.groups.map(g=>`${g.n} of ${g.of} ${g.role==="role not recorded"?"with no recorded role":g.role+(g.of===1?"":"s")}${g.too_small?" (too few)":""}`).join(", "))}</span>`).join("");
   const item=r=>`<div class="find"><div class="ft"><span class="tag ext">lead</span> ${esc(r.statement)}</div>
@@ -1499,10 +1512,10 @@ const RENDER={
     }).join("");
     return `<header class="vhead"><h1>Attack path</h1><p>walked forward in time from the entry host</p></header>${rows}`;
   },
-  c_hunt(){ return `<header class="vhead"><h1>Hunt without intel</h1><p>what stands out by its timing, its numbers or its command</p></header><div id="hunt">Comparing the hosts\u2026</div>`; },
-  c_targets(){ return `<header class="vhead"><h1>Hosts to collect</h1><p>machines the records name that have no package</p></header><div id="targets">Reading the records\u2026</div>`; },
+  c_hunt(){ return `<header class="vhead"><h1>Hunt without intel</h1><p>what stands out by its timing, its numbers or its command</p></header><div class="acts" style="margin:0 0 16px">${hostPick("hunt-host","Only this host")}</div><div id="hunt">Comparing the hosts\u2026</div>`; },
+  c_targets(){ return `<header class="vhead"><h1>Hosts to collect</h1><p>machines the records name that have no package</p></header><div id="targets-own"></div><div id="targets">Reading the records\u2026</div>`; },
   c_findings(){ return `<header class="vhead"><h1>Findings and advice</h1><p>what the records show, who looked at it, and what to do</p></header><div id="findings">Putting the findings together\u2026</div>`; },
-  c_rare(){ return `<header class="vhead"><h1>Rare items</h1><p>what only one or two hosts of a kind have</p></header><div id="rare">Comparing the hosts\u2026</div>`; },
+  c_rare(){ return `<header class="vhead"><h1>Rare items</h1><p>what only one or two hosts of a kind have</p></header><div class="acts" style="margin:0 0 16px">${hostPick("rare-host","Only this host")}<label class="field" style="margin:0"><select id="rare-kind" aria-label="Only this kind"><option value="">Every kind</option>${["service","driver","task","autorun","process"].map(k=>`<option value="${k}">${k[0].toUpperCase()+k.slice(1)}</option>`).join("")}</select></label></div><div id="rare">Comparing the hosts\u2026</div>`; },
   c_graph(){
     return `<header class="vhead"><h1>Network graph</h1><p>hosts and the indicators that connect them</p></header>
       <div class="glayout">
@@ -1587,7 +1600,7 @@ const RENDER={
     const failed=(v.failed||[]).slice(0,20).map(f=>`<tr><td>${esc(f.public_ip||"not recorded")}</td><td>${esc(f.count)}</td><td>${esc(f.user_count)}</td><td>${esc(f.first)}</td><td>${esc(f.last)}</td><td>${esc(f.sources[0])}</td></tr>`).join("");
     return `<header class="vhead"><h1>VPN logins behind the logons</h1><p>${esc(v.sessions)} session(s), ${esc(v.with_address)} with an inside address</p></header>${items}
       ${failed?`<h2 class="sec">Rejected logins</h2><table><thead><tr><th>Outside address</th><th>Times</th><th>Users</th><th>First</th><th>Last</th><th>Source</th></tr></thead><tbody>${failed}</tbody></table>`:""}
-      <p class="subnote" style="margin-top:14px">${esc([...(v.notes||[]),...(v.limits||[])].join(" "))}</p>`;
+      <div id="vpn-all"></div><p class="subnote" style="margin-top:14px">${esc([...(v.notes||[]),...(v.limits||[])].join(" "))}</p>`;
   },
   c_esxi(){ return hostLogs(CAMP.esxi,"ESXi hosts","No ESXi log was given, so nothing is known about the ESXi hosts.","from their own logs"); },
   c_vcenter(){ return hostLogs(CAMP.vcenter,"vCenter Server","No vCenter file was given, so nothing is known about vCenter Server.","from its sign-in log and an event export"); },

@@ -94,10 +94,10 @@ def own_domain(s: dict) -> str:
     return "" if v == eng.UNKNOWN else v
 
 
-def targets_of(case, s: dict | None) -> tuple[dict, str]:
+def targets_of(case, s: dict | None, domains=()) -> tuple[dict, str]:
     """The hosts to collect next, without what the customer excluded, and what has to be asked before a list may be written."""
     from .targets import find_targets
-    r = find_targets(case)
+    r = find_targets(case, list(domains))
     if s is None:
         return r, ""
     rules = (s["answers"].get("exclude") or {}).get("value", eng.UNKNOWN)
@@ -180,10 +180,10 @@ def _blocklist(d: Desk, out: Path) -> None:
 def _targets(d: Desk, out: Path) -> None:
     from .case_tools import seed_indicators
     from .targets import write_files
-    r, first = targets_of(d.case, eng.scope(d.engagement) if d.engagement else None)
+    r, first = targets_of(d.case, eng.scope(d.engagement) if d.engagement else None, [i["value"] for i in d.indicators if i["type"] == "domain"])
     if first:
         raise ValueError(first)
-    left = write_files(out / "next", r, seed_indicators(d.case, None, True))
+    left = write_files(out / "next", r, seed_indicators(d.case, d.indicators or None, True))
     d.said.append("Read the list before you collect from it: names in it come from log records.")
     d.said += [f"Left out: {x['target']} ({x['why']})." for x in r.get("left_out", [])]
     if left:

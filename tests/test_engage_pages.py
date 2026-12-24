@@ -288,6 +288,30 @@ class TestTheRest:
         assert t["first"] == "" and name not in [x["target"] for x in t["items"]] and name in [x["target"] for x in t["left_out"]]
 
 
+    def test_the_hunt_and_the_rare_items_of_one_host(self, whole):
+        from afa.case_tools import case_hunt, case_rare_items
+        case = open_case(CASE)
+        assert whole.get("/api/hunt", params={"host": "WEB-01"}).json()["count"] == case_hunt(case, host="WEB-01")["count"]
+        assert whole.get("/api/stack", params={"kind": "service", "host": "DB-02"}).json()["items"] == json.loads(json.dumps(case_rare_items(case, kind="service", host="DB-02")["items"]))
+        for path in ("/api/hunt?host=NOPE", "/api/stack?kind=nonsense"):
+            assert whole.get(path).status_code == 404
+
+    def test_known_good_things_leave_the_block_list(self, whole):
+        blocked = [x["value"] for x in whole.get("/api/findings").json()["blocks"]["block"]]
+        assert blocked and whole.post("/api/known-good", json={"text": blocked[0]}).status_code == 200
+        assert whole.get("/api/known-good").json()["text"] == blocked[0] + "\n" and blocked[0] not in [x["value"] for x in whole.get("/api/findings").json()["blocks"]["block"]]
+        assert whole.post("/api/known-good", json={"text": ""}).json() == {"text": ""} and not (whole.folder / "known-good.txt").exists()
+
+    def test_ones_own_domains_find_more_hosts(self, whole):
+        assert whole.post("/api/targets", json={"indicators": "no-such.example"}).json()["count"] == whole.get("/api/targets").json()["count"]
+        whole.post("/api/scope", json={"answers": {"exclude": "none"}})
+        assert write(whole, "targets", indicators="own-intel.example")["state"] == "done"
+        assert "own-intel.example" in (whole.folder / "next" / "indicators.txt").read_text()
+
+    def test_every_vpn_session_is_there(self, desk, tmp_path):  # noqa: F811
+        assert desk.get("/api/vpn").json() == {"count": 0, "rows": []}
+
+
 class TestAWholeCaseWithTheMouse:
     def test_from_the_start_page_to_a_signed_report(self, browser, tmp_path):  # noqa: F811
         """Only clicks and typing into fields: no command, no path on a command line, no script beside the page's own."""

@@ -225,7 +225,7 @@ class TestWhatIsOnlyRecorded:
         import threading
         from afa import register as reg
         hold, real = threading.Event(), reg._sha256
-        monkeypatch.setattr(reg, "_sha256", lambda p: hold.wait(20) and real(p) or real(p))
+        monkeypatch.setattr(reg, "_sha256", lambda p, tick=None: hold.wait(20) and real(p) or real(p))
         r = desk.post("/api/evidence", json={"kind": "esxi", "paths": [str(ESXI)]})
         began = time.monotonic()
         assert desk.post("/api/scope", json={"answers": {"exclude": "none"}}).status_code == 200 and time.monotonic() - began < 5

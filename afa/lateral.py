@@ -139,16 +139,17 @@ class Resolver:
     def __init__(self, hosts: list[dict]):
         self.by_ip: dict[str, str] = {}
         self.by_name: dict[str, str] = {}
+        self.shared = {norm_ip(ip) for h in hosts for ip in h.get("ips_shared", [])}       # two hosts had it
         for h in hosts:
             n = h["host"]
             self.by_name[n.lower()] = n
             self.by_name.setdefault(n.lower().split(".")[0], n)
             for ip in h.get("ips", []):
-                if not is_local_address(ip):
+                if not is_local_address(ip) and norm_ip(ip) not in self.shared:
                     self.by_ip[norm_ip(ip)] = n
 
     def learn(self, ip: str, host: str) -> None:
-        if ip and not is_local_address(ip):
+        if ip and not is_local_address(ip) and norm_ip(ip) not in self.shared:
             self.by_ip.setdefault(norm_ip(ip), host)
 
     def ip(self, ip: str) -> str | None:

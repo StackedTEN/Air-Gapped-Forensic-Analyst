@@ -20,6 +20,7 @@ on:
       - "afa/sysmon.py"
       - "afa/sources.py"
       - "afa/loader.py"
+      - "afa/joined.py"
       - "afa/regf.py"
       - "afa/ese.py"
       - "afa/execution.py"

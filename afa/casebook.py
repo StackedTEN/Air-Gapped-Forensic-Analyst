@@ -62,7 +62,7 @@ def _id(*key) -> str:
 
 
 def _digest(f: dict) -> str:
-    body = {**{k: f[k] for k in ("level", "confidence", "statement", "hosts", "techniques", "needs", "caveat", "records")}, "evidence": sorted("; ".join(sorted(unlabeled(e).split("; "))) for e in f["evidence"])}         # not in the order in which folders were read
+    body = {**{k: f[k] for k in ("level", "confidence", "statement", "hosts", "techniques", "needs", "caveat", "records")}, "evidence": sorted("; ".join(sorted(unlabeled(e, False).split("; "))) for e in f["evidence"])}         # not in the order in which folders were read
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest().upper()
 
 

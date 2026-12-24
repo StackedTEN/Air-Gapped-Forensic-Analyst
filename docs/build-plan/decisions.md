@@ -2,6 +2,19 @@
 
 Newest entry first.
 
+## 2026-12-24: two collections of one host (v3.3, item 4)
+
+- **Pictures of the running host are judged for each collection by itself.** Process numbers and names are given out again, so a parent, a connection or a finding is never put together from two moments. The logs are joined first, so that each picture is held against all records.
+- **A gap between two collections is said, never bridged.** The later stretch begins with the log's own oldest record, not with the number of days that were asked for.
+- **What the newest collection was refused is "read in part".** A light collection that did not ask for it takes nothing away.
+- **Two packages of one name with different domains are two machines** and the second is refused. When the packages do not both name a domain, they are joined and the case says that only the name speaks for it. Refusing them would break every workgroup computer.
+- **An address that two hosts of the case had ties a logon to neither.** Until now the last host in the list won, with a single collection too.
+- **A review of a log record survives a second collection. A review of a setting, a file or a running program does not**, because "removed" and "it is still there" cannot both hold.
+- **A sign-off now covers the hash of every file.** The list of the files was never handed to it before, so a changed package with equal findings kept the signature. Sign-offs from before this version have to be given again.
+- **Rare things go by each host's newest listing.** Otherwise every update between two collections would look rare.
+- **What the "Collect memory" button brings is not added by itself.** A button beside it does that, because adding goes through the evidence register.
+- **The demo repository was not given to this session.** See `owner-actions.md`.
+
 ## 2026-12-24: investigating and hunting on its own (v3.3, items 1 to 3)
 
 - **No question between the rounds.** The owner wants the whole investigation to run by itself. What a person decides, once and before it starts, is the scope and what must never be touched. "Ask me before each step" stays as a choice.

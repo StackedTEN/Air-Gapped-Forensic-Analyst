@@ -131,8 +131,8 @@ def _order(i: dict) -> tuple:
 def _from(ev, event_id: int, sysmon: bool) -> str:
     """Records of this event are complete back to here; older ones are kept once per combination, so their rhythm is lost."""
     for r in _coverage.event_rows(ev):
-        if r["event_id"] == event_id and ("sysmon" in str(r["log"]).lower()) == sysmon and r["capped"]:
-            return r["complete_back_to"]
+        if r["event_id"] == event_id and ("sysmon" in str(r["log"]).lower()) == sysmon and (r["capped"] or r["whole_from"]):
+            return max((t for t in (r["whole_from"], r["complete_back_to"] if r["capped"] else "") if t), key=timeutil.key)
     return ""
 
 

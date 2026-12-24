@@ -146,11 +146,11 @@ def _mentions(ev, accounts: set[str]) -> list[dict]:
                 add(True, service[:-1], "", e, f"{who} asked for a ticket to it (a managed service account's name looks the same)", who, via=_address(e.get("src_ip")) or ("" if e.get("src_ip") else ev.host))
             if who in accounts:
                 add(False, "", e.get("src_ip"), e, f"{who} asked for a ticket from it", who, use=True, acct=True)
-    sessions = ev.volatile.get("smb_sessions") if isinstance(ev.volatile, dict) else None
-    for r in sessions if isinstance(sessions, list) else []:
+    lists = [(p.label, p.volatile.get("smb_sessions")) for p in ev.parts or [ev] if isinstance(p.volatile, dict)]
+    for label, r in [(at, r) for at, rows in lists if isinstance(rows, list) for r in rows]:
         if isinstance(r, dict):
             client = str(r.get("client") or "")
-            add(False, "" if _address(client) else client, client if _address(client) else "", {"event_id": "volatile.json", "detail": f"file-share session of {r.get('user') or '?'} from {client}, open at collection"}, f"a file-share session from it was open on {ev.host} at collection", r.get("user"))
+            add(False, "" if _address(client) else client, client if _address(client) else "", {"event_id": "volatile.json", "detail": f"file-share session of {r.get('user') or '?'} from {client}, open at collection" + (f" (collected {label})" if label else "")}, f"a file-share session from it was open on {ev.host} at collection", r.get("user"))
     for n in ev.network:
         if not isinstance(n, dict):
             continue

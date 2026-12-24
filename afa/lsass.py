@@ -336,18 +336,35 @@ def _together(given: list[tuple[str, dict]]) -> dict:
     # the logs are the same for each, so a program that one collection also saw at work is in the others with less behind it
     def less(n: int, i: dict) -> bool:
         return any(m != n and i["kind"] == j["kind"] and i["path"] == j["path"] and set(i["evidence"]) < set(j["evidence"]) for m, (_, r) in enumerate(given) for j in r["items"])
-    given = [(at, {**r, "items": [i for i in r["items"] if not less(n, i)]}) for n, (at, r) in enumerate(given)]
+    # which process LSASS was when a command ran is best known from the first collection after it
+    first: dict = {}
+    for at, r in given:
+        for i in r["items"]:
+            if i["kind"] == COMMAND:
+                have = first.get(i["evidence"][0])
+                if have is None or timeutil.key(i["ts"]) > timeutil.key(have[0]):
+                    first[i["evidence"][0]] = (at, i)
+    given = [(at, {**r, "items": [i for i in r["items"] if not less(n, i) and (i["kind"] != COMMAND or first[i["evidence"][0]][1] is i)]}) for n, (at, r) in enumerate(given)]
     order = [UNSEEN, SIGNS, READ, DUMPED]
     at, best = max(given, key=lambda g: order.index(g[1]["answer"]))        # the first of equals: the oldest
     out = fold(given)
-    missing = [m for m in best["missing"] if all(m in r["missing"] for _, r in given)]
+    said: dict = {}                                     # one gap, whatever numbers stand in its sentence
+    for x, r in given:
+        for m in r["missing"]:
+            said.setdefault(re.sub(r"\d[\d,]*", "#", m), {}).setdefault(m, []).append(x)
+    missing = []
+    for lines in said.values():
+        every = {x for on in lines.values() for x in on} == {x for x, _ in given}
+        # what was switched off at one collection was not recorded then, whatever the other one found
+        if every or any(w in next(iter(lines)) for w in ("at collection", "was not on")):
+            missing += [m if len(lines) == 1 and every else f"{m.rstrip('.')} (collected {', '.join(on)})." for m, on in lines.items()]
     accounts: dict = {}
     for a in out["accounts_at_risk"]:
         accounts.setdefault((str(a.get("account")).lower(), str(a.get("domain")).lower()), a)
     same = all(r["text"] == best["text"] for _, r in given)
     return {**out, "answer": best["answer"], "text": best["text"] + ("" if same else f" That is from the collection of {at}."), "missing": missing, "accounts_at_risk": list(accounts.values()),
             "count": len(out["items"]), "when": sorted(dict.fromkeys(out["when"]), key=timeutil.key), "searched": best["searched"], "limits": LIMITS,
-            "note": f"What was missing here, in every collection: {' '.join(missing)}" if missing else "Every source this answer reads was there in one collection or another.", "collections": [x for x, _ in given]}
+            "note": f"What was missing here: {' '.join(missing)}" if missing else "Every source this answer reads was there in one collection or another.", "collections": [x for x, _ in given]}
 
 
 def lsass_dump(ev) -> dict:

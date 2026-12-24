@@ -98,6 +98,9 @@ def _load_json(root: Path, name: str) -> list[dict]:
     if not fp.exists():
         return []
     data = json.loads(fp.read_text(encoding="utf-8-sig"))
+    for r in data if isinstance(data, list) else [data]:
+        if isinstance(r, dict):
+            r.pop("collection", None)           # AFA's own word for where a row is from (joined.py), never the package's
     return data if isinstance(data, list) else [data]
 
 

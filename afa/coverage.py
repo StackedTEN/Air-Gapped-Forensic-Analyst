@@ -72,6 +72,7 @@ def event_rows(ev) -> list[dict]:
             "computer_accounts_counted": _num(r.get("computer_accounts_counted")) or 0,
             "window_start": r.get("window_start") or "",
             "oldest_read": r.get("oldest_read") or "",
+            "whole_from": r.get("whole_from") or "", "complete_until": r.get("complete_until") or "",
             "capped": capped, "note": r.get("note") or "", "error": r.get("error") or "",
             "repeats": r.get("repeats") or [],
         })
@@ -162,7 +163,9 @@ def source_notes(ev) -> list[str]:
 
 
 def describe_event(row: dict) -> str:
-    """One plain sentence about how far one event ID's collection reached."""
+    """One plain sentence about how far one event ID's collection reached, and where it ends when the newest collection has none."""
+    if row.get("complete_until"):
+        return f"{describe_event({**row, 'complete_until': ''})} Nothing after {row['complete_until']} was read."
     log, eid = row.get("log", ""), row.get("event_id")
     if row.get("error") and row["error"] != "log not found on this host":
         return f"Event {eid} ({log}): could not be read — {row['error']}."

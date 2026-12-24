@@ -565,7 +565,7 @@ function show(id){
   const banner=(HOSTVIEW&&CASE&&CASE.corrected&&!id.startsWith("c_"))?
     `<div class="clocknote">⏱ ${esc(CASE.clock_text)} Times on these pages are on the case's reference clock; the Events table also shows the host's own stamp.</div>`:"";
   const fresh=(CASE&&CASE.run&&!id.startsWith("c_"))?
-    `<div class="clocknote shown"><span>You are looking at what was collected from ${esc(CASE.host)} at ${esc(when(CASE.run.collected_at))}, on that host's own clock. The case's pages and Ask do not rest on it yet.</span>${MODE==="case"&&CASE.run.package?`<button onclick="joinRun()">Add it to the case</button>`:""}<button onclick="showFirst()">Back to the case's own</button></div>`:"";
+    `<div class="clocknote shown"><span>You are looking at what was collected from ${esc(CASE.host)} at ${esc(when(CASE.run.collected_at))}, on that host's own clock. The case's pages and Ask do not rest on it yet.</span><button onclick="showFirst()">Back to the case's own</button>${MODE==="case"&&CASE.run.package?`<button onclick="joinRun()">Add it to the case</button>`:""}</div>`:"";
   const many=(HOSTVIEW&&CASE&&(CASE.collections||[]).length>1&&!id.startsWith("c_"))?
     `<div class="clocknote shown" id="collections-note"><span>${esc(CASE.host)} was collected ${CASE.collections.length} times: ${CASE.collections.map(c=>esc(when(c.collected_at)||c.label)).join(" and ")}. These pages read them as one host, and each row says which collection it is from.</span></div>`:"";
   $("#main").innerHTML=`<div class="view active">${fresh}${many}${banner}${RENDER[id]()}</div>`;
@@ -822,7 +822,9 @@ async function showRun(id,host){
   CASE=p; if(MODE==="case") HOSTVIEW=p.host; if(RUN&&RUN.id===id) RUN.seen=true;
   renderMeta(); renderNav(); show("memory"); drawRun();
 }
-function joinRun(){ ADDKIND="packages"; ADDPATH=CASE.run.package; campaignHome("s_add"); }
+// beginning an engagement loads the page again, and what was to be added must not be forgotten on the way
+const toAdd=p=>{ try{ if(p===undefined) return sessionStorage.getItem("afa-add")||""; p?sessionStorage.setItem("afa-add",p):sessionStorage.removeItem("afa-add"); }catch(e){} return ADDPATH; };
+function joinRun(){ ADDKIND="packages"; ADDPATH=CASE.run.package; toAdd(ADDPATH); campaignHome("s_add"); }
 async function showFirst(){
   if(MODE==="case"){ await openHost(CASE.host,"memory"); return; }
   try{ CASE=await apiJson("/api/case"); }catch(e){ return; }
@@ -975,7 +977,8 @@ async function wireAdd(){
   let last=null; const go_=picker($("#add-pick"),"files",l=>{ last=l; take(l); });
   kind.addEventListener("change",()=>{ draw(); if(last) take(last); }); draw();
   wirePlaces(box,go_); $("#add-path").addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.value.trim()){ last=[e.target.value.trim()]; take(last); } });
-  if(ADDPATH){ last=[ADDPATH]; ADDPATH=""; take(last); }
+  const waiting=ADDPATH||toAdd(); ADDPATH=""; toAdd("");
+  if(waiting&&kind.value==="packages"){ last=[waiting]; take(last); }
   const v=id=>{ const e=$("#"+id); return e?e.value:""; };
   go.addEventListener("click",async()=>{ go.disabled=true;
     try{ await sayWho();
@@ -1364,7 +1367,7 @@ async function wireRare(again){
     <div class="fr">${r.same_file.length?`The same file is also a rare ${esc(r.same_file.join(" and "))} here. `:""}To settle it: ${esc(r.needs.join("; "))}.</div></div>`;
   box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>${s.notes.map(esc).join("<br>")}</p></div><div>${scope}</div>
     <h2 class="sec">Rare</h2>${s.items.map(item).join("")||`<div class="dnone">${esc(s.quiet)}</div>`}
-    ${s.apart.length?`<h2 class="sec">Not compared, listed apart</h2><p class="subnote">Only on hosts outside every count. Check them by hand.</p>${s.apart.map(r=>`<div class="find"><div class="ft"><b>${esc(r.kind)} ${esc(r.name)}</b></div><div class="fr">${esc(r.why)}</div><div class="fp">${esc(r.runs)}</div></div>`).join("")}`:""}
+    ${s.apart.length?`<h2 class="sec">Not compared, listed apart</h2><p class="subnote">Only on hosts outside every count, or only at an older collection of a host. Check them by hand.</p>${s.apart.map(r=>`<div class="find"><div class="ft"><b>${esc(r.kind)} ${esc(r.name)}</b></div><div class="fr">${esc(r.why)}</div><div class="fp">${esc(r.runs)}</div></div>`).join("")}`:""}
     <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
 }
 // ---- interactive campaign network graph (hosts + indicators, every edge grounded) ----

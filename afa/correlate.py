@@ -168,6 +168,17 @@ def _host_ips(ev) -> set[str]:
     return ips
 
 
+def _ips_until(ev) -> dict[str, str]:
+    """Addresses that the host had at an older collection and not at the newest, with the time of the last one that shows them."""
+    if len(ev.parts) < 2:
+        return {}
+    now = _host_ips(ev.parts[-1])
+    if not now:
+        return {}
+    at = {c["label"]: c["collected_at"] for c in ev.collections}
+    return {ip: at[p.label] for p in ev.parts[:-1] for ip in _host_ips(p) if ip not in now}
+
+
 def _c2_entities(ev) -> dict[str, str]:
     """external C2 IP -> provenance string (reuses corroborated_c2)."""
     out: dict[str, str] = {}
@@ -250,6 +261,7 @@ def _host_model(path: Path, ev, manifest: dict, custody: dict, clock: dict | Non
         # every collection of this host, newest last, each with its own custody
         "collections": [{"label": c["label"], "package": c["package"], "collected_at": c["collected_at"]} for c in ev.collections],
         "ips": sorted(_host_ips(ev)),
+        "ips_until": _ips_until(ev),
         "recon": recon,
         "attack": attack,
         "c2": _c2_entities(ev),
@@ -296,13 +308,16 @@ def load_case(spec, verify: bool = True, journals: list[dict] | None = None, mem
                              "reason": f"chain-of-custody check failed for: {', '.join(bad)}"})
             continue
         ev, manifest = load_package(p, verify=verify)
-        same = found.setdefault(ev.host.lower(), [])
+        # a package that does not name its host is never joined with another
+        same = found.setdefault(ev.host.lower() if ev.host_name else f"\0{p}", [])
         if any(x["manifest"] == manifest for x in same):
             notes.append(f"{p} is the same collection as {next(x['package'] for x in same if x['manifest'] == manifest)}, so it was read once.")
             continue
-        if same and (why := joined.another_machine(same[0]["manifest"], manifest)):
-            rejected.append({"package": str(p), "reason": f"its host is called {ev.host} like the one of {same[0]['package']}, and it is another machine: {why}. Open it as a case of its own"})
+        if other := next(((x, why) for x in same if (why := joined.another_machine(x["manifest"], manifest))), None):
+            rejected.append({"package": str(p), "reason": f"its host is called {ev.host} like the one of {other[0]['package']}, and it is another machine: {other[1]}. Open it as a case of its own"})
             continue
+        if same and any(joined.only_the_name(x["manifest"], manifest) for x in same):
+            notes.append(f"{p}: only the name {ev.host} says that this is another collection of the same machine, because the packages do not both name one domain. If these are two machines, open them apart.")
         same.append({"ev": ev, "manifest": manifest, "custody": custody, "clock": clock_info(manifest), "package": p})
     for same in found.values():
         same.sort(key=lambda x: (_t(x["manifest"].get("collected_at")), str(x["package"])))
@@ -321,7 +336,13 @@ def load_case(spec, verify: bool = True, journals: list[dict] | None = None, mem
             one = same[0]
             hosts.append(_host_model(one["package"], corrected_evidence(ev, one["clock"]), one["manifest"], one["custody"], one["clock"]))
             continue
-        ev, clock, said = joined.join(same)
+        try:
+            ev, clock, said = joined.join(same)
+        except Exception as exc:  # noqa: BLE001 - one odd package never stops the case: the newest stands alone, and the others are named
+            one = same[-1]
+            rejected += [{"package": str(x["package"]), "reason": f"it could not be read together with the newer collection of {ev.host}: {type(exc).__name__}"} for x in same[:-1]]
+            hosts.append(_host_model(one["package"], corrected_evidence(ev, one["clock"]), one["manifest"], one["custody"], one["clock"]))
+            continue
         notes += said
         host = _host_model(same[-1]["package"], ev, same[-1]["manifest"], same[-1]["custody"], clock)
         for c, x in zip(host["collections"], ev.collections):
@@ -332,6 +353,13 @@ def load_case(spec, verify: bool = True, journals: list[dict] | None = None, mem
     case_ips = {ip for h in hosts for ip in h["ips"]}
     for h in hosts:
         h["c2"] = {ip: prov for ip, prov in h["c2"].items() if ip not in case_ips}
+    # an address that two hosts of the case had says nothing about which of them a logon came from
+    for ip in sorted(case_ips):
+        on = [h for h in hosts if ip in h["ips"]]
+        if len({h["host"].lower() for h in on}) > 1:
+            notes.append(f"{ip} was an address of {' and of '.join(sorted({h['host'] for h in on}))}, so a logon from it is not tied to any of them by the address.")
+            for h in on:
+                h["ips_shared"] = [*h.get("ips_shared", []), ip]
     return hosts, rejected
 
 
@@ -383,13 +411,16 @@ def _logon_edges(hosts: list[dict]) -> tuple[list[dict], list[dict], list[dict]]
     Each is time-sorted and cites the destination host's event and package.
     """
     ip_to_host: dict[str, str] = {}
+    until: dict[str, str] = {}
     name_to_host: dict[str, str] = {}
     for h in hosts:
         name = h["host"].lower()
         name_to_host[name] = h["host"]
         name_to_host.setdefault(name.split(".")[0], h["host"])   # FQDN -> short name
         for ip in h["ips"]:
-            ip_to_host[ip] = h["host"]
+            if ip not in h.get("ips_shared", []):
+                ip_to_host[ip] = h["host"]
+        until |= {ip: t for ip, t in h["ips_until"].items() if ip in h["ips"]}
 
     pivots, failed, ignored = [], [], []
     for h in hosts:
@@ -399,7 +430,10 @@ def _logon_edges(hosts: list[dict]) -> tuple[list[dict], list[dict], list[dict]]
             if eid not in LOGON_EVENT_IDS:
                 continue
             src_ip, src_host = e.get("src_ip") or "", e.get("src_host") or ""
+            seen_ip = src_ip
             sh = src_host.lower()
+            if src_ip in until and _t(e.get("ts")) > _t(until[src_ip]):
+                src_ip = ""                             # by then the host may have had another address, and this one somebody else
             source = ip_to_host.get(src_ip) or name_to_host.get(sh) or name_to_host.get(sh.split(".")[0])
             if not source or source == dest:
                 continue
@@ -412,7 +446,7 @@ def _logon_edges(hosts: list[dict]) -> tuple[list[dict], list[dict], list[dict]]
                 "target_domain": e.get("target_domain", ""),
                 "auth_package": e.get("auth_package", ""),
                 "logon_type": lt, "logon_type_name": LOGON_TYPE_NAME.get(lt, lt or "?"),
-                "src_ip": src_ip, "src_host": src_host,
+                "src_ip": seen_ip, "src_host": src_host,
                 "outcome": "success" if eid == SUCCESS_LOGON else "failed",
                 "evidence": f"{dest} {e.get('channel','Security')} event {eid}: "
                             f"{e.get('detail','')}{_source_suffix(e)}",
@@ -864,7 +898,7 @@ def _build_campaign(hosts: list[dict], rejected: list[dict], said: list[str] | N
 
     case_id = hosts[0]["manifest"].get("case_id", "?") if hosts else "?"
     host_views = [{
-        "host": h["host"], "package": h["package"], "collections": h["collections"], "ips": h["ips"],
+        "host": h["host"], "package": h["package"], "collections": h["collections"], "ips": h["ips"], **({"ips_shared": h["ips_shared"]} if h.get("ips_shared") else {}),
         "manifest": h["manifest"], "host_meta": h["host_meta"], "custody": h["custody"],
         "root_cause": h["recon"]["root_cause"],
         "root_cause_confidence": h["recon"]["root_cause_confidence"], "verdict": h["verdict"],

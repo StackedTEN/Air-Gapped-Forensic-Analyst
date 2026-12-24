@@ -82,7 +82,13 @@ class TestOneHost:
     def test_reviews_hold_and_a_sign_off_does_not(self, two, tmp_path):
         once, twice = open_case(CASE), two()
         a, b = casebook.register_of(once), casebook.register_of(twice)
-        assert {f["id"]: f["digest"] for f in a["items"]} == {f["id"]: f["digest"] for f in b["items"]} and a["state"] != b["state"]
+        x, y = ({f["id"]: f for f in r["items"]} for r in (a, b))
+        assert x.keys() == y.keys() and a["state"] != b["state"]
+        # a log record that was read again is nothing new; a setting that is still there is, and has to be looked at again
+        for i, f in x.items():
+            state = any("(collected " in e for e in y[i]["evidence"])
+            assert (f["digest"] == y[i]["digest"]) != state, f["statement"]
+        assert 5 < sum(f["digest"] == y[i]["digest"] for i, f in x.items()) < len(x)
 
     def test_a_file_behind_the_case_is_part_of_what_is_signed(self, two):
         # the list of the files' hashes was never handed to the sign-off before
@@ -158,6 +164,18 @@ class TestRecords:
         assert len(ev.events) == len(open_case(CASE).evidence["WEB-01"].events)
         assert next(e for e in ev.events if e["detail"] == "encoded PowerShell")["record_id"] == 48224        # the copy that has one is cited
 
+    def test_records_that_differ_anywhere_stay_apart(self, two):
+        def rows(ip):
+            return lambda f: f["events.json"].append(event("x", "2026-05-02T09:00:00Z", record_id="", src_ip=ip))
+        assert len([e for e in two(rows("192.0.2.5"), first=rows("192.0.2.6")).evidence["WEB-01"].events if e["detail"] == "logon x"]) == 2
+
+    def test_one_time_with_more_digits_is_the_same_time(self, two):
+        def longer(files):
+            for e in files["events.json"]:
+                e["ts"] = e["ts"].replace("Z", ".0000000Z")
+        case = two(longer)
+        assert len(case.evidence["WEB-01"].events) == len(open_case(CASE).evidence["WEB-01"].events) and not any("different records" in n for n in case.campaign["notes"])
+
     def test_a_number_that_was_given_out_again(self, two):
         def reset(files):
             files["events.json"] = [event(48224, "2026-05-04T08:00:00Z")]
@@ -172,7 +190,7 @@ class TestReach:
 
     def join(self, two, first, later):
         def put(rows):
-            return lambda f: f["coverage.json"].update(events=rows)
+            return lambda f: f["coverage.json"].update(events=rows, logs=[])
         case = two(put(later), first=put(first))
         return case, coverage.event_rows(case.evidence["WEB-01"])[0]
 
@@ -194,6 +212,35 @@ class TestReach:
         case, r = self.join(two, self.rows(), self.rows(error="access denied", state="denied", kept=0, read=0))
         raw = next(x for x in case.evidence["WEB-01"].coverage["events"] if x["event_id"] == 4624)
         assert raw["state"] == "partial" and "access denied" in raw["note"] and r["complete_back_to"] == "2026-04-25T10:30:00Z"
+        assert coverage.describe_event(r).endswith(f"Nothing after {FIRST} was read.") and any("4624: read last in the collection of" in n for n in case.campaign["notes"])
+
+    def test_a_log_that_rolled_over_in_between_leaves_a_gap(self, two):
+        # the later one asked for more days than the log still held
+        late = self.rows(window_start="2026-04-05T00:00:00Z", oldest_read="2026-05-04T00:00:00Z")
+        case, r = self.join(two, self.rows(), late)
+        assert r["oldest_read"] == "2026-05-04T00:00:00Z" and any("may be missing" in n for n in case.campaign["notes"])
+        assert "WEB-01: the attack shows from" in json.dumps(complete.judge(case, {}))
+
+    def test_a_rare_event_is_no_gap_when_the_log_says_how_far_it_reaches(self, two):
+        def put(rows, oldest):
+            return lambda f: f["coverage.json"].update(events=rows, logs=[{"log": "Security", "oldest_record": oldest}])
+        case = two(put(self.rows(oldest_read="2026-05-04T00:00:00Z"), "2026-04-20T00:00:00Z"), first=put(self.rows(), "2026-04-18T00:00:00Z"))
+        assert not any("may be missing" in n for n in case.campaign["notes"])
+
+    def test_the_rhythm_behind_a_gap_is_not_judged(self, two):
+        from afa.hunting import _from
+        capped = self.rows(complete=False, complete_since="2026-05-02T08:00:00Z", repeats_not_kept=4)
+        case, _ = self.join(two, capped, self.rows(window_start="2026-05-04T00:00:00Z", oldest_read="2026-05-04T00:00:00Z"))
+        assert _from(case.evidence["WEB-01"], 4624, False) == "2026-05-04T00:00:00Z"
+
+    def test_three_collections(self, two):
+        def put(f):
+            f["coverage.json"].update(events=self.rows())
+        two(put, first=put)
+        again(CASE / "web-01", two.folder / "third", "2026-05-09T10:30:00Z", lambda f: f["coverage.json"].update(events=self.rows(window_start="2026-05-03T00:00:00Z", oldest_read="2026-05-03T00:00:00Z")))
+        case = open_case(two.folder)
+        r = coverage.event_rows(case.evidence["WEB-01"])[0]
+        assert len(case.packages_of("WEB-01")) == 3 and r["complete_back_to"] == "2026-04-25T10:30:00Z" and not any("may be missing" in n for n in case.campaign["notes"])
 
     def test_is_it_complete_reads_the_joined_reach(self, two):
         short, long = self.rows(window_start="2026-05-02T10:20:00Z", oldest_read="2026-05-02T10:20:00Z"), self.rows()
@@ -208,7 +255,13 @@ class TestReach:
             return lambda f: f["coverage.json"].update(sources=[{"source": "prefetch", "location": "C:\\Windows\\Prefetch", "state": s, "count": 1, "detail": detail}])
         ev = two(state("denied", "Access is denied."), first=state("read")).evidence["WEB-01"]
         row, = [r for r in coverage.source_rows(ev) if r["source"] == "prefetch"]
-        assert row["state"] == "read" and f"collection of {LATER}: denied (Access is denied)" in row["detail"]
+        assert row["state"] == "partial" and f"collection of {LATER}: denied (Access is denied)" in row["detail"] and coverage.source_notes(ev)
+        shutil.rmtree(two.folder)
+        row, = [r for r in coverage.source_rows(two(state("skipped"), first=state("read")).evidence["WEB-01"]) if r["source"] == "prefetch"]
+        assert row["state"] == "read"               # a light collection did not try, so it was refused nothing
+        shutil.rmtree(two.folder)
+        row, = [r for r in coverage.source_rows(two(state("read"), first=state("denied")).evidence["WEB-01"]) if r["source"] == "prefetch"]
+        assert row["state"] == "read"
         shutil.rmtree(two.folder)
         ev = two(state("denied"), first=state("denied")).evidence["WEB-01"]
         assert coverage.source_state(ev, "prefetch") == "denied" and coverage.unread_sources(ev)
@@ -284,6 +337,112 @@ class TestPictures:
             files["registry.json"].append({"hive": "HKLM", "key": "Software\\Run", "value_name": "x", "value_data": "C:\\Users\\Public\\x.exe", "last_write": "", "category": "run"})
         rows = [e for t in map_attack(two(run).evidence["WEB-01"], 500)["techniques"] for e in t["evidence"] if "Software\\Run :: x=" in e]
         assert rows and all(e.endswith(f"(collected {LATER})") for e in rows)
+
+
+    def test_one_act_that_both_saw_is_one_finding(self, two):
+        def burst(n):
+            def change(files):
+                start = "2026-05-02T10:0{}:00Z"
+                files["file_scan.json"].update(appended_extensions=[{"extension": "k7sample", "count": n, "folders": 60, "bytes": 1, "samples": ["D:\\a.xlsx.k7sample"], "first_modified": start.format(0), "last_modified": start.format(5),
+                                                                     "minutes": [{"minute": start.format(1)[:16] + "Z", "count": n}]}])
+            return change
+        case = two(burst(450), first=burst(500))
+        items = dispatch("encryption_activity", {}, case.evidence["WEB-01"])["items"]
+        assert len(items) == 1 and "500 files" in items[0]["statement"] and any("450 files" in s and LATER in s for s in items[0]["support"])
+
+    def test_gaps_with_other_numbers_are_the_same_gap(self, two):
+        def missed(n):
+            return lambda f: f["file_scan.json"].setdefault("dumps", {}).update(not_reached=n, failed=0, kept_elsewhere=0)
+        r = dispatch("lsass_dump", {}, two(missed(9), first=missed(7)).evidence["WEB-01"])
+        assert "7 not reached" in " ".join(r["missing"]) and "9 not reached" in " ".join(r["missing"])
+
+    def test_sessions_and_services_of_the_older_one_are_not_lost(self, two):
+        def session(files):
+            files["volatile.json"]["smb_sessions"] = [{"client": "192.0.2.99", "user": "CORP\\x"}]
+
+        def none(files):
+            files["volatile.json"]["smb_sessions"] = []
+        case = two(none, first=session)
+        assert "192.0.2.99" in json.dumps(case_dispatch("case_targets", {}, case))
+
+    def test_srum_totals_keep_their_period(self):
+        row = {"kind": "resource", "program": "a.exe", "path": "C:\\a.exe", "sid": "S", "records": 500, "disk_read": 1}
+        april, may = {**row, "first": "2026-04-01T00:00:00Z", "last": "2026-04-30T00:00:00Z", "collection": "A"}, {**row, "first": "2026-05-01T00:00:00Z", "last": "2026-05-30T00:00:00Z", "records": 400, "collection": "B"}
+        assert joined._join_srum([april, may]) == [april, may]
+        both = {**row, "first": "2026-04-01T00:00:00Z", "last": "2026-05-30T00:00:00Z", "records": 900, "collection": "B"}
+        assert joined._join_srum([april, both]) == [both]
+
+
+class TestStacking:
+    def test_what_only_an_older_collection_has_is_apart(self, tmp_path):
+        fleet = Path("examples/sample-fleet").resolve()
+        shutil.copytree(fleet, tmp_path / "f")
+        one = sorted(p.name for p in fleet.iterdir() if (p / "manifest.json").exists())[0]
+        shutil.rmtree(tmp_path / "f" / one)
+
+        def old(files):
+            files["services.json"].append({"name": "OldAgent", "path": "C:\\Program Files\\Old\\agent.exe", "account": ""})
+        when = json.loads((fleet / one / "manifest.json").read_text())["collected_at"]
+        again(fleet / one, tmp_path / "f" / one, "2026-01-02T00:00:00Z", old)
+        again(fleet / one, tmp_path / "f" / "later", when)
+        r = stack(open_case(tmp_path / "f").evidence)
+        before = stack(open_case(fleet).evidence)
+        assert [i["statement"] for i in r["items"]] == [i["statement"] for i in before["items"]]
+        gone, = [a for a in r["apart"] if a["name"] == "OldAgent"]
+        assert "it was there when collected 2026-01-02T00:00:00Z" in gone["why"]
+
+
+class TestWhoseAddress:
+    def test_an_address_that_moved_makes_no_pivot(self, two):
+        """WEB-01 had 192.0.2.77 once. When DB-02 was logged on to from there, DC-01 had it."""
+        def net(ip):
+            return lambda f: f.update({"network.json": [{"process": "x", "local": f"{ip}:5000", "remote": "192.0.2.200:80", "state": "ESTABLISHED"}]})
+        two(net("192.0.2.78"), first=net("192.0.2.77"))
+        logon = event(990009, "2026-05-05T09:00:00Z", src_ip="192.0.2.77", logon_type="3", user="CORP\\svc_backup", computer="DB-02")
+        shutil.rmtree(two.folder / "db-02")
+        again(CASE / "db-02", two.folder / "db-02", LATER, lambda f: f["events.json"].append(logon))
+        edges = [e for e in open_case(two.folder).campaign["directed_edges"] if e["src_ip"] == "192.0.2.77"]
+        assert not edges                        # nobody else claims it, and WEB-01 had another one by then
+        shutil.rmtree(two.folder / "dc-01")
+        again(CASE / "dc-01", two.folder / "dc-01", LATER, net("192.0.2.77"))
+        c = open_case(two.folder).campaign
+        assert not [e for e in c["directed_edges"] if e["src_ip"] == "192.0.2.77"] and any("192.0.2.77 was an address of DC-01 and of WEB-01" in n for n in c["notes"])
+        assert any("192.0.2.77" in h["ips"] for h in c["hosts"])        # exclusions and the block list still know it
+
+
+class TestOddPackages:
+    def test_a_package_without_a_name_joins_nothing(self, two):
+        def nameless(m):
+            m["host"].pop("computer")
+        case = two(lambda f: f.update({"events.json": []}), nameless)
+        assert case.campaign["host_count"] == 4
+
+    def test_it_is_compared_with_every_other_one(self, two):
+        def domain(name):
+            return lambda m: m["host"].update(domain=name, netbios_domain="")
+        two(manifest=domain("a.example"))
+        shutil.rmtree(two.folder / "web-01")
+        again(CASE / "web-01", two.folder / "web-01", FIRST, manifest=domain(""))
+        again(CASE / "web-01", two.folder / "zz", "2026-05-06T00:00:00Z", manifest=domain("b.example"))
+        c = open_case(two.folder).campaign
+        assert any("b.example" in r["reason"] for r in c["rejected"]) and any("only the name WEB-01" in n for n in c["notes"])
+
+    def test_odd_fields_never_stop_the_case(self, two):
+        def odd(files):
+            files["coverage.json"]["events"] = [{"log": "Security", "event_id": 4624, "read": "many", "kept": None}, 5]
+        assert two(odd, lambda m: m["host"].update(ips=5)).campaign["host_count"] == 3
+
+    def test_what_cannot_be_joined_is_named(self, two, monkeypatch):
+        monkeypatch.setattr(joined, "join", lambda parts: 1 / 0)
+        c = two().campaign
+        assert c["host_count"] == 3 and "could not be read together" in c["rejected"][0]["reason"] and c["rejected"][0]["package"].endswith("web-01")
+
+    def test_a_label_in_the_package_is_not_ours(self, two):
+        def crafted(files):
+            files["processes.json"] = [{**OFFICE, "collection": "a"}, {**SHELL, "collection": "b"}]
+        two(crafted)
+        shutil.rmtree(two.folder / "web-01")
+        assert detect_lineage_anomalies(open_case(two.folder).evidence["WEB-01"])["items"]
 
 
 class TestClocks:

@@ -61,7 +61,7 @@ def _window(a: dict) -> dict:
             "files": n, "outside": max(0, int(a.get("count") or 0) - n)}
 
 
-@each("file_scan", "journal")
+@each("file_scan", "journal", same=lambda i: str(i.get("extension")).lower())
 def encryption_activity(ev) -> dict:
     """Signs of ransomware encryption on disk: files that gained the same extension, the note repeated beside them, and the window they were written in. States what file times can and cannot show."""
     scan = ev.file_scan or {}

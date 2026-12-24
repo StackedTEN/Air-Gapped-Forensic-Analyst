@@ -398,7 +398,7 @@ To know whether code was really put into a process or changed there, the memory 
 
 It reads the start of executable memory that no file explains, and compares the code of every loaded program file with the file on disk. It only reads: there is no code to write, inject, suspend, dump or load a driver. In LSASS it reads only code and the first page of each loaded file, **never the data pages where credentials live**, and `-NoLsassRead` leaves LSASS out. No memory content is kept, only addresses, sizes, hashes and what each check found. A finding is a process whose own program was replaced in memory, or code of one of Windows' own files replaced right where a thread starts. Security products change Windows' functions too, so short jumps into an installed program are listed and not counted. On a clean Windows Server 2022 test machine it read 118 processes in about 31 seconds (37 MiB), and nothing there stood out. A security product may report it, the read of LSASS above all, so tell the customer's SOC first. Keep `collector/AfaProcessMemory.ps1` beside the other two files.
 
-**Or press the button.** On each host's **Memory** page, the console has a "Collect memory" button. Tick what to check and press it. The console starts the collector, Windows asks for the account in its own window, and the page shows how far it is and opens the result by itself. The console never sees the password. The new package goes to `afa-collections` and is shown as that host's second collection. The case's pages keep resting on the first one.
+**Or press the button.** On each host's **Memory** page, the console has a "Collect memory" button. Tick what to check and press it. The console starts the collector, Windows asks for the account in its own window, and the page shows how far it is and opens the result by itself. The console never sees the password. The new package goes to `afa-collections` and is shown by itself. **Add it to the case** joins it to the host it is from, so that the case's pages, the reports and Ask rest on both.
 
 - The console has to run on Windows, and the host needs WinRM. For a host that cannot be reached, the page has a line to run there by hand.
 - When the host is the computer you sit at, no network is used, and Windows asks for administrator rights instead.
@@ -637,6 +637,7 @@ afa/complete.py   is the timeline complete: eight fixed questions with their rea
 afa/package.py    load collection packages + verify chain-of-custody (SHA-256)
 afa/rootcause.py  attack-chain reconstruction + root-cause determination + IOCs
 afa/correlate.py  cross-host correlation: a set of packages -> one campaign
+afa/joined.py     several collections of one host, read as one host
 afa/lateral.py    how each hop was made, from both ends; source-side leads
 afa/clock.py      host clock offsets from the manifest, corrected before hosts are compared
 afa/timeutil.py   timestamps parsed and ordered by instant, never compared as text
@@ -731,12 +732,13 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Next, in this order:
 
-- **The rest of v3.3.** Two collections of one host count as one host. Then an investigation goes further back in time by itself when a host's logs begin after the attack there. Then a page that collects chosen hosts without the loop.
+- **The rest of v3.3.** An investigation goes further back in time by itself when a host's logs begin after the attack there. Then a page that collects chosen hosts without the loop.
 - **v3.4, Linux hosts** over SSH with a read-only collector of our own, the memory checks included.
 - **v3.5, ESXi and vCenter**, and **v3.6, macOS**.
 
 Built for v3.3 so far, investigating and hunting by itself:
 
+- **Two collections of one host are one host.** Collect a machine again, with more days or with its memory, and put it in the same case. A record that both hold counts once, what changed in between is shown for each time, and every row says which collection it is from. Where neither read the logs, the gap is said. [Field guide](docs/field-guides/v3.3-two-collections.md).
 - **Investigate.** One machine or a list of indicators in, one case with its report out. AFA picks, collects and analyzes the machines itself, round after round, inside a scope you set once. [Field guide](docs/field-guides/v3.3-investigate.md).
 - **Hunt the enterprise.** Every machine in scope collected lightly and compared, with the strong leads followed by itself.
 - **Is it complete?** Eight fixed questions about the timeline, each with its reason and what would settle it (`afa complete`).

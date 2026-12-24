@@ -1215,7 +1215,7 @@ def render_stack_html(result: dict, case_id: str = "") -> str:
         rows = f'<tr><td colspan="5">{e(result.get("error") or result["quiet"])}</td></tr>'
     own = "".join(f'<tr><td class="t">{e(r["kind"])}</td><td>{e(r["name"])}<div class="prov">{e(r["runs"])}</div></td>'
                   f'<td>{e(r["why"])}</td></tr>' for r in result.get("apart", []))
-    own = (f'<h2>Not compared, listed apart</h2><p class="corr-note">Only on hosts outside every count. '
+    own = (f'<h2>Not compared, listed apart</h2><p class="corr-note">Only on hosts outside every count, or only at an older collection of a host. '
            f'Check it by hand.</p><table><thead><tr><th>Kind</th><th>Item</th><th>Host and why it was not compared</th></tr></thead><tbody>{own}</tbody></table>'
            if own else "")
     tag = f" · case {e(case_id)}" if case_id else ""

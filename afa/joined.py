@@ -70,9 +70,10 @@ def parent_finder(ev):
 _LABEL = re.compile(r"(?:, collected | \(collected )(?:(?:\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ|a time that was not recorded)(?: \(\d{1,4}\))?(?:, (?=[\da]))?){1,50}\)?")
 
 
-def unlabeled(text: str) -> str:
-    """A line of evidence without the collection it is from: a second collection of the same record is no new record, so a review holds."""
-    return _LABEL.sub("", text)
+def unlabeled(text: str, state: bool = True) -> str:
+    """A line of evidence without the collection it is from. With `state` off only a log record loses it: the same record read again is
+    nothing new, and a file or a setting that is still there at the next collection is."""
+    return _LABEL.sub(lambda m: "" if state or m.group().startswith(",") else m.group(), text)
 
 
 def _plain(row) -> str:
@@ -91,6 +92,8 @@ def _tagged(row, at: list[str]):
 def _fold_rows(given: list[tuple[str, list]]) -> list:
     """Equal rows of several collections once, each with every collection it is from. What one collection has twice stays twice."""
     out, place = [], {}
+    if any(isinstance(r, dict) and "statement" in r and isinstance(r.get("evidence"), list) for _, rows in given for r in rows):
+        return _fold_items(given)
     for at, rows in given:
         seen: Counter = Counter()
         for r in rows:
@@ -104,6 +107,23 @@ def _fold_rows(given: list[tuple[str, list]]) -> list:
                 out.append(r)
     for i, at in place.values():
         out[i] = _tagged(out[i], at)
+    return out
+
+
+def _fold_items(given: list[tuple[str, list]]) -> list:
+    """Findings and leads: the same statement from two collections is one item with the records of both."""
+    out, place = [], {}
+    for at, rows in given:
+        for r in rows:
+            k = tuple(str(r.get(f)) for f in ("kind", "level", "technique", "statement", "path"))
+            mine = _tagged(r, [at])
+            if k in place and at not in labels(have := out[place[k]]):
+                lines = {unlabeled(x): None for x in have["evidence"] if ", collected " in x}      # a log line is in both, once
+                have.update({f: [*have.get(f, []), *[x for x in mine.get(f) or [] if unlabeled(x) not in lines and x not in have.get(f, [])]] for f in ("evidence", "support") if isinstance(mine.get(f), list)},
+                            **{KEY: f"{have[KEY]}, {at}"})
+                continue
+            place.setdefault(k, len(out))
+            out.append(mine)
     return out
 
 
@@ -157,9 +177,30 @@ def fold(given: list[tuple[str, dict]]) -> dict:
     return out
 
 
-def each(*needs: str):
+def _one_act(given: list[tuple[str, dict]], same) -> list[tuple[str, dict]]:
+    """What two collections both saw is one item: the one with more behind it, with the other's statement beside it."""
+    best: dict = {}
+    for at, r in given:
+        for i in r["items"]:
+            if (k := same(i)) is not None:
+                best.setdefault(k, []).append((at, i))
+    gone, more = set(), {}
+    for rows in best.values():
+        rows.sort(key=lambda x: (x[1]["level"] != "finding", -int(x[1].get("files") or 0)))
+        (_, top), *rest = rows
+        rest = [(at, i) for at, i in rest if i["statement"] != top["statement"]]
+        gone |= {id(i) for _, i in rest}
+        more[id(top)] = [f"{i['statement'].rstrip('.')} (collected {at})" for at, i in rest]
+    out = []
+    for at, r in given:
+        items = [{**i, "support": [*i.get("support", []), *more[id(i)]]} if more.get(id(i)) else i for i in r["items"] if id(i) not in gone]
+        out.append((at, {**r, "items": items, **{k: [i for i in items if i["level"] == v] for k, v in (("findings", "finding"), ("leads", "lead")) if isinstance(r.get(k), list)}}))
+    return out
+
+
+def each(*needs: str, same=None):
     """For a tool that reads one picture of the running host: run it for each collection that has one of `needs`, and put the
-    results side by side. On a host that was collected once, nothing changes."""
+    results side by side. `same` gives the key of what is one act, whichever collection saw it. On a host that was collected once, nothing changes."""
     def wrap(tool):
         @functools.wraps(tool)
         def run(ev, *args, **kwargs):
@@ -169,6 +210,8 @@ def each(*needs: str):
             if not have:                                # none has it: the newest says why
                 return tool(ev.parts[-1], *args, **kwargs)
             got = [(p.label, tool(p, *args, **kwargs)) for p in have]
+            if same:
+                got = _one_act(got, same)
             out = fold(got)
             if "quiet" in out:                          # nothing found is said only when no collection found something
                 out["quiet"] = out["quiet"] if all(r.get("quiet") for _, r in got) else ""
@@ -178,6 +221,12 @@ def each(*needs: str):
 
 
 # ---------------------------------------------------------------- joining
+def only_the_name(a: dict, b: dict) -> bool:
+    """Nothing but the host's name says that two packages are from one machine: they do not both name one domain."""
+    x, y = (str((m.get("host") or {}).get("domain") or "").strip().lower() for m in (a, b))
+    return not x or x != y or x == "workgroup"
+
+
 def another_machine(a: dict, b: dict) -> str:
     """Why two packages with one host name are not from one machine, or ''."""
     for k, what in (("domain", "domain"), ("netbios_domain", "domain")):
@@ -206,9 +255,18 @@ def _host_time(part) -> str:
     return timeutil.shift(at, int(part["clock"].get("applied_seconds") or 0)) if timeutil.parse(at) else ""
 
 
+_ABOUT = {KEY, "record_id", "source", "source_file", "source_sha256", "reproduce", "ts", "ts_host", "channel"}
+
+
+def _moment(ts) -> str:
+    """One time in one form, however many digits it was written with."""
+    d = timeutil.parse(ts)
+    return d.isoformat() if d else str(ts or "")
+
+
 def _loose(r: dict) -> tuple:
-    return (str(r.get("event_id")), str(r.get("ts") or ""), str(r.get("user") or ""), str(r.get("process") or r.get("image") or ""),
-            str(r.get("cmdline") or r.get("command_line") or ""), str(r.get("detail") or ""))
+    """Everything a record says, for a record without a number."""
+    return (_moment(r.get("ts")), frozenset((k, str(v)) for k, v in r.items() if k not in _ABOUT and v not in (None, "", [], {})))
 
 
 def _join_log(parts: list[dict], name: str) -> tuple[list[dict], int]:
@@ -216,24 +274,34 @@ def _join_log(parts: list[dict], name: str) -> tuple[list[dict], int]:
     kept: list[dict] = []                               # [row, labels]
     exact: dict[tuple, int] = {}
     loose: dict[tuple, list[int]] = {}
+    bare: list[bool] = []                               # is this row without a number?
     numbers: dict[tuple, tuple] = {}
-    twice = 0
+    listed: set = set()
+    twice, seen_before = 0, False
     for part in parts:
         used: set[int] = set()
+        past: dict[tuple, int] = {}                     # how many of a key's rows this collection has gone through
         mine: list[tuple] = []
         for r in getattr(part["ev"], name):
             rid, where = r.get("record_id"), str(r.get("channel") or "").lower()
             numbered = rid not in (None, "")
             at = None
             if numbered:
-                at = exact.get((where, rid, str(r.get("event_id")), str(r.get("ts") or "")))
+                me = (str(r.get("event_id")), _moment(r.get("ts")))
+                at = exact.get((where, rid, *me))
                 old = numbers.get((where, rid))
-                if at is None and old and old != (str(r.get("event_id")), str(r.get("ts") or "")):
+                if at is None and old and old != me:
                     twice += 1
-            if at is None:                              # one of the two has no number: known by what it says
-                at = next((i for i in loose.get(_loose(r), []) if i not in used and not (numbered and kept[i][0].get("record_id") not in (None, ""))), None)
+            if at is None and seen_before:              # one of the two has no number: known by what it says
+                key = _loose(r)
+                rows, n = loose.get(key, []), past.get(key, 0)
+                while n < len(rows) and (rows[n] in used or numbered and not bare[rows[n]]):
+                    n += 1
+                past[key] = n
+                at = rows[n] if n < len(rows) else None
             if at is None:
                 kept.append([r, [part["label"]]])
+                bare.append(not numbered)
                 mine.append((len(kept) - 1, r))
                 continue
             used.add(at)
@@ -242,14 +310,18 @@ def _join_log(parts: list[dict], name: str) -> tuple[list[dict], int]:
             better = bool(r.get("source_file")) and not have.get("source_file") or numbered and have.get("record_id") in (None, "")
             kept[at] = [r, [part["label"], *where_from]] if better else [have, [*where_from, part["label"]]]
             if better:
+                bare[at] = not numbered
                 mine.append((at, r))
+        seen_before = True
         for i, r in mine:                               # only now: two equal rows inside one collection are two records
             if r.get("record_id") not in (None, ""):
                 k = (str(r.get("channel") or "").lower(), r["record_id"])
-                exact[(*k, str(r.get("event_id")), str(r.get("ts") or ""))] = i
-                numbers[k] = (str(r.get("event_id")), str(r.get("ts") or ""))
-            if i not in loose.setdefault(_loose(r), []):
-                loose[_loose(r)].append(i)
+                me = (str(r.get("event_id")), _moment(r.get("ts")))
+                exact[(*k, *me)] = i
+                numbers[k] = me
+            if (i, key := _loose(r)) not in listed:
+                listed.add((i, key))
+                loose.setdefault(key, []).append(i)
     out = []
     for r, at in kept:
         row = _tagged(r, at)
@@ -287,52 +359,73 @@ def _back_to(row: dict) -> str:
     return str((row.get("window_start") if row.get("complete", True) else row.get("complete_since")) or "")
 
 
+def _begins(row: dict, cover: dict) -> str:
+    """From when on an event ID was read whole. A window can ask for more days than the log still holds, so the log's own oldest record counts; without it,
+    the oldest one that was read."""
+    said = _back_to(row)
+    log = next((x for x in cover.get("logs") or [] if isinstance(x, dict) and str(x.get("log") or "").lower() == str(row.get("log") or "").lower()), {})
+    held = log.get("oldest_record") if timeutil.parse(log.get("oldest_record")) else row.get("oldest_read")
+    return max((t for t in (said, str(held or "")) if timeutil.parse(t)), key=timeutil.key, default="")
+
+
+def _whole_number(v) -> int:
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _join_reach(parts: list[dict], events: list[dict], sysmon: list[dict]) -> tuple[list[dict], list[str]]:
-    """The coverage rows of the event IDs, joined, and a sentence for each gap."""
+    """The coverage rows of the event IDs, joined, and a sentence for each stretch of time that no collection read whole.
+
+    A collection read an event ID whole from `_begins` to the time it was made. Two such stretches are one only when the later begins
+    before the earlier ends. What the newest collection did not read ends with the last one that did (`complete_until`)."""
     rows: dict[tuple, list] = {}
     for part in parts:
-        for r in (part["ev"].coverage or {}).get("events") or []:
+        listed = (part["ev"].coverage or {}).get("events")
+        for r in listed if isinstance(listed, list) else []:
             if isinstance(r, dict):
                 rows.setdefault((str(r.get("log") or "").lower(), str(r.get("event_id"))), []).append((part, r))
     have = Counter((str(e.get("channel") or "").lower(), str(e.get("event_id"))) for e in events)
     for e in sysmon:
         have[("sysmon", str(e.get("event_id")))] += 1
-    out, notes, gaps = [], [], {}
+    out, notes, gaps, ends = [], [], {}, {}
     for (log, eid), given in rows.items():
-        given.sort(key=lambda x: parts.index(x[0]))
         read = [(p, r) for p, r in given if not r.get("error") and str(r.get("state") or "read") not in _UNREAD]
         if not read:
             out.append(dict(given[-1][1]))
             continue
         part, best = read[-1]
-        whole = dict(best)
+        whole, start, broken = dict(best), _begins(best, part["ev"].coverage), False
         for older, r in reversed(read[:-1]):
-            now, start, end = _back_to(whole), _back_to(r), _host_time(older)
-            if not (timeutil.parse(now) and timeutil.parse(start) and timeutil.key(start) < timeutil.key(now)):
-                continue
-            if timeutil.parse(end) and timeutil.key(end) >= timeutil.key(now):
-                whole = {**r, "newest_read": whole.get("newest_read", "")}
-            else:
-                gaps.setdefault((older["label"], end, now), []).append(eid)
-        whole["kept"] = have.get(("sysmon" if "sysmon" in log else log, eid)) or whole.get("kept") or 0
-        whole["read"] = max(int(whole.get("read") or 0), int(whole["kept"] or 0))
-        olds = [str(r.get("oldest_read") or "") for _, r in read if timeutil.parse(r.get("oldest_read"))]
-        if olds:
-            whole["oldest_read"] = timeutil.earliest(olds)
-        if given[-1][1] is not best:                    # the newest collection could not read it
-            whole["state"] = "partial"
-            whole["note"] = " ".join(x for x in (str(whole.get("note") or ""), f"Read in the collection of {part['label']} only; the one of {given[-1][0]['label']}: {given[-1][1].get('error') or given[-1][1].get('state')}.") if x)
-        elif given[-1][0] is not parts[-1]:
-            whole["note"] = " ".join(x for x in (str(whole.get("note") or ""), f"Read in the collection of {given[-1][0]['label']} and not in the later one.") if x)
+            begun, end = _begins(r, older["ev"].coverage), _host_time(older)
+            if not (timeutil.parse(start) and timeutil.parse(end)) or timeutil.key(end) < timeutil.key(start):
+                gaps.setdefault((older["label"], end, start), []).append(eid)
+                broken = True
+                break                                   # what lies before a gap does not touch what lies behind it
+            if timeutil.parse(begun) and timeutil.key(begun) < timeutil.key(start):
+                whole, start = dict(r), begun
+        if broken:                                      # older rows are there, and not in full: nothing may be read out of their rhythm
+            whole["whole_from"] = start
+        whole["kept"] = have.get(("sysmon" if "sysmon" in log else log, eid)) or _whole_number(whole.get("kept"))
+        whole["read"] = max(_whole_number(whole.get("read")), whole["kept"])
+        if part is not parts[-1]:                       # the newest collection could not read it, or did not ask for it
+            last = next((r for p, r in given if p is parts[-1]), None)
+            why = str(last.get("error") or last.get("state")) if last else "it was not read there"
+            whole.update(complete_until=_host_time(part), state="partial", note=" ".join(x for x in (str(whole.get("note") or ""), f"The collection of {parts[-1]['label']} has none: {why}.") if x))
+            ends.setdefault((part["label"], why), []).append(eid)
         out.append(whole)
     for (label, end, now), ids in gaps.items():
-        notes.append(f"Event{'s' if len(ids) > 1 else ''} {', '.join(ids)}: the collection of {label} ends at {end or 'a time that was not recorded'}, and the later one is whole only from {now}. "
+        notes.append(f"Event{'s' if len(ids) > 1 else ''} {', '.join(ids)}: the collection of {label} ends at {end or 'a time that was not recorded'}, and the later one is whole only from {now or 'a time that was not recorded'}. "
                      "What happened between them may be missing, so these records count as whole only from the later time.")
+    for (label, why), ids in ends.items():
+        notes.append(f"Event{'s' if len(ids) > 1 else ''} {', '.join(ids)}: read last in the collection of {label}, not in the newest ({why}). What happened after it is not known, and none found there is not a clean result.")
     return out, notes
 
 
 def _join_sources(parts: list[dict]) -> list[dict]:
-    """What happened to each source: the best reading counts, and what the other collection could not read is said beside it."""
+    """What happened to each source: the best reading counts, and what another collection could not read is said beside it. When the
+    newest one that tried was refused, the source was read in part: nothing found later is not a clean result."""
     from .coverage import source_rows
     by: dict[tuple, list] = {}
     for part in parts:
@@ -343,31 +436,41 @@ def _join_sources(parts: list[dict]) -> list[dict]:
         rank = [(_BEST.index(s) if (s := str(r.get("state") or "")) in _BEST else 1, -n) for n, (_, r) in enumerate(given)]
         n = rank.index(min(rank))
         label, best = given[n]
-        rest = [f"collection of {at}: {r.get('state')}" + (f" ({str(r.get('detail')).rstrip('.')})" if r.get("detail") else "") for i, (at, r) in enumerate(given) if i != n and r.get("state") != best.get("state")]
-        out.append({**best, KEY: ", ".join(at for at, r in given if r.get("state") == best.get("state")),
+        tried = [r for _, r in given if r.get("state") != "skipped"]
+        if best.get("state") == "read" and tried[-1].get("state") in ("denied", "locked", "failed"):
+            best = {**best, "state": "partial"}         # what is there now could not be looked at
+        rest = [f"collection of {at}: {r.get('state')}" + (f" ({str(r.get('detail')).rstrip('.')})" if r.get("detail") else "") for i, (at, r) in enumerate(given) if i != n and r.get("state") != given[n][1].get("state")]
+        out.append({**best, KEY: ", ".join(at for at, r in given if r.get("state") == given[n][1].get("state")),
                     "detail": "; ".join(x for x in (str(best.get("detail") or "").rstrip("."), *rest) if x)})
     return out
 
 
 def _join_srum(rows: list[dict]) -> list[dict]:
-    """One SRUM record once. A program's own totals are of one period that both collections cover in part, so they are never added."""
-    out: dict[tuple, dict] = {}
+    """One SRUM record once. A program's own totals belong to their period: they stay apart, each with its own, unless one period lies in the other."""
+    out: list[dict] = []
+    net: dict[tuple, dict] = {}
+    use: dict[tuple, list[dict]] = {}
     for r in rows:
-        k = (r.get("kind"), r.get("ts") or "", r.get("path"), r.get("program"), r.get("sid"))
-        have = out.get(k)
-        if have is None:
-            out[k] = dict(r)
+        k = (r.get("path"), r.get("program"), r.get("sid"))
+        if r.get("kind") == "network":
+            have = net.get((*k, r.get("ts")))
+            if have is None:
+                net[(*k, r.get("ts"))] = r = dict(r)
+                out.append(r)
+                continue
+            have.update({f: max(_whole_number(have.get(f)), _whole_number(r.get(f))) for f in ("bytes_sent", "bytes_received")}, **{KEY: ", ".join(dict.fromkeys([*labels(have), *labels(r)]))})
             continue
-        for f, v in r.items():
-            if f == "first":
-                have[f] = timeutil.earliest([have.get(f), v]) or v
-            elif f == "last":
-                have[f] = max(have.get(f) or "", v or "", key=timeutil.key) if have.get(f) and v else have.get(f) or v
-            elif isinstance(v, (int, float)) and not isinstance(v, bool):
-                have[f] = max(have.get(f) or 0, v)
-            elif f == KEY:
-                have[f] = ", ".join(dict.fromkeys([*labels(have), *labels(r)]))
-    return list(out.values())
+        span = lambda x: (timeutil.key(x.get("first")), timeutil.key(x.get("last")))       # noqa: E731
+        mine = use.setdefault(k, [])
+        around = next((h for h in mine if span(h)[0] <= span(r)[0] and span(r)[1] <= span(h)[1]), None)
+        if around:
+            continue
+        for h in [h for h in mine if span(r)[0] <= span(h)[0] and span(h)[1] <= span(r)[1]]:
+            mine.remove(h)
+            out[:] = [x for x in out if x is not h]
+        mine.append(r)
+        out.append(r)
+    return out
 
 
 def _join_names(parts: list[dict], attr: str) -> dict:
@@ -454,7 +557,7 @@ def join(parts: list[dict]) -> tuple[Evidence, dict, list[str]]:
         raw_logs=[_tagged(r, [p["label"]]) for p in parts for r in p["ev"].raw_logs],
         raw_files=[_tagged(r, [p["label"]]) for p in parts for r in p["ev"].raw_files],
         collection_warnings=[f"{w} (collection of {p['label']})" for p in parts for w in p["ev"].collection_warnings],
-        host_meta={**newest["done"].host_meta, "ips": list(dict.fromkeys(i for p in reversed(parts) for i in p["done"].host_meta.get("ips") or []))},
+        host_meta={**newest["done"].host_meta, "ips": list(dict.fromkeys(str(i) for p in reversed(parts) if isinstance(ips := p["done"].host_meta.get("ips"), list) for i in ips))},
         collections=[{"label": p["label"], "package": str(p["package"]), "collected_at": str(p["manifest"].get("collected_at") or ""), "days": (p["ev"].coverage or {}).get("window_days"),
                       "events": len(p["ev"].events), "sysmon": len(p["ev"].sysmon)} for p in parts])
     return ev, _joined_clock(parts), notes

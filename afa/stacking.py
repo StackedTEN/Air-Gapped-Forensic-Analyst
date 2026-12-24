@@ -138,6 +138,23 @@ def _origin(kind: str, ev, name: str) -> list[str]:
             and str(e.get(field) or "").lower().lstrip("\\") == name.lower().lstrip("\\")][:3]
 
 
+def _newest(kind: str, ev):
+    """What the host had last: of several collections the newest that asked for this listing. A program that was updated in between is not two."""
+    source = KINDS[kind][1]
+    return next((p for p in reversed(ev.parts) if _coverage.source_state(p, source) != "skipped" and (_coverage.source_state(p, source) != _coverage.NOT_COLLECTED or getattr(p, KINDS[kind][0]))), ev.parts[-1] if ev.parts else ev)
+
+
+def _gone(kind: str, ev, now) -> list[tuple[str, str, str]]:
+    """(name, what it runs, collection) of what only an older collection of this host has. Running processes come and go, so they are left out."""
+    if len(ev.parts) < 2 or kind == "process":
+        return []
+    have, out = {(n.lower(), w.lower()) for n, w, _ in _rows(kind, now)[0]}, {}
+    for p in ev.parts:
+        if p is not now:
+            out |= {(n.lower(), w.lower()): (n, w, p.label) for n, w, _ in _rows(kind, p)[0]}
+    return [v for k, v in out.items() if k not in have]
+
+
 def _plural(role: str, n: int) -> str:
     many = "hosts of unrecorded role" if role == "role not recorded" else f"{role}s"
     return f"{n} {many if n != 1 else many.replace('hosts', 'host', 1) if role == 'role not recorded' else role}"
@@ -154,9 +171,10 @@ def stack(evidence: dict, kind: str | None = None, host: str | None = None) -> d
     role = {h: r for r, hs in roles.items() for h in hs}
     items, apart, summary = [], [], []
     for k in [kind] if kind else list(KINDS):
-        why = {h: _readable(k, ev) for h, ev in evidence.items()}
+        now = {h: _newest(k, ev) for h, ev in evidence.items()}
+        why = {h: _readable(k, ev) for h, ev in now.items()}
         listed, blanks = {}, {}
-        for h, ev in evidence.items():
+        for h, ev in now.items():
             listed[h], blanks[h] = _rows(k, ev)
             if not why[h] and blanks[h] > len(listed[h]):
                 why[h] = "most rows have no path"
@@ -187,7 +205,7 @@ def stack(evidence: dict, kind: str | None = None, host: str | None = None) -> d
         def shown(h: str, found: dict) -> dict:
             name, what, row = found[h]
             return {"host": h, "file": KINDS[k][2], "name": name, "runs": what, "records": _origin(k, evidence[h], name),
-                    "started": str(row.get("created") or "") if k == "process" else ""}
+                    "started": str(row.get("created") or "") if k == "process" else "", **({"collection": now[h].label} if now[h].label else {})}
 
         for key, found in seen.items():
             if not compared & set(found):
@@ -195,6 +213,8 @@ def stack(evidence: dict, kind: str | None = None, host: str | None = None) -> d
                 name, what, _ = found[hosts[0]]
                 apart.append({"kind": k, "name": name, "runs": what, "hosts": hosts,
                               "why": "; ".join(f"{h}: {aside(h)}" for h in hosts)})
+        for h, ev in evidence.items():
+            apart += [{"kind": k, "name": n, "runs": w, "hosts": [h], "why": f"{h}: it was there when collected {at}, and not when collected {now[h].label}"} for n, w, at in _gone(k, ev, now[h])]
         for g in groups:
             if g["too_small"]:
                 continue

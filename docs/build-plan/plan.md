@@ -220,7 +220,7 @@ The owner on 2026-12-24: "It should collect these machines itself. I want it to 
 6. **A Collect page** for chosen hosts, without the loop: from Hosts to collect, from typed names, from a list in a file, or from the domain. A name outside the scope is refused with the reason. A host that was not reached is named with its reason and never read as clean.
 7. **A host without WinRM** (built 2026-12-24). AFA never switches it on. The page writes a folder for a USB drive, and what comes back is picked up from the page.
 
-**Who builds what:** items 1 to 3 are being built in the owner's own session since 2026-12-24, on branches that start with `owner/`. A scheduled run leaves them alone while such a branch got a commit in the last day, does not wait for them, and takes item 4 next, then 5 and 6.
+Items 1 to 3 were built on 2026-12-24 in the owner's own session, with the statistics of the hunt (`afa/measures.py`): the owner had asked for the methods of M-ATH, and the page showed only a part of them. A scheduled run takes item 4 next, then 5 and 6.
 
 **Done means** also: the Windows workflow runs an investigation from the page with one real machine as the first one, refuses an excluded host, and stops cleanly; the loop's rounds are tested with stand-ins for the network. Several real machines and a real domain stay the owner's lab check.
 

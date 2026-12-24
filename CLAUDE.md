@@ -271,7 +271,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 
 ### Hunting without a model (`afa/hunting.py`, `afa hunt`)
 
-- Leads only: no technique, no effect on a verdict, the path, the campaign or the host order, and never a seed for the sweep. No model, no training, nothing carried between cases. The same packages give the same answer.
+- Leads only: no technique, no effect on a verdict, the path, the campaign or the host order. A lead goes into a sweep only when the operator chose to follow it (`follow()`), and stays a lead. No model, no training, nothing carried between cases. The same packages give the same answer.
 - Each lead shows `value`, `own` and `peers`. Never a score, a percentage or a probability. "Far" is `FAR` times the median deviation above the median **and** `TIMES_MORE` times the median. Every threshold is a constant with its reason in `decisions.md`.
 - Many failed logons and one account on many hosts are judged by their own number alone. What others show is beside it: an attacker who sprays from everywhere would set that measure himself.
 - Folding is by program **and** command with only the numbers set aside; an address stays. Leads are cut per kind, after the filter for one host, and every cut is said.
@@ -280,6 +280,24 @@ to survive another examiner checking it. These are invariants, each with a test:
 - Nearly hourly traffic needs a second sign. A steady rhythm with nothing beside it comes last. What happens again on other days comes after what happened once.
 - Peers are hosts of one role, at least `MIN_HOSTS`, by stacking's rules. Everyone left out is named with the reason. The other accounts' numbers are shown and are never a condition: a backup account among them would hide an attacker's.
 - A host without Sysmon's connections and without SRUM's network table is a **gap**. The quiet sentence covers only hosts that had enough records to judge.
+
+### The statistics of the hunt (`afa/measures.py`)
+
+- Four families: frequency, time series, anomaly detection, clustering. Classification stays out: it needs training. Standard library only, and the same answer every time.
+- `tests()` lists every test with what it computed, on how much, and its state: `leads`, `quiet` or `thin`. **Thin is never quiet.** A new test needs a row there, a family in `FAMILY`, a constant with its reason in `decisions.md`, a plant and an everyday twin in `make_sample_fleet.py`, and a test that the twin ranks below.
+- One record is one lead (`_one_story`). Two tests are each other's second sign only when they rest on different records (`BASIS`).
+- `follow()` never looks for a program that most machines have: that would collect them all. An account is never followed.
+
+### Investigating on its own (`afa/investigating.py`, `afa/complete.py`, `collector/Invoke-AfaInvestigateRun.ps1`, the pages Investigate, Hunt the enterprise and Is it complete?)
+
+- One press, then no question in between unless the operator asked for one. What fences it: a scope that has to be given, exclusions that always win, both checked in Python for a clear answer **and** in the script, which decides.
+- With an engagement its answer about what must never be touched counts, read again at each start, never what the page sends. Without one the page has to say it.
+- The password goes from Windows' own question to the collector. It is never in the job, a log or the browser.
+- Each list of machines, with a reason for each, is written before any of them is contacted. The page shows the same files.
+- The loop never contacts the workstation it runs on. "This computer" as the first machine is collected locally.
+- The hunt's light packages (`run/hunt/packages`) and the case's own are never mixed: a light one lacks the raw logs.
+- `complete.py`: a question is `yes` only when the records say so. A machine that was silent, a limit, a stop and a run that was cut off are never a yes. A test covers each.
+- Stop is a file. The collector takes its staging folders away first.
 
 ### File system journals (`afa/journal.py`, `afa journal`)
 
@@ -453,7 +471,8 @@ collector/Invoke-AfaConsoleRun.ps1 runs it for the console's button, in a window
                                   → writes a collection package (artifacts + manifest)
 collector/AfaLiveMemory.ps1       the live memory tier: queries only, off unless asked for
 collector/AfaSweepCheck.ps1       the light check of -Sweep: are these indicators here? matching rows only
-collector/Invoke-AfaSweep.ps1     the loop on the operator's workstation: scope, check, collect, analyze, again
+collector/Invoke-AfaSweep.ps1     the loop on the operator's workstation: scope, hunt or first machine, check, collect, analyze, again
+collector/Invoke-AfaInvestigateRun.ps1   starts that loop for the console's pages and writes down how far it is
 collector/AfaMemoryCapture.ps1    captures memory first, two ways, off unless asked for
 collector/AfaProcessMemory.ps1    reads process memory to find injected or changed code, off unless asked for
 
@@ -537,7 +556,7 @@ examples/sample-case/      a three-host case (web-01 -PsExec-> db-02 -WinRM-> dc
                            domain account svc_backup, web-01's clock 1h 00m 07s ahead, dc-01 a busy
                            DC with capped 4624 coverage, one blocked attempt at dc-01; web-01 and db-02
                            ran Sysmon, dc-01 did not), from make_sample_case.py
-examples/sample-fleet/     eight quiet hosts with one planted outlier for stacking, and four plants with their twins for hunting, from make_sample_fleet.py
+examples/sample-fleet/     eight quiet hosts with one planted outlier for stacking, and nine plants with their twins for hunting, from make_sample_fleet.py
 examples/sample-velociraptor/  a synthetic Velociraptor collection for the sample case's db-02, from make_sample_journal.py
 examples/sample-esxi/      made-up logs of one ESXi host for the sample case, from make_sample_esxi.py
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)

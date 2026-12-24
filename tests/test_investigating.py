@@ -99,6 +99,15 @@ class TestStartAndFollow:
             inv.start(asked(OK))
         assert inv._folder("../x") is None and inv.state("investigate-20260101-000000-zzzzzz") == {}
 
+    def test_a_package_and_its_zip_are_one(self, tmp_path):
+        inv = Investigations(tmp_path, start=lambda j, e: None, ready=lambda: "")
+        s = inv.start(asked(OK), "A. Analyst")
+        for name in ("web-01", "db-02"):
+            shutil.copytree(CASE / name, Path(s["folder"]) / "packages" / name)
+        shutil.make_archive(str(Path(s["folder"]) / "packages" / "web-01"), "zip", CASE / "web-01")
+        shutil.make_archive(str(Path(s["folder"]) / "packages" / "dc-01"), "zip", CASE / "dc-01")
+        assert inv.state(s["id"])["packages"] == 3 and [Path(p).name for p in inv.new_packages(s["id"])] == ["db-02", "dc-01.zip", "web-01"]
+
     def test_a_password_has_no_place_in_the_job(self, tmp_path):
         inv = Investigations(tmp_path, start=lambda j, e: None, ready=lambda: "")
         s = inv.start(asked({**OK, "password": "x-secret", "credential": "x-secret"}), "A. Analyst")

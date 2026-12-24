@@ -11,7 +11,7 @@ The tests that need numbers rather than a rule are in measures.py, which also li
   hunt_fleet  hosts of one role against each other, counted by frequency stacking's rules
 
 Everything here is a LEAD. Nothing maps to ATT&CK or changes a verdict, the attack path or the host
-order, and no lead seeds the sweep. An answer shows the value, what is usual on this host and what
+order. A lead seeds a sweep only when somebody chose that (follow()). An answer shows the value, what is usual on this host and what
 its peers have, side by side: never a score or a probability. Every threshold is a constant below,
 with its reason in docs/build-plan/decisions.md.
 """

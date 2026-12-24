@@ -1,6 +1,15 @@
 # Progress
 
-Newest entry first. **Next for a scheduled run: v3.3, item 4** (two collections of one host are one host), then 5 and 6. Items 1 to 3 (Investigate and Hunt on their own) are being built in the owner's session, on `owner/` branches; item 7 (the USB drive) is built. v2.9 to v3.2 are built. What needs the owner is in `owner-actions.md`.
+Newest entry first. **Next for a scheduled run: v3.3, item 4** (two collections of one host are one host), then 5 and 6. Items 1 to 3 (Investigate and Hunt on their own) and 7 (the USB drive) are built. v2.9 to v3.2 are built. What needs the owner is in `owner-actions.md`.
+
+## 2026-12-24: AFA investigates and hunts on its own (v3.3, items 1 to 3)
+
+- **Investigate.** One machine, a scope, what must never be touched, one press. The loop collects, analyzes, pivots and goes round again without a question, then makes one case with a register and writes the report. It can begin with this computer, the open case or indicators, too.
+- **Is it complete?** Eight fixed questions with their reasons. Also `afa complete`.
+- **Hunt the enterprise.** A light collection of the whole scope, compared, and the strong leads followed by an investigation if that was chosen.
+- **The statistics of the hunt.** Eight new measures beside those of v2.18, and a list of every test with what it came to. The clustering of v2.18 had only grouped commands that were the same after leveling.
+- **The collector** (2.18.0) can leave the event log files on a host (`-NoEventLogFiles`), so that a wide collection stays small and still brings SRUM.
+- **Not proven yet:** several real machines, and a real domain. The Windows workflow runs the page over WinRM against the runner itself under a second name.
 
 ## 2026-12-24, asked by the owner: "How do I hunt?"
 

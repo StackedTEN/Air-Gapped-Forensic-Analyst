@@ -246,11 +246,15 @@ class Investigations:
         return out
 
     @staticmethod
-    def _count(folder: Path) -> int:
+    def _there(folder: Path) -> list[Path]:
+        """The packages in a folder, each once: the collector writes a .zip beside the folder of the same name."""
         try:
-            return sum((p / "manifest.json").is_file() if p.is_dir() else p.suffix.lower() == ".zip" for p in folder.iterdir())
+            all_ = sorted(folder.iterdir())
         except OSError:
-            return 0
+            return []
+        dirs = [p for p in all_ if p.is_dir() and (p / "manifest.json").is_file()]
+        names = {p.name for p in dirs}
+        return dirs + [p for p in all_ if p.suffix.lower() == ".zip" and p.is_file() and p.stem not in names]
 
     def _told(self, folder: Path, r: dict, going: bool) -> dict:
         """What the run wrote about itself, in the page's form."""
@@ -271,7 +275,7 @@ class Investigations:
                 "first": {"asked": names(first.get("asked")), "got": names(first.get("got"))}, "rounds": rounds, "stopped": str(r.get("stopped") or ""), "still_named": names(r.get("still_named")), "trouble": names(r.get("trouble")), **lists,
                 "hunt": {"asked": len(names(hunt.get("asked"))), "got": len(names(hunt.get("got"))), "no_package": names(hunt.get("no_package"))[:ROWS], "not_contacted": rows(hunt.get("not_contacted"))[:ROWS], "leads": hunt.get("leads") or 0,
                          "followed": rows(hunt.get("followed"))[:ROWS], "indicators": rows(hunt.get("indicators"))[:ROWS]} if hunt else None,
-                "packages": self._count(folder / "packages"), "hunt_packages": self._count(folder / "run" / "hunt" / "packages"), "complete": None if going else _json(folder / "run" / "complete.json") or None}
+                "packages": len(self._there(folder / "packages")), "hunt_packages": len(self._there(folder / "run" / "hunt" / "packages")), "complete": None if going else _json(folder / "run" / "complete.json") or None}
 
     def stop(self, run: str) -> dict:
         """Asks the run to end. What is on its way is finished or taken off the hosts first, and nothing further is contacted."""
@@ -297,7 +301,7 @@ class Investigations:
         if not folder:
             return []
         had = set(_json(folder / "job.json").get("copied") or [])
-        return sorted(str(p) for p in (folder / "packages").iterdir() if p.name not in had and (p.is_dir() and (p / "manifest.json").is_file() or p.suffix.lower() == ".zip"))
+        return sorted(str(p) for p in self._there(folder / "packages") if p.name not in had)
 
     def settle(self, run: str, by: str, say=lambda text="": None) -> dict:
         """The end of an investigation: an engagement of its own around what came back, everything in the evidence register, and the

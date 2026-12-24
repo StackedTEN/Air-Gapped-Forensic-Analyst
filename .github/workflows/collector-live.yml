@@ -392,6 +392,26 @@ jobs:
   # The console's Collect memory button, pressed in a real browser for the real collector: on this
   # computer, over WinRM with the signed-in account and with another one, and with Windows' own
   # questions for administrator rights and for an account.
+  usb-drive:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the analyzer
+        shell: pwsh
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Write a USB drive, start its file, take what it made
+        shell: pwsh
+        run: |
+          python tests/live_usb_kit.py
+          if ($LASTEXITCODE) { exit 1 }
+
   console-button:
     runs-on: windows-2022
     steps:
@@ -440,12 +460,6 @@ jobs:
           Set-Item WSMan:\localhost\Client\TrustedHosts -Value 'localhost' -Force
           $first = @(Get-ChildItem .\out-first -Directory)[0].FullName
           python tests/live_console_button.py $first out-pictures
-          if ($LASTEXITCODE) { exit 1 }
-
-      - name: Write a USB drive, start its file, take what it made
-        shell: pwsh
-        run: |
-          python tests/live_usb_kit.py
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Keep the pictures

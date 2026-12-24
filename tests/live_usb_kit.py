@@ -10,13 +10,14 @@ from afa import adding, usbkit  # noqa: E402
 from afa import engagement as eng  # noqa: E402
 
 QUICK = {"days": 1, "file_scan_seconds": 0, "journal_seconds": 0}
+# started with the quotes that a double click in Explorer gives it
 for exclude, code in (("med-*, 10.99.0.0/24", 0), (os.environ["COMPUTERNAME"], 3)):
     t = Path(tempfile.mkdtemp()) / "a drive (with) spaces & more"
     t.mkdir()
     eng.start(t / "ir", "CI-USB", "Example Corp")
     eng.answer(t / "ir", {"exclude": exclude})
     kit = usbkit.write(t / "ir", t, "map", QUICK, "CI")
-    r = subprocess.run([os.environ["COMSPEC"], "/c", str(kit / usbkit.START)], env={**os.environ, "AFA_NO_PAUSE": "1"}, stdin=subprocess.DEVNULL, timeout=900)
+    r = subprocess.run(f'"{os.environ["COMSPEC"]}" /s /c ""{kit / usbkit.START}""', env={**os.environ, "AFA_NO_PAUSE": "1"}, stdin=subprocess.DEVNULL, timeout=900)
     if r.returncode != code:
         sys.exit(f"with {exclude!r} excluded it ended with {r.returncode}, not {code}")
     if code:
@@ -31,7 +32,7 @@ for exclude, code in (("med-*, 10.99.0.0/24", 0), (os.environ["COMPUTERNAME"], 3
     before = len(list((kit / "collections").iterdir()))
     probe = t / "probe.cmd"
     probe.write_text(f"@echo off\r\n{line}\r\n", newline="")
-    subprocess.run([os.environ["COMSPEC"], "/c", str(probe)], env={**os.environ, "AFA_KIT": str(kit) + os.sep}, stdin=subprocess.DEVNULL, timeout=900)
+    subprocess.run(f'"{os.environ["COMSPEC"]}" /s /c ""{probe}""', env={**os.environ, "AFA_KIT": str(kit) + os.sep}, stdin=subprocess.DEVNULL, timeout=900)
     if len(list((kit / "collections").iterdir())) <= before:
         sys.exit("the line that asks for administrator rights does not start the collector")
 print("all good")

@@ -17,7 +17,7 @@ from afa import linux, linuxlive
 
 SCRIPT = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-linux.sh"
 CODE = SCRIPT.read_text(encoding="utf-8")
-SHELLS = [s for s in ("dash", "bash", "busybox") if shutil.which(s)]
+SHELLS = [s for s in ("dash", "bash", "busybox") if shutil.which(s) and sys.platform != "win32"]        # there "bash" is the door to WSL
 on_linux = pytest.mark.skipif(not sys.platform.startswith("linux") or not SHELLS, reason="needs a Linux machine")
 
 

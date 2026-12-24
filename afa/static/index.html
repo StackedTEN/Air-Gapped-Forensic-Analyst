@@ -1213,15 +1213,22 @@ async function wireAuto(hunt){
   const first=()=>{ const v=(form.querySelector("[name=au-first]:checked")||{}).value; form.querySelectorAll(".under").forEach(u=>{ u.hidden=u.dataset.for!==v; }); }; form.addEventListener("change",first); first();
   $("#au-go").addEventListener("click",async()=>{
     const go=$("#au-go"), say=$("#au-say"); go.disabled=true; say.innerHTML=`<p class="subnote">Starting\u2026</p>`;
-    try{ const r=await press("/api/investigate",autoAsked(hunt)); $("#au-new").remove(); followAuto({...r,mine:true}); window.scrollTo(0,0); }
+    try{ const r=await press("/api/investigate",autoAsked(hunt)); $("#au-new").hidden=true; followAuto({...r,mine:true}); window.scrollTo(0,0); }
     catch(e){ if(go.isConnected){ go.disabled=false; wrong(say,e.message,"Nothing was started."); } }
   });
 }
 function followAuto(r){
   AUTO={...r,mine:r.mine||(AUTO&&AUTO.id===r.id&&AUTO.mine),over:!OPENRUN.includes(r.state)}; clearTimeout(AUTOTIMER); drawAuto();
-  if(AUTO.over){ if(AUTO.mine&&!AUTO.told&&$("#au-now")&&(AUTO.can_open||AUTO.can_open_hunt)&&AUTO.stopped!=="the operator stopped it"){ AUTO.told=true; openAuto(AUTO.id,!AUTO.can_open,$("#au-now [data-autosay]")); } return; }
+  if(AUTO.over){ if(AUTO.mine&&!AUTO.told&&$("#au-now")&&(AUTO.can_open||AUTO.can_open_hunt)&&AUTO.stopped!=="the operator stopped it"){ AUTO.told=true; openAuto(AUTO.id,!AUTO.can_open,$("#au-now [data-autosay]")); } else autoAgain(); return; }
   AUTOTIMER=setTimeout(async()=>{ let n=null; try{ n=await apiJson("/api/investigate/"+encodeURIComponent(AUTO.id)); AUTO.lost=0; }catch(e){ AUTO.lost=(AUTO.lost||0)+1; }
     if(n) followAuto(n); else if(AUTO.lost<30){ const lost=AUTO.lost; followAuto(AUTO); AUTO.lost=lost; } else followAuto({...AUTO,state:"failed",detail:"The console stopped answering. If the window of the run is still open, it goes on. Start the console again to see the result."}); },2000);
+}
+// a run ended and its page is open: the form comes back with what was typed, folded below the result
+function autoAgain(){
+  const at=document.querySelector("#nav button.active"), page=at&&at.dataset.v, n=$("#au-new"); if(!$("#au-now")||!["s_inv","s_wide"].includes(page)) return;
+  const hunt=page==="s_wide"; if(!n||!n.hidden) return wireAuto(hunt);
+  if(!$("#au-again")){ const d=document.createElement("details"); d.className="byhand"; d.id="au-again"; d.innerHTML=`<summary>${hunt?"Start another hunt":"Start another investigation"}</summary><div style="padding-top:12px"></div>`; d.lastChild.append(...n.childNodes); n.append(d); }
+  $("#au-go").disabled=false; $("#au-say").innerHTML=""; n.hidden=false;
 }
 function drawAuto(){
   const r=AUTO, here=$("#au-now"), chip=$("#runchip"); if(!r) return;

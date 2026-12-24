@@ -130,6 +130,8 @@ def corrected_evidence(ev, info: dict):
         changes[attr] = _shift_nested(getattr(ev, attr), n)
     if ev.dns_server:
         changes["dns_server"] = {**ev.dns_server, "rows": [{**r, "first": shift(r["first"], n), "last": shift(r["last"], n)} for r in ev.dns_server["rows"]], "days": _shift_nested(ev.dns_server["days"], n)}
+    if (ev.memory or {}).get("rows"):           # an image's times are the host's own too
+        changes["memory"] = {**ev.memory, "rows": {k: [{**r, **{f: shift(r[f], n) for f in ("Created", "Exit Time") if isinstance(r.get(f), str)}} for r in v] for k, v in ev.memory["rows"].items()}}
     if ev.memory_capture:
         c = ev.memory_capture
         changes["memory_capture"] = {**c, "started_at": shift(c["started_at"], n), "finished_at": shift(c["finished_at"], n), "tool": {k: shift(v, n) if k in ("started_at", "ended_at") else v for k, v in c["tool"].items()}}

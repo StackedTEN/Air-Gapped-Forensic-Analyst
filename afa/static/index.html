@@ -359,6 +359,7 @@
   .btn:disabled{cursor:default;filter:none;background:var(--ink2);color:var(--muted);border:1px solid var(--line)}
   .linkbtn{all:unset;cursor:pointer;color:var(--ember);font-weight:600;font-size:13px;padding:8px 0;min-height:24px}
   .panel{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:18px 20px;margin:0 0 18px;max-width:1080px}
+  .panel thead th{position:static;background:none}
   .panel>h2{font-size:16px;font-weight:600;color:var(--text-strong);margin:0 0 4px} .panel>p{margin:0 0 12px;font-size:13.5px;color:var(--text-soft);line-height:1.6;max-width:95ch}
   .field{display:block;margin:0 0 13px;font-size:13.5px;font-weight:600;color:var(--text-strong)}
   .field small{display:block;font-weight:400;font-size:12.5px;line-height:1.5;color:var(--muted);margin:1px 0 0}
@@ -419,7 +420,7 @@ let CASE=null, CAMP=null, MODE="host", HOSTVIEW="", OPENED="", ENGAGED=false;
 const plainFetch=window.fetch.bind(window);
 window.fetch=async(u,o={})=>{ const r=await plainFetch(u,{...o,headers:{...(o.headers||{}),...(OPENED?{"X-AFA-Opened":OPENED}:{})}});
   if(r.status===409&&r.headers.get("X-AFA-Stale")) $("#stale").hidden=false; return r; };
-function freshPage(){ try{ history.replaceState(null,"",location.pathname); }catch(e){} location.reload(); }
+function freshPage(to,word){ try{ if(word) sessionStorage.setItem("afa-word",word); history.replaceState(null,"",location.pathname+(to?"#"+to:"")); }catch(e){} location.reload(); }
 const NAV_GROUPS=[
   ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware"],["memory","Memory"],["journal","File system journal"],["hunt","Hunt without intel"],["ask","Ask the analyst"]]],
   ["Artifacts",[["processes","Processes"],["network","Network"],["persistence","Persistence"],["events","Events"],
@@ -431,13 +432,13 @@ const NAV_GROUPS=[
 const CAMP_NAV=[
   ["Case",[["c_overview","Overview"],["c_findings","Findings and advice"],["c_path","Attack path"],["c_graph","Network graph"],["c_timeline","Timeline"],["c_attack","ATT&CK"],["c_ask","Ask the case"]]],
   ["Hosts",null],
-  ["Investigate",[["c_leads","Leads and attempts"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_hunt","Hunt without intel"],["c_targets","Hosts to collect"]]],
+  ["Investigate",[["c_leads","Leads and attempts"],["c_shared","Shared indicators"],["c_rare","Rare items"],["c_hunt","Hunt without intel"],["c_targets","Hosts to collect"],["c_checks","Light checks"]]],
   ["Other systems",[["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_vcenter","vCenter Server"]]],
   ["Evidence",[["c_coverage","Collection coverage"],["c_clocks","Host clocks"],["c_custody","Chain of custody"]]]
 ];
-const ENGAGE_NAV=["Engagement",[["e_home","Engagement"]]], CONSOLE_NAV=["Console",[["s_start","Open another case"]]];
+const ENGAGE_NAV=["Engagement",[["e_home","Engagement"],["s_add","Add evidence"]]], CONSOLE_NAV=["Console",[["s_start","Open another case"]]];
 // which pages there are, by what is open
-const canShow=id=>!!RENDER[id]&&(id==="s_start"||(id.startsWith("e_")?ENGAGED:id.startsWith("c_")?MODE==="case":MODE==="host"||!!HOSTVIEW));
+const canShow=id=>!!RENDER[id]&&(id==="s_start"||id==="s_add"&&MODE!=="start"&&MODE!=="host"||id!=="s_add"&&((id.startsWith("e_")?ENGAGED:id.startsWith("c_")?MODE==="case":MODE==="host"||!!HOSTVIEW)));
 const firstPage=()=>MODE==="start"?"s_start":MODE==="engagement"?"e_home":MODE==="case"?"c_overview":"overview";
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
   "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds","journal"];
@@ -464,6 +465,7 @@ function toggleTheme(){
 }
 
 async function boot(){
+  try{ const w=sessionStorage.getItem("afa-word"); if(w){ sessionStorage.removeItem("afa-word"); ADDED=`<div class="runbox" style="margin:0 0 18px"><b>Added</b><p>${esc(w)}</p></div>`; } }catch(e){}
   let saved="light"; try{ saved=localStorage.getItem("afa-theme")||"light"; }catch(e){}
   if(new URLSearchParams(location.search).get("still")) document.documentElement.dataset.still="1";
   applyTheme(new URLSearchParams(location.search).get("theme")||saved);
@@ -528,7 +530,7 @@ function renderCampaignMeta(){
 }
 function renderCampaignNav(){
   const hosts=attackOrder().map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("");
-  $("#nav").innerHTML=(ENGAGED?navHtml([ENGAGE_NAV]):"")+CAMP_NAV.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
+  $("#nav").innerHTML=navHtml([ENGAGED?ENGAGE_NAV:["Engagement",[["s_add","Add evidence"]]]])+CAMP_NAV.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
     (items?items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join(""):hosts)+`</div>`).join("")+navHtml([CONSOLE_NAV]);
 }
 function renderMeta(){
@@ -572,6 +574,8 @@ function show(id){
   if(id==="memory") wireCollect();
   if(id==="s_start") wireStart();
   if(id==="e_home") wireEngagement();
+  if(id==="s_add") wireAdd();
+  if(id==="c_checks") wireChecks();
   drawRun();
   const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
   arrived("#"+addr);
@@ -791,24 +795,15 @@ async function wireStart(){
     <section class="panel"><h2>Open what is on this computer</h2><p>Go to the folder with the packages, to one package, or to an engagement. The console lists names, and looks into a folder or .zip only to tell whether it is a package. It reads the evidence when you open it.</p>
       ${placesHtml(c.places)}<div id="start-pick"></div><div style="height:12px"></div>${typed("start-path","the whole path of a folder or a .zip")}
       ${c.sample?`<div class="acts"><button class="btn quiet" data-open="${esc(c.sample)}">Look at the sample case</button><span class="subnote" style="margin:0">Three made-up hosts, to see what AFA shows.</span></div>`:""}</section>
-    <section class="panel"><h2>Begin a new engagement</h2><p>An engagement is a folder that keeps the customer's answers, the plan, what arrived with its hashes, and who reviewed what. Evidence can come later.</p>
-      <label class="field">Case number<small>Letters, digits, dot, dash and underscore.</small><input id="new-case" maxlength="64" autocomplete="off" placeholder="IR-2026-045"></label>
-      <label class="field">Customer<small>As the report should show it. It can stay empty.</small><input id="new-customer" maxlength="200" autocomplete="off"></label>
-      <div class="field">Where to put it<small id="new-where">Choose a folder. AFA makes a new one in it, named after the case number.</small></div>
-      ${placesHtml(c.places)}<div id="new-pick"></div>
-      <div class="acts"><button class="btn" id="new-go" disabled>Begin the engagement</button></div><div id="new-say" aria-live="polite"></div></section>`;
+    <section class="panel" id="begin"><h2>Begin a new engagement</h2><p>An engagement is a folder that keeps the customer's answers, the plan, what arrived with its hashes, and who reviewed what. Evidence can come later.</p>
+      ${newForm(c)}</section>`;
   const say=$("#start-say");
   const open=async p=>{ say.scrollIntoView({block:"center"}); try{ await follow_work(await press("/api/open",{path:p}),say); freshPage(); }catch(e){ wrong(say,e.message,"It was not opened."); } };
   box.querySelectorAll("[data-open]").forEach(b=>b.addEventListener("click",()=>open(b.dataset.open)));
   const path=$("#start-path"), go=picker($("#start-pick"),"open",l=>open(l[0]));
   wirePlaces(box.querySelectorAll(".panel")[c.recent.length?1:0],p=>{ p=p.trim().replace(/^"(.*)"$/,"$1"); return /\.zip$/i.test(p)?open(p):go(p); },path);
   if($("#forget")) $("#forget").addEventListener("click",async()=>{ try{ await press("/api/forget"); $("#lately").remove(); }catch(e){ wrong(say,e.message); } });
-  let where=""; const num=$("#new-case"), begin=$("#new-go"), ready=()=>{ begin.disabled=!where||!num.value.trim(); };
-  const pickNew=picker($("#new-pick"),"folder",l=>{ where=l[0]; $("#new-where").textContent=`In ${where}`; $("#new-pick").innerHTML=""; ready(); });
-  wirePlaces($("#new-pick").parentElement,pickNew); num.addEventListener("input",ready);
-  begin.addEventListener("click",async()=>{ begin.disabled=true;
-    try{ await follow_work(await press("/api/new",{folder:where,case:num.value.trim(),customer:$("#new-customer").value}),$("#new-say")); freshPage(); }
-    catch(e){ wrong($("#new-say"),e.message,"It was not begun."); ready(); } });
+  newEngagement($("#begin"),c,"","/api/new");
 }
 async function wireEngagement(){
   const box=$("#engagement"); let s;
@@ -819,6 +814,83 @@ async function wireEngagement(){
     ${tileRow([["Customer",s.customer||"not named",`started ${when(s.started)}`],["Questions answered",`${s.questions-s.open} of ${s.questions}`,s.open?"the rest is still open":"nothing is open"],
       ["Requests waiting",String(s.waiting),s.overdue?`${s.overdue} overdue`:`${s.requests} made so far`],["Evidence",MODE==="case"?`${CAMP.host_count} host(s)`:"none yet",MODE==="case"?"read and checked":"nothing was opened with it"]])}
     <p class="subnote">Kept in ${esc(s.folder)}</p>`;
+}
+const size=n=>n<1024?`${n} bytes`:n<1048576?`${(n/1024).toFixed(0)} KB`:n<1073741824?`${(n/1048576).toFixed(1)} MB`:`${(n/1073741824).toFixed(1)} GB`;
+const whoField=name=>name?"":`<label class="field">Your name<small>Asked once for each start of the console. It stands in the register and in the report.</small><input id="who" maxlength="100" autocomplete="name"></label>`;
+async function sayWho(){ const w=$("#who"); if(w&&w.value.trim()) await press("/api/person",{name:w.value}); }
+// choosing a folder for something new: a case number, a customer and a place
+function newEngagement(box,c,number,url){
+  let where=""; const num=box.querySelector("[data-num]"), go=box.querySelector("[data-go-new]"), say=box.querySelector("[data-say]"), at=box.querySelector("[data-where]"), pick=box.querySelector("[data-picker]");
+  if(number) num.value=number;
+  const ready=()=>{ go.disabled=!where||!num.value.trim(); };
+  wirePlaces(box,picker(pick,"folder",l=>{ where=l[0]; at.textContent=`In ${where}`; pick.innerHTML=""; ready(); })); num.addEventListener("input",ready);
+  go.addEventListener("click",async()=>{ go.disabled=true;
+    try{ await follow_work(await press(url,{folder:where,case:num.value.trim(),customer:box.querySelector("[data-customer]").value}),say); freshPage(url==="/api/engage"?"s_add":""); }
+    catch(e){ wrong(say,e.message,"It was not begun."); ready(); } });
+}
+const newForm=c=>`<label class="field">Case number<small>Letters, digits, dot, dash and underscore.</small><input data-num maxlength="64" autocomplete="off" placeholder="IR-2026-045"></label>
+  <label class="field">Customer<small>As the report should show it. It can stay empty.</small><input data-customer maxlength="200" autocomplete="off"></label>
+  <div class="field">Where to put it<small data-where>Choose a folder. AFA makes a new one in it, named after the case number.</small></div>
+  ${placesHtml(c.places)}<div data-picker></div><div class="acts"><button class="btn" data-go-new disabled>Begin the engagement</button></div><div data-say aria-live="polite"></div>`;
+let ADDED="";
+async function wireAdd(){
+  const box=$("#adding"); let s,c;
+  try{ CON=null; [s,c]=await Promise.all([apiJson("/api/evidence"),theConsole()]); }catch(e){ wrong(box,e.message,"Nothing can be added from here."); return; }
+  if(!box.isConnected) return;
+  if(!s.allowed){ box.innerHTML=`<div class="dnone">This console was started with --view-only, so it only shows what is open.</div>`; return; }
+  if(!s.engagement){
+    box.innerHTML=`<section class="panel" id="engage-this"><h2>Begin an engagement for this case</h2><p>Everything that arrives is hashed into a register, so that anybody can check later that nothing changed. The register lives in an engagement: a folder beside the evidence. This case goes on in it.</p>${newForm(c)}</section>`;
+    newEngagement($("#engage-this"),c,s.case_id,"/api/engage"); return;
+  }
+  const kinds=s.kinds.filter(k=>MODE==="case"||!["velociraptor","volatility","checks"].includes(k.id)), first=kinds.some(k=>k.id===ADDKIND)?ADDKIND:"packages", r=s.register;
+  const used=Object.entries(s.sources).filter(([k,v])=>v&&!/_(zone|year)$/.test(k)).map(([k,v])=>{ const n=(s.kinds.find(x=>x.id===k)||{name:k}).name;
+    const l=Array.isArray(v)?v:typeof v==="object"?Object.entries(v).flatMap(([h,x])=>x.map(y=>`${h}: ${y}`)):[v]; return l.length?`<div class="line"><div class="w"><b>${esc(n)}</b><small>${l.map(esc).join("<br>")}</small></div></div>`:""; }).join("");
+  box.innerHTML=`<div id="add-done">${ADDED}</div>
+    <section class="panel"><h2>Add to this case</h2><p>The files are hashed into the evidence register first, then checked, then the case is read again with them. They stay where they are, so keep that place.</p>
+      <label class="field">What is it<select id="add-kind">${kinds.map(k=>`<option value="${k.id}"${k.id===first?" selected":""}>${esc(k.name)}</option>`).join("")}</select><small id="add-what"></small></label>
+      <div class="field">Where is it<small id="add-chosen">Choose the files, or a whole folder.</small></div>${placesHtml(c.places)}<div id="add-pick"></div><div style="height:12px"></div>${typed("add-path","the whole path")}
+      <div id="add-more"></div>
+      <label class="field">Who sent it<input id="add-from" maxlength="200" autocomplete="off" placeholder="name and role"></label>
+      <label class="field">How it came<input id="add-via" maxlength="200" autocomplete="off" placeholder="SFTP, share link, USB, email"></label>
+      ${s.requests.length?`<label class="field">It answers this request<select id="add-request"><option value="">none</option>${s.requests.map(q=>`<option value="${esc(q.id)}">${esc(q.id)} ${esc(q.what)}</option>`).join("")}</select></label>
+        <label class="field" style="font-weight:400"><input type="checkbox" id="add-part" style="display:inline;width:18px;min-height:18px;margin:0 8px 0 0;vertical-align:-3px">More is still to come for it</label>`:""}
+      <label class="field">Note<input id="add-note" maxlength="500" autocomplete="off"></label>${whoField(s.person)}
+      <div class="acts"><button class="btn" id="add-go" disabled>Record it and read it</button><span class="subnote" style="margin:0" id="add-size"></span></div><div id="add-say" aria-live="polite"></div></section>
+    <section class="panel"><h2>What this case rests on</h2>${used||"<p>No evidence yet.</p>"}</section>
+    <section class="panel" id="register"><h2>Evidence register</h2><p>${r.count?`${r.count} file(s), newest first. Each entry holds the hash of the one before it, so a changed or missing entry shows.`:"Nothing was recorded yet."}</p>
+      ${r.count?`<div class="acts" style="margin:0 0 12px"><span class="custody ${r.ok?"ok":"bad"}">${r.ok?"\u2713 The register is whole":"\u2717 The register was changed"}</span><button class="btn quiet" id="rehash">Hash every file again</button></div><div id="rehash-say" aria-live="polite"></div>${r.problems.map(x=>`<p>${esc(x)}</p>`).join("")}
+      <div style="overflow-x:auto"><table><thead><tr><th>No.</th><th>File</th><th>From</th><th>Recorded</th><th>SHA-256</th></tr></thead><tbody>${r.rows.map(e=>`<tr><td>${esc(e.seq)}</td><td>${esc(e.file)}<br><span class="subnote">${esc(size(e.size))}${e.custody===true?", package verified":e.custody===false?", PACKAGE CHECK FAILED":""}${e.note?`, ${esc(e.note)}`:""}</span></td><td>${esc([e.received_from,e.received_via].filter(Boolean).join(", ")||"not recorded")}</td><td>${esc(when(e.recorded_at))}${e.recorded_by?`<br>${esc(e.recorded_by)}`:""}</td><td><span class="hash">${esc(e.sha256)}</span></td></tr>`).join("")}</tbody></table></div>${r.count>r.rows.length?`<p>${r.count-r.rows.length} older entries are not shown.</p>`:""}`:""}</section>`;
+  ADDED="";
+  const kind=$("#add-kind"), more=$("#add-more"), go=$("#add-go"), say=$("#add-say"); let paths=null, asked=0;
+  const zone=["vpn","linux"], draw=()=>{ const k=kind.value; $("#add-what").textContent=kinds.find(x=>x.id===k).what;
+    more.innerHTML=k==="volatility"?`<label class="field">Which host was it<select id="add-host">${s.hosts.map(h=>`<option>${esc(h)}</option>`).join("")}</select></label>`
+      :zone.includes(k)&&!s.sources[k+"_zone"]&&!s.sources[k+"_year"]?`<label class="field">Time zone, for lines that give none<input id="add-zone" placeholder="-06:00 or America/Chicago" autocomplete="off"></label><label class="field">Year, for lines that give none<small>That of each file's first line.</small><input id="add-year" placeholder="2026" autocomplete="off"></label>`:""; };
+  const take=async l=>{ const mine=++asked; paths=null; go.disabled=true; say.innerHTML=""; $("#add-size").textContent="";
+    $("#add-chosen").textContent=l.length===1?l[0]:`${l.length} files: ${l.map(x=>x.split(/[\\/]/).pop()).slice(0,4).join(", ")}${l.length>4?" \u2026":""}`;
+    try{ const d=await press("/api/evidence/look",{kind:kind.value,paths:l}); if(mine!==asked) return; paths=l; go.disabled=false; $("#add-size").textContent=`${d.files} file(s), ${size(d.bytes)}`; }
+    catch(e){ if(mine===asked){ last=l; wrong(say,e.message,"This cannot be added."); } } };
+  let last=null; const go_=picker($("#add-pick"),"files",l=>{ last=l; take(l); });
+  kind.addEventListener("change",()=>{ draw(); if(last) take(last); }); draw();
+  wirePlaces(box,go_); $("#add-path").addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.value.trim()){ last=[e.target.value.trim()]; take(last); } });
+  const v=id=>{ const e=$("#"+id); return e?e.value:""; };
+  go.addEventListener("click",async()=>{ go.disabled=true;
+    try{ await sayWho();
+      const d=await follow_work(await press("/api/evidence",{kind:kind.value,paths,from:v("add-from"),via:v("add-via"),note:v("add-note"),zone:v("add-zone"),year:v("add-year"),host:v("add-host"),request:v("add-request"),part:!!($("#add-part")||{}).checked}),say);
+      freshPage("s_add",`${d.recorded} file(s) recorded as ${d.entries}. ${d.open?"The case was read again with them.":"They are read as soon as the first package is here."}`); }
+    catch(e){ wrong(say,e.message,"It is not part of the case."); go.disabled=!paths; } });
+  const again=$("#rehash"); if(again) again.addEventListener("click",async()=>{ again.disabled=true; const out=$("#rehash-say");
+    try{ const d=await follow_work(await press("/api/register/check",{rehash:true}),out);
+      out.innerHTML=`<div class="runbox${d.ok&&!d.files_missing.length?"":" bad"}"><b>${d.ok?(d.files_missing.length?"What is still there is unchanged":"Every file is unchanged"):"The check failed"}</b>${[...d.chain_problems,...d.files_changed.map(x=>`changed: ${x}`),...d.files_missing.map(x=>`not at its place any more: ${x}`)].slice(0,50).map(x=>`<p>${esc(x)}</p>`).join("")}</div>`; }
+    catch(e){ wrong(out,e.message); } again.disabled=false; });
+}
+async function wireChecks(){
+  const box=$("#checks"); let s; try{ s=await apiJson("/api/checks"); }catch(e){ wrong(box,e.message,"Could not load the checks."); return; }
+  if(!box.isConnected) return;
+  if(!s.folders.length){ box.innerHTML=`<div class="dnone">No light check was given. A sweep makes them: it asks many hosts whether an indicator is there, without collecting them.</div>${addButton("light checks","checks")}`; return; }
+  box.innerHTML=s.folders.map(c=>`${tileRow([["Asked",String(c.asked),"hosts"],["Hit",String(c.hit),"an indicator is there"],["Clean",String(c.clean),"in what was read"],["Not reached",String(c.no_answer),"nothing is known about them"]])}
+    ${c.hosts.map(h=>`<div class="find"><div class="ft"><span class="tag ${h.state==="hit"?"ext":"ok"}">${h.state==="hit"?"hit":"clean in what was read"}</span> ${esc(h.target)}${h.collected?" (collected in full since)":""}</div>${h.hits.slice(0,20).map(x=>`<div class="fp">${esc(x.value)} in ${esc(x.source)}${x.ts?` at ${esc(x.ts)}`:""}: ${esc(x.what)}</div>`).join("")}${h.hits.length>20?`<div class="fr">and ${h.hits.length-20} more row(s)</div>`:""}${h.gaps.map(g=>`<div class="fr">${esc(g)}</div>`).join("")}</div>`).join("")}
+    ${c.not_reached.length?`<h2 class="sec">Not reached</h2><ul class="list">${c.not_reached.map(h=>`<li><b>${esc(h.target)}</b>: ${esc(h.reason)}</li>`).join("")}</ul>`:""}${c.rejected.length?`<h2 class="sec">Not used</h2><ul class="list">${c.rejected.map(h=>`<li>${esc(h.file)}: ${esc(h.reason)}</li>`).join("")}</ul>`:""}
+    <p class="subnote" style="margin-top:14px">${esc(c.limits.join(" "))} From ${esc(c.folder)}</p>`).join("");
 }
 async function wireTargets(){
   const box=$("#targets"); let s=window.__targets;
@@ -996,8 +1068,10 @@ async function wireGraph(){
 }
 
 // a host outside Windows, from its own logs: ESXi and Linux share one screen
+const addButton=(what,kind)=>`<button class="btn" onclick="ADDKIND='${kind}';show('s_add')">Add ${esc(what)}</button>`;
+let ADDKIND="";
 function hostLogs(v,title,none,from){
-    if(!v) return `<header class="vhead"><h1>${title}</h1></header><div class="dnone">${esc(none)}</div>`;
+    if(!v) return `<header class="vhead"><h1>${title}</h1></header><div class="dnone">${esc(none)}</div>${addButton(title,{"ESXi hosts":"esxi","Linux hosts":"linux","vCenter Server":"vcenter"}[title])}`;
     const hosts=(v.hosts||[]).map(h=>{
       const act=[...(h.findings||[]),...(h.leads||[])].map(x=>`<div class="find"><div class="ft"><span class="tag ${x.level==="finding"?"ext":"susp"}">${esc(x.level)}${x.technique?" "+esc(x.technique):""}</span> ${esc(x.statement)}</div>
         <div class="fr">${esc(x.ts||"no usable time")}. ${esc(x.caveat||"")} ${(x.needs||[]).length?`Needs: ${esc(x.needs.join(", "))}.`:""}</div>${(x.evidence||[]).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")||`<div class="dnone">${esc(h.quiet!==undefined?h.quiet:"none of the acts AFA looks for is in these logs")}</div>`;
@@ -1142,6 +1216,8 @@ const RENDER={
   // ---- the campaign: every view reads the correlated case, nothing else ----
   s_start(){ return `<header class="vhead"><h1>${MODE==="start"?"Open a case or begin one":"Open another case"}</h1><p>Everything stays on this computer</p></header><div id="start">Looking\u2026</div>`; },
   e_home(){ return `<header class="vhead"><h1 id="e-title">Engagement</h1><p>what the customer said, what was asked for and what arrived</p></header><div id="engagement">Reading\u2026</div>`; },
+  s_add(){ return `<header class="vhead"><h1>Add evidence</h1><p>what arrives is hashed first, then checked, then read</p></header><div id="adding">Reading the register\u2026</div>`; },
+  c_checks(){ return `<header class="vhead"><h1>Light checks</h1><p>hosts that were only asked whether an indicator is there</p></header><div id="checks">Reading\u2026</div>`; },
   c_overview(){
     const c=CAMP, hit=c.hosts.filter(h=>h.compromised), last=(c.pivot_chain||[]).filter(x=>x.kind==="pivot"&&x.ts).slice(-1)[0], ok=c.custody.filter(x=>x.ok).length;
     const took=last&&c.entry_ts?(Date.parse(last.ts)-Date.parse(c.entry_ts))/1000:0, a=c.attack||{};
@@ -1280,7 +1356,7 @@ const RENDER={
   },
   c_vpn(){
     const v=CAMP.vpn;
-    if(!v) return `<header class="vhead"><h1>VPN logins behind the logons</h1></header><div class="dnone">No VPN log was given (afa gui --packages &lt;packages&gt; --vpn &lt;logs&gt;), so whether the intrusion began at the VPN is not known.</div>`;
+    if(!v) return `<header class="vhead"><h1>VPN logins behind the logons</h1></header><div class="dnone">No VPN log was given, so whether the intrusion began at the VPN is not known.</div>${addButton("VPN logs","vpn")}`;
     const items=(v.items||[]).map(r=>`<div class="find"><div class="ft">${(r.why||[]).length?`<span class="tag susp">may be how it began</span> `:""}<b>${esc(r.user)}</b> from ${esc(r.public_ip||"an address not in the log")} \u2192 ${esc(r.assigned_ip)} \u2192 <b>${esc(r.host)}</b> as ${esc(r.account)}</div>
       <div class="fr">VPN login ${esc(r.vpn_login)} (${esc(r.vendor)}), ${esc(r.logons)} logon(s), first ${esc(r.first)}. ${r.end_known==="logged"?`The session ended ${esc(r.vpn_end)}.`:`Its end: ${esc(r.end_known)}.`} ${r.outside?esc(r.outside)+" of the logons lie(s) up to five minutes outside the session.":""} ${r.note?`Note: ${esc(r.note)}.`:""} ${(r.why||[]).length?`Why: ${esc(r.why.join("; "))}.`:""}</div>
       ${r.rejected?`<div class="fp">that address had ${esc(r.rejected)} rejected login(s) in the log</div>`:""}
@@ -1291,9 +1367,9 @@ const RENDER={
       ${failed?`<h2 class="sec">Rejected logins</h2><table><thead><tr><th>Outside address</th><th>Times</th><th>Users</th><th>First</th><th>Last</th><th>Source</th></tr></thead><tbody>${failed}</tbody></table>`:""}
       <p class="subnote" style="margin-top:14px">${esc([...(v.notes||[]),...(v.limits||[])].join(" "))}</p>`;
   },
-  c_esxi(){ return hostLogs(CAMP.esxi,"ESXi hosts","No ESXi log was given (afa gui --packages <packages> --esxi <logs>), so nothing is known about the ESXi hosts.","from their own logs"); },
-  c_vcenter(){ return hostLogs(CAMP.vcenter,"vCenter Server","No vCenter file was given (afa gui --packages <packages> --vcenter <files>), so nothing is known about vCenter Server.","from its sign-in log and an event export"); },
-  c_linux(){ return hostLogs(CAMP.linux,"Linux hosts","No Linux collection was given (afa gui --packages <packages> --linux <UAC archives>), so nothing is known about Linux hosts.","from their UAC collections"); },
+  c_esxi(){ return hostLogs(CAMP.esxi,"ESXi hosts","No ESXi log was given, so nothing is known about the ESXi hosts.","from their own logs"); },
+  c_vcenter(){ return hostLogs(CAMP.vcenter,"vCenter Server","No vCenter file was given, so nothing is known about vCenter Server.","from its sign-in log and an event export"); },
+  c_linux(){ return hostLogs(CAMP.linux,"Linux hosts","No Linux collection was given, so nothing is known about Linux hosts.","from their UAC collections"); },
   c_clocks(){
     const k=CAMP.clock||{hosts:[],pairs:[]};
     const order=attackOrder().map(h=>h.host);

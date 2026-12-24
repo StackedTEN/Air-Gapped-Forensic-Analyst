@@ -225,6 +225,7 @@ def _whole(case, items: list[dict], rows: list[dict], folder) -> str:
     """One hash for everything a person signs: the findings, what was decided about them, every file behind them and the list of known good things."""
     camp = case.campaign
     others = [f for f in (camp.get("vpn") or {}).get("files", [])] + [f for s in ("esxi", "linux", "vcenter") for h in (camp.get(s) or {}).get("hosts", []) for f in h.get("files", [])]
+    others += [f for ev in case.evidence.values() for f in (getattr(ev, "memory", None) or {}).get("files", [])]
     good = Path(folder) / "known-good.txt" if folder else None
     body = [sorted(f["digest"] for f in items), next((r["entry_sha256"] for r in reversed(rows) if r["finding"] != WHOLE), ""), sorted(str(r["reason"]) for r in camp.get("rejected", [])),
             sorted([h["host"], str(f.get("name")), str(f.get("sha256")).upper()] for h in camp["hosts"] for f in h["manifest"].get("files", [])), sorted([f["name"], f["sha256"]] for f in others),

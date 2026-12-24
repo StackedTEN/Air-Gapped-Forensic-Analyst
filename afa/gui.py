@@ -16,6 +16,7 @@ Four things can be open:
 
 from __future__ import annotations
 
+import json
 import secrets
 import sys
 from functools import cached_property, lru_cache
@@ -24,7 +25,7 @@ from pathlib import Path
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from . import collecting, opening
+from . import adding, collecting, opening
 from .brief import build_brief, render_brief
 from .execution import amcache_entries, execution_evidence, srum_usage
 from .exfil import staging_exfiltration
@@ -133,6 +134,13 @@ def host_payload(ev, manifest: dict | None, custody: dict | None, clock_text: st
     }
 
 
+class _Json(JSONResponse):
+    """A name out of evidence can hold half a character. It must not take the whole page with it."""
+
+    def render(self, content) -> bytes:
+        return json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace")
+
+
 class View:
     """What is open: one host, a case, an engagement without evidence, or nothing. It never changes. Opening something else, or
     adding evidence, makes a new one, and the page has to load again: it says with each question which one it is looking at."""
@@ -179,6 +187,21 @@ class View:
         from .report import _case_graph_svg
         c = self.case.campaign
         return {**c, "graph_svg": _case_graph_svg(c)}
+
+    @cached_property
+    def checks(self) -> dict:
+        """The light checks beside the case: which hosts have a package since, and what they were never checked for."""
+        from copy import deepcopy
+        from .case_tools import seed_indicators
+        from .hostcheck import beside
+        values = [i["value"] for i in seed_indicators(self.case, None, True)]
+        return {"folders": [beside(deepcopy(c), self.case, values) for c in self.source.get("checks") or []]}
+
+    @property
+    def spec(self) -> dict:
+        """What is open, as paths: what `sources.json` holds."""
+        s = self.source
+        return s.get("spec") or ({"packages": str(Path(s["packages"]).resolve())} if isinstance(s.get("packages"), (str, Path)) else {})
 
     @cached_property
     def graph(self) -> dict:
@@ -248,7 +271,7 @@ class View:
 
 def create_app(source: dict | None = None):
     source = source or {}
-    app = FastAPI(title="Air-Gapped Forensic Analyst", docs_url=None, redoc_url=None)
+    app = FastAPI(title="Air-Gapped Forensic Analyst", docs_url=None, redoc_url=None, default_response_class=_Json)
     console = {"view": View(source)}          # replaced as a whole, never changed
 
     if source.get("loopback"):                 # a web page that points its own name at this computer reads nothing either
@@ -339,6 +362,82 @@ def create_app(source: dict | None = None):
         if not (s := work.state(job)):
             raise HTTPException(status_code=404, detail="unknown work")
         return s
+
+    # ---- adding evidence to what is open (adding.py): register first, then check, then read ----
+    person = {"name": ""}                       # who works here, asked once for each start; it stands in the register and the report
+
+    def _engaged(request: Request, what: str) -> View:
+        view = _press(request, what)
+        if not view.source.get("engagement"):
+            raise HTTPException(status_code=409, detail="Evidence is recorded in an engagement's register. Begin an engagement for this case first.")
+        return view
+
+    @app.post("/api/person")
+    def who(request: Request, body: dict = Body(...)):
+        _press(request, "Giving a name")
+        name = " ".join(str(body.get("name") or "").split())[:100]
+        if not name:
+            raise HTTPException(status_code=409, detail="write a name")
+        person["name"] = name
+        return dict(person)
+
+    @app.get("/api/evidence")
+    def evidence(request: Request):
+        gate.here(request, "The evidence register")
+        view = _view(request)
+        folder = view.source.get("engagement")
+        out = {"engagement": str(folder or ""), "person": person["name"], "allowed": gate.allowed, "kinds": [{"id": k, "name": n, "what": w} for k, n, w in adding.KINDS], "sources": view.spec,
+               "hosts": sorted(view.case.evidence) if view.mode == "case" else [], "case_id": str(view.case.campaign["case_id"] or "") if view.mode == "case" else "", "register": None, "requests": []}
+        if folder:
+            from .engagement import requests
+            out["register"] = _said(adding.register, folder)
+            out["requests"] = [{"id": r["id"], "what": r["what"]} for r in _said(requests, folder)["items"] if r["state"] in ("open", "asked", "part")]
+        return out
+
+    @app.post("/api/evidence/look")
+    def evidence_look(request: Request, body: dict = Body(...)):
+        view = _engaged(request, "Adding evidence")
+        return _said(adding.look, view.source["engagement"], view.spec, str(body.get("kind") or ""), body.get("paths"))
+
+    @app.post("/api/evidence")
+    def evidence_add(request: Request, body: dict = Body(...)):
+        view = _engaged(request, "Adding evidence")
+        if not person["name"]:
+            raise HTTPException(status_code=409, detail="Say who you are first: the name stands in the register.")
+        kind, opts = str(body.get("kind") or ""), {k: str(body.get(k) or "")[:500] for k in ("from", "via", "note", "zone", "year", "host", "request")}
+        if kind == "volatility":
+            opts["host"] = view.case.resolve_host(opts["host"]) if view.mode == "case" else ""
+        _said(adding.look, view.source["engagement"], view.spec, kind, body.get("paths"))
+
+        def do(say):
+            got = adding.add(view.source["engagement"], view.spec, kind, body.get("paths"), {**opts, "part": body.get("part") is True, "by": person["name"]}, say)
+            _show(got)
+            return {"entries": got["entries"], "recorded": got["recorded"], "open": bool(got.get("case"))}
+        return _begin("Adding evidence", do)
+
+    @app.post("/api/engage")
+    def engage(request: Request, body: dict = Body(...)):
+        """An engagement for the case that is open."""
+        view = _press(request, "Beginning an engagement")
+        if view.mode != "case" or view.source.get("engagement"):
+            raise HTTPException(status_code=409, detail="There is no open case without an engagement.")
+
+        def do(say):
+            folder = adding.begin_for(body.get("folder"), view.spec, str(body.get("case") or ""), str(body.get("customer") or ""))
+            opening.remember(folder, "engagement", folder.name)
+            _show({**view.source, "case": view.case, "engagement": folder, "spec": view.spec})
+            return {"folder": str(folder)}
+        return _begin("Beginning the engagement", do)
+
+    @app.post("/api/register/check")
+    def register_check(request: Request, body: dict = Body(...)):
+        from .register import verify
+        path = Path(_engaged(request, "Checking the register").source["engagement"]) / "evidence-register.jsonl"
+        return _begin("Checking the evidence register", lambda say: verify(path, rehash=body.get("rehash") is True))
+
+    @app.get("/api/checks")
+    def light_checks(request: Request):
+        return _need_case(request).checks
 
     # ---- collecting memory at the push of a button (collecting.py says what guards it) ----
     @lru_cache(maxsize=8)

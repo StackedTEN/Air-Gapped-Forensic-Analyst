@@ -265,7 +265,7 @@ def _host_model(path: Path, ev, manifest: dict, custody: dict, clock: dict | Non
 # --------------------------------------------------------------------------
 # loading a case (with custody enforcement)
 # --------------------------------------------------------------------------
-def load_case(spec, verify: bool = True, journals: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
+def load_case(spec, verify: bool = True, journals: list[dict] | None = None, memory: dict | None = None) -> tuple[list[dict], list[dict]]:
     """Load every package in the case, verifying custody. Returns (hosts, rejected).
 
     A package failing custody is rejected and named — never silently analyzed.
@@ -288,6 +288,8 @@ def load_case(spec, verify: bool = True, journals: list[dict] | None = None) -> 
             continue
         ev, manifest = load_package(p, verify=verify)
         clock = clock_info(manifest)
+        # Volatility's output for this host, which the operator named
+        ev.memory = next((m for h, m in (memory or {}).items() if h.lower().split(".")[0] == ev.host.lower().split(".")[0]), None) or ev.memory
         from .journal import attach, merge, names_host
         for j in journals or []:            # on the host's own clock, so it is corrected with everything else
             if not j["error"] and not j.get("beside") and names_host(j, ev.host):
@@ -899,15 +901,15 @@ class Case:
         return ""
 
 
-def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = None, esxi: list | None = None, linux: list | None = None, vcenter: list | None = None) -> Case:
+def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = None, esxi: list | None = None, linux: list | None = None, vcenter: list | None = None, memory: dict | None = None) -> Case:
     """Load + verify a case and keep each host's evidence for case-level questions. `velociraptor` is a
     collection or a folder of them; each goes beside the host it names itself. `vpn` is what vpn.load() read, `esxi` what
-    esxi.load() read, `linux` what linux.load() read, and `vcenter` what vcenter.load() read."""
+    esxi.load() read, `linux` what linux.load() read, `vcenter` what vcenter.load() read, and `memory` what memory.load() read, by host."""
     journals = []
     if velociraptor:
         from .journal import collections
         journals = collections(velociraptor)
-    hosts, rejected = load_case(spec, verify=verify, journals=journals)
+    hosts, rejected = load_case(spec, verify=verify, journals=journals, memory=memory)
     campaign = _build_campaign(hosts, rejected)
     for j in journals:
         if j["error"]:

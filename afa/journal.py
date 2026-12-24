@@ -755,8 +755,10 @@ def from_package(root: Path, manifest: dict, host: str) -> dict:
     return out if files or out["unread"] else {}
 
 
-def collections(path: str | Path) -> list[dict]:
-    """Every collection in a folder of them; one collection's own folder or .zip is a list of one."""
+def collections(path: str | Path | list) -> list[dict]:
+    """Every collection in a folder of them; one collection's own folder or .zip is a list of one. Several paths are read one after the other."""
+    if isinstance(path, (list, tuple)):
+        return [c for p in path for c in collections(p)]
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"no such file or folder: {p}")

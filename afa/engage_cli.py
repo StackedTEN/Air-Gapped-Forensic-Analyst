@@ -169,24 +169,24 @@ def receive(folder: Path = _FOLDER, rid: str = typer.Argument(..., help="the req
 _SOURCES = "sources.json"
 
 
-def _sources(folder: Path) -> dict:
+def _sources(folder: Path, needed: bool = True) -> dict:
     import json
     p = folder / _SOURCES
     if not p.exists():
         raise ValueError(f"name the case's collections first: afa engage use {folder} --packages <folder>")
     s = json.loads(p.read_text(encoding="utf-8-sig"))
-    if not isinstance(s, dict) or not s.get("packages"):
+    if not isinstance(s, dict) or needed and not s.get("packages"):
         raise ValueError(f"{p} is not a list of sources")
     return s
 
 
 def _case(folder: Path):
     """The case that the engagement's sources name, read and checked again each time."""
-    from .cli import _esxi_logs, _linux_hosts, _open_case_or_exit, _vcenter_logs, _vpn_logs
-    s = _safely(_sources, folder)
-    paths = lambda k: [Path(x) for x in s.get(k) or []] or None
-    return _open_case_or_exit(s["packages"], Path(s["velociraptor"]) if s.get("velociraptor") else None, _vpn_logs(paths("vpn"), s.get("vpn_zone", ""), s.get("vpn_year", "")),
-                              _esxi_logs(paths("esxi")), _linux_hosts(paths("linux"), s.get("linux_zone", ""), s.get("linux_year", "")), _vcenter_logs(paths("vcenter")))
+    from .opening import read_case
+    case = _safely(read_case, _safely(_sources, folder))["case"]
+    if n := len(case.campaign["rejected"]):
+        typer.secho(f"  {n} package(s) rejected for custody failure (excluded from the case).", fg=typer.colors.RED)
+    return case
 
 
 def _register(folder: Path):
@@ -212,6 +212,8 @@ def use(folder: Path = _FOLDER, packages: str = typer.Option(..., "--packages", 
     full = lambda xs: [str(x.resolve()) for x in xs or []]
     s = {"packages": str(Path(packages).resolve()), "velociraptor": str(velociraptor.resolve()) if velociraptor else "", "vpn": full(vpn), "vpn_zone": vpn_zone, "vpn_year": vpn_year, "esxi": full(esxi),
          "linux": full(linux), "linux_zone": linux_zone, "linux_year": linux_year, "vcenter": full(vcenter)}
+    if (folder / _SOURCES).exists():            # what only the console can add stays
+        s.update({k: v for k, v in _safely(_sources, folder, False).items() if k in ("volatility", "checks") and v})
     old = (folder / _SOURCES).read_bytes() if (folder / _SOURCES).exists() else None
     (folder / _SOURCES).write_text(json.dumps(s, indent=1) + "\n", encoding="utf-8")
     try:

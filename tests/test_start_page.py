@@ -466,13 +466,13 @@ class TestInABrowser:
         server, url = _serve({"start": True})
         try:
             page = _open(browser, url, 1280)
-            page.wait_for_selector("#new-go")
-            assert page.is_disabled("#new-go")
-            page.fill("#new-case", "IR-2026-045")
-            page.evaluate("p => { const b = document.querySelector('#new-pick').parentElement.querySelector('[data-place]'); b.dataset.place = p; }", str(tmp_path))
-            page.click("#new-pick >> xpath=.. >> [data-place]")
-            page.click("#new-pick [data-take]")
-            page.click("#new-go")
+            page.wait_for_selector("#begin [data-go-new]")
+            assert page.is_disabled("#begin [data-go-new]")
+            page.fill("#begin [data-num]", "IR-2026-045")
+            page.evaluate("p => { document.querySelector('#begin [data-place]').dataset.place = p; }", str(tmp_path))
+            page.click("#begin [data-place]")
+            page.click("#begin [data-take]")
+            page.click("#begin [data-go-new]")
             page.wait_for_function("() => MODE === 'engagement' && /IR-2026-045/.test(document.querySelector('h1#e-title').textContent)", timeout=20000)
             assert (tmp_path / "IR-2026-045" / "scope.json").exists() and not page.errors
         finally:

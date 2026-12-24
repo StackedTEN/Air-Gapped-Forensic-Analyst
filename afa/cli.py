@@ -542,6 +542,11 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
     src = {"collect": not view_only, "out": out, "dir": evidence, "events": events, "registry": registry, "package": package,
            "prefetch": prefetch, "shimcache": shimcache, "mft": mft, "browser": browser, "wmi": wmi,
            "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "vpn": vpn_logs, "esxi": esxi_logs, "linux": linux_hosts, "vcenter": vcenter_logs, "engagement": engagement, "mode": mode, "model": model}
+    if packages:                # what the page adds evidence to, by path
+        full = lambda xs: [str(x.resolve()) for x in xs or []]     # noqa: E731
+        spec = {"packages": str(Path(packages).resolve()), "velociraptor": str(velociraptor.resolve()) if velociraptor else "", "vpn": full(vpn), "vpn_zone": vpn_zone, "vpn_year": vpn_year,
+                "esxi": full(esxi), "linux": full(linux), "linux_zone": linux_zone, "linux_year": linux_year, "vcenter": full(vcenter)}
+        src["spec"] = {k: v for k, v in spec.items() if v}
     if nothing:
         if view_only and not engagement:
             typer.secho("\n  --view-only shows what is open and opens nothing: say what to open, e.g. with --packages\n", fg=typer.colors.RED)

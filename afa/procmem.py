@@ -26,6 +26,7 @@ from bisect import bisect_left
 
 from . import coverage
 from .findings import file_name, item
+from .joined import each
 from .livemem import _damaged, _engine, _in_windows, _low, _mb, _num, _rows, _vals
 
 LONG = 256          # bytes in one change, or changed within 512 bytes of a thread's start. A judgment.
@@ -73,6 +74,7 @@ def _bad(m: dict) -> int:
     return n
 
 
+@each("process_memory")
 def process_memory(ev) -> dict:
     """What reading process memory showed: programs replaced in memory, code that no longer matches its file on disk, and what unexplained executable memory starts like, as findings and leads."""
     m = getattr(ev, "process_memory", None) or {}

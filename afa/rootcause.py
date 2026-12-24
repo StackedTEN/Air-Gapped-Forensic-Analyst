@@ -16,6 +16,7 @@ from . import timeutil
 from .loader import Evidence
 from . import coverage as _coverage
 from . import exfil as _exfil
+from .joined import labels, parent_finder
 from .journal import ARCHIVES, PROGRAMS
 from .tools import (_is_external, SUSPICIOUS_PATHS, TACTIC_ORDER, _is_suspicious_path,
                     _alarming, _command_records, _remote_host, account_changes, analyze_command_intent,
@@ -69,10 +70,10 @@ PHASE_TITLE = {
 
 def _parent_map(ev: Evidence) -> dict[str, str]:
     """child process name -> parent process name, from live processes and 4688 events."""
-    by_pid = {p.get("pid"): p.get("name", "") for p in ev.processes}
+    parent_of = parent_finder(ev)
     parents: dict[str, str] = {}
     for p in ev.processes:
-        child, par = p.get("name", ""), by_pid.get(p.get("ppid"), "")
+        child, par = p.get("name", ""), (parent_of(p) or {}).get("name", "")
         if child and par:   # a parent that already exited is unknown here, not "none"
             parents.setdefault(child.lower(), par.lower())
     for e in ev.events:
@@ -89,7 +90,7 @@ def _malicious_origin(ev: Evidence):
     another machine. Without even that connection it is not an origin at all."""
     from .sysmon import _SYSTEM_NAMES, sysmon_findings
     cands = []
-    linked = {(n.get("process") or "").lower() for n in ev.network
+    linked = {(at, (n.get("process") or "").lower()) for n in ev.network for at in labels(n)
               if (h := _remote_host(n.get("remote", ""))) and not h.startswith(("127.", "0.0.0.0", "::", "[::", "*"))}
     # what else on the host starts programs: a process named there, by its whole path or file name, is tied to it
     starts = [e.get("cmdline") or "" for e in ev.events if e.get("event_id") in (7045, 4697, 4698)] + [
@@ -109,7 +110,7 @@ def _malicious_origin(ev: Evidence):
             # its own folder is in its command line, so only the arguments are read
             args = re.sub(re.escape(path), "", cmd, flags=re.I)
             sure = "\\users\\public\\" in path or nm in _SYSTEM_NAMES or _alarming(args, nm) or tied(nm, path)
-            if sure or nm in linked:
+            if sure or any((at, nm) in linked for at in labels(p)):
                 cands.append((p.get("created", ""), nm, "evidence" if sure else "location"))
     for e in ev.events:
         if e.get("event_id") == 4688 and e.get("process") == "powershell.exe" and _alarming(e.get("cmdline") or "", "powershell.exe"):

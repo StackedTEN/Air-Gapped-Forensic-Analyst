@@ -213,7 +213,11 @@ def render_journal_section(ev: Evidence) -> str:
 
 def render_sources_section(ev: Evidence) -> str:
     """The report's last section: how the evidence was collected and where every cited
-    record sits, so another examiner can reproduce each finding (v2.8)."""
+    record sits, so another examiner can reproduce each finding (v2.8). A host that was
+    collected more than once has this for each of its collections."""
+    if len(ev.parts) > 1:
+        return "".join(s.replace("<h2>Evidence sources and method</h2>", f"<h2>Evidence sources and method: the collection of {html.escape(p.label)}</h2>", 1)
+                       for p in ev.parts if (s := render_sources_section(p)))
     m = ev.method or {}
     if not m and not ev.raw_logs:
         return ""

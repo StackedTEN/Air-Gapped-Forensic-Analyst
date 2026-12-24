@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from . import coverage, timeutil
 from .findings import file_name, item
+from .joined import each
 
 # a mapped file with one of these names means the process can compile code as it runs
 ENGINES = {"clr.dll": ".NET", "coreclr.dll": ".NET", "clrjit.dll": ".NET", "mscorwks.dll": ".NET", "mscorjit.dll": ".NET",
@@ -117,6 +118,7 @@ def _engine(path: str) -> str:
     return ENGINES.get(file_name(path), "") if ok else ""
 
 
+@each("live_memory")
 def live_memory(ev) -> dict:
     """What each running process had mapped at collection: executable memory no file explains, threads that start in it, unusual program files, and handles to LSASS, as findings and leads."""
     m = getattr(ev, "live_memory", None) or {}

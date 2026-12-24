@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from . import coverage
 from .findings import item
+from .joined import each
 from .livemem import _in_windows, _low, _rows
 
 LIMITS = ["These are the packages Windows is told to load. LSASS was not asked what it has loaded, and its memory was not read.",
@@ -17,6 +18,7 @@ LIMITS = ["These are the packages Windows is told to load. LSASS was not asked w
 NOT_READ = "The packages LSASS loads were not collected on this host, so nothing is said about them. A new collection of this host brings them."
 
 
+@each("registry")
 def lsa_packages(ev) -> dict:
     """The security packages, authentication packages and password filters Windows is told to load into LSASS, with who signed each file; one that is not signed as part of Windows is a lead."""
     rows = [r for r in ev.registry if r.get("category") == "lsa"]

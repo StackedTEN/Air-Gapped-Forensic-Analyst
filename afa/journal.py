@@ -35,6 +35,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from . import coverage, timeutil
+from .joined import each
 
 REASONS = {0x1: "DATA_OVERWRITE", 0x2: "DATA_EXTEND", 0x4: "DATA_TRUNCATION", 0x10: "NAMED_DATA_OVERWRITE", 0x20: "NAMED_DATA_EXTEND",
            0x40: "NAMED_DATA_TRUNCATION", 0x100: "FILE_CREATE", 0x200: "FILE_DELETE", 0x400: "EA_CHANGE", 0x800: "SECURITY_CHANGE", 0x1000: "RENAME_OLD_NAME",
@@ -767,6 +768,7 @@ def collections(path: str | Path | list) -> list[dict]:
     return [load(p)]
 
 
+@each("journal")
 def file_journal(ev) -> dict:
     """What the file system's own change journal shows, and $MFT where a Velociraptor collection was given: how far back they reach, deleted, renamed and new programs in places users can write, and files that gained an extension."""
     g = getattr(ev, "journal", None) or {}

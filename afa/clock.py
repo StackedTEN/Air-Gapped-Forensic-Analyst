@@ -146,6 +146,10 @@ def describe(host: str, info: dict) -> str:
         src = f" (its time source: {info['time_source']})" if info.get("time_source") else ""
         return (f"{host}'s clock offset was not measured at collection{src}; its times are "
                 f"used as the host recorded them.")
+    if info.get("apart_seconds", 0) >= 1:            # several collections, and the clock did not stay the same
+        each = "; ".join(f"{duration(m['offset_seconds'])} {'ahead' if m['offset_seconds'] > 0 else 'behind'} at the collection of {m['collection']}" for m in info["measurements"])
+        return (f"{host}'s clock was measured at each of its collections: {each}. Each record is corrected by the first measurement after it. "
+                f"The clock moved by {duration(info['apart_seconds'])} in between, and it is not known when, so the order against other hosts is only that sure.")
     off = info["offset_seconds"]
     ref = info.get("reference") or "the reference clock"
     how = {"winrm-roundtrip": "over WinRM at collection",

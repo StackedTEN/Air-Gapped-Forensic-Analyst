@@ -97,6 +97,8 @@ def source_rows(ev) -> list[dict]:
     The state is written on the host. When the copy then failed on its way back, or arrived
     and could not be parsed, the source was not read after all, and its row says so here."""
     rows = [dict(r) for r in ((getattr(ev, "coverage", None) or {}).get("sources") or []) if isinstance(r, dict)]
+    if getattr(ev, "collections", None):        # joined from several collections, each settled by its own files
+        return rows
     lost = {str(f.get("path", "")).lower(): str(f["error"]) for f in getattr(ev, "raw_files", None) or []
             if f.get("error") and f.get("path")}
     for r in rows:

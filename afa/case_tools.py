@@ -22,6 +22,7 @@ from . import timeutil
 from .correlate import Case
 from .intel import classify as _classify_ioc
 from .intel import parse_intel
+from .joined import _fold_rows, package_of
 from .rootcause import build_reconstruction, phase_when
 
 # the artifact lists on Evidence that an indicator search covers
@@ -79,7 +80,7 @@ def _matcher(value: str):
 
 
 def _row_text(row: dict) -> str:
-    return " ".join(str(v) for v in row.values() if v not in (None, "")).lower()
+    return " ".join(str(v) for k, v in row.items() if v not in (None, "") and k != "collection").lower()
 
 
 def _when(art: str, row: dict) -> str:
@@ -105,7 +106,7 @@ def case_overview(case: Case) -> dict:
         "entry_host": c["entry_host"], "entry_ts": c.get("entry_ts", ""),
         "root_cause": c["root_cause"], "confidence": c["confidence"],
         "notes": c.get("notes", []),
-        "hosts": [{"host": h["host"], "package": h["package"],
+        "hosts": [{"host": h["host"], "package": h["package"], **({"collections": h["collections"]} if h.get("collections") else {}),
                    "compromised": h.get("compromised", False),
                    "attack_start": h.get("attack_start", ""),
                    "root_cause": h["root_cause"],
@@ -147,7 +148,7 @@ def case_rare_items(case: Case, kind: str | None = None, host: str | None = None
     r = _stacking.stack(case.evidence, kind, name)
     for row in r["items"]:
         for e in row["evidence"]:
-            e["package"] = case.packages.get(e["host"], "")
+            e["package"] = case.package_of(e["host"], e)
     return r
 
 
@@ -195,7 +196,7 @@ def _memory_tier(case: Case, read) -> dict:
         for i in r["items"]:
             if i["path"]:           # the whole path: a namesake elsewhere is not the same program
                 same.setdefault((i["kind"], i["path"].lower()), set()).add(h)
-    items = [{"host": h, "package": case.packages.get(h, ""), **i,
+    items = [{"host": h, "package": case.package_of(h, i), **i,
               "also_on": sorted(same.get((i["kind"], i["path"].lower()), set()) - {h})}
              for h, r in results.items() for i in r["items"]]
     items.sort(key=lambda i: (i["level"] != "finding", not i.get("threads"), len(i["also_on"])))      # stable: each host's own order holds
@@ -219,7 +220,7 @@ def case_hunt(case: Case, host: str | None = None) -> dict:
     if host and not name:
         return {"error": f"unknown host: {host}", "count": 0, "items": [], "hosts": sorted(case.evidence)}
     r = hunt_fleet(case.evidence, name or "")
-    return {**r, "items": [{**i, "package": case.packages.get(i["host"], "")} for i in r["items"]]}
+    return {**r, "items": [{**i, "package": case.package_of(i["host"], i)} for i in r["items"]]}
 
 
 def case_targets(case: Case) -> dict:
@@ -255,7 +256,7 @@ def case_name_records(case: Case, address: str = "", name: str = "") -> dict:
     if not held and not str(name or "").strip(" ."):
         return {"error": "an address or a name is required"}
     r = records(case.evidence, held, str(name or "").strip(" ."))
-    return {**r, "leases": [{**x, "package": case.packages.get(x["server"], "")} for x in r["leases"]], "asked": [{**x, "package": case.packages.get(x["server"], "")} for x in r["asked"]]}
+    return {**r, "leases": [{**x, "package": case.package_of(x["server"], x)} for x in r["leases"]], "asked": [{**x, "package": case.package_of(x["server"], x)} for x in r["asked"]]}
 
 
 def case_volatile(case: Case) -> dict:
@@ -279,7 +280,7 @@ def case_lsass(case: Case) -> dict:
     for name, ev in case.evidence.items():
         r = lsass_dump(ev)
         since = r["when"][0] if r["when"] else ""
-        hosts.append({"host": name, "package": case.packages.get(name, ""), "since": since, **{k: r[k] for k in ("answer", "text", "items", "missing", "protection", "accounts_at_risk", "reset", "note")}})
+        hosts.append({"host": name, "package": case.package_of(name, {}), "since": since, **{k: r[k] for k in ("answer", "text", "items", "missing", "protection", "accounts_at_risk", "reset", "note")}})
         names = {a["account"].lower(): a["domain"].lower() for a in r["accounts_at_risk"]}
         if not names or not since:
             continue
@@ -291,7 +292,7 @@ def case_lsass(case: Case) -> dict:
                 if e.get("event_id") != 4624 or bare(str(e.get("user") or "")).lower() not in names or timeutil.key(str(e.get("ts") or "")) <= timeutil.key(since):
                     continue
                 g = groups.setdefault((bare(str(e.get("user"))).lower(), str(e.get("src_ip") or e.get("src_host") or "")), {
-                    "account": bare(str(e.get("user"))), "dumped_on": name, "used_on": other, "package": case.packages.get(other, ""), "from": str(e.get("src_ip") or e.get("src_host") or "the host itself"),
+                    "account": bare(str(e.get("user"))), "dumped_on": name, "used_on": other, "package": case.package_of(other, e), "from": str(e.get("src_ip") or e.get("src_host") or "the host itself"),
                     "first": str(e.get("ts") or ""), "count": 0, "evidence": e.get("detail", ""), "source": e.get("source", ""),
                     "same": "the same name and domain" if names[bare(str(e.get("user"))).lower()] and names[bare(str(e.get("user"))).lower()] == str(e.get("target_domain") or "").lower() else "only the name is known to be the same"})
                 g["count"] += 1
@@ -337,7 +338,14 @@ def _file_of(art: str, ev) -> str:
 
 
 def rows_of(art: str, ev) -> list[dict]:
-    """An artifact's rows. The file scan is one object: its named files, archives and repeated
+    """An artifact's rows, from every collection of the host."""
+    if len(ev.parts) > 1 and art in ("volatile", "live_memory", "process_memory", "journal"):
+        return _fold_rows([(p.label, _rows_of(art, p)) for p in ev.parts])
+    return _rows_of(art, ev)
+
+
+def _rows_of(art: str, ev) -> list[dict]:
+    """The rows of one collection. The file scan is one object: its named files, archives and repeated
     files are the rows an indicator can match. Live memory gives its mapped files, with the processes."""
     if art == "journal":
         from .journal import file_journal
@@ -375,7 +383,7 @@ def rows_of(art: str, ev) -> list[dict]:
 
 
 def _case_items(case: Case) -> list[tuple]:
-    return [(host, ev, case.packages.get(host, "")) for host, ev in case.evidence.items()]
+    return [(host, ev, case.package_of(host, {})) for host, ev in case.evidence.items()]
 
 
 def _scan_one(items: list[tuple], value: str) -> list[dict]:
@@ -386,8 +394,8 @@ def _scan_one(items: list[tuple], value: str) -> list[dict]:
         for art in ARTIFACTS:
             for row in rows_of(art, ev):
                 if isinstance(row, dict) and match(_row_text(row)):
-                    hits.append({"host": host, "artifact": _file_of(art, ev), "kind": art, "package": package,
-                                 "when": _when(art, row), "what": _what(art, row)})
+                    hits.append({"host": host, "artifact": _file_of(art, ev), "kind": art, "package": package_of(ev, row, package),
+                                 "when": _when(art, row), "what": _what(art, row), **({"collection": row["collection"]} if row.get("collection") else {})})
     return hits
 
 
@@ -678,11 +686,11 @@ def case_sysmon(case: Case) -> dict:
     for host in sorted(case.evidence):
         ev = case.evidence[host]
         f = _sysmon.sysmon_findings(ev)
-        hosts.append({"host": host, "package": case.packages.get(host, ""),
+        hosts.append({"host": host, "package": case.package_of(host, {}),
                       "present": _sysmon.present(ev), "finding_count": f["count"],
                       "groups": sorted(f["groups"])})
         for it in f["items"]:
-            items.append({**it, "host": host, "package": case.packages.get(host, "")})
+            items.append({**it, "host": host, "package": case.package_of(host, it)})
     return {"hosts_with_sysmon": [h["host"] for h in hosts if h["present"]],
             "hosts_without_sysmon": [h["host"] for h in hosts if not h["present"]],
             "count": len(items), "by_host": hosts, "items": items[:60]}
@@ -697,7 +705,7 @@ def case_host_findings(case: Case, host: str) -> dict:
     # what the case adds to the single-host view: the attack-path logons into this host
     reached_by = [s for s in case.campaign["pivot_chain"] if s["kind"] == "pivot" and s["to"] == h]
     view = next((x for x in case.campaign["hosts"] if x["host"] == h), {})
-    return {"host": h, "package": case.packages.get(h, ""), "count": len(recon["chain"]),
+    return {"host": h, "package": case.package_of(h, {}), "count": len(recon["chain"]),
             "is_entry": h == case.campaign["entry_host"], "reached_by": reached_by,
             "root_cause": recon["root_cause"],
             "root_cause_confidence": recon["root_cause_confidence"],
@@ -721,7 +729,7 @@ def case_event_source(case: Case, record_id: int, host: str = "", channel: str =
     items = []
     for h in hosts:
         for e in locate(case.evidence[h].events, record_id, channel):
-            items.append({"host": h, "package": case.packages.get(h, ""), "record_id": e.get("record_id"),
+            items.append({"host": h, "package": case.package_of(h, e), "record_id": e.get("record_id"),
                           "channel": e.get("channel", ""), "event_id": e.get("event_id"),
                           "ts": e.get("ts", ""), "ts_host": e.get("ts_host", ""), "detail": e.get("detail", ""),
                           "source": e.get("source", ""), "source_file": e.get("source_file", ""),

@@ -280,7 +280,7 @@ def find_targets(case, names=()) -> dict:
         elif owner:
             note = f" The record gives an address of {owner}: another name of {owner}, or a machine behind it."
             address = ""
-        record = {"ts": m["ts"], "host": h, "package": case.packages.get(h, ""), "text": m["what"] + (f", as {m['account']}" if m["account"] and m["account"] not in m["what"] else "") + "." + note, "evidence": m["ref"]}
+        record = {"ts": m["ts"], "host": h, "package": case.package_of(h, m), "text": m["what"] + (f", as {m['account']}" if m["account"] and m["account"] not in m["what"] else "") + "." + note, "evidence": m["ref"]}
         if name and not _valid(name) or m["raw"] and not name:
             bad = "".join(c if c.isprintable() else "?" for c in (name or m["raw"]))[:120]
             unusable.setdefault(bad, []).append(record)

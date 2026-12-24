@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import re
 
-from . import kerberos, timeutil
+from . import joined, kerberos, timeutil
 from .normalize import image_name, is_log_clear
 from .tools import _remote_exec_label
 
@@ -247,7 +247,7 @@ def admin_sessions(hosts: list[dict], res: Resolver) -> list[dict]:
             row = found.setdefault((src, dst, port), {
                 "kind": "network", "side": "both", "source": src, "dest": dst, "port": port,
                 "protocol": proto, "techniques": techs, "tool": "", "ts": "",
-                "host": h["host"], "package": h["package"], "_seen": [], "_rows": []})
+                "host": h["host"], "package": joined.package_of(h["_ev"], n, h["package"]), "_seen": [], "_rows": []})
             if h["host"] not in row["_seen"]:
                 row["_seen"].append(h["host"])
                 row["_rows"].append(f"{h['host']} network.json: {n.get('local','')} -> "
@@ -290,7 +290,7 @@ def explicit_credential_uses(hosts: list[dict], res: Resolver) -> list[dict]:
                 "ts": e.get("ts", ""), "ts_host": e.get("ts_host", ""),
                 "spn": spn, "protocol": proto, "techniques": [],
                 "tool": TOOL_BY_PROCESS.get(proc, ""), "process": e.get("process") or "",
-                "image": image, "host": h["host"], "package": h["package"],
+                "image": image, "host": h["host"], "package": joined.package_of(h["_ev"], e, h["package"]),
                 "evidence": (f"{h['host']} Security event 4648 at {e.get('ts','')}: explicit credentials "
                              f"for {e.get('user') or '?'} against {e.get('target_host') or e.get('net_address') or '?'}"
                              f"{' (' + spn + ')' if spn else ''} by {image or '?'}"),
@@ -318,7 +318,7 @@ def _service_signals(dest: dict, pivot: dict) -> list[dict]:
         image = e.get("cmdline") or ""
         key = (name.lower(), image.lower())
         row = found.setdefault(key, {"name": name, "image": image, "after": after, "by": "",
-                                     "ids": [], "ts": e.get("ts", "")})
+                                     "ids": [], "ts": e.get("ts", ""), "package": joined.package_of(dest["_ev"], e, dest["package"])})
         row["ids"].append(str(e.get("event_id")))
         row["by"] = row["by"] or (e.get("subject_user") or "")
     out = []
@@ -334,7 +334,7 @@ def _service_signals(dest: dict, pivot: dict) -> list[dict]:
         out.append({
             "kind": "service", "side": "destination", "protocol": "SMB",
             "techniques": ["T1021.002", "T1569.002"], "tool": _remote_exec_label(row["name"], row["image"]),
-            "ts": row["ts"], "host": dest["host"], "package": dest["package"],
+            "ts": row["ts"], "host": dest["host"], "package": row["package"],
             "installed_by_account": by_pivot,
             "evidence": (f"{dest['host']} event {ids} at {row['ts']}: service {row['name']}"
                          f"{' -> ' + row['image'] if row['image'] else ''}"
@@ -379,7 +379,7 @@ def _task_signals(dest: dict, pivot: dict) -> list[dict]:
         out.append({
             "kind": "task", "side": "destination", "protocol": "RPC",
             "techniques": ["T1053.005"], "tool": tool, "ts": e.get("ts", ""),
-            "host": dest["host"], "package": dest["package"], "remote_rpc": remote,
+            "host": dest["host"], "package": joined.package_of(dest["_ev"], e, dest["package"]), "remote_rpc": remote,
             "evidence": (f"{dest['host']} event 4698 at {e.get('ts','')}: task {name}"
                          f"{' -> ' + run if run else ''}"
                          f"{' (RpcCallClientLocality ' + locality + ', ClientProcessId ' + cpid + ')' if locality or cpid else ''}"),
@@ -397,11 +397,11 @@ def _process_signals(dest: dict, pivot: dict) -> list[dict]:
             rows.append((e.get("ts", ""), e.get("process") or "", e.get("parent_process") or "",
                          f"{dest['host']} event 4688 at {e.get('ts','')}: "
                          f"{e.get('parent_process') or '?'} -> {e.get('process') or '?'}"))
-    by_pid = {p.get("pid"): p.get("name") or "" for p in dest["_ev"].processes}
+    parent_of = joined.parent_finder(dest["_ev"])
     for p in dest["_ev"].processes:
-        rows.append((p.get("created", ""), p.get("name") or "", by_pid.get(p.get("ppid"), ""),
+        rows.append((p.get("created", ""), p.get("name") or "", (parent_of(p) or {}).get("name") or "",
                      f"{dest['host']} processes.json: {p.get('name','?')} (pid {p.get('pid')}, "
-                     f"started {p.get('created','')})"))
+                     f"started {p.get('created','')}){joined.seen_in(p)}"))
     for ts, proc_name, parent_name, prov in rows:
         proc, parent = proc_name.lower(), parent_name.lower()
         after = _within(ts, pivot["ts"], PROCESS_WINDOW)
@@ -424,7 +424,7 @@ def _process_signals(dest: dict, pivot: dict) -> list[dict]:
                  "DCOM": ["T1021.003"]}.get(what, ["T1021.002"])
         out.append({"kind": "process", "side": "destination", "protocol": proto,
                     "techniques": techs, "tool": what if what in ("WMI", "DCOM", "PsExec", "PAExec", "RemCom") else "",
-                    "ts": ts, "host": dest["host"], "package": dest["package"],
+                    "ts": ts, "host": dest["host"], "package": joined.package_of(dest["_ev"], {}, dest["package"]),
                     "evidence": prov, "text": text})
     return out
 

@@ -19,6 +19,7 @@ from pathlib import Path
 from . import timeutil
 from .engagement import append
 from .exfil import staging_exfiltration
+from .joined import unlabeled
 from .livemem import live_memory
 from .lsass import lsass_dump
 from .privesc import privilege_escalation
@@ -57,11 +58,11 @@ PLAIN = {
 
 
 def _id(*key) -> str:
-    return "F-" + hashlib.sha256("|".join(str(k) for k in key).lower().encode("utf-8")).hexdigest()[:8].upper()
+    return "F-" + hashlib.sha256("|".join(unlabeled(str(k)) for k in key).lower().encode("utf-8")).hexdigest()[:8].upper()
 
 
 def _digest(f: dict) -> str:
-    body = {**{k: f[k] for k in ("level", "confidence", "statement", "hosts", "techniques", "needs", "caveat", "records")}, "evidence": sorted("; ".join(sorted(e.split("; "))) for e in f["evidence"])}         # not in the order in which folders were read
+    body = {**{k: f[k] for k in ("level", "confidence", "statement", "hosts", "techniques", "needs", "caveat", "records")}, "evidence": sorted("; ".join(sorted(unlabeled(e).split("; "))) for e in f["evidence"])}         # not in the order in which folders were read
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest().upper()
 
 
@@ -228,7 +229,7 @@ def _whole(case, items: list[dict], rows: list[dict], folder) -> str:
     others += [f for ev in case.evidence.values() for f in (getattr(ev, "memory", None) or {}).get("files", [])]
     good = Path(folder) / "known-good.txt" if folder else None
     body = [sorted(f["digest"] for f in items), next((r["entry_sha256"] for r in reversed(rows) if r["finding"] != WHOLE), ""), sorted(str(r["reason"]) for r in camp.get("rejected", [])),
-            sorted([h["host"], str(f.get("name")), str(f.get("sha256")).upper()] for h in camp["hosts"] for f in h["manifest"].get("files", [])), sorted([f["name"], f["sha256"]] for f in others),
+            sorted([h["host"], str(f.get("name")), str(f.get("sha256")).upper()] for h in camp["hosts"] for c in h["collections"] or [h] for f in c["manifest"].get("files", [])), sorted([f["name"], f["sha256"]] for f in others),
             sorted([h, str((ev.journal or {}).get("sha256") or ""), str((ev.journal or {}).get("read") or "")] for h, ev in case.evidence.items()),
             hashlib.sha256(good.read_bytes()).hexdigest() if good and good.exists() else ""]
     return hashlib.sha256(json.dumps(body).encode("utf-8")).hexdigest().upper()

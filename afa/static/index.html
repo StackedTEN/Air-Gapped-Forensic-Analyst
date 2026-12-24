@@ -188,6 +188,7 @@
   .count{font-size:12.5px;color:var(--muted)}
   table{width:100%;border-collapse:collapse;font-size:13px}
   thead th{text-align:left;font-size:12.5px;font-weight:600;color:var(--muted);padding:9px 10px;border-bottom:1px solid var(--line);position:sticky;top:56px;background:var(--ink)}
+  [style*="overflow-x:auto"] thead th{position:static}      /* in a box that scrolls sideways it would lie over the rows */
   tbody td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--text-soft);line-height:1.5;word-break:break-word;font-variant-numeric:tabular-nums}
   td.short{white-space:nowrap}
   table:not(.tl-table) td.long{min-width:110px}   /* wide enough for words, whatever stands beside it */
@@ -564,8 +565,10 @@ function show(id){
   const banner=(HOSTVIEW&&CASE&&CASE.corrected&&!id.startsWith("c_"))?
     `<div class="clocknote">⏱ ${esc(CASE.clock_text)} Times on these pages are on the case's reference clock; the Events table also shows the host's own stamp.</div>`:"";
   const fresh=(CASE&&CASE.run&&!id.startsWith("c_"))?
-    `<div class="clocknote shown"><span>You are looking at what was collected from ${esc(CASE.host)} at ${esc(when(CASE.run.collected_at))}, on that host's own clock. The case's pages and Ask still rest on the first collection.</span><button onclick="showFirst()">Back to the first collection</button></div>`:"";
-  $("#main").innerHTML=`<div class="view active">${fresh}${banner}${RENDER[id]()}</div>`;
+    `<div class="clocknote shown"><span>You are looking at what was collected from ${esc(CASE.host)} at ${esc(when(CASE.run.collected_at))}, on that host's own clock. The case's pages and Ask do not rest on it yet.</span>${MODE==="case"&&CASE.run.package?`<button onclick="joinRun()">Add it to the case</button>`:""}<button onclick="showFirst()">Back to the case's own</button></div>`:"";
+  const many=(HOSTVIEW&&CASE&&(CASE.collections||[]).length>1&&!id.startsWith("c_"))?
+    `<div class="clocknote shown" id="collections-note"><span>${esc(CASE.host)} was collected ${CASE.collections.length} times: ${CASE.collections.map(c=>esc(when(c.collected_at)||c.label)).join(" and ")}. These pages read them as one host, and each row says which collection it is from.</span></div>`:"";
+  $("#main").innerHTML=`<div class="view active">${fresh}${many}${banner}${RENDER[id]()}</div>`;
   if(id==="ask"||id==="c_ask"){
     wireAsk(); wireAnswerer();
     // a link can carry a question: ?q=...#c_ask runs it once when the page opens
@@ -819,6 +822,7 @@ async function showRun(id,host){
   CASE=p; if(MODE==="case") HOSTVIEW=p.host; if(RUN&&RUN.id===id) RUN.seen=true;
   renderMeta(); renderNav(); show("memory"); drawRun();
 }
+function joinRun(){ ADDKIND="packages"; ADDPATH=CASE.run.package; campaignHome("s_add"); }
 async function showFirst(){
   if(MODE==="case"){ await openHost(CASE.host,"memory"); return; }
   try{ CASE=await apiJson("/api/case"); }catch(e){ return; }
@@ -931,7 +935,7 @@ const newForm=c=>`<label class="field">Case number<small>Letters, digits, dot, d
   <label class="field">Customer<small>As the report should show it. It can stay empty.</small><input data-customer maxlength="200" autocomplete="off"></label>
   <div class="field">Where to put it<small data-where>Choose a folder. AFA makes a new one in it, named after the case number.</small></div>
   ${placesHtml(c.places)}<div data-picker></div><div class="acts"><button class="btn" data-go-new disabled>Begin the engagement</button></div><div data-say aria-live="polite"></div>`;
-let ADDED="";
+let ADDED="", ADDPATH="";
 async function wireAdd(){
   const box=$("#adding"); let s,c;
   try{ CON=null; [s,c]=await Promise.all([apiJson("/api/evidence"),theConsole()]); }catch(e){ wrong(box,e.message,"Nothing can be added from here."); return; }
@@ -971,6 +975,7 @@ async function wireAdd(){
   let last=null; const go_=picker($("#add-pick"),"files",l=>{ last=l; take(l); });
   kind.addEventListener("change",()=>{ draw(); if(last) take(last); }); draw();
   wirePlaces(box,go_); $("#add-path").addEventListener("keydown",e=>{ if(e.key==="Enter"&&e.target.value.trim()){ last=[e.target.value.trim()]; take(last); } });
+  if(ADDPATH){ last=[ADDPATH]; ADDPATH=""; take(last); }
   const v=id=>{ const e=$("#"+id); return e?e.value:""; };
   go.addEventListener("click",async()=>{ go.disabled=true;
     try{ await sayWho();
@@ -1672,6 +1677,7 @@ const RENDER={
       return `<div class="hcard"><div class="hc-top"><span class="hc-name">${esc(h.host)}</span><span class="htag ${tag}">${tag}</span></div>
         <div class="hc-ip">${esc((h.ips||[]).join(", "))}</div>
         <div class="hc-how">${how}</div>
+        ${(h.collections||[]).length>1?`<div class="hc-ip">collected ${h.collections.length} times, read as one host</div>`:""}
         <div class="hc-rc">${esc(h.root_cause)} <span class="pill inline ${h.root_cause_confidence}">${esc(h.root_cause_confidence)}</span></div>
         ${clk}
         <button class="hc-open" data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">Open ${esc(h.host)} →</button></div>`;
@@ -1836,7 +1842,7 @@ const RENDER={
   c_custody(){
     const c=CAMP;
     const rows=c.custody.map(x=>`<tr><td>${x.ok?`<span class="tag ok">✓ verified</span>`:`<span class="tag ext">✗ failed</span>`}</td>
-      <td>${esc(x.host)}</td><td>${esc(x.package)}</td><td>${x.files.length} files</td></tr>`).join("");
+      <td>${esc(x.host)}${x.collected_at?`<br><span class="subnote">collected ${esc(when(x.collected_at))}</span>`:""}</td><td>${esc(x.package)}</td><td>${x.files.length} files</td></tr>`).join("");
     const rej=c.rejected.map(r=>`<tr><td><span class="tag ext">✗ rejected</span></td><td>—</td><td>${esc(r.package)}</td><td>${esc(r.reason)}</td></tr>`).join("");
     return `<header class="vhead"><h1>Chain of custody</h1><p>every package verified before analysis</p></header>
       <div id="verify"></div><table><thead><tr><th>Custody</th><th>Host</th><th>Package</th><th>Files</th></tr></thead><tbody>${rows}${rej}</tbody></table>`;
@@ -1957,6 +1963,7 @@ const RENDER={
         <p style="color:var(--muted);font-size:12.5px;line-height:1.55;margin:13px 0 0">Each artifact is SHA-256 hashed the moment it is collected and recorded in the manifest below. Verification recomputes every hash and compares it to the recorded value — a full match proves the evidence is byte-for-byte identical to what was collected and has not been altered since.</p>
         ${warn}
       </div>
+      ${(CASE.collections||[]).length>1?`<div class="card" style="margin-bottom:18px"><h3>Collections of this host</h3><div style="overflow-x:auto"><table><thead><tr><th>Check</th><th>Collected</th><th>By</th><th>Collector</th><th>Package</th><th>Files</th></tr></thead><tbody>${CASE.collections.map(x=>`<tr><td>${x.ok?`<span class="tag ok">\u2713 verified</span>`:`<span class="tag ext">\u2717 failed</span>`}</td><td>${esc(when(x.collected_at)||x.label)}</td><td>${esc(x.operator)}</td><td>${esc(x.collector_version)}</td><td>${esc(x.package)}</td><td>${x.bad.length?esc(x.bad.join(", ")):esc(x.files)+" match"}</td></tr>`).join("")}</tbody></table></div><p class="subnote">The record below is that of the newest collection.</p></div>`:""}
       <div class="cols"><div class="col"><div class="card"><h3>Collection record</h3>${metaRows}</div></div></div>
       <div id="verify" style="margin-top:18px"></div><h2 class="sec">Artifact hashes (SHA-256)</h2>
       <table><thead><tr><th>Artifact file</th><th>Records</th><th>SHA-256</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -2067,6 +2074,9 @@ const clockTime=t=>{ const m=String(t||"").match(/T(\d\d:\d\d(?::\d\d)?)/); retu
 const tileRow=l=>`<div class="tiles">${l.filter(Boolean).map(([k,n,d])=>`<div class="tile"><div class="l">${esc(k)}</div><div class="n">${esc(n)}</div><div class="d">${esc(d)}</div></div>`).join("")}</div>`;
 function table(title,rows,cols,flag){
   rows=rows||[];
+  if(rows.some(r=>r.collection)){ const all=((CASE||{}).collections||[]).map(c=>c.label);      // where a row is from; one that each collection has says so
+    rows=rows.map(r=>{ const at=String(r.collection||"").split(", "); return {...r,collection:all.length>1&&all.every(l=>at.includes(l))?(all.length===2?"both times":"each time"):at.map(when).join(" and ")}; });
+    cols=[...cols,["collection","Collected"]]; }
   const head=cols.map(([,l])=>`<th>${esc(l)}</th>`).join("")+(flag?"<th></th>":"");
   const body=rows.map(r=>{
     const tds=cols.map(([k])=>`<td>${esc(r[k])}</td>`).join("");

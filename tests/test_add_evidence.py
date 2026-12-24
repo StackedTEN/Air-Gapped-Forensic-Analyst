@@ -130,7 +130,7 @@ class TestWhatIsRefused:
     def test_a_second_package_of_one_host_is_not_a_second_machine(self, desk, tmp_path):
         shutil.copytree(CASE / "web-01", tmp_path / "again")
         job = add(desk, "packages", tmp_path / "again")
-        assert job["state"] == "failed" and "WEB-01 is in the case already" in job["detail"] and desk.get("/api/campaign").json()["host_count"] == 2
+        assert job["state"] == "failed" and "is the same collection as" in job["detail"] and desk.get("/api/campaign").json()["host_count"] == 2
 
     def test_what_is_wrong_from_the_start_is_not_even_recorded(self, desk, tmp_path):
         (tmp_path / "empty").mkdir()

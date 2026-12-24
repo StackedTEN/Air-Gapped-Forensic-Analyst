@@ -23,6 +23,7 @@ import re
 
 from . import coverage, timeutil
 from .findings import bare, cite, commands, file_name, item
+from .joined import fold
 from .livemem import _in_defender, _low, _num, _rows, _vals
 from .normalize import is_log_clear
 
@@ -329,8 +330,30 @@ def _at_risk(ev, when: list[str]) -> list[dict]:
     return sorted(out.values(), key=lambda r: r["account"].lower())
 
 
+def _together(given: list[tuple[str, dict]]) -> dict:
+    """Several collections of one host: the strongest answer counts, whichever collection it is from. A dump that was on the disk last
+    week was there. A source is missing only when no collection had it."""
+    # the logs are the same for each, so a program that one collection also saw at work is in the others with less behind it
+    def less(n: int, i: dict) -> bool:
+        return any(m != n and i["kind"] == j["kind"] and i["path"] == j["path"] and set(i["evidence"]) < set(j["evidence"]) for m, (_, r) in enumerate(given) for j in r["items"])
+    given = [(at, {**r, "items": [i for i in r["items"] if not less(n, i)]}) for n, (at, r) in enumerate(given)]
+    order = [UNSEEN, SIGNS, READ, DUMPED]
+    at, best = max(given, key=lambda g: order.index(g[1]["answer"]))        # the first of equals: the oldest
+    out = fold(given)
+    missing = [m for m in best["missing"] if all(m in r["missing"] for _, r in given)]
+    accounts: dict = {}
+    for a in out["accounts_at_risk"]:
+        accounts.setdefault((str(a.get("account")).lower(), str(a.get("domain")).lower()), a)
+    same = all(r["text"] == best["text"] for _, r in given)
+    return {**out, "answer": best["answer"], "text": best["text"] + ("" if same else f" That is from the collection of {at}."), "missing": missing, "accounts_at_risk": list(accounts.values()),
+            "count": len(out["items"]), "when": sorted(dict.fromkeys(out["when"]), key=timeutil.key), "searched": best["searched"], "limits": LIMITS,
+            "note": f"What was missing here, in every collection: {' '.join(missing)}" if missing else "Every source this answer reads was there in one collection or another.", "collections": [x for x, _ in given]}
+
+
 def lsass_dump(ev) -> dict:
     """Was LSASS dumped? One answer from every source together (dumped, memory was read, signs only, not visible), with the evidence, what was missing, how LSASS was protected and the accounts at risk."""
+    if len(ev.parts) > 1:
+        return _together([(p.label, lsass_dump(p)) for p in ev.parts])
     items: list[dict] = []
     files, search = _dumps(ev)
     who = openers(ev)
@@ -456,4 +479,4 @@ def evidence_for(ev) -> list[str]:
 
 def ordinary_evidence(ev) -> list[str]:
     """Programs that open LSASS as part of their job: shown beside the technique, never counted."""
-    return [g["lines"][0] for g in openers(ev) if g["level"] == "ordinary"]
+    return list(dict.fromkeys(g["lines"][0] for p in ev.parts or [ev] for g in openers(p) if g["level"] == "ordinary"))

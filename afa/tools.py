@@ -19,7 +19,7 @@ from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import execution, exfil, hunting, journal, livemem, lsa, lsass, memory, privesc, procmem, ransom, sysmon, timeutil, toolkit, volatile
+from . import execution, exfil, hunting, joined, journal, livemem, lsa, lsass, memory, privesc, procmem, ransom, sysmon, timeutil, toolkit, volatile
 from .findings import LONG_SCRIPT
 from .loader import Evidence
 from .normalize import is_log_clear
@@ -123,7 +123,7 @@ def timeline(ev: Evidence, around: str | None = None, minutes: int = 60) -> dict
                  if (d := timeutil.parse(x.get("ts"))) is not None and lo <= d <= hi]
     return {"count": len(items),
             "items": [{"ts": x["ts"], "event_id": x["event_id"], "process": x["process"],
-                       "detail": x["detail"], "source": x.get("source", "")} for x in items]}
+                       "detail": x["detail"], "source": x.get("source", ""), **({"collection": x["collection"]} if x.get("collection") else {})} for x in items]}
 
 
 # --------------------------------------------------------------------------
@@ -361,7 +361,7 @@ def local_users(ev: Evidence) -> dict:
 
 
 def _suspicious_proc_names(ev: Evidence) -> set:
-    return {(p.get("name") or "").lower() for p in ev.processes
+    return {(at, (p.get("name") or "").lower()) for p in ev.processes for at in joined.labels(p)      # of one collection: the name can be another program's a week later
             if p.get("path") and any(s in p["path"].lower() for s in SUSPICIOUS_PATHS)}
 
 
@@ -377,7 +377,7 @@ def corroborated_c2(ev: Evidence) -> list[dict]:
         if e.get("dst_ip") and _is_external(e["dst_ip"]):
             out.append({"endpoint": e["dst_ip"], "via": e.get("process") or "event"})
     for n in ev.network:
-        if _is_external(_remote_host(n.get("remote", ""))) and (n.get("process") or "").lower() in susp:
+        if _is_external(_remote_host(n.get("remote", ""))) and any((at, (n.get("process") or "").lower()) in susp for at in joined.labels(n)):
             out.append({"endpoint": n.get("remote", ""), "via": n.get("process", "")})
     return out
 
@@ -515,7 +515,7 @@ def _command_records(ev: Evidence, include_scriptblocks: bool = True) -> list[di
     for p in ev.processes:
         if (p.get("cmdline") or ""):
             recs.append({"text": p.get("cmdline") or "", "process": (p.get("name") or ""),
-                         "host": ev.host, "ts": p.get("created") or "", "source": "processes.json",
+                         "host": ev.host, "ts": p.get("created") or "", "source": "processes.json" + joined.seen_in(p),
                          "parent": "", "event_id": 0})
     return recs
 
@@ -854,16 +854,16 @@ _LSASS_TOOLS = ("procdump.exe", "procdump64.exe", "comsvcs.dll", "rundll32.exe",
 def _lineage_pairs(ev: Evidence) -> list[dict]:
     """(parent, child) pairs with provenance, from live processes (ppid) and 4688."""
     pairs: list[dict] = []
-    by_pid = {p.get("pid"): p for p in ev.processes}
+    parent_of = joined.parent_finder(ev)
     for p in ev.processes:
-        parent = by_pid.get(p.get("ppid"))
+        parent = parent_of(p)
         child_name = (p.get("name") or "")
         if child_name:
             pairs.append({
                 "parent": ((parent or {}).get("name") or "").lower(),
                 "child": child_name.lower(),
                 "child_cmdline": p.get("cmdline") or "", "parent_cmdline": (parent or {}).get("cmdline") or "",
-                "host": ev.host, "ts": p.get("created") or "", "source": "processes.json",
+                "host": ev.host, "ts": p.get("created") or "", "source": "processes.json" + joined.seen_in(p),
             })
     for e in ev.events:
         if e.get("event_id") == 4688 and (e.get("process") or ""):
@@ -1119,7 +1119,7 @@ def _e(e: dict) -> str:
 
 
 def _r(r: dict) -> str:
-    return f"{r['hive']}\\{r['key']} :: {r['value_name']}={r['value_data']}"
+    return f"{r['hive']}\\{r['key']} :: {r['value_name']}={r['value_data']}{joined.seen_in(r)}"
 
 
 def _comes_with_windows(w: dict) -> bool:
@@ -1215,13 +1215,13 @@ def _alarming(command: str, process: str = "") -> bool:
 
 def _powershell_ev(ev: Evidence, telling: bool) -> list[str]:
     out = [_e(e) for e in ev.events if (e["process"] or "").lower() == "powershell.exe" and _telling(e.get("cmdline") or "", "powershell.exe") == telling]
-    return out + [f"{p.get('name', '')} {p.get('cmdline') or ''}".strip() for p in ev.processes
+    return out + [f"{p.get('name', '')} {p.get('cmdline') or ''}".strip() + joined.seen_in(p) for p in ev.processes
                   if (p.get("name") or "").lower() == "powershell.exe" and _telling(p.get("cmdline") or "", "powershell.exe") == telling]
 
 
 def _odd_place_ev(ev: Evidence, windows_name: bool) -> list[str]:
     """Programs running from a user-writable folder, by whether they carry a Windows program's name."""
-    return [f"{p.get('name', '')} {p.get('path', '')}".strip() for p in ev.processes
+    return [f"{p.get('name', '')} {p.get('path', '')}".strip() + joined.seen_in(p) for p in ev.processes
             if p.get("path") and any(s in p["path"].lower() for s in SUSPICIOUS_PATHS)
             and ((p.get("name") or "").lower() in sysmon._SYSTEM_NAMES) == windows_name]
 
@@ -1251,6 +1251,8 @@ def _is_sysmons_own(ev: Evidence, e: dict, cmd: str) -> bool:
 def _is_captures_own(ev: Evidence, cmd: str, ts: str = "") -> bool:
     """The driver of the memory capture tool the operator started: the very file the collector saw running while the
     tool ran, and for an install record a time within that run. When more than one new driver ran, none can be told apart."""
+    if len(ev.parts) > 1:                   # each collection could take an image of its own
+        return any(_is_captures_own(p, cmd, ts) for p in ev.parts)
     c = getattr(ev, "memory_capture", None) or {}
     seen = {m.group(1).lower().removeprefix("\\??\\") for d in c.get("drivers_seen", []) if (m := re.search(r"\((.{4,400})\)$", d))}
     if len(seen) != 1 or cmd.strip().strip('"').lower().removeprefix("\\??\\") not in seen:
@@ -1292,14 +1294,14 @@ def _wmi_evidence(ev: Evidence, telling: bool = True) -> list[str]:
         if _comes_with_windows(w) == telling:
             continue
         out.append(f"{w.get('filter_name','?')} -> {w.get('consumer_name','?')} "
-                   f"({w.get('consumer_type','?')}): {w.get('command') or w.get('query','')}".strip())
+                   f"({w.get('consumer_type','?')}): {w.get('command') or w.get('query','')}".strip() + joined.seen_in(w))
     return out
 
 
 def _ingress_evidence(ev: Evidence) -> list[str]:
     bh = browser_history(ev)
     out = [(f"{d['timestamp'] + ' ' if d.get('timestamp') else ''}{d.get('browser') or 'browser'} "
-            f"downloaded {d.get('url','')} -> {d.get('target_path','')}").strip()
+            f"downloaded {d.get('url','')} -> {d.get('target_path','')}").strip() + joined.seen_in(d)
            for d in bh["executable_downloads"]]
     # LOLBin and decoded-cradle downloads are ingress too (certutil/bitsadmin/IWR/...)
     out += _lolbin_ev(ev, "T1105") + _intent_ev(ev, "T1105")
@@ -1313,10 +1315,10 @@ def _user_execution_evidence(ev: Evidence) -> list[str]:
         if _is_suspicious_path(p.get("path", "")):
             first = f"first {p['first_run']}, " if p.get("first_run") else ""
             out.append(f"prefetch: {p.get('name','')} ran {p.get('run_count','?')}x, "
-                       f"{first}last {p.get('last_run','')} ({p.get('path','')})")
+                       f"{first}last {p.get('last_run','')} ({p.get('path','')}){joined.seen_in(p)}")
     for s in ev.shimcache:
         if _is_suspicious_path(s.get("path", "")) and s.get("executed") is True:
-            out.append(f"shimcache: {s.get('path','')} (present + executed)")
+            out.append(f"shimcache: {s.get('path','')} (present + executed){joined.seen_in(s)}")
     return out
 
 

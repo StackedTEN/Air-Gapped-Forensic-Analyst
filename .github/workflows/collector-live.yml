@@ -446,6 +446,7 @@ jobs:
           $mode = if ($address) { (Invoke-RestMethod "${address}api/mode").mode } else { 'nothing' }
           taskkill /PID $p.Id /T /F | Out-Null; $taken.Stop()
           if ($mode -ne 'start' -or $address -match ':8420/') { Write-Error "the start file did not bring up the start page: $mode at $address"; exit 1 }
+          exit 0      # taskkill reports a child that was gone already as a failure; what counts is checked above
 
       - name: A first package of this computer, without memory
         shell: powershell

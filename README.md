@@ -481,17 +481,17 @@ It reads Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. A logon t
 
 ### Linux hosts: one script that needs nothing installed
 
-`collector/afa-collect-linux.sh` is a single shell script. Copy it to the host, or send it over your own SSH session so that nothing is written there:
+`collector/afa-collect-linux.sh` is a single shell script. AFA can run it over SSH, so that nothing is written on the host, or you copy it there:
 
 ```bash
-ssh admin@web-01 'sudo -n sh -s' < collector/afa-collect-linux.sh > web-01.afa # where sudo asks for no password
-sudo sh afa-collect-linux.sh 90 > /mnt/usb/web-01.afa                          # on the host itself, the last 90 days
+python -m afa.cli collect-linux admin@web-01 --out web-01.afa   # over SSH, the last 30 days of the logs
+sudo sh afa-collect-linux.sh 90 > /mnt/usb/web-01.afa           # or on the host itself, the last 90 days
 
 python -m afa.cli linux web-01.afa --linux-year 2026
 python -m afa.cli case --packages <packages> --linux <folder of collections> --linux-year 2026
 ```
 
-On Windows, use the first line in `cmd.exe`: PowerShell has no `<` and changes what it writes. The script only reads, and everything goes into the one output. It takes first what a restart erases: processes with their program, account and start, connections with their process, and loaded modules. Then come the logs and the systemd journal, what starts by itself, accounts, keys that open an account, shell histories and programs with their owner's rights. It does not read `/etc/shadow`, private keys, or the environment of a process beyond the three variables that load code. Command lines and histories are in the file as they were typed, so handle it as evidence. The console cannot start it yet: that is the next step of v3.4. The [field guide](docs/field-guides/v3.4-linux.md) says what each part proves.
+Over SSH it uses your own `ssh` and one connection. The password, a key's passphrase and sudo's password are asked for in your terminal, and AFA does not see them. An unknown host key is shown and asked about, and a changed one ends the run. This was tested against a real SSH server from Linux. From a Windows workstation it has not been tried yet. The script only reads, and everything goes into the one output. It takes first what a restart erases: processes with their program, account and start, connections with their process, and loaded modules. Then come the logs and the systemd journal, what starts by itself, accounts, keys that open an account, shell histories and programs with their owner's rights. It does not read `/etc/shadow`, private keys, or the environment of a process beyond the three variables that load code. Command lines and histories are in the file as they were typed, so handle it as evidence. The console has no button for it yet: that is the next step of v3.4. The [field guide](docs/field-guides/v3.4-linux.md) says what each part proves.
 
 From the running host AFA lists what stands out: a program that runs from memory only, from a temporary or hidden folder, or with a library forced into it, a module that is in one list and not in the other, and a program in such a folder that runs with its owner's rights.
 
@@ -679,6 +679,7 @@ afa/vpn.py        VPN logs, and the Windows logons that came from the addresses 
 afa/esxi.py       ESXi host logs: logins, typed commands, servers stopped, and where the login came from
 afa/vcenter.py    vCenter Server: sign-ins, servers stopped, rights changed, from its sign-in log and an event export
 afa/linux.py      Linux hosts, from our own script or UAC: logins, commands, what runs by itself, keys and accounts
+afa/overssh.py    runs that script on a Linux host over SSH, with your own ssh
 afa/linuxlive.py  what our own Linux script brings: its stream, and the running host in it
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have
 afa/targets.py    which hosts to collect next, from the case's own records
@@ -717,7 +718,7 @@ afa/loader.py     loads the artifacts of one host · afa/models.py  what every m
 afa/cli.py        ask · repl · report · attack · brief · rootcause · verify · gui · tools
                   case · case-ask · case-repl · case-tools · sweep · checks · stack · targets · hunt · complete · gui --packages
                   engage (start · scope · plan · runbook · requests · request · receive · use · targets · findings · review · advice · blocklist · readout · sign-off · report)
-                  intake · register-verify · memory · journal · vpn · esxi · vcenter · linux
+                  intake · register-verify · memory · journal · vpn · esxi · vcenter · linux · collect-linux
 ```
 
 The tools are the substance. They're plain functions over the parsed evidence, 59 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `service_installs`, `explicit_credentials`, `logon_sessions`, `collection_coverage`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `sysmon_events`, `process_injection`, `image_loads`, `dns_queries`, `sysmon_network`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, `map_attack`, and (v2.8) `event_source`, `defender_detections`, `inbound_rdp`, `group_changes` (privileged groups recognized by well-known SID or RID first, since group names are localized), `dc_authentication` (RC4 service tickets and every failure with its status code's meaning), `directory_changes` (replication rights named from their GUIDs, Group Policy objects called out), `share_access` and `powershell_engine` (hidden or encoded launches decoded), and (v2.9) `amcache_entries`, `srum_usage` (bytes sent per program and account, with the period and the limits stated), `execution_evidence` (which programs ran and which were only present), `collection_sources` (what was denied, locked or off) and `privilege_escalation` (admin-group adds, DCSync, NTDS theft and Kerberoasting, each a finding or a lead with what it still needs), `attacker_toolkit`, `staging_exfiltration` and `encryption_activity`, and (v2.11) `memory_analysis` (an existing Volatility 3 run) and `live_memory` (what each running process had mapped), and (v2.13) `process_memory` (code that was put into a process or changed there) and `lsa_packages` (what Windows is told to load into LSASS, and who signed it), and (v2.12) `file_journal` (deleted, renamed and new files from the change journal). `logon_sessions` names each remote logon's account local or domain with its auth package; `collection_coverage` reports how far back the event log was read; the five Sysmon tools read `sysmon.json` when a host ran Sysmon and otherwise report `present: false` rather than a false all-clear. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The 28 case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).

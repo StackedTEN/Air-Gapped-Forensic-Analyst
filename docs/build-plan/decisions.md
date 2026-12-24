@@ -2,6 +2,13 @@
 
 Newest entry first.
 
+## 2026-12-24: a Linux host over SSH (v3.4, item 2, first part)
+
+- **One connection with a terminal, and the script inside the command.** Tried first against a real server with a password for the login and another for sudo: both are asked in the operator's window, neither is echoed, and the stream came back whole through the terminal. The command is about 14,000 characters long, and Windows allows 32,767.
+- **sudo gets the script as its input.** So sudo's own log on the host says `sh -s 30` and not a wall of Base64, which AFA would list as hidden code the next time.
+- **The host key settings are AFA's, whatever the workstation's ssh is set to.** Some administrators switch the check off for convenience. An investigation cannot.
+- **A command before the button.** The button needs the window, Stop, the exclusions and the case, and all of that rests on this part. The page can start this very command.
+
 ## 2026-12-24: our own collector for Linux (v3.4, item 1)
 
 - **One stream to standard output, no archive and no folder on the host.** It works through any SSH session, a pipe or a USB drive, and leaves nothing to clean up. The plan allows a folder where a stream will not do. So far one does.

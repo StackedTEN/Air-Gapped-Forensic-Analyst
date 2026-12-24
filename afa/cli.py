@@ -516,10 +516,12 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
         vol: list[Path] = _VOL, velociraptor: Path = _VELO,
         vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR, esxi: list[Path] = _ESXI, linux: list[Path] = _LINUX, linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR, vcenter: list[Path] = _VCENTER,
         engagement: Path = typer.Option(None, "--engagement", exists=True, file_okay=False, help="with --packages: the engagement's folder, so that the Findings page shows who reviewed what"),
+        view_only: bool = typer.Option(False, "--view-only", help="only look: the console cannot start a collection from a host"),
+        out: Path = typer.Option(Path("afa-collections"), "--out", help="where the packages go that the console's Collect memory button brings"),
         mode: str = _MODE, model: str = _MODEL,
         port: int = typer.Option(8420, help="local port"),
         host: str = typer.Option("127.0.0.1", help="bind address (localhost only by default)")):
-    """Launch the local web GUI (runs on 127.0.0.1, no egress)."""
+    """Launch the local web GUI on 127.0.0.1. It sends no evidence anywhere. On Windows its Collect memory button can run the collector."""
     from .gui import serve
     vpn_logs = _vpn_logs(vpn, vpn_zone, vpn_year)
     esxi_logs, linux_hosts = _esxi_logs(esxi), _linux_hosts(linux, linux_zone, linux_year)
@@ -535,7 +537,7 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
     if (vol and (packages or not package)) or (velociraptor and not (packages or package)):
         typer.secho("\n  --vol goes with --package, and --velociraptor with --package or --packages: they are read beside a host's package\n", fg=typer.colors.RED)
         raise typer.Exit(1)
-    src = {"dir": evidence, "events": events, "registry": registry, "package": package,
+    src = {"collect": not view_only, "out": out, "dir": evidence, "events": events, "registry": registry, "package": package,
            "prefetch": prefetch, "shimcache": shimcache, "mft": mft, "browser": browser, "wmi": wmi,
            "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "vpn": vpn_logs, "esxi": esxi_logs, "linux": linux_hosts, "vcenter": vcenter_logs, "engagement": engagement, "mode": mode, "model": model}
     what = f"case at {packages}" if packages else "one host"

@@ -1,22 +1,51 @@
 # Air-Gapped Forensic Analyst
 
-**A local-LLM DFIR analyst that triages a live host, reconstructs the attack chain, and determines a root cause — without the evidence ever leaving the box, and without the model being allowed to make things up.**
+**Name one machine and say where it may go. AFA collects that machine, analyzes it, follows what it finds from machine to machine, and writes the report. It runs on your own computer, sends nothing to a cloud, and every statement traces to a record.**
+
+**[Try the live demo](https://air-gapped-forensic-analyst-demo.vercel.app/)**: the real console over a made-up intrusion. Nothing to install.
+
+![An investigation that ran by itself: each round, which machines were collected, and the record that led to each one](examples/gui_investigate.png)
+
+*Every picture on this page shows made-up sample machines. In this one a stand-in took the place of the network.*
+
+## What it does
+
+- **[Investigates by itself](#investigate-one-machine-in-the-whole-timeline-out).** It starts from one machine or a list of indicators, looks for what it finds on every machine in scope, collects the ones that hit, and goes round again with the old and the new indicators until nothing new comes.
+- **[Hunts the enterprise](#hunt-the-enterprise-no-indicator-needed).** It needs no indicator. It collects every machine in scope lightly, compares them with [fourteen statistical tests](#hunt-without-intel-timing-amounts-and-one-off-commands), and can follow the strong leads by itself.
+- **[Says what is still missing](#is-it-complete).** Eight fixed questions decide whether a timeline may be called complete.
+- **[Finds the root cause](#root-cause-analysis) and the [attack path](#cross-host-correlation-one-case-many-hosts)**, on one clock, with every step cited to its record.
+- **[Reads memory](#memory-the-live-tier-and-a-volatility-run-you-already-have)** for injected and changed code when you switch it on, and answers [whether LSASS was dumped](#was-lsass-dumped).
+- **Reads what other systems recorded:** [VPN](#vpn-logs-who-was-behind-the-inside-address), [Linux](#linux-hosts-what-a-uac-collection-shows), [ESXi](#esxi-hosts-what-was-typed-before-the-servers-went-down) and vCenter logs that you bring.
+- **[Carries the engagement](#the-engagement-from-the-first-call-to-the-report)** from the first call to the signed report, as Word and PDF.
+- **[Answers questions](#ask-questions-across-the-whole-case)** in plain words, by fixed rules or with a local model, always with the source shown.
+
+**Where it stops today.** It collects by itself from Windows machines only; Linux, ESXi and vCenter come from files that you bring. It only reads: disconnecting a machine or blocking an address stays a person's decision. It has not yet run on a real network of several machines, so try it in a [lab](docs/lab-check.md) first.
+
+## Start
+
+You need Python 3.10 or newer. To collect from other machines you also need Windows on your own computer, WinRM on theirs, and an account that is an administrator there.
+
+1. Download or clone this repository.
+2. Double-click `Start-AFA.cmd` on Windows, `Start-AFA.command` on a Mac, or run `start-afa.sh` on Linux. It finds Python, says in plain words what is missing, asks before it downloads anything, and opens the start page in the browser.
+3. Press **Investigate from one machine**, **Hunt the enterprise**, or **Look at the sample case**.
+
+If a lab machine does not have WinRM yet, open PowerShell there as administrator and run `Enable-PSRemoting -Force`. AFA never switches it on. For a machine that cannot have it, the page **Collect with a USB drive** writes a drive that collects with one double click.
+
+## Why it is built this way
 
 Forensics teams want to point an LLM at their artifacts: "how did the attacker persist?", "build me a timeline", "is there evidence of this IP?". Two things stop them. First, forensic data is among the most sensitive data an organization holds — it cannot be pasted into a third-party API. Second, language models *hallucinate*, and a confident-but-wrong answer in an investigation is worse than no answer.
 
 This tool answers both objections directly:
 
-1. **The evidence never leaves the host.** The intended mode runs against a **local** model (via [Ollama](https://ollama.com)) on `localhost`. Egress to any remote API is blocked by default and enforced structurally — the cloud provider literally cannot be constructed unless you opt in with an environment variable and accept a printed warning.
+1. **The evidence stays with you.** A package goes from the machine to your own workstation and nowhere else, and the console, the analysis and the reports all run there. The intended mode for a model runs against a **local** model (via [Ollama](https://ollama.com)) on `localhost`. Egress to any remote API is blocked by default and enforced structurally — the cloud provider literally cannot be constructed unless you opt in with an environment variable and accept a printed warning.
 
 2. **The model can't hallucinate the facts.** It doesn't read raw bytes and guess. It investigates by calling a belt of **deterministic forensic tools** (registry queries, event-log search, USB history, anti-forensics detection, cross-artifact indicator lookup). Every claim in an answer is traceable to a tool result, shown as provenance. The model orchestrates; the evidence decides.
 
 That second point is the same spine as the rest of this portfolio: keep human-checkable ground truth under the AI, so machine speed never costs you trust.
 
-![An air-gapped investigation with full provenance](examples/report_preview.png)
-
 ## The interface
 
-The whole product runs as a local web app — `afa gui` binds to `127.0.0.1`, serves a single-page console, and exposes the same deterministic engine over JSON. No build step, no external assets, no font CDN: it works on an isolated host with zero egress, which is the point. Open it and the root cause, the attack chain, the ATT&CK matrix, every artifact table, and a grounded question box are one click apart. It opens in a light theme, and the switch in the sidebar turns it dark.
+The whole product runs as a local web app — `afa gui` binds to `127.0.0.1`, serves a single-page console, and exposes the same deterministic engine over JSON. No build step, no external assets, no font CDN: it works on an isolated host with zero egress, which is the point. Open it and the root cause, the attack chain, the ATT&CK matrix, every artifact table, and a grounded question box are one click apart. It opens in a light theme, and the button at the top right turns it dark.
 
 ```bash
 pip install -r requirements.txt
@@ -25,7 +54,7 @@ python -m afa.cli gui --package examples/sample-collection   # one host, then op
 python -m afa.cli gui --packages examples/sample-case        # a whole case (see below)
 ```
 
-Without a command line, double-click `Start-AFA.cmd` on Windows, `Start-AFA.command` on a Mac or `start-afa.sh` on Linux. It finds Python, says in plain words what is missing, asks before it downloads anything, and opens the start page in the browser. Only the console's own page on the same computer can open something, and `--view-only` switches that off.
+The menu has a group for each kind of work: **Automatic** (Investigate, Hunt the enterprise), **Engagement**, **Case**, **Hosts**, **Look closer** (leads, sweeps, rare items, the hunt, hosts to collect), **Other systems** and **Evidence**. Only the console's own page on the same computer can open something, and `--view-only` switches that off.
 
 ![The start page: open a case, a package or an engagement, or begin one](examples/gui_start.png)
 
@@ -42,6 +71,52 @@ Point it at a case and the console opens on the campaign: the host graph with ho
 There is also a **Network graph** screen that draws the whole campaign as one connected picture: the hosts on the attack-path backbone, and around them the indicators the analysis surfaced, each wired to every host it was found on. A shared C2, hash or reused account lands in the middle, tying the hosts together, which is the fastest way to see a foothold span the fleet. Every line is a grounded hit (a host-to-host pivot, or an indicator traced to the artifact it hit in); hover a node to trace its links, click one for its evidence, drag to rearrange. It draws with no external library, so it runs on the isolated host like everything else.
 
 ![The campaign network graph — hosts and the indicators that connect them](examples/gui_graph.png)
+
+## Investigate: one machine in, the whole timeline out
+
+On the page **Investigate** you answer three things and press once:
+
+1. **Where it begins:** a machine, this computer, the case that is open, or indicators only.
+2. **Where AFA may go:** the domain, or names, addresses, networks and OUs. Nothing outside it is ever contacted.
+3. **What must never be touched.** It always wins over the scope, and nothing starts until it is answered.
+
+Windows asks for the account in a window of its own, and the console never sees the password. Then AFA works alone:
+
+| Step | What happens |
+| --- | --- |
+| First machine | It is collected in full, sealed and checked. |
+| Analyze | Everything collected so far is read as one case. That gives the indicators and the machines that the records name. |
+| Look | Every machine in scope is asked whether these indicators show on it. Only matching rows come back. |
+| Collect | Machines that hit, and machines that the evidence names, are collected in full. |
+| Again | With the old and the new indicators, until a round brings no new machine. |
+| Finish | Everything becomes one case with its own evidence register. The report, the readout and the block list are written, and the page **Is it complete?** opens. |
+
+The page shows every round, with the record that led to each machine. You can stop it at any time: what is on its way ends first, so nothing stays behind on a machine. From the page it collects at most 100 machines and reads 30 days back, unless you change it under **More choices**.
+
+**It goes by what the attack left, not by what every machine has.** An address, a domain or a hash that the analysis ties to the attack always counts. A file counts only when it was written on a compromised machine around the attack and can run or carry something, or a command there names it. A file, a path or an account that then shows on a quarter of the machines, and on five or more, is taken as ordinary: machines with nothing else are listed and not collected.
+
+### Is it complete?
+
+A case that stopped growing is not yet a case that is understood. This page asks eight fixed questions, such as whether the logs reach back to before the attack on every compromised host, whether every machine answered, and whether something was erased. Each answer gives its reason and what would settle it. Only when all eight are a yes is the timeline called complete.
+
+![Eight questions about the timeline, each with its reason and what would settle it](examples/gui_complete.png)
+
+### Hunt the enterprise: no indicator needed
+
+The page **Hunt the enterprise** starts from nothing. Every machine in scope, up to 200 unless you change it, is collected once and lightly: event logs, services, drivers, tasks, autoruns, processes and network use, without memory, a file scan or the raw log files. The machines are then compared by [fourteen statistical tests](#hunt-without-intel-timing-amounts-and-one-off-commands). With **Follow the strong leads by itself**, a lead that has a second sign starts an investigation of its own.
+
+### The same from the command line
+
+```powershell
+.\collector\Invoke-AfaSweep.ps1 -Packages .\case -StartWith web-01 -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
+.\collector\Invoke-AfaSweep.ps1 -Packages .\case -Hunt -FollowLeads -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
+```
+
+```bash
+python -m afa.cli complete --packages <folder> --run <sweep-run.json>      # the eight questions
+```
+
+Tell the customer's SOC before you press: an account that signs in on many machines and reads logs looks like an attacker. The [field guide](docs/field-guides/v3.3-investigate.md) has the steps, the rules and the limits.
 
 ## How it collects: live triage, not disk imaging
 
@@ -95,7 +170,7 @@ A finding in a customer report has to survive another examiner checking it. v2.8
 Get-WinEvent -Path '.\evtx\Security.evtx' -FilterXPath '*[System[EventRecordID=51213]]'
 ```
 
-**The raw logs come with the package.** Every event log the collector reads is also exported whole with `wevtutil epl` into the package's `evtx\` folder (the file names Windows itself uses, such as `Microsoft-Windows-TerminalServices-RDPClient%4Operational.evtx`). Each export is a custody-checked file like any other: hashed in the manifest, verified before analysis, and refused if it changed. On a local run the export goes straight into the package. On a remote host it is staged in one folder, `%SystemRoot%\Temp\AFA-<12 hex>`, copied back over the same WinRM session, hashed on both ends, compared, and the folder deleted; the manifest records every step, and the cleanup only ever touches a folder of exactly that shape. The same folder holds the copies of `Amcache.hve` and `SRUDB.dat`. `-NoRawLogs` turns all of it off when nothing at all may be written on a target; those two files are then not collected. Without a raw log, a record number still names the row in the host's live log, and the reference says so rather than pointing at a file that does not exist.
+**The raw logs come with the package.** Every event log the collector reads is also exported whole with `wevtutil epl` into the package's `evtx\` folder (the file names Windows itself uses, such as `Microsoft-Windows-TerminalServices-RDPClient%4Operational.evtx`). Each export is a custody-checked file like any other: hashed in the manifest, verified before analysis, and refused if it changed. On a local run the export goes straight into the package. On a remote host it is staged in one folder, `%SystemRoot%\Temp\AFA-<12 hex>`, copied back over the same WinRM session, hashed on both ends, compared, and the folder deleted; the manifest records every step, and the cleanup only ever touches a folder of exactly that shape. The same folder holds the copies of `Amcache.hve` and `SRUDB.dat`. `-NoRawLogs` turns all of it off when nothing at all may be written on a target; those two files are then not collected. `-NoEventLogFiles` leaves only the event log files on the host, which is how the enterprise hunt collects. Without a raw log, a record number still names the row in the host's live log, and the reference says so rather than pointing at a file that does not exist.
 
 **The method is recorded.** The manifest carries the collector's own SHA-256 and every setting it ran with (window, cap, raw logs, throttle, time reference), and the HTML report ends with an *Evidence sources and method* section built from it: the collector, who ran it from where and when, each raw log with its hash and whether it matched the target's, and how to reproduce a cited record.
 
@@ -337,7 +412,9 @@ python -m afa.cli ask "Was code changed in memory?" --package examples/sample-ca
 
 The collector also lists the security packages and password filters Windows is told to load into LSASS, from the registry, with who signed each file. When LSASS is read, it also lists the files LSASS really has loaded.
 
-AFA takes no memory image. When you already have one and ran Volatility 3 on it, it reads that output beside the host's package:
+**A memory image** is taken only when you ask, and before anything else is collected. On the host itself, `-CaptureMemory Windows` lets Windows write its own live kernel dump, and `-CaptureMemory Tool` runs a capture tool that you bring, checked by its hash. AFA bundles none. The image is hashed and named in the manifest and never put into the package. The [field guide](docs/field-guides/v2.17.md) has the steps and the risks.
+
+AFA does not analyze an image itself. Run Volatility 3 on it, and AFA reads that output beside the host's package:
 
 ```bash
 vol -r json -f host.raw windows.malware.malfind > vol/malfind.json      # your own run, on your own machine
@@ -365,7 +442,7 @@ Hidden processes, drivers loaded by hand, open pipes and sessions are gone after
 python -m afa.cli ask "Are there hidden processes or loaded drivers that stand out?" --package examples/sample-case/web-01
 ```
 
-A program in the kernel can lie to every list. For that, [take a memory image](docs/field-guides/memory-image.md) and run Volatility 3 on it. AFA reads the output.
+A program in the kernel can lie to every list. For that, take a memory image, with AFA ([v2.17](docs/field-guides/v2.17.md)) or [without it](docs/field-guides/memory-image.md), and run Volatility 3 on it. AFA reads the output.
 
 ### The change journal: when files were renamed and deleted
 
@@ -439,7 +516,7 @@ A case's own records name machines that nobody has collected: where a logon came
 python -m afa.cli targets --packages examples/sample-case/web-01 --out next     # one host in, the next hosts out
 ```
 
-Or let it run by itself, on the operator's workstation and inside a scope you set once:
+Or let it run by itself, from the page [Investigate](#investigate-one-machine-in-the-whole-timeline-out), or from the operator's workstation with a scope you set once:
 
 ```powershell
 .\collector\Invoke-AfaSweep.ps1 -Packages .\afa-collections -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
@@ -453,7 +530,9 @@ Each round asks the hosts of the scope whether the case's indicators show on the
 
 Some things stand out only by how they behave. `afa hunt` looks for a program that calls out at a steady interval, a program that sends far more than usual, one account on many hosts within an hour, many failed logons from one address, and commands that only one or two hosts ever ran. It compares each host with its own history and with hosts of the same role.
 
-Fourteen tests in four families stand behind it: **frequency** (rare commands, unusual parents), **time series** (steady connections, traffic in every hour, sudden bursts, logons at a new hour), **anomaly detection** (large transfers, direction of traffic, one account on many hosts, failed logons, random names by entropy, several numbers at once) and **clustering** (groups of commands, hosts that are alike). They are the methods of model-assisted threat hunting (M-ATH, PEAK) that need no training. The page and the reports list every test with the data it had and what came of it.
+Fourteen tests in four families stand behind it: **frequency** (rare commands, unusual parents), **time series** (steady connections, traffic in every hour, sudden bursts, logons at a new hour), **anomaly detection** (large transfers, direction of traffic, one account on many hosts, failed logons, random names by entropy, several numbers at once) and **clustering** (groups of commands, hosts that are alike). They are the methods of model-assisted threat hunting (M-ATH, PEAK) that need no training. The page and the reports list every test with the data it had and what came of it. Classification is an M-ATH method too. It is left out because it has to be trained on labeled data.
+
+![The fourteen tests of the hunt, each with the data it had and what came of it](examples/gui_hunt.png)
 
 ```bash
 python -m afa.cli hunt --packages examples/sample-fleet
@@ -461,21 +540,6 @@ python -m afa.cli hunt --package examples/sample-fleet/app-15      # one host, a
 ```
 
 There is no model and no training: fixed rules over the case's own records, so the same packages always give the same answer. Every lead shows the value, what is usual on that host and what its peers have. A lead never changes a conclusion. The sample fleet has one planted case of each kind and its everyday twin. The [field guide](docs/field-guides/v2.18.md) says what each rule needs and how to collect for a hunt.
-
-### Investigate: one machine in, the whole timeline out
-
-On the page **Investigate** you name the first machine, the scope, and what must never be touched, and press once. AFA collects that machine, analyzes it, looks for its indicators on every machine in scope, collects those where they show and those that the records name, and goes round again with the old and the new indicators until nothing new comes. Then it puts everything into one case, records each file in an evidence register and writes the report. The page shows every round, with the record that led to each machine.
-
-At the end, **Is it complete?** answers eight fixed questions, such as whether the logs reach back to before the attack and whether every machine answered. The timeline is called complete only when all eight are a yes.
-
-**Hunt the enterprise** starts from nothing: every machine in scope is collected lightly and compared by fourteen statistical tests, and the strong leads can start an investigation by themselves.
-
-```powershell
-.\collector\Invoke-AfaSweep.ps1 -Packages .\case -StartWith web-01 -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
-.\collector\Invoke-AfaSweep.ps1 -Packages .\case -Hunt -FollowLeads -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
-```
-
-It reads and never contains anything, it works on Windows machines, and it has not yet run on a real network of several machines. The [field guide](docs/field-guides/v3.3-investigate.md) has the steps and the limits.
 
 ## The engagement: from the first call to the report
 
@@ -512,6 +576,8 @@ pip install -r requirements.txt
 python -m afa.cli ask "How did the attacker establish persistence?"
 python -m afa.cli report --out report.html        # full HTML investigation
 ```
+
+![The report of one host, written without a model](examples/report_preview.png)
 
 Out of the box it runs the **offline planner** — a deterministic intent router over the same tools. No model, no egress, fully reproducible. It's how you demo the architecture and the provenance without installing anything.
 
@@ -562,7 +628,12 @@ collector/        Invoke-AfaCollect.ps1 — read-only live triage collector (Win
                   AfaLiveMemory.ps1 — the live memory tier, run only with -LiveMemorySeconds
                   AfaProcessMemory.ps1 — reads process memory, only with -ProcessMemorySeconds
                   AfaMemoryCapture.ps1 — captures memory, only with -CaptureMemory
-                  AfaSweepCheck.ps1, Invoke-AfaSweep.ps1 — the light check of many hosts, and the sweep that runs by itself
+                  AfaSweepCheck.ps1 — the light check of many hosts
+                  Invoke-AfaSweep.ps1 — the loop: first machine or hunt, look, collect, analyze, again
+                  Invoke-AfaInvestigateRun.ps1, Invoke-AfaConsoleRun.ps1 — run the loop and the collector for the console, in a window of their own
+                  Invoke-AfaUsbRun.ps1 — collects from the USB drive that the console wrote
+afa/investigating.py  the pages Investigate and Hunt the enterprise: starts the loop, follows it, makes the case
+afa/complete.py   is the timeline complete: eight fixed questions with their reasons
 afa/package.py    load collection packages + verify chain-of-custody (SHA-256)
 afa/rootcause.py  attack-chain reconstruction + root-cause determination + IOCs
 afa/correlate.py  cross-host correlation: a set of packages -> one campaign
@@ -595,18 +666,27 @@ afa/stacking.py   frequency stacking: what only one or two hosts of a role have
 afa/targets.py    which hosts to collect next, from the case's own records
 afa/nameservers.py  DHCP and DNS server logs: who held an address, who asked for a name
 afa/hunting.py    hunting without an indicator: steady connections, unusual amounts, one-off commands
+afa/measures.py   the hunt's statistics, and the list of every test with what came of it
+afa/findings.py   findings and leads: the shape in which every rule answers
 afa/hostcheck.py  the light checks of many hosts (the collector's -Sweep): hit, clean in what was read, not reached
 afa/intel.py      parse + classify an analyst's intel / IOC list for the fleet sweep
 afa/sysmon.py     Sysmon resolvers (optional): injection, side-loading, C2, persistence
 afa/sources.py    each event's record in its original log: the raw .evtx it sits in + how to see it again
 afa/register.py   the evidence register: every file the customer sends, hashed into a chained record
 afa/engagement.py scoping answers, the first plan, the customer's pages (afa/runbooks) and what was asked of whom
+afa/engage_cli.py the `afa engage` commands
 afa/casebook.py   the findings register: each finding, its records, its confidence, who reviewed it
 afa/advice.py     containment advice tied to findings · afa/blocklist.py  what to block, what to hold, what to search
 afa/casereport.py the readout and the report · afa/document.py  one writer for Word, PDF, HTML and text
 afa/memory_line.py what may be collected from one host, and the line to do it by hand
 afa/collecting.py the console's Collect memory button: starts the collector and follows it
-collector/Invoke-AfaConsoleRun.ps1  runs the collector for that button, in a window of its own
+afa/usbkit.py     the USB drive for a computer without a way in, and what comes back on it
+afa/start.py      what the start files run: finds what is missing, opens the console
+afa/opening.py    the start page: what lies in a folder, and opening it
+afa/adding.py     adding evidence to an open case: hashed first, then checked, then read
+afa/results.py    results as files, the same bytes from the console and the command line
+afa/work.py       what takes longer than a click, beside the page
+afa/gate.py       who may press anything in the console
 afa/gui.py        local FastAPI web console (127.0.0.1, no egress) + static/ SPA
 artifacts/        synthetic Windows evidence: registry.json + events.jsonl
 afa/tools.py      the forensic tool belt — the deterministic oracle the agent must use
@@ -615,8 +695,9 @@ afa/providers.py  offline planner · local Ollama agent loop · gated cloud prov
 afa/brief.py      a grounded executive incident brief (deterministic, or model-written)
 afa/egress.py     the air-gap guard (loopback allowed; remote opt-in + warned)
 afa/report.py     terminal output + a standalone HTML investigation report
+afa/loader.py     loads the artifacts of one host · afa/models.py  what every mode answers in
 afa/cli.py        ask · repl · report · attack · brief · rootcause · verify · gui · tools
-                  case · case-ask · case-repl · case-tools · sweep · checks · stack · targets · hunt · gui --packages
+                  case · case-ask · case-repl · case-tools · sweep · checks · stack · targets · hunt · complete · gui --packages
                   engage (start · scope · plan · runbook · requests · request · receive · use · targets · findings · review · advice · blocklist · readout · sign-off · report)
                   intake · register-verify · memory · journal · vpn · esxi · vcenter · linux
 ```
@@ -636,24 +717,30 @@ pytest -q
 
 The suite proves the tools find the real persistence, USB, C2, scheduled-task, account, and anti-forensic artifacts (and stay quiet on absent indicators); that every mapped ATT&CK technique is backed by evidence; that the ingest layer normalizes Get-WinEvent JSON, CSV, and `.reg` exports correctly; that a collection package loads and that tampering with any file fails the custody check (and blocks analysis); that root-cause analysis reconstructs the kill-chain in order, extracts the right IOCs, and stays at the correct confidence (including dropping to low when no malicious activity is present); that the agent loop chains tools and assembles a grounded answer when driven by a scripted model; that the egress guard blocks remote URLs by default and allows them only on opt-in; and that a full offline investigation is grounded — every answer built from at least one tool call.
 
+For an investigation, it proves with a stand-in for the network that nothing outside the scope or on the exclusion list is ever contacted, that the rounds end when nothing new comes, that a silent machine is never called clean, that Stop ends a run, that one press leads from a name to the case, its answers and its report, and that everyday files and accounts do not pull in ordinary machines. For the hunt, each statistic finds its planted case and stays quiet on the everyday twin beside it.
+
 Across hosts, it proves that a case is custody-checked package by package; that the attack path, shared indicators, unified timeline and ATT&CK rollup are rebuilt with per-host provenance; that each calibration rule above holds (failed logons, fan-outs, built-in accounts, shared-account-only cases, off-path logons, unreached footholds, a 4648 that never becomes a pivot, pairs that are too far apart on measured clocks); that each hop's method comes from its evidence (PsExec over SMB, WinRM, RDP, WMI) and that a bare logon stays unexplained; that clock offsets are applied in whole seconds without touching the digits the timestomp check reads, that a missing measurement is named, and that the logon pairs expose an hour of skew when the measurement is stripped; that the kill chain runs in activity order with a backdated time set aside; that the console serves the campaign and each host's pages offline; and that cross-host questions are answered only from the case tools, with no network calls. It also proves the v2.3 additions: that a reused account is named local (T1078.003) or domain (T1078.002) from its own domain field and left unstated when the host's name is unknown; that a remote scheduled task (4698 over RPC), DCOM, and the RDP source side are each read as a pivot from the evidence that shows them and quiet where it is absent; that the RDP user-name hash resolves to a known account; and that a busy host's coverage is reported back to the time it is complete to. It also proves the Sysmon layer: each resolver (thread injection, LSASS access, process tampering, DLL side-loading, unsigned drivers, per-process C2 network and DNS, attributed timestomp, WMI persistence, lateral named pipes, raw volume read, NTFS ADS, masquerade) fires on its real Sysmon event and stays silent on a host that ran no Sysmon; `sysmon.json` is custody-checked like every other file; the LSASS access mask discriminates a credential read from a benign query; and a host without Sysmon is reported as "not collected", never as a proven absence. It also proves the fleet IOC sweep: a list run across every host hits the planted indicators on the right hosts (including one that appears only in Sysmon) and marks the clean indicators as misses, each hit traced to its artifact; the analysis-seeded sweep gathers the analysis's own C2, hash and reused account with the origin of each, shows a single-host finding spreading across the fleet, and merges analyst intel without losing that origin; and the CLI is exercised both ways. It proves the console's Network graph is grounded: no edge dangles, the attack path is the host-to-host backbone, only indicators that actually hit a host become nodes, and a shared C2 connects all three. It proves the v2.8 evidence path: every row keeps its record number (native rows, Get-WinEvent JSON and EvtxECmd CSV alike); a finding cites the raw `.evtx` only when that export arrived intact and otherwise names the live log; a changed raw log fails custody and blocks analysis; a Windows PowerShell zip with backslash entry names extracts into folders and a `..` entry never escapes; the report documents the method; an RDP client 1102 is never a cleared log; each new tool finds its event and says "not collected" without it; and the evidence register catches an edited entry and a file changed after intake. The collector's own functions, including the Sysmon converter, every v2.8 event type and the package writer, are run under PowerShell against mock events (`tests/collector_functions.ps1`). It proves frequency stacking: the planted outlier comes first with its hosts and its count, harmless differences between servers stay quiet, an unread list leaves that host out, and a small fleet is never called clean. It proves the v2.9 back half: a program shown to have run is kept apart from one only present; a refused, locked or unread source is never a clean result; Kerberoasting, DCSync, exfiltration and encryption become findings only on the evidence each rule names and otherwise stay leads; and no stored secret from a transfer tool's settings reaches a package. It proves the Volatility reader: executable memory alone stays a lead, and a plugin that was not given or could not be read is named. It proves the sweep that runs by itself: no host outside the scope or excluded is contacted, a host that did not answer is never called clean, and the run stops when a round adds no host. 1820 tests in all.
 
 ## What this is and isn't
 
 It **is** a working pattern for private, on-host AI-assisted DFIR with provenance, a structural air-gap, and a real collect → verify → analyze pipeline. It does **live triage collection** of high-value volatile and persistence artifacts — deliberately *not* full disk imaging, which is the slow dead-box approach that doesn't scale.
 
-Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways short of a full field deployment. Its event-parsing functions run under PowerShell against mock events in the suite (`tests/collector_functions.ps1`), and a GitHub Actions workflow (`.github/workflows/collector-live.yml`) runs it end to end on a real Windows Server runner under **Windows PowerShell 5.1**: it generates the artifacts the collector reads through ordinary administrative operations (a registered scheduled task, an installed service, the runner's own logons), runs the collector both locally and over a WinRM session to localhost so the fan-out and clock measurement execute, and then loads the package with the analyzer to confirm custody verifies and the 4624/4648/4697/4698 fields, the coverage record and the clock block land as the analyzer expects. (Actions is free for public repositories.) What CI cannot do is a *fanned-out* run across two or three separate lab hosts producing real cross-host 4624s; that is the remaining field check. For the record, an earlier review found the logon-source parsing had been reading the switch value instead of the event (in a PowerShell `switch`, `$_` is the value being switched on); the parsing is now a named function with its own tests. The Python analysis pipeline (ingest, custody verification, the tools, ATT&CK mapping, the agent-loop orchestration, and the brief) is exercised end to end by the test suite (`pytest -q`), including against the sample collection package. And on coverage: the deeper sources the triage set used to omit ($MFT file-system timeline, Amcache/Shimcache, prefetch, browser, WMI persistence) are now first-class, each with its own normalizer, tool, and ATT&CK/root-cause integration. A few are collected in a deliberately read-only, no-heavy-parsing way and finished offline: prefetch and a user-writable-directory file-system timeline are captured live; Amcache, SRUM and Shimcache are copied whole and parsed by the analyzer (v2.9); full $MFT is parsed offline (MFTECmd) and ingested via `--mft`; live browser history DBs are locked by the running browser, so triage captures the Downloads folder and full history is ingested from a `--browser` export. The bundled artifacts remain synthetic (all addresses are RFC 5737 / RFC 2606 documentation ranges).
+Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways short of a full field deployment. Its event-parsing functions run under PowerShell against mock events in the suite (`tests/collector_functions.ps1`), and a GitHub Actions workflow (`.github/workflows/collector-live.yml`) runs it end to end on a real Windows Server runner under **Windows PowerShell 5.1**: it generates the artifacts the collector reads through ordinary administrative operations (a registered scheduled task, an installed service, the runner's own logons), runs the collector both locally and over a WinRM session to localhost so the fan-out and clock measurement execute, and then loads the package with the analyzer to confirm custody verifies and the 4624/4648/4697/4698 fields, the coverage record and the clock block land as the analyzer expects. (Actions is free for public repositories.) The same workflow presses **Start the investigation** in a real browser on that Windows machine: AFA collects it over WinRM, analyzes it, looks for what it found, writes the case and the report, never contacts an excluded machine, and leaves nothing behind when it is stopped. A hunt runs there too. What CI cannot do is a *fanned-out* run across two or three separate lab hosts producing real cross-host 4624s; that is the remaining field check. For the record, an earlier review found the logon-source parsing had been reading the switch value instead of the event (in a PowerShell `switch`, `$_` is the value being switched on); the parsing is now a named function with its own tests. The Python analysis pipeline (ingest, custody verification, the tools, ATT&CK mapping, the agent-loop orchestration, and the brief) is exercised end to end by the test suite (`pytest -q`), including against the sample collection package. And on coverage: the deeper sources the triage set used to omit ($MFT file-system timeline, Amcache/Shimcache, prefetch, browser, WMI persistence) are now first-class, each with its own normalizer, tool, and ATT&CK/root-cause integration. A few are collected in a deliberately read-only, no-heavy-parsing way and finished offline: prefetch and a user-writable-directory file-system timeline are captured live; Amcache, SRUM and Shimcache are copied whole and parsed by the analyzer (v2.9); full $MFT is parsed offline (MFTECmd) and ingested via `--mft`; live browser history DBs are locked by the running browser, so triage captures the Downloads folder and full history is ingested from a `--browser` export. The bundled artifacts remain synthetic (all addresses are RFC 5737 / RFC 2606 documentation ranges).
 
 ## Roadmap
 
 Next, in this order:
 
-- **v3.3, any Windows host from the console**, several at once. A second collection joins the case.
+- **The rest of v3.3.** Two collections of one host count as one host. Then an investigation goes further back in time by itself when a host's logs begin after the attack there. Then a page that collects chosen hosts without the loop.
 - **v3.4, Linux hosts** over SSH with a read-only collector of our own, the memory checks included.
 - **v3.5, ESXi and vCenter**, and **v3.6, macOS**.
 
-Built for v3.3 so far:
+Built for v3.3 so far, investigating and hunting by itself:
 
+- **Investigate.** One machine or a list of indicators in, one case with its report out. AFA picks, collects and analyzes the machines itself, round after round, inside a scope you set once. [Field guide](docs/field-guides/v3.3-investigate.md).
+- **Hunt the enterprise.** Every machine in scope collected lightly and compared, with the strong leads followed by itself.
+- **Is it complete?** Eight fixed questions about the timeline, each with its reason and what would settle it (`afa complete`).
+- **Fourteen statistical tests** in four families: frequency, time series, anomaly detection and clustering. The page and the reports show every test, the data it had and what came of it.
 - **A USB drive for computers without a way in.** A page of the engagement writes it, one double click on each computer collects, and the same page takes what came back into the case. It stops on a computer that the customer excluded, or where that cannot be told. [Field guide](docs/field-guides/v3.3.md).
 
 Shipped in v3.2, the console runs the whole tool:
@@ -674,6 +761,10 @@ Shipped in v3.0, beyond Windows:
 - **VPN logs.** Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. The address a VPN gave out is joined to the Windows logons from it, within the session's time (`afa vpn`, `case --vpn`, `case_vpn`, the console and the campaign report).
 - **ESXi host logs.** Logins, typed commands, servers stopped and snapshots removed, from auth.log, shell.log, hostd.log and vobd.log or a support bundle (`afa esxi`, `case --esxi`, `case_esxi`, the console and the campaign report).
 
+Shipped in v2.18, hunting without a model:
+
+- **What stands out by itself:** steady connections, transfers far above the usual, one account on many hosts within an hour, failed logons, commands seen once. One host against its own history, and hosts of one role against each other (`afa hunt`, `hunt_host`, `case_hunt`, both reports and the console).
+
 Shipped in v2.17, capturing memory:
 
 - **Two ways, both only when you ask, and before anything else is collected:** Windows' own live kernel dump, or a capture tool you bring, checked by its hash and recorded with everything it did. The image is hashed and named in the manifest and never put into the package (`-CaptureMemory`, `afa verify --memory-image`).
@@ -683,10 +774,6 @@ Shipped in v2.16, a sweep that picks its own hosts:
 - **DHCP and DNS server logs.** Which machine held an address at the time of a record, and which clients asked for an indicator's domain, from the servers you collected. Both feed the list of hosts to collect next (`afa targets`, `case_name_records`).
 - **A sweep that runs by itself.** `Invoke-AfaSweep.ps1` checks the hosts of a scope you set once for the case's indicators, collects the ones that hit and the ones the evidence names, and starts again with what they show, until a round adds no host. Each list is written, with its reasons, before a host is contacted. A host ends as hit, clean in what was read, or not reached.
 - **Which hosts to collect next.** Every machine the case's records name that has no package, each with its record, written as a list for the collector (`afa targets`, `case_targets`, the campaign report and the console).
-
-Shipped in v2.18, hunting without a model:
-
-- **What stands out by itself:** steady connections, transfers far above the usual, one account on many hosts within an hour, failed logons, commands seen once. One host against its own history, and hosts of one role against each other (`afa hunt`, `hunt_host`, `case_hunt`, both reports and the console).
 
 Shipped in v2.15, was LSASS dumped, and what a reboot erases:
 

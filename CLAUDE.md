@@ -2,6 +2,8 @@
 
 Guidance for working in this repo. Read the `README.md` for the product pitch; this file is the engineering contract.
 
+**The README changes with the code, in the same pull request.** `tests/test_readme.py` fails when a module, a command, a tool, a number of tools, a setting or a link in it is missing or wrong. It cannot see prose that is out of date, so read "What it does", "Where it stops today" and "Roadmap" when something ships. When a page of the console changed, take its pictures again: `python examples/make_pictures.py` (all) or with names.
+
 Planned work and how unattended builds run: `docs/build-plan/plan.md`. Read it before starting a roadmap item.
 
 ## The core rule (non-negotiable)
@@ -636,7 +638,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **2418 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
+Current status: **2423 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

@@ -35,48 +35,68 @@ begin() { printf 'S %s %s\n' "$1" "$2"; }
 finish() { printf 'E %s %s\n' "$1" "$2"; }
 lines() { awk '{ print "|" $0 }'; }
 clean() { tr '\000-\037\177' ' '; }
-coded() { base64 | lines; }
-newest() { tail -c "$1" < "$2"; }
-whole() { cat < "$1"; }
+coded() { base64 | fold -w 76 | lines; }          # Apple's base64 writes one line, however long
 
 # macOS has no program called timeout. perl, which comes with it, sets a clock that ends the very program it then becomes
-if perl -e 1; then waits() { perl -e 'alarm shift; exec { $ARGV[0] } @ARGV or exit 127' "$@"; }; else waits() { shift; "$@"; }; fi
-# runs a reader through coded or lines. $bad is not empty when the reader failed
+if perl -e 1; then PERL=1; waits() { perl -e 'alarm shift; exec { $ARGV[0] } @ARGV or exit 127' "$@"; }; else PERL=; waits() { shift; "$@"; }; fi
+# runs a reader through lines. $bad is not empty when the reader failed
 through() {
-  how=$1; shift
-  bad=$( { { "$@" || echo 1 >&3; } | "$how" >&4; } 3>&1 )
+  bad=$( { { "$@" || echo 1 >&3; } | lines >&4; } 3>&1 )
 }
 # one question to Apple's programs: the name of the section, and what asks
 ask() {
   begin text "live:$1"; shift
-  through lines "$@"
+  through "$@"
   if [ -n "$bad" ]; then finish partial 'the program that was asked did not finish, or is not on this macOS'; else finish read ''; fi
 }
 
+# opens a file once and looks at what it then holds, so that nobody can swap it in between: no link anywhere on the way
+# (0x20000000 is macOS' O_NOFOLLOW_ANY), no pipe, and for a file in a home no second name of another file. It gives the newest
+# part up to a limit, and says on its third output how that went
+READ='use Fcntl; my ($most, $path, $home) = @ARGV; open(my $say, ">&=", 3); $| = 1;
+sysopen(my $f, $path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | ($^O eq "darwin" ? 0x20000000 : 0)) or do { print $say "refused"; exit };
+my @s = stat $f; if (!-f _) { print $say "odd"; exit } if ($home && $s[3] != 1) { print $say "second"; exit }
+my ($left, $all) = ($s[7], $s[7]); if ($left > $most) { sysseek($f, $left - $most, 0); $left = $most }
+my $took = 0; while ($took < $left) { my $n = sysread($f, my $b, $left - $took < 65536 ? $left - $took : 65536); last unless $n; $took += $n; syswrite(STDOUT, $b) }
+print $say "$took $all"'
+take() { if [ -n "$PERL" ]; then waits 300 perl -e "$READ" "$1" "$2" "$3"; else echo noperl >&3; fi; }
+
 # one file, whole, or its newest part when it is too large. A link is named and not followed.
-# The second argument is "home" for what an ordinary account can put there: less of it, and no second name of another file
+# The second argument is "home" for what an ordinary account can put there: less of each file, and not more than 64 MB of one home
 one_file() {
   case "$1" in
     '//odd '*) begin text live:odd; echo "|${1#//odd }"; finish read ''; return ;;
+    '//more '*) begin text live:more; printf '%s\n' "${1#//more }" | clean | lines; finish read ''; return ;;
+    '//home') SPENT=0; return ;;
     /dev/*|/private/var/db/dslocal/*|*/Keychains/*|*/../*|[!/]*|*"$NL"*) return ;;
   esac
   if [ -L "$1" ]; then begin text "file:$1"; readlink "$1" | clean | lines; finish link 'a link, not followed'; return; fi
   [ -f "$1" ] || return
-  most=$MOST
+  most=$MOST; own=
   if [ "$2" = home ]; then
-    limit=1048576
-    case "$1" in *history*) limit=33554432 ;; esac
+    own=1; limit=1048576
+    case "${1##*/}" in *history*) limit=33554432 ;; esac
     if [ "$most" -gt "$limit" ]; then most=$limit; fi
-    if [ "$(stat -f %l "$1")" != 1 ]; then begin text "file:$1"; finish denied 'it is a second name of another file, so it was not read'; return; fi
+    if [ "$most" -gt $((67108864 - SPENT)) ]; then most=$((67108864 - SPENT)); fi
+    if [ "$most" -le 0 ]; then begin text "file:$1"; finish denied 'this home already gave 64 MB, which is the most that is taken of one'; return; fi
   fi
-  if ! head -c 1 < "$1" > /dev/null; then begin text "file:$1"; finish denied 'macOS did not let it be read'; return; fi
-  size=$(stat -f %z "$1")
   begin base64 "file:$1"
-  if [ "${size:-0}" -gt "$most" ]; then through coded newest "$most" "$1"; said="the newest $most of $size bytes"
-  else through coded whole "$1"; said=; fi
-  if [ -n "$bad" ]; then finish partial 'it could not be read to its end'; elif [ -n "$said" ]; then finish partial "$said"; else finish read "$size bytes"; fi
+  told=$( { { take "$most" "$1" "$own" || echo ' late' >&3; } | coded >&4; } 3>&1 )
+  case "$told" in
+    *late*|'') finish partial 'it could not be read to its end' ;;
+    refused) finish denied 'macOS did not let it be read' ;;
+    odd) finish denied 'it is no ordinary file' ;;
+    second) finish denied 'it is a second name of another file, so it was not read' ;;
+    noperl) finish denied 'this macOS has no perl, which the script reads files with' ;;
+    *) SPENT=$((SPENT + ${told% *}))
+      if [ "${told% *}" = "${told#* }" ]; then finish read "${told#* } bytes"; elif [ "${told% *}" = "$most" ]; then finish partial "the newest $most of ${told#* } bytes"; else finish partial 'it could not be read to its end'; fi ;;
+  esac
 }
+SPENT=0
 each_file() { while IFS= read -r f; do one_file "$f" "$1"; done; }
+
+# the first so many lines. How many more there are is said, with where they lie
+first() { awk -v "most=$1" -v "where=$2" '/^\/\/odd / || ++n <= most { print } END { if (n > most) print "//more " n - most " " where }'; }
 
 # find, with every name on one line: a name with a line break in it could pass for two, so it is counted and left out
 names() {
@@ -91,6 +111,7 @@ about() {
   echo "uid $(id -u)"
   echo "self $$"
   echo "days $DAYS"
+  echo "most $MOST"
   echo "system $(uname -srm)"
   echo "release $(sw_vers -productName) $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
   echo "boot $(sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p')"
@@ -107,27 +128,45 @@ sockets() { waits 60 lsof -nPwi -F pcuftPnT; }
 last_logins() { waits 60 last -y || waits 60 last; }
 extensions() { waits 60 kmutil showloaded --list-only; }
 
-# who signed a program, by the signature that lies in it. Nobody is asked over the network, and the program is not started
+# who signed a program, by the signature that lies in it, and whether that holds: anybody can write any name into a certificate
+# of his own, so Apple's own seal is asked for by "anchor apple", and a developer's by a chain that ends at Apple. Nobody is
+# asked over the network, and the program is not started
 signed() {
+  since=$(date +%s)
   while IFS= read -r f; do
+    case "$f" in '//more '*) printf '%s\n' "$f"; continue ;; esac
+    if [ $(($(date +%s) - since)) -gt 600 ]; then echo '//late'; return; fi
     printf 'program %s\n' "$f"
-    if [ ! -e "$f" ]; then echo gone; continue; fi
+    waits 5 stat -f %z "$f" > /dev/null < /dev/null; how=$?
+    if [ "$how" = 1 ]; then echo gone; continue; elif [ "$how" != 0 ]; then continue; fi
     waits 10 codesign -d --verbose=2 "$f" 2>&1 < /dev/null | sed -n -e 's/^\(Identifier=\)/\1/p' -e 's/^\(TeamIdentifier=\)/\1/p' -e 's/^\(Authority=\)/\1/p' -e 's/^\(Signature=\)/\1/p' -e 's/.*\(code object is not signed\).*/\1/p' | cut -c 1-300
+    if waits 20 codesign --verify --ignore-resources -R='anchor apple' "$f" < /dev/null; then echo 'holds apple'
+    else
+      waits 20 codesign --verify --ignore-resources -R='anchor apple generic' "$f" < /dev/null; how=$?
+      case "$how" in 0) echo 'holds developer' ;; 1|3) echo 'holds no' ;; esac
+    fi
   done
 }
-# the program of each process, and those that start by themselves. Not the ones on Apple's sealed volume, and each once
+# what a launchd file starts. The file is opened as every other: no link, no pipe, not too large
+word_of() { { take 1048576 "$2" "$3" 3> /dev/null; } | waits 10 plutil -extract "$1" xml1 -o - - | sed -n -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' -e 's,^<string>\(.*\)</string>$,\1,p' | head -n 1; }
+starts_of() { while IFS= read -r p; do case "$p" in /*) v=$(word_of Program "$p" "$1"); printf '%s\n' "${v:-$(word_of ProgramArguments.0 "$p" "$1")}" ;; '//more '*) printf '%s\n' "$p" ;; esac; done; }
+# the program of each process first, then those that start by themselves. Not the ones on Apple's sealed volume, and each once
 to_sign() {
   { waits 60 lsof -nPw -d txt -F pn | awk '/^p/ { first = 1; next } /^n/ && first { print substr($0, 2); first = 0 }'
-    for p in /Library/LaunchDaemons/*.plist /Library/LaunchAgents/*.plist /Users/*/Library/LaunchAgents/*.plist; do
-      if [ -f "$p" ] && [ ! -L "$p" ]; then plutil -extract Program raw -o - "$p" || plutil -extract ProgramArguments.0 raw -o - "$p"; echo; fi < /dev/null
-    done; } | grep '^/' | grep -v -E '^/(System|usr/(bin|sbin|libexec|lib)|bin|sbin)/' | sort -u | head -n 400
+    entries | starts_of ''
+    files_at_home | grep -E '/Library/LaunchAgents/[^/]*$|^//more .*LaunchAgents$' | starts_of home; } | awk '
+      /^\/\/more / { print; next } !/^\// || seen[$0]++ { next }
+      /^\/(System|usr\/(bin|sbin|libexec|lib)|bin|sbin)\// && !/^\/System\/Volumes\// && !/\/\.\.?\// { next } { print }' | first 600 'programs whose signature was to be read'
 }
+entries() { names /Library/LaunchDaemons /Library/LaunchAgents -maxdepth 1 \( -type f -o -type l \) -name '*.plist'; }
 
 # accounts: names, numbers, homes, shells, who is an administrator, and when an account was made. From accountPolicyData only
 # the two times are taken. The password hash lies in another place and is never asked for
 accounts() {
+  # macOS has some hundred accounts for its services, called _something. One of them that can log in is not left out
+  open=$(waits 20 dscl . -list /Users UserShell | awk '$2 !~ /\/(false|nologin)$/ { printf " %s ", $1 }')
   waits 20 dscl . -list /Users UniqueID | while read -r u n; do
-    case "$u" in _*|'') continue ;; esac
+    case "$u:$n" in _*:0) ;; _*) case "$open" in *" $u "*) ;; *) continue ;; esac ;; :*) continue ;; esac
     printf 'account %s\nuid %s\n' "$u" "$n"
     printf 'home %s\n' "$(waits 20 dscl . -read "/Users/$u" NFSHomeDirectory | sed -n 's/^NFSHomeDirectory: *//p' | head -n 1)"
     printf 'shell %s\n' "$(waits 20 dscl . -read "/Users/$u" UserShell | sed -n 's/^UserShell: *//p' | head -n 1)"
@@ -137,8 +176,8 @@ accounts() {
   printf 'admins %s\n' "$(waits 20 dscl . -read /Groups/admin GroupMembership | sed -n 's/^GroupMembership: *//p')"
 }
 
-# ---- the unified log: logins over SSH and screen sharing, sudo and su ----
-# processImagePath is what the system itself knows of the program that wrote a line, so no other program can pass for it
+# ---- the unified log: logins over SSH and screen sharing, and sudo ----
+# processImagePath and userID are what the system itself knows of the program that wrote a line
 logged() {
   waits 900 log show --style ndjson --info --start "@$(($(date +%s) - DAYS * 86400))" --predicate '((processImagePath == "/usr/sbin/sshd" OR processImagePath == "/usr/libexec/sshd-session" OR processImagePath == "/usr/libexec/sshd-auth") AND (eventMessage CONTAINS "Accepted " OR eventMessage CONTAINS "Failed ")) OR (processImagePath == "/usr/bin/sudo" AND eventMessage CONTAINS "COMMAND=") OR (process == "screensharingd" AND eventMessage BEGINSWITH "Authentication: ")'
 }
@@ -146,14 +185,15 @@ newest_logged() { { logged || echo '//failed'; } | tail -c "$MOST"; }
 
 # ---- the files in one home folder that say something ----
 home() {
+  echo '//home'
   for n in .ssh .zsh_sessions .bash_sessions Library Library/LaunchAgents; do if [ -L "$1/$n" ]; then printf '%s\n' "$1/$n"; fi; done
-  for n in .bash_history .zsh_history .sh_history .history .zshenv .zprofile .zshrc .zlogin .bashrc .bash_profile .bash_login .profile; do
+  for n in authorized_keys authorized_keys2; do if [ ! -L "$1/.ssh" ] && { [ -e "$1/.ssh/$n" ] || [ -L "$1/.ssh/$n" ]; }; then printf '%s\n' "$1/.ssh/$n"; fi; done
+  if [ -d "$1/Library/LaunchAgents" ] && [ ! -L "$1/Library" ] && [ ! -L "$1/Library/LaunchAgents" ]; then names "$1/Library/LaunchAgents" -maxdepth 1 \( -type f -o -type l \) -name '*.plist' | first 300 "$1/Library/LaunchAgents"; fi
+  for n in .zshenv .zprofile .zshrc .zlogin .bashrc .bash_profile .bash_login .profile .zsh_history .bash_history .sh_history .history; do
     if [ -e "$1/$n" ] || [ -L "$1/$n" ]; then printf '%s\n' "$1/$n"; fi
   done
-  for n in authorized_keys authorized_keys2; do if [ ! -L "$1/.ssh" ] && { [ -e "$1/.ssh/$n" ] || [ -L "$1/.ssh/$n" ]; }; then printf '%s\n' "$1/.ssh/$n"; fi; done
   # Terminal keeps the history of each window apart
-  for n in .zsh_sessions .bash_sessions; do if [ -d "$1/$n" ] && [ ! -L "$1/$n" ]; then names "$1/$n" -maxdepth 1 -type f \( -name '*.history' -o -name '*.historynew' \) | head -n 300; fi; done
-  if [ -d "$1/Library/LaunchAgents" ] && [ ! -L "$1/Library" ] && [ ! -L "$1/Library/LaunchAgents" ]; then names "$1/Library/LaunchAgents" -maxdepth 1 \( -type f -o -type l \) -name '*.plist' | head -n 300; fi
+  for n in .zsh_sessions .bash_sessions; do if [ -d "$1/$n" ] && [ ! -L "$1/$n" ]; then names "$1/$n" -maxdepth 1 -type f \( -name '*.history' -o -name '*.historynew' \) | first 300 "$1/$n"; fi; done
 }
 homes() {
   echo /private/var/root          # first: an account with a full home must not push it out
@@ -192,7 +232,7 @@ main() {
   begin text file:/etc/hostname
   { scutil --get LocalHostName || hostname; } | head -n 1 | clean | lines; finish read ''
   begin text live:unified
-  through lines newest_logged
+  through newest_logged
   if [ -n "$bad" ]; then finish partial 'log did not finish'; else finish read ''; fi
   # since when macOS still has its log
   begin text live:kept
@@ -201,15 +241,15 @@ main() {
 
   # ---- what starts by itself, keys, histories ----
   names /private/etc/crontab /private/var/at/tabs /private/var/at/jobs /private/etc/periodic /private/etc/profile /private/etc/zshenv /private/etc/zprofile /private/etc/zshrc /private/etc/zlogin /private/etc/bashrc ! -type d ! -name .placeholder | each_file
-  names /Library/LaunchDaemons /Library/LaunchAgents -maxdepth 1 \( -type f -o -type l \) -name '*.plist' | each_file
+  entries | each_file
   for d in /private/var/at/tabs /private/var/at/jobs /Library/LaunchDaemons /Library/LaunchAgents; do
     if [ -d "$d" ] && ! ls "$d" > /dev/null; then begin text "file:$d"; finish denied 'macOS did not let this folder be read'; fi
   done
   begin text live:hooks
   for k in LoginHook LogoutHook; do for f in /private/var/root/Library/Preferences/com.apple.loginwindow.plist /Library/Preferences/com.apple.loginwindow.plist; do
-    if [ -f "$f" ]; then v=$(plutil -extract "$k" raw -o - "$f") && printf '%s %s\n' "$k" "$(printf '%s' "$v" | clean)"; fi
+    v=$(word_of "$k" "$f" ''); if [ -n "$v" ]; then printf '%s %s\n' "$k" "$(printf '%s' "$v" | clean)"; fi
   done; done | lines
-  finish read ''
+  if command -v plutil > /dev/null && [ -n "$PERL" ]; then finish read ''; else finish partial 'this macOS has no plutil or no perl'; fi
 
   # ---- programs that run with their owner's rights ----
   begin text live:suid

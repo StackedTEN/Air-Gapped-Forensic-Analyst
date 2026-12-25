@@ -5,8 +5,8 @@ file holds what is Apple's own:
 
   ps, lsof            processes with their account and start; the program of each by the kernel's own list of mapped files, because
                       a process can write anything into its name (ps(1), lsof(8)); connections with the process that holds them
-  codesign -d         who signed a program that runs or starts by itself (codesign(1)). It is read, not checked: the program's
-                      content is not held against its signature
+  codesign            who signed a program that runs or starts by itself, and whether the signature holds and leads to Apple
+                      (codesign(1)): anybody can write "Software Signing" into a certificate of his own
   launchd             /Library/LaunchDaemons, /Library/LaunchAgents, ~/Library/LaunchAgents (launchd.plist(5)); Apple's own lie on
                       the sealed system volume and are left out
   sfltool dumpbtm     what macOS 13 and later lists under Login Items, programs that apps bring for themselves included
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import plistlib
+import posixpath
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -39,9 +40,11 @@ _MONTHS = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct N
 _DAYS = {d: i for i, d in enumerate("Mon Tue Wed Thu Fri Sat Sun".split())}
 _PS = re.compile(r"\s{0,12}(\d{1,10})\s{1,12}(\d{1,10})\s{1,12}(-?\d{1,10})\s{1,12}([A-Z][a-z]{2})\s{1,3}([A-Z][a-z]{2})\s{1,3}(\d{1,2})\s(\d\d):(\d\d):(\d\d)\s(\d{4})\s{0,8}(.*)$", re.S)
 _LAST = re.compile(r"(\S{1,64})\s{1,60}(\S{1,40})\s{1,60}(?:(\S{1,256})\s{1,60})?([A-Z][a-z]{2}) ([A-Z][a-z]{2}) ([ \d]\d) (?:(\d{4}) )?(\d\d):(\d\d)(?:\s.{0,60})?$")
-_APPLE = re.compile(r"/(?:System|usr/(?:bin|sbin|libexec|lib)|bin|sbin)/")          # the sealed volume, which not even root can write to
-_ODD = re.compile(r"^/(?:private/)?(?:tmp|var/tmp|var/folders)/|^/Users/Shared/|/\.[^/]{1,200}/[^/]*$")
+_APPLE = re.compile(r"/(?:System/(?!Volumes/)|usr/(?:bin|sbin|libexec|lib)/|bin/|sbin/)", re.I)          # the sealed volume, which not even root can write to
+_ODD = re.compile(r"^/(?:private/)?(?:tmp|var/tmp|var/folders)/|^/Users/Shared/|/\.[^/]{1,200}/[^/]*$", re.I)          # most Macs do not tell large letters from small ones
+_RUNS_SCRIPTS = re.compile(r"/(?:env|osascript|(?:ba|z|da|k|tc|c)?sh|perl|ruby|python|node|php|awk|curl|tclsh|expect)[\d.]{0,6}$", re.I)
 _LIBRARY = re.compile(r"\.(?:dylib|so|bundle)$|/[^/]{1,200}\.framework/")
+_SERVICE = {("_mbsetupuser", "248"), ("_uucp", "4")}                # accounts of macOS itself that have a shell
 _START_FILES = r"\.(?:zshenv|zprofile|zshrc|zlogin|bashrc|bash_profile|bash_login|profile)"
 KINDS = [(k, re.compile(p, re.S)) for k, p in (
     ("cron", r"/etc/crontab|/var/at/tabs/[^/\n]{1,128}"), ("script", r"/var/at/jobs/[^/\n]{1,128}|/etc/periodic/[^/\n]{1,40}/[^/\n]{1,128}"),
@@ -60,13 +63,31 @@ def kind_of(path: str) -> str:
     return "" if ".." in path.split("/") else next((k for k, rx in KINDS if rx.fullmatch(path)), "")
 
 
+def real(path: str) -> str:
+    """The path without detours: /System/Volumes/Data is the volume that everybody writes to, under its other name."""
+    p = posixpath.normpath(path) if path[:1] == "/" else path
+    return re.sub(r"^/System/Volumes/Data(?=/)", "", re.sub(r"^/{2,}", "/", p), flags=re.I)
+
+
+def apples(path: str) -> bool:
+    """Does it lie on the sealed volume?"""
+    return bool(_APPLE.match(real(path)))
+
+
+def odd(path: str) -> bool:
+    return bool(_ODD.search(real(path)))
+
+
 def _utc(local: datetime, zone) -> str:
-    return (local.replace(tzinfo=zone).astimezone(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ") if zone else ""
+    try:
+        return local.replace(tzinfo=zone).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if zone and 2000 <= local.year < 2100 else ""
+    except (OverflowError, ValueError):
+        return ""
 
 
 # ---- the unified log ----
 
-def log_lines(data: bytes, host: str, notes: list[str]) -> bytes:
+def log_lines(data: bytes, host: str, notes: list[str], most: int = 1 << 28) -> bytes:
     """The entries of `log show --style ndjson` as lines of the older form, one for one, so that line 7 there is entry 7 here."""
     out, bad, finished, broken = [], 0, False, False
     host = re.sub(r"[^\w.:-]", "-", host)[:200] or "mac"
@@ -85,13 +106,16 @@ def log_lines(data: bytes, host: str, notes: list[str]) -> bytes:
             continue
         said, who, when = (str(e.get(k) or "") for k in ("eventMessage", "processImagePath", "timestamp")) if isinstance(e, dict) else ("", "", "")
         m = re.fullmatch(r"(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d{1,9})?)([+-]\d\d:?\d\d)", when)
-        if not m or not _APPLE.match(who):
+        # sshd runs as root, or as its own account 75 before a login. Anybody can start Apple's sshd too, but then as himself
+        if not m or not apples(who) or "/sshd" in who and e.get("userID", 0) not in (0, 75):
             bad += 1
             out.append("")
             continue
         out.append(f"{m[1]}T{m[2]}{m[3]} {host} {re.sub(r'[^A-Za-z0-9_.-]', '-', who.rpartition('/')[2])[:40]}: {' '.join(said.splitlines())}")
     if bad:
-        notes.append(f"{UNIFIED}: {bad:,} entries are in no form that is read here, or not from one of Apple's own programs.")
+        notes.append(f"{UNIFIED}: {bad:,} entries are in no form that is read here, or not from one of Apple's own programs as macOS runs them.")
+    if len(data) >= most - (1 << 16):
+        notes.append(f"Only the newest {most >> 20} MB of the unified log's entries about logins were read.")
     if broken or out and not finished:
         notes.append("The unified log was not read to its end. Nothing found in it is not a clean result.")
     return "\n".join(out).encode("utf-8")
@@ -144,11 +168,11 @@ def job(data: bytes) -> dict | None:
     env = d.get("EnvironmentVariables")
     env = {str(k): str(v) for k, v in env.items() if str(k).startswith("DYLD_")} if isinstance(env, dict) else {}
     line = " ".join(" ".join([program, *words[1:]] if d.get("Program") else words).splitlines())
-    return {"label": str(d.get("Label") or ""), "program": program, "command": line[:1 << 16], "env": env}
+    return {"label": str(d.get("Label") or ""), "words": [program, *words[1:]], "program": program, "command": line[:1 << 16], "env": env}
 
 
 def _signatures(text: str) -> dict[str, dict]:
-    """By path: {by, how} with how one of apple, developer, itself, nobody, gone."""
+    """By path: {by, how} with how one of apple, developer, itself, nobody, broken, unchecked, gone."""
     out = {}
     for b in linuxhost._blocks(text, "program"):
         f = defaultdict(list)
@@ -156,12 +180,13 @@ def _signatures(text: str) -> dict[str, dict]:
             k, _, v = x.partition("=")
             f[k].append(v)
         by = f["Authority"][0] if f["Authority"] else ""
-        how = "nobody" if "code object is not signed" in f else "itself" if "adhoc" in f["Signature"] else "gone" if "gone" in f else "apple" if by in ("Software Signing", "macOS Software Signing") else "developer" if by else ""
-        out[b["id"]] = {"by": by, "how": how, "team": (f["TeamIdentifier"] or [""])[0]}
+        how = ("gone" if "gone" in f else "nobody" if "code object is not signed" in f else "itself" if "adhoc" in f["Signature"] else "apple" if "holds apple" in f else "developer" if "holds developer" in f and by
+               else "broken" if "holds no" in f else "unchecked")
+        out[b["id"]] = {"by": by, "how": how}
     return out
 
 
-_SAID = {"apple": "signed by Apple", "itself": "signed by nobody in particular (ad hoc)", "nobody": "not signed", "gone": "no longer there", "": "with a signature that was not read"}
+_SAID = {"apple": "signed by Apple", "itself": "signed by nobody in particular (ad hoc)", "nobody": "not signed", "gone": "no longer there"}
 
 
 def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: dict) -> dict:
@@ -182,12 +207,12 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
             pid = files.setdefault(int(line[1:]), [])
         elif line[:1] == "n" and line[1:2] == "/" and pid is not None:
             pid.append(line[1:])
-    procs, odd = [], 0
+    procs, strange = [], 0
     for line in _rows(text.get("programs", "")):
         if not line.strip():
             continue
         if not (m := _PS.match(line)) or m[5] not in _MONTHS:
-            odd += 1
+            strange += 1
             continue
         try:
             started = back(_utc(datetime(int(m[10]), _MONTHS[m[5]], int(m[6]), int(m[7]), int(m[8]), int(m[9])), zone))
@@ -198,15 +223,16 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         procs.append({"pid": int(m[1]), "ppid": int(m[2]), "uid": m[3], "started": started, "cmd": cmd, "exe": mine[0] if mine else "", "files": mine[1:], "name": _plain((mine[0] if mine else cmd.split(" ")[0]).rpartition("/")[2], 64)})
     own = _own(procs, int(v) if _number(v := about.get("self", "")) else 0)
     procs = [p for p in procs if p["pid"] not in own]
-    if odd:
-        notes.append(f"{odd} line(s) about processes could not be read.")
+    if strange:
+        notes.append(f"{strange} line(s) about processes could not be read.")
     if blank := sum(not p["exe"] for p in procs):
         notes.append(f"The program of {blank} process(es) is not known: they ended, belong to the kernel, or did not show their files.")
     signed = _signatures(text.get("signatures", ""))
 
     def by(path):
         s = signed.get(path)
-        return "" if s is None else f"signed by {_plain(s['by'], 120)}" if s["how"] == "developer" else _SAID[s["how"]]
+        name = _plain(s["by"], 120) if s else ""
+        return "" if s is None else f"signed by {name}" if s["how"] == "developer" else _SAID.get(s["how"]) or (f"with a signature that names {name or 'nobody'} and does not hold" if s["how"] == "broken" else f"with a signature that names {name or 'nobody'} and could not be checked")
 
     def who(p):
         return f"{p['name'] or 'a process without a name'} ({p['pid']}), account {p['uid']}" + (f", started {p['started']}" if p["started"] else "")
@@ -215,10 +241,10 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         servers.add(records, p["started"], f"{p['exe']} {p['cmd']}".strip(), f"process {p['pid']}", True)
         if p["exe"] and signed.get(p["exe"], {}).get("how") == "gone":
             found.setdefault(("program removed", "from a file that is no longer there", p["exe"], p["uid"]), []).append(p)
-        elif _ODD.search(p["exe"]):
+        elif odd(p["exe"]):
             found.setdefault(("odd place", "from a folder where that is unusual", p["exe"], p["uid"]), []).append(p)
         for f in p["files"]:
-            if _LIBRARY.search(f) and _ODD.search(f) and not _ODD.search(p["exe"]):
+            if _LIBRARY.search(f) and odd(f) and not odd(p["exe"]):
                 found.setdefault(("library from an odd place", "with a library from a folder where that is unusual", f, p["uid"]), []).append(p)
     caveat = {"odd place": "Installers, updaters and apps that were started right out of a download run from such folders too.", "program removed": "An app that was updated or deleted while it ran leaves this too.", "library from an odd place": "Developer tools and language runtimes do this too."}
     for (kind, what, path, uid), same in found.items():
@@ -272,12 +298,16 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         servers.add(records, "", j["command"], path, True)
         start = lambda words, line=j["command"]: r["starts"].append({"path": path, "source": path, "text": show(line), "words": words})         # noqa: E731
         words = [w for s, w in signs(j["command"]) if s in _TELLING]
-        if _ODD.search(j["program"]) and "runs a file from a folder everyone can write to" not in words:
+        if odd(j["program"]) and "runs a file from a folder everyone can write to" not in words:
             words.append("runs a program from a folder where that is unusual")
         s = signed.get(j["program"], {})
-        if (j["label"].startswith("com.apple.") or path.rpartition("/")[2].startswith("com.apple.")) and j["program"][:1] == "/" and not _APPLE.match(j["program"]) and s.get("how") != "apple":
-            words.append(f"calls itself Apple's, and its program is {by(j['program']) or 'not on the system volume'}")
-        elif s.get("how") in ("itself", "nobody"):
+        elsewhere = [w for w in j["words"][1:] if w[:1] == "/" and not apples(w)]
+        if j["label"].lower().startswith("com.apple.") or path.rpartition("/")[2].lower().startswith("com.apple."):
+            if j["program"][:1] == "/" and not apples(j["program"]) and s.get("how") != "apple":
+                words.append(f"calls itself Apple's, and its program is {by(j['program']) or 'not on the system volume'}")
+            elif elsewhere or _RUNS_SCRIPTS.search(real(j["program"])) or j["program"][:1] != "/":
+                words.append("calls itself Apple's, and runs a script or a file that is not on the system volume")
+        if s.get("how") in ("itself", "nobody", "broken") and not any("calls itself" in w for w in words):
             lone.setdefault(j["program"], []).append(path)
         if words:
             start(words)
@@ -297,7 +327,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
     items = _background(text.get("background", ""))
     for x in items:
         servers.add(records, "", f"{x['program']} {x['url']}".strip(), "the list of login items", True)
-        if x["program"] and _ODD.search(x["program"]) and not any(_ODD.search(p) and x["program"] == p for p in (q["exe"] for q in procs)):
+        if x["program"] and odd(x["program"]) and x["program"] not in {q["exe"] for q in procs}:
             leads.append(item("odd place", "", "lead", "", f"{_plain(x['program'], 400)} is on the list of login items and lies in a folder where that is unusual", [f"{_plain(x['name'], 80)}: {_plain(x['program'], 400)} [the list of login items]"], "", ["what the program is, and who put it there"]))
     if items:
         facts.append(f"{len(items)} entries on macOS's own list of what starts by itself.")
@@ -315,9 +345,12 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
     more = sorted({_plain(m[1], 200) for line in _rows(text.get("sysext", "")) if (m := re.search(r"([\w.-]{1,200} \([^)]{1,60}\)).{0,300}\[activated enabled\]", line))})
     if more:
         facts.append(f"System extensions that are switched on: {', '.join(more[:20])}.")
-    for x in _rows(text.get("suid", "")):
-        if x[:1] == "/" and _ODD.search(x):
+    rights = [x for x in _rows(text.get("suid", "")) if x[:1] == "/"]
+    for x in rights:
+        if odd(x):
             leads.append(item("runs as its owner", "", "lead", "", f"{_plain(x, 400)} runs with its owner's rights, whoever starts it", [f"{_plain(x, 400)} [SUID]"], "Few programs need that, and none in such a folder.", ["who set it, and when"]))
+    if others := [_plain(x, 200) for x in rights if not odd(x)]:
+        facts.append(f"{len(others)} program(s) outside the system volume run with their owner's rights, whoever starts them: {', '.join(others[:20])}{' and more' if len(others) > 20 else ''}.")
 
     # ---- sessions ----
     r["rows"] += sessions(text.get("last", ""), timeutil.parse(about.get("at", "")), zone, notes)
@@ -331,7 +364,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
             servers.add(records, at, f"{x['user']} was logged in on {x['where']} from {x['from'] or 'this Mac'}", "who")
 
     # ---- what was not read ----
-    said = {"programs": "The processes", "files": "The programs of the processes", "sockets": "The connections", "unified": "The unified log", "last": "The sessions", "accounts": "The accounts", "background": "The list of login items", "signatures": "The signatures of programs", "host": "The host", "suid": "The search for programs with their owner's rights"}
+    said = {"programs": "The processes", "files": "The programs of the processes", "sockets": "The connections", "unified": "The unified log", "last": "The sessions", "accounts": "The accounts", "background": "The list of login items", "signatures": "The signatures of programs", "host": "The host", "kexts": "The kernel extensions", "sysext": "The system extensions", "hooks": "The login hooks", "who": "Who was logged in", "suid": "The search for programs with their owner's rights"}
     for k, w in said.items():
         state, detail, _ = given.get(k) or ("missing", "", b"")
         if state == "missing":
@@ -344,13 +377,18 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         notes.append("The collector did not run as root, so other accounts and most of the logs are missing.")
     if about.get("fulldisk") == "no":
         notes.append("macOS kept some folders from the collector, because its login has no full disk access (System Settings, General, Sharing, Remote Login). What lies there is not known.")
+    if "//late" in _rows(text.get("signatures", "")):
+        notes.append("There was not enough time to look at the signature of every program.")
+    for line in (*_rows(text.get("more", "")), *(x.removeprefix("//more ") for x in _rows(text.get("signatures", "")) if x.startswith("//more "))):
+        if m := re.match(r"([0-9]{1,9}) (.{1,1000})$", line):
+            notes.append(f"Left out because there are too many: {int(m[1]):,} more of {_plain(m[2]).strip()}. Nobody needs that many.")
     if "//failed" in _rows(text.get("suid", "")):
         notes.append("The search for programs with their owner's rights could not look into every folder.")
     oldest, days = text.get("kept", "").strip(), about.get("days", "")
     if _number(oldest) and _number(days) and _number(about.get("now", "")) and int(oldest) > int(about["now"]) - int(days) * 86400:
         notes.append(f"The unified log on this Mac begins about {back(_epoch(int(oldest)))}, later than the {days} days that were asked for. macOS removes the older part by itself.")
-    if odd := sum(int(x.removeprefix("//odd ")) for k in ("odd", "suid") for x in _rows(text.get(k, "")) if _number(x.removeprefix("//odd "))):
-        notes.append(f"{odd} file(s) with a line break in their name were not read. Nobody names a file like that by accident.")
+    if strange := sum(int(x.removeprefix("//odd ")) for k in ("odd", "suid") for x in _rows(text.get(k, "")) if _number(x.removeprefix("//odd "))):
+        notes.append(f"{strange} file(s) with a line break in their name were not read. Nobody names a file like that by accident.")
     return {"records": records, "points": points, "at": at, "memory": "", "sessions": here, "containers": [], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", ""), 200), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, *LIMITS],
             "connections": links[:500], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "box": "", "started": p["started"], "program": _plain(p["exe"], 400), "command": show(p["cmd"])} for p in procs[:2000]]}
 
@@ -377,15 +415,20 @@ def _accounts(text: str, about: dict, r: dict, facts: list, leads: list, plain, 
             admins = plain(v, 500)
         elif people and v:
             people[-1].setdefault(k, plain(v, 300))
-    begin = int(about["now"]) - int(about["days"]) * 86400 if about.get("now", "").isdigit() and about.get("days", "").isdigit() else 0
+    number = lambda v: int(v) if re.fullmatch(r"-?[0-9]{1,12}", v) else None         # noqa: E731
+    begin = number(about.get("now", "")) or 0
+    begin = begin and begin - (number(about.get("days", "")) or 0) * 86400
     for p in people:
-        made, uid = p.get("creationTime", ""), p.get("uid", "")
+        made, uid = number(p.get("creationTime", "")), p.get("uid", "")
         where = f"{p['name']}: UID {uid}, home {p.get('home', '?')}, shell {p.get('shell', '?')}"
-        if made.isdigit() and epoch(int(made)):
-            r["rows"].append({"ts": epoch(int(made)), "stated": "", "source": DIRECTORY, "named": "", "user": "", "ip": "", "how": "", "n": 1, "what": "account", "text": f"account {p['name']} was created (UID {uid})", "much": bool(begin and int(made) >= begin)})
+        if (p["name"], uid) in _SERVICE:
+            facts.append(f"Apple's own service account {p['name']} has a shell, as on every Mac.")
+            continue
+        if made is not None and epoch(made):
+            r["rows"].append({"ts": epoch(made), "stated": "", "source": DIRECTORY, "named": "", "user": "", "ip": "", "how": "", "n": 1, "what": "account", "text": f"account {p['name']} was created (UID {uid})", "much": bool(begin and made >= begin)})
         if uid == "0" and p["name"] != "root":
             r["facts"].append(("full rights", f"The account {p['name']} has UID 0, the same rights as root", f"{where} [{DIRECTORY}]"))
-        elif p["name"] not in ("root", "daemon", "nobody") and not re.search(r"/(?:false|nologin)$", p.get("shell", "")) and (p.get("hidden", "") in ("1", "YES", "true") or uid.lstrip("-").isdigit() and int(uid) < 500):
-            leads.append(item("hidden account", "", "lead", back(epoch(int(made))) if made.isdigit() else "", f"The account {p['name']} can log in and is not shown in the login window", [f"{where} [{DIRECTORY}]"], "Companies hide the account of their own support this way.", ["who made it, and when"]))
+        elif p["name"] not in ("root", "daemon", "nobody") and not re.search(r"/(?:false|nologin)$", p.get("shell", "")) and (p.get("hidden", "") in ("1", "YES", "true") or p["name"][:1] == "_" or (number(uid) or 500) < 500):
+            leads.append(item("hidden account", "", "lead", back(epoch(made)) if made is not None else "", f"The account {p['name']} can log in and is not shown in the login window", [f"{where} [{DIRECTORY}]"], "Companies hide the account of their own support this way.", ["who made it, and when"]))
     if people:
         facts.append(f"{len(people)} account(s) of people and of root: {', '.join(p['name'] for p in people[:30])}." + (f" Administrators: {admins}." if admins else ""))

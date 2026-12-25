@@ -429,7 +429,10 @@ to survive another examiner checking it. These are invariants, each with a test:
 - Only forms that ask: a test lists each of Apple's programs and the words it is called with. Many of them also change things. No `launchctl`, no `defaults`, no `spctl --assess` (it may ask Apple over the network), and never the account files in `/var/db/dslocal`, which hold password hashes.
 - macOS has no `timeout`: `waits` lets perl set an alarm and become the program. Put it at the program itself, never around a shell function.
 - The program of a process comes from `lsof`, never from its name, which it can choose. Of the unified log only entries count whose `processImagePath` is on Apple's sealed volume (`_APPLE`).
-- A signature is read and not checked. "Apple Mac OS Application Signing" is the App Store's and not Apple's own.
+- "Signed by Apple" needs `codesign --verify` with `anchor apple`: a name in a certificate proves nothing, because anybody can make one. "Apple Mac OS Application Signing" is the App Store's and not Apple's own.
+- A path is judged by `real()`: `/System/Volumes/Data` is the volume that everybody writes to. Never match `/System/` by hand.
+- What an account can prepare is opened by `take` only: once, following no link, no pipe, no second name, with a budget for each home. Every cap says what it left out (`first`).
+- Apple's `base64` writes one line, however long, and the reader cuts long lines. `coded` folds it.
 - What macOS refuses (full disk access) is said and never worked around. AFA never switches on Remote Login or full disk access.
 - `tests/live_macos.py` runs on GitHub's Macs, where a clean one has to stay quiet. A new lead needs that and its everyday twin.
 

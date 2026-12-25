@@ -834,7 +834,7 @@ Built for v3.6, macOS, and what comes from devices:
 - **[Our own collector for Macs](#macs-one-script-that-needs-nothing-installed)**, over SSH or on the Mac itself, on the page, in Investigate and as `afa collect-macos`.
 - **Pages for the customer's staff** on Macs and on storage systems, beside those on VPN gateways and firewalls. AFA does not collect from such devices: it takes their exports.
 
-Built for v3.4 and v3.5, Linux, Macs and VMware:
+Built for v3.4 and v3.5, Linux and VMware servers:
 
 - **vCenter Server through its own interface**, with an account that may only read and a certificate that is confirmed once.
 - **A virtual machine's memory** from a snapshot that the customer makes: recorded by path, size and hash under Add evidence, marked as sensitive, never read by AFA. A `.vmem` file that is only vSAN's pointer is refused.

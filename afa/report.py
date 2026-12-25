@@ -145,7 +145,12 @@ def render_targets_section(r: dict | None) -> str:
     more = f'<p class="sub">{r["count"] - 60} more are not shown here; afa targets writes them all.</p>' if r["count"] > 60 else ""
     away = f'<p class="sub">Outside the network, so not targets: {esc(", ".join(o["address"] for o in r["outside"][:40]))}{" and more" if len(r["outside"]) > 40 else ""}</p>' if r["outside"] else ""
     bad = f'<p class="sub">Written names that are no valid machine name, left out: {esc(", ".join(u["written"] for u in r["unusable"][:20]))}{" and more" if len(r["unusable"]) > 20 else ""}</p>' if r["unusable"] else ""
-    return (f'<section class="attack-wrap"><div class="attack-head"><h2>Hosts to collect next</h2><span class="attack-meta">{r["count"]} named in the records, without a package</span></div>'
+    ssh = "".join(f'<div class="tc"><span class="tn">{esc(t["target"])}</span><span class="ta">{esc(t["why"][0].upper() + t["why"][1:])}. {esc(t["records"][0]["text"])}<br>{"<br>".join(esc(x["evidence"]) for x in t["records"][:3])}</span></div>' for t in (r.get("servers") or [])[:60])
+    rows += f'</div><p class="sub">Servers that were reached over SSH only:</p><div class="prov">{ssh}' if ssh else ""
+    if far := r.get("servers_far"):
+        rows += f'</div><p class="sub">Reached over SSH, and perhaps outside the network: {esc(", ".join(t["target"] for t in far[:40]))}</p><div class="prov">'
+    also = f' and {len(r["servers"])} server(s) reached over SSH' if r.get("servers") else ""
+    return (f'<section class="attack-wrap"><div class="attack-head"><h2>Hosts to collect next</h2><span class="attack-meta">{r["count"]} named in the records{also}, without a package</span></div>'
             f'<div class="prov">{rows}</div>{more}<p class="sub">{esc(r["quiet"])} {esc(r["note"])}</p>{away}{bad}<p class="sub">What this cannot show: {esc(" ".join(r["limits"]))}</p></section>')
 
 
@@ -159,6 +164,13 @@ def render_targets_terminal(r: dict, top: int = 25) -> str:
             out += ([""] if n > 1 else []) + [t["why"][0].upper() + t["why"][1:] + ":"]
         out.append(f"  {n}. {t['target']}" + (f" ({', '.join(t['addresses'])})" if t["addresses"] and not t["is_address"] else "") + f"  ·  {t['count']} record(s), named by {', '.join(t['named_by'])}")
         out += [f"       {x['text']}  {x['evidence']}" for x in t["records"][:2]]
+    if r.get("servers"):
+        out += ["", "SERVERS REACHED OVER SSH ONLY (collect them with collect-linux, or on the page Linux and VMware servers)"]
+        for t in r["servers"][:top]:
+            out += [f"  {t['target']}  ·  {t['count']} record(s), named by {', '.join(t['named_by'])}. {t['why'][0].upper() + t['why'][1:]}", *(f"       {x['text']}  {x['evidence']}" for x in t["records"][:2])]
+        out += [f"  and {len(r['servers']) - top} more"] if len(r["servers"]) > top else []
+    if r.get("servers_far"):
+        out += ["", "REACHED OVER SSH, AND PERHAPS OUTSIDE THE NETWORK (in no list: whoever collects there types a password)", "  " + ", ".join(t["target"] for t in r["servers_far"][:top])]
     if r["count"] > top:
         out.append(f"  {r['count'] - top} more, later in the order (--top, or --out for all of them)")
     if r["outside"]:
@@ -626,6 +638,11 @@ def _esxi_html(v: dict | None, title: str = "ESXi hosts") -> str:
         out += (f'<p><b>{esc(head)}</b></p><ul class="corr">' + "".join(f"<li>{esc(x)}</li>" for x in rest) + "</ul>"
                 + (f'<details><summary>Commands that change or list something</summary><ul class="corr">{acts}</ul></details>' if acts else "")
                 + '<ul class="corr">' + "".join(f'<li>{esc(f["name"])}: {f["used"]:,} of {f["lines"]:,} lines used <span class="cprov">SHA-256 {esc(f["sha256"])}</span></li>' for f in h["files"]) + "</ul>")
+    steps = v.get("steps") or {"items": []}
+    ways = "".join(f'<li>{esc(x["text"])}<span class="cprov">{esc("; ".join(x["evidence"]))}</span></li>' for x in steps["items"][:60])
+    if steps.get("note"):
+        ways += f'<li>{steps["count"] - 60} more: the page Linux hosts lists them.</li>' if steps["count"] > 60 else ""
+        out = f'<p><b>Logins between the hosts of this case</b></p><ul class="corr">{ways}</ul><p class="sub">{esc(steps["note"])}</p>' + out
     return f'<h2>{title}</h2><p class="sub">{esc(" ".join(v["limits"]))}</p>{out}'
 
 

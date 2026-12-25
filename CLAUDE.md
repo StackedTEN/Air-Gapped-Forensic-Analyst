@@ -147,6 +147,7 @@ becomes what gets hunted on every host.
 - A target is a machine the records name that has no package. It is a place to look: **never a pivot**, never part of the path, no technique, no effect on any confidence.
 - Fixed order, never a score: reached from a compromised host or by the path's account, then came to a compromised host, then asked DNS for an indicator's domain, then the rest. Each target carries its records.
 - Names in logon records are typed by whoever connects, and the collector signs in where the list points. Only a name that `_NAME` accepts, or an address, is ever written to `targets.txt`. The rest is shown under `unusable`.
+- A machine that only SSH names (`ssh_to`, port 22) goes into `servers`, never into `items` or `targets.txt`: the loop would knock there with WinRM. The exclusions hold for both lists. `ssh_to` gives a program and a machine and never the line, because PuTTY and WinSCP take a password in it.
 - An address gets a name only when a record gives both, and only when all records agree. A machine that calls itself a host of the case from an address that host does not have stays a target.
 - **DHCP and DNS server logs (`afa/nameservers.py`)** carry no zone. A time counts only when the collected zone and at least one file's last write agree (`_confirm`, which also settles day and month); otherwise nothing is joined.
   A lease names a machine only for the moment of a record, and the name was sent by the client: it goes through the same rules as a name in a logon. More than `MANY` clients of one name are an ordinary site, said and not listed. The collector never turns DNS logging on.
@@ -365,6 +366,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 - One POSIX script that only reads and writes one stream to its output, nothing on the host. It attaches to no process, and reads memory only as the next lines say. A test lists every command it can run and every place a redirection leads to: a new command goes there with a thought.
 - **The memory checks** (`afa/linuxmem.py`) are off unless the third word is `maps` or `code`. `/proc/<pid>/mem` is opened in two places only: the first 4 bytes of executable memory without a file, and pages of a file's code that can be executed and not written and that `pagemap` calls the program's own copy. Never add a third. What the kernel calls a heap or a stack, what lies against it, and everything in a program that may execute its stack is data and is left alone (`all`, `part`). Hold the mapping against the list again after a read. Only places, sizes and one word leave the host; a test reads every line of the section.
 - **What comes from the host goes out by `printf '%s'`, never by `echo`:** dash turns the `\012` of a mapped name into a line break, and a name forged a login that way. A check that failed (`unread`, `late`, `limit`, `data`) is a line of its own and is said with the program's name; it never ends as "nothing changed".
+- **`collector/afa-capture-linux.sh`** takes a memory image with the operator's own tool, on the host itself, before the collector runs. It downloads, bundles and builds nothing. The tool is held open, hashed, started through that same open file, and hashed again: a file that was changed in place is said, because it cannot be prevented. A place that cannot be told counts as the host's own disk and needs `on-host-disk`; one in memory is always refused. A refusal by the kernel is written down and never worked around. The image is in no stream: only its place, size and hash are. Never test it with a real tool.
 - **Of the audit log and the messages log only picked lines leave the host** (`picks`), each behind its number: the rest holds what other programs say and what was typed at a terminal. A new record type goes into `picks` and `afa/linuxaudit.py` together. Of a container's settings only single fields leave (`field`), never the file: it holds passwords.
 - **The check of packages** (`packages`) is off unless the fourth word asks for it: reading every program can wipe the times of last use. `rpm` with SQLite or Berkeley DB writes into its folder when it is asked, so it is never started there.
 - sudo and the account tools write to `auth.log` and to the audit log. A row marked `twin` counts only when there is no `auth.log`, `secure` or journal.
@@ -381,7 +383,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 - **Leads and facts only.** A program whose file was replaced is a count, because every update does that. Lists are called different only when both were read.
 - Everything it shows of a command goes through `linux._show`.
 
-### Servers at the press of a button (`afa/serverruns.py`, the page "Linux and ESXi servers", the fields in Investigate)
+### Servers at the press of a button (`afa/serverruns.py`, the page "Linux and VMware servers", the fields in Investigate)
 
 - **What may be contacted:** what a person named, and with "go on by itself" what `servers.onward()` gives, inside the scope only. `Fence.why_not()` holds every server against the exclusions by name, by address, and by the name that the operator's ssh settings give it, right before it is contacted. "Cannot be told" counts as excluded. Never lead back to the workstation: AFA's own login is in every log (`_mine`).
 - `servers.onward()` starts only from accounts that did something telling, or were guessed. An administrator's ssh commands lead nowhere. A test has both.
@@ -393,7 +395,9 @@ to survive another examiner checking it. These are invariants, each with a test:
 
 - A case can be made of servers alone (`opening.BASES`). Then there is no root cause, no attack path and no confidence, and the pages say so. Any new page has to work without a Windows host: `test_every_page_is_in_the_menu_and_opens_from_it[servers]`.
 - `Records` is searched whole and shown masked. An indicator comes only from what stood out, and only from a command **as it is shown** (`named_in(_show(...))`), so that no secret becomes one. Sites that everybody uses are left out.
-- Their clocks were not measured: they are on the timeline and never on the attack path.
+- `bothends.py` holds a login with a Linux server at one end against the other end's records: `both ends` only when the way out lies from two minutes before the login to ten seconds after it, names no other account and no other domain, and was not used for another login; else `named` or `one end`. The account of a command is compared and never shown. It is a fact beside the path and never a pivot, because a server has no time from which it was compromised. An address that two hosts had says nothing.
+- **A server's own pages** (`v_...` in `static/index.html`, `SERVERVIEW`, the address `#server/<name>/<page>`) show parts of what the campaign holds already (`serverParts`), and ask the console for nothing. An empty part says why it is empty, and never that the server is clean. A new part goes into `serverParts`, so that the page of all servers has it too.
+- A Linux server's clock is measured over SSH: `overssh._with_clock` writes it behind the host's stream, and only a whole last line right after `Z` counts (`linuxlive.clock_of`). `linux._corrected` takes it out of every time once. A new time in the reader has to go through it. An ESXi host's clock is not measured. Servers are on the timeline and never on the attack path.
 
 ### AFA's own ESXi collector (`collector/afa-collect-esxi.sh`, `afa/esxilive.py`)
 
@@ -425,6 +429,19 @@ to survive another examiner checking it. These are invariants, each with a test:
 - **Leads only, no technique**, and a sign-in is never a pivot. Many stopped machines means five different ones, by one account, within an hour.
 - A time without a zone joins nothing. The names of rejected sign-ins are not kept.
 - What could not be read, and an export without types, is named. A server with no readable file is never quiet.
+
+### Collecting from vCenter (`afa/vcapi.py`, `afa collect-vcenter`)
+
+- `CALLS` is all that is ever sent, and `call()` refuses the rest. Each reads, or makes and ends something of this session. A new call needs its page in Broadcom's reference and a thought: the test lists what a name may not hold.
+- **The certificate is confirmed by a person and pinned.** The first look at it sends nothing. The password goes only over a connection that shows that very certificate. A changed one is refused; never add a switch for that.
+- **The password** is typed at the terminal and is in no file, log, page or error text. A terminal that cannot hide it is refused. No proxy is used, and no redirect followed.
+- Nothing of what the server says about a refused sign-in is quoted: it may repeat the password. No other part quotes the login's words either.
+- **The server may be the attacker's.** Every answer has a limit in bytes and in seconds, a list that brings nothing new ends, and an odd answer costs that server only. What came before a break is kept and said.
+- `disableFullMessage` has to be sent as false: a real vCenter leaves the texts away otherwise, and `vcsim` does not show that.
+- The typed names of refused sign-ins are dropped **here**, before the file is written, and session keys never enter it.
+- The clock is measured, and `vcenter.read` takes it out once, of that file only. A part that was refused (`missingSet` too), a limit and a stop are said.
+- Each server has a folder of its own in a run, because `vcenter.load` takes one folder as one server. It makes no case by itself (`ALONE`).
+- **No real vCenter Server was ever collected**: say so until the owner reports a run. `vcsim` in the workflow is a simulator.
 
 ### The live memory tier (`collector/AfaLiveMemory.ps1`, `afa/livemem.py`)
 
@@ -532,6 +549,7 @@ Pipeline: **COLLECT → PACKAGE → ANALYZE**.
 
 ```
 collector/Invoke-AfaCollect.ps1   read-only live triage collector (Windows, PowerShell)
+collector/afa-capture-linux.sh    a memory image of a Linux host by the operator's own tool, then the collection
 collector/afa-collect-linux.sh, collector/afa-collect-esxi.sh   the same for Linux and ESXi, sent over SSH
 collector/Invoke-AfaConsoleRun.ps1 runs it for the console's button, in a window of its own
                                   → writes a collection package (artifacts + manifest)
@@ -588,6 +606,7 @@ afa/memory.py     an existing Volatility 3 run (malfind, ldrmodules, netscan, ps
 afa/journal.py    the change journal our collector saved (or a Velociraptor collection's, with $MFT): renames, deletions, paths, reach
 afa/vpn.py        VPN logs of five vendors: sessions, inside addresses, rejected logins, the 4624s behind them; leads
 afa/esxi.py       ESXi host logs: logins, commands (secrets left out), servers stopped; one finding rule, leads
+afa/vcapi.py      vCenter Server through its own interface: the calls, the certificate, the file
 afa/vcenter.py    vCenter Server: sign-in log and event export; leads only
 afa/linux.py      Linux hosts from our own script or UAC: logins, commands, cron, units, keys, accounts; leads only
 afa/overssh.py    the `ssh` run of our own script: the fixed options, the one command, what comes back
@@ -596,6 +615,7 @@ afa/serverruns.py servers over SSH for the console: the fence, one after the oth
 afa/esxilive.py   our own ESXi script's stream read back: the host's lists, and its logs as one archive; leads only
 afa/linuxlive.py  our own script's stream read back: processes, connections, modules, SUID programs; leads only
 afa/linuxmem.py   the memory checks for Linux: code without a file, changed code, what is not judged; leads only
+afa/bothends.py   logins with a Linux server at one end, held against the other end's records; never a pivot
 afa/linuxaudit.py the Linux audit log: logins, programs that ran, watching switched off; leads only
 afa/linuxhost.py  who is logged in, containers by name and their rights, changed programs of packages; leads and facts
 afa/further.py    which hosts to collect once more, because their logs were read only from after the attack there
@@ -638,7 +658,7 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_linux_collector.py: our own Linux script and its reader; test_linux_memory.py: the memory checks for Linux; test_linux_sources.py: the audit log, the messages log, sessions, containers and packages of a Linux host; test_overssh.py: the same over a real SSH server; test_servers.py: servers in a case, alone and beside Windows; test_serverruns.py: the page for servers, its fence and its trail; test_esxi_collector.py: our own ESXi script; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs; test_capture.py: capturing memory; test_vcenter.py: vCenter Server; test_start_page.py: starting without a command, who may press; test_runs_and_answerer.py: what runs, stopping it, who answers; test_collecting_more.py: several hosts, every choice, a memory image, Stop; test_add_evidence.py: evidence into an open case; test_engage_pages.py: the engagement and the reports from the pages, a whole case with the mouse; test_usb_kit.py: the USB drive; test_joined.py: several collections of one host; test_further.py: which hosts are collected once more; test_engagement.py: scope, plan, requests, runbooks, documents; test_casebook.py: findings, reviews, advice, block list, report)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_linux_collector.py: our own Linux script and its reader; test_linux_memory.py: the memory checks for Linux; test_linux_clock.py: a Linux server's clock; test_both_ends.py: logins that both ends recorded; test_linux_capture.py: a memory image of a Linux host; test_linux_sources.py: the audit log, the messages log, sessions, containers and packages of a Linux host; test_overssh.py: the same over a real SSH server; test_servers.py: servers in a case, alone and beside Windows; test_serverruns.py: the page for servers, its fence and its trail; test_esxi_collector.py: our own ESXi script; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs; test_capture.py: capturing memory; test_vcenter.py: vCenter Server; test_vcapi.py: collecting from it, against a made-up server and vcsim; test_start_page.py: starting without a command, who may press; test_runs_and_answerer.py: what runs, stopping it, who answers; test_collecting_more.py: several hosts, every choice, a memory image, Stop; test_add_evidence.py: evidence into an open case; test_engage_pages.py: the engagement and the reports from the pages, a whole case with the mouse; test_usb_kit.py: the USB drive; test_joined.py: several collections of one host; test_further.py: which hosts are collected once more; test_engagement.py: scope, plan, requests, runbooks, documents; test_casebook.py: findings, reviews, advice, block list, report)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -677,7 +697,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
 multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `checks` · `stack` · `targets` · `hunt` (one host too) · `gui --packages`. The
-evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. The change journal (the package's own, or a Velociraptor collection): `journal`. VPN logs: `vpn`. ESXi host logs: `esxi`. Linux hosts: `linux`, and `collect-linux` and `collect-esxi` over SSH. vCenter Server: `vcenter`. The engagement: `engage` and its own commands.
+evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. The change journal (the package's own, or a Velociraptor collection): `journal`. VPN logs: `vpn`. ESXi host logs: `esxi`. Linux hosts: `linux`, and `collect-linux` and `collect-esxi` over SSH. vCenter Server: `vcenter`, and `collect-vcenter`. The engagement: `engage` and its own commands.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
 run `--mode offline` (default) or `--mode local`, and refuse cloud. `gui` binds `127.0.0.1:8420` by default.
@@ -711,7 +731,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **2701 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
+Current status: **3022 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and
@@ -765,6 +785,7 @@ normalizer, add the test that proves it finds the real artifact **and** stays qu
 - **The console starts a collection only at the push of its button** (owner's decision, 2026-12-23). `gate.py` and `collecting.py` say what guards it, and every guard has a test: the request comes from the loopback address to a loopback name, with the token of this start; the machine and the case ID come from the package through `memory_line.py` and never from the request, and what else can be chosen is a number or a switch that `chosen()` checks; the engagement's exclusions are read again at each press; one run at a time; the machine that answers has to carry the name that was asked for. Values go to `Invoke-AfaConsoleRun.ps1` in a file and are splatted, so never build a command line from them. The password stays in the collector's window. Windows PowerShell is started without the caller's `PSModulePath`: from PowerShell 7 it would fail to load its own modules. Everything else the console will start (plan, v3.2 to v3.6) goes through the same guards in one module. No page has a field for a password, and no page ends in a line to copy.
 - **What is open is one `View`** (`gui.py`) and it never changes: opening or adding something makes a new one. The page sends `X-AFA-Opened` with every question, and `_view()` gives no answer to a page of what was open before. A new route takes its view from `_view`, `_need_case` or `_press`, never from anywhere else.
 - **Every request that starts, writes, opens or lists goes through `gate.py`** (`_press`). `tests/test_start_page.py` takes the POST routes from the app and tries each without the token, from another origin, name and computer, and under `--view-only`. What takes longer than a click goes through `work.py`.
+- **A machine's memory (`image` in `adding.py`)** is looked at by name and size only, hashed into the register with `SECRET` in its note, and never opened, copied or put into the case.
 - **Adding evidence (`adding.py`) goes in one order:** register, check, read, then `sources.json`. `sources.json` is written only from what is open and only when it still names the same (`_still`), because it is written whole. What cannot be used stays in the register, does not settle its request and changes nothing. A host that drops out on the way stops the addition.
 - **A web report is measured, not only written.** `tests/test_report_layout.py` opens each one in a browser on a laptop and a phone and fails on text that is squeezed or runs out of its box. In a row, the record stands under the text and never beside it. Look at a new or changed report before you merge it.
 - **Results are written by `results.py`** for the page and the command alike. Nothing is replaced without `replace`, and all files of one result move or none. A result is shown with `Content-Security-Policy: sandbox`, never with the console's rights.

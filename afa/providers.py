@@ -847,6 +847,8 @@ def _say_targets(r: dict) -> str:
         out.insert(0, f"{r['count']} machine(s) are named in the records and have no package. Collect them in this order:")
     if r["count"] > 15:
         out.append(f"Not shown here: {r['count'] - 15} more, later in the order.")
+    if r.get("servers"):
+        out.append("Reached over SSH only, so most likely Linux servers: " + ", ".join(f"{t['target']} ({t['records'][0]['evidence']})" for t in r["servers"][:10]) + (" and more." if len(r["servers"]) > 10 else "."))
     if r["outside"]:
         out.append("Addresses outside the network, not targets: " + ", ".join(o["address"] for o in r["outside"][:10]) + (" and more." if len(r["outside"]) > 10 else "."))
     if r["unusable"]:
@@ -1236,6 +1238,9 @@ class CaseOfflinePlanner:
             elif c.name in ("case_esxi", "case_linux", "case_vcenter"):
                 from . import esxi, linux, vcenter
                 said = {"case_esxi": esxi, "case_linux": linux, "case_vcenter": vcenter}[c.name].lines
+                if (r.get("steps") or {}).get("note"):
+                    ways = r["steps"]["items"]
+                    parts.append("Logins between the hosts of this case: " + " ".join(f"{x['text']} [{'; '.join(x['evidence'])}]" for x in ways[:20]) + (f" {r['steps']['count'] - 20} more are on the page Linux hosts." if r["steps"]["count"] > 20 else "") + f" {r['steps']['note']}")
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]

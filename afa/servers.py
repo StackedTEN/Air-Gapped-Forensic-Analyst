@@ -7,7 +7,7 @@ Three things a case needs of every host, whatever system it runs:
   to be on the clock  its dated leads, logins and changes stand in the case's timeline.
   to lead on          an address or a file that stands out there is looked for on all the others.
 
-A server's clock was not measured, so its rows say so, and nothing here moves the attack path or the root cause. A command
+The clock of a Linux server is measured when AFA collects it over SSH, and its times are corrected (afa/linux.py). Nothing here moves the attack path or the root cause. A command
 is searched whole and shown without what may be a secret (linux._show, esxi._safe).
 """
 
@@ -181,6 +181,7 @@ def timeline(campaign: dict) -> list[dict]:
             row(x["first"], f"{x['user'] or 'an account not named'} logged in by {x['how']} from {x['ip'] or 'an address not recorded'}" + (f", the first of {x['count']} times" if x["count"] > 1 else ""), x["source"], "login")
         # what stands out goes first when it is too much
         own.sort(key=lambda r: {"finding": 0, "lead": 1, "command": 2, "account": 3}.get(r["process"], 4))
+        h["timeline_cut"] = max(0, len(own) - SHOWN)
         out += own[:SHOWN]
     return out
 
@@ -213,7 +214,7 @@ def join(campaign: dict, looks: dict[str, Records], seeds: list[dict]) -> None:
                 first = min((x["when"] for x in hits if _dated(x["when"])), key=timeutil.key, default="")
                 found.append({"value": s["value"], "type": s["type"], "from": s["origins"], "hits": len(hits), "first": first, "what": hits[0]["what"], "source": hits[0]["artifact"]})
         after = sum(x.get("after_compromise") or 0 for x in h["logins"])
-        out.append({"host": h["as"], "system": SYSTEMS[system][0], "page": SYSTEMS[system][1], "findings": len(h["findings"]), "leads": len(h["leads"]), "indicators": found[:50], "after_compromise": after,
+        out.append({"host": h["as"], "system": SYSTEMS[system][0], "page": SYSTEMS[system][1], "findings": len(h["findings"]), "leads": len(h["leads"]), "clock_measured": bool((h.get("clock") or {}).get("measured")), "indicators": found[:50], "indicators_cut": max(0, len(found) - 50), "after_compromise": after,
                     "first": next((x["statement"] for x in (*h["findings"], *h["leads"])), ""), "reached": bool(found or after or h["findings"])})
     campaign["servers"] = sorted(out, key=lambda x: (not x["reached"], -x["findings"], -x["leads"], x["host"]))
     if not campaign["hosts"]:
@@ -222,4 +223,4 @@ def join(campaign: dict, looks: dict[str, Records], seeds: list[dict]) -> None:
         many = lambda n, w: f"{n or 'no'} {w}{'' if n == 1 else 's'}"           # noqa: E731
         campaign["root_cause"] = (f"This case has {many(len(out), 'server')} and no Windows host. AFA works out a root cause and an attack path from Windows records only. "
                                   f"What the servers recorded gives {many(findings, 'finding')} and {many(leads, 'lead')}, and the timeline has the dated ones in their order.")
-        campaign["notes"] = [n for n in campaign["notes"] if not n.startswith("No host clock offsets")] + ["The clocks of these servers were not measured, so the order between two of them can be off by their clock error."]
+        campaign["notes"] = [n for n in campaign["notes"] if not n.startswith("No host clock offsets")] + ([f"The clock of {', '.join(lost[:10])} was not measured, so its place in the order can be off by its clock error."] if (lost := [x["host"] for x in campaign["servers"] if not x["clock_measured"]]) else [])

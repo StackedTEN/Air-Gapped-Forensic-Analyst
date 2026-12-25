@@ -236,7 +236,7 @@ class View:
             return every
         from .engagement import scope           # read again each time: what must not be touched can change
         r, first = results.targets_of(self.case, scope(folder), domains)
-        return {**every, "items": r["items"], "count": r["count"], "left_out": r.get("left_out", []), "first": first}
+        return {**every, "items": r["items"], "count": r["count"], "servers": r["servers"], "servers_far": r["servers_far"], "left_out": r.get("left_out", []), "first": first}
 
     def findings(self) -> dict:
         # read again each time: a review can be added while the console is open
@@ -451,7 +451,7 @@ def create_app(source: dict | None = None):
         def do(say):
             got = adding.add(view.source["engagement"], view.spec, kind, body.get("paths"), {**opts, "part": body.get("part") is True, "by": person["name"]}, say, sorted(view.case.evidence) if view.mode == "case" else ())
             if got.get("only_recorded"):
-                return {"entries": got["entries"], "recorded": got["recorded"], "only_recorded": True}
+                return {"entries": got["entries"], "recorded": got["recorded"], "only_recorded": True, **({"next": got["next"]} if got.get("next") else {})}
             _show(got)
             return {"entries": got["entries"], "recorded": got["recorded"], "open": bool(got.get("case"))}
         return _begin("Adding evidence", do)
@@ -799,7 +799,7 @@ def create_app(source: dict | None = None):
                                        [x for t in view.targets()["items"] for x in (t["target"], *t["addresses"])] if view.mode == "case" and body.get("list_is_scope") is True else ())
             if want["start"] == "case" and not want["case_id"]:
                 want["case_id"] = str(view.case.campaign["case_id"] or "")
-            return inv.start(want, person["name"], sorted(view.case.every_package()) if want["start"] == "case" else [], {k: list(view.spec.get(k) or []) for k in ("linux", "esxi")} if want["start"] == "case" else None)
+            return inv.start(want, person["name"], sorted(view.case.every_package()) if want["start"] == "case" else [], {k: list(view.spec.get(k) or []) for k in ("linux", "esxi", "vcenter")} if want["start"] == "case" else None)
         except collecting.Refused as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
 
@@ -858,7 +858,7 @@ def create_app(source: dict | None = None):
     def complete_(request: Request):
         from .complete import judge
         view = _need_case(request)
-        mine = [h.get("collection") for k in ("linux", "esxi") for h in (view.case.campaign.get(k) or {}).get("hosts") or []]
+        mine = [h.get("collection") for k in ("linux", "esxi", "vcenter") for h in (view.case.campaign.get(k) or {}).get("hosts") or []]
         return judge(view.case, inv.record_for(view.case.every_package()), inv.servers_for(mine))
 
     @app.get("/api/collect")

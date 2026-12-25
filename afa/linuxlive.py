@@ -22,7 +22,7 @@ from collections import defaultdict
 from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 
-from . import linuxhost, linuxmem
+from . import linuxhost, linuxmem, timeutil
 from .findings import item
 
 MAGIC = b"AFA-LINUX 1 "
@@ -92,6 +92,8 @@ def sections_of(f, notes: list[str]):
             name = ""
         elif m := re.fullmatch(rb"Z ([0-9]{1,9})", line):
             ended = int(m[1]) == seen and not name
+        elif line[:2] == b"W " and ended:                # written by AFA on the workstation, behind the host's last line. See clock_of
+            pass
         elif line:
             odd += 1
     if long:
@@ -100,6 +102,17 @@ def sections_of(f, notes: list[str]):
         notes.append(f"{odd:,} line(s) of the collection are in no form that is read here.")
     if not ended:
         notes.append("The collection ends before its last line, so it was cut off or changed. What is missing after that is not known.")
+
+
+def clock_of(path) -> dict:
+    """How far the host's clock was from the workstation's, when AFA collected it over SSH: {measured, offset, tolerance, at}. It is the file's last line, and nothing else counts."""
+    try:
+        with Path(path).open("rb") as f:
+            f.seek(max(0, Path(path).stat().st_size - 200))
+            m = re.search(rb"\nZ [0-9]{1,9}\r?\nW clock (-?[0-9]{1,10}) ([0-9]{1,3}) (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\n$", f.read())
+    except OSError:
+        m = None
+    return {"measured": True, "offset": int(m[1]), "tolerance": int(m[2]), "at": m[3].decode()} if m else {"measured": False, "offset": 0, "tolerance": 0, "at": ""}
 
 
 def _rows(text: str) -> list[str]:
@@ -166,23 +179,25 @@ def _own(procs: list[dict], me: int) -> set[int]:
     return own
 
 
-def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
-    """`given`: the live sections by name, each (state, detail, bytes). `show` prints a command without what may be a secret (linux._show)."""
+def read(given: dict[str, tuple[str, str, bytes]], show, ahead: int = 0) -> dict:
+    """`given`: the live sections by name, each (state, detail, bytes). `ahead`: by how many seconds the host's times are corrected. `show` prints a command without what may be a secret (linux._show)."""
     text = {k: v[2].decode("utf-8", "replace") for k, v in given.items()}
     about = dict(x.partition(" ")[::2] for x in _rows(text.get("host", "")))
     num = lambda k: int(v) if (v := about.get(k, "").split(".")[0].split(" ")[0]) and _number(v) else 0     # noqa: E731
     procs = _processes(text.get("processes", ""))
     own = _own(procs, num("self"))
     procs = [p for p in procs if p["pid"] not in own]
-    begun = num("now") - num("uptime") if num("now") and num("uptime") else 0
+    begun = num("now") - num("uptime") - ahead if num("now") and num("uptime") else 0
     from .linux import _epoch
     for p in procs:
         p["started"] = _epoch(begun + p["ticks"] // (num("ticks") or 100)) if begun and p["ticks"] else ""
     leads, facts, notes, records, points = [], [], [], [], []
-    at = _plain(about.get("at", ""), 40)
+    at = timeutil.shift(v, -ahead) if ahead and timeutil.parse(v := _plain(about.get("at", ""), 40)) else _plain(about.get("at", ""), 40)
     from . import servers
 
     known = linuxhost.containers(text.get("containers", ""), _plain)
+    for c in known.values():
+        c["started"] = timeutil.shift(c["started"], -ahead)
     for p in procs:
         p["box"] = _plain(linuxhost.called(p["box"], known), 200)
 
@@ -261,13 +276,16 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     from .linux import _wtmp
     here, more = linuxhost.sessions(given, _plain, lambda data, notes: _wtmp(data, "/run/utmp", False, notes)) if "sessions" in given else ([], [])          # an older collection has none
     notes += more
-    here = [{**x, "since": _epoch(x["since"]) if isinstance(x["since"], int) else x["since"]} for x in here]
+    here = [{**x, "since": _epoch(x["since"] - ahead) if isinstance(x["since"], int) else timeutil.shift(x["since"], -ahead) if ahead and x["since"] else x["since"]} for x in here]
     if here:
         facts.append("Logged in at that moment: " + "; ".join(f"{x['user']}{' on ' + x['where'] if x['where'] else ''}{' from ' + x['from'] if x['from'] else ''}{' since ' + x['since'] if x['since'] else ''}" for x in here[:30]) + (f" and {len(here) - 30} more" if len(here) > 30 else "") + ".")
         for x in here:
             servers.add(records, x["since"] or at, f"{x['user']} was logged in on {x['where'] or 'a place not named'} from {x['from'] or 'this host'}", "/run/utmp or systemd's sessions")
     elif "sessions" in given and not more:
         facts.append("No login session was recorded at that moment.")
+    if "capture" in given:
+        taken = linuxhost.capture(text["capture"], show, _plain)
+        facts, notes = [*taken[0], *facts], [*taken[1], *notes]
     held = linuxhost.packages(*(given["packages"][:2] if "packages" in given else ("", "")), text.get("packages", ""), show, _plain)
     leads, facts, notes = [*leads, *held[0]], [*facts, *held[1]], [*notes, *held[2]]
     memory = linuxmem.read(*(given["memory"][:2] if "memory" in given else ("", "")), text.get("memory", ""), procs, own, show, _plain)

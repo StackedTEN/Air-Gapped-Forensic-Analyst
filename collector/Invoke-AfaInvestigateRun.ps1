@@ -76,7 +76,7 @@ try {
     $list = Join-Path (Join-Path $folder 'servers') 'run.json'
     $give.Servers = @($(if (Test-Path -LiteralPath $list) { ([System.IO.File]::ReadAllText($list) | ConvertFrom-Json).servers } else { $j.servers.rows }) | ForEach-Object { "$($_.host)" })
     foreach ($s in 'linux', 'esxi') { $at = Join-Path (Join-Path $folder 'servers') $s; if (@(Get-ChildItem -LiteralPath $at -Filter '*.afa' -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*-not-finished.afa' }).Count) { $beside[$s] += $at } }
-    if ($j.start -eq 'servers' -and -not ($beside.linux.Count + $beside.esxi.Count)) { Set-State 'failed' 'No server could be collected, so there is nothing to begin with. The table says why.'; exit 1 }
+    if ($j.start -eq 'servers' -and -not ($beside.linux.Count + $beside.esxi.Count)) { Set-State 'failed' 'No Linux server or ESXi host could be collected, so there is nothing to begin with. The table says why.'; exit 1 }
     if (Test-Path -LiteralPath $stop) { Set-State 'failed' 'Stopped from the console, after the servers.'; exit 1 }
   }
   if ($beside.linux.Count) { $give.Linux = $beside.linux }

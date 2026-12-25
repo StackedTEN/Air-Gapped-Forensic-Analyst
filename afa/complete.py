@@ -110,8 +110,9 @@ def _reach(case, run: dict) -> tuple:
 def _named(case, run: dict) -> tuple:
     why = {str(r.get("host") or "").lower(): _plain(r.get("reason")) for k in ("left", "out_of_scope", "could_not_collect") for r in _rows(run.get(k))}
     t = find_targets(case)
-    open_ = [x for x in t["items"] if x["tier"] in (REACHED, CAME)]
-    rest = [x for x in t["items"] if x["tier"] not in (REACHED, CAME)]
+    every = [*t["items"], *t["servers"], *t["servers_far"]]
+    open_ = [x for x in every if x["tier"] in (REACHED, CAME)]
+    rest = [x for x in every if x["tier"] not in (REACHED, CAME)]
     more = [f"{len(rest)} more machine(s) are named without a sign that the attacker was there: {_some(x['target'] for x in rest)}."] if rest else []
     if not open_:
         return "yes", ["Every machine that the attacker reached, or came from, as far as the records name it, is in this case."] + more, []
@@ -125,11 +126,14 @@ def _answered(case, run: dict, servers: list[dict] = ()) -> tuple:
     # the newest answer of each server counts
     rows = {(r["system"], r["host"].lower()): r for s in servers for r in s["rows"]}
     lost = [f"{_plain(r['host'])}: {_plain(r['why']) or 'not collected'}." for r in rows.values() if r["state"] != "done" and not case.resolve_server(r["host"])]
+    lost += [f"{_plain(r['host'])}: {_plain(r['why'])}" for r in rows.values() if r["state"] == "done" and r["system"] == "vcenter" and r["why"]]
+    ways = {"vcenter" if r["system"] == "vcenter" else "ssh" for r in rows.values() if r["system"] == "vcenter" and r["why"] or r["state"] != "done" and not case.resolve_server(r["host"])}
     if lost:
         said, because, nxt = _answered(case, run) if run else ("no", [], [])
-        return "no", lost[:SHOWN] + ([f"And {len(lost) - SHOWN} more servers."] if len(lost) > SHOWN else []) + (because if said == "no" else []), [*(nxt if said == "no" else []), "A server that did not answer is not clean. Find out whether SSH works there with this account, and collect it again."]
+        return "no", lost[:SHOWN] + ([f"And {len(lost) - SHOWN} more servers."] if len(lost) > SHOWN else []) + (because if said == "no" else []), [*(nxt if said == "no" else []), *(["A server that did not answer is not clean. Find out whether SSH works there with this account, and collect it again."] if "ssh" in ways else []),
+                *(["Collect vCenter again with an account that has the role Read-only on the whole vCenter Server. This computer has to reach its port 443."] if "vcenter" in ways else [])]
     if not run and rows:
-        return "unsure", [f"Every Linux and ESXi server that was named was collected ({len(rows)}). Nobody looked at the rest of the network."], ["Run Investigate with a scope."]
+        return "unsure", [f"Every server that was named was collected ({len(rows)}). Nobody looked at the rest of the network."], ["Run Investigate with a scope."]
     if not run:
         return "unsure", ["No investigation has looked beyond the hosts of this case."], ["Run Investigate with a scope."]
     silent = [(str(r.get("host") or "?"), _plain(r.get("reason"))) for k in ("not_answering", "could_not_collect") for r in _rows(run.get(k))
@@ -169,14 +173,14 @@ def _searched(run: dict) -> tuple:
 
 def _clocks(c: dict) -> tuple:
     rows = c["clock"]["hosts"]
-    if servers := _servers(c):
-        return "unsure", [f"The clock of {_some(h['as'] for h in servers)} was not measured at collection, so the order of events against the other hosts can be off by its clock error."], ["Compare the server's time with a clock you trust, and write the difference into the case."]
+    if servers := [h for h in _servers(c) if not (h.get("clock") or {}).get("measured")]:
+        return "unsure", [f"The clock of {_some(h['as'] for h in servers)} was not measured at collection, so the order of events against the other hosts can be off by its clock error."], ["Collect a Linux server over SSH, from the page: then its clock is measured. Compare an ESXi host's time with a clock you trust, and write the difference into the case."]
     lost = [r["host"] for r in rows if not r.get("measured")]
-    if len(rows) < 2:
+    if len(rows) + len(_servers(c)) < 2:
         return "yes", ["One host, one clock."], []
     if lost:
         return "unsure", [f"The clock of {_some(lost)} was not measured at collection, so the order of events against the other hosts rests on clocks that may disagree."], ["Collect over the network, or with -TimeReference, so that the clock is measured."]
-    fixed = c["clock"]["corrected"]
+    fixed = [*c["clock"]["corrected"], *(h["as"] for h in _servers(c) if abs(h["clock"]["offset"]) > h["clock"]["tolerance"])]
     return "yes", ["Every host's clock was measured at collection." + (f" {_some(fixed)} was off, and its times are corrected." if fixed else "")], []
 
 

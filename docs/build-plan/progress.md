@@ -1,6 +1,29 @@
 # Progress
 
-Newest entry first. **Next for a scheduled run: v3.4, item 5** (the memory checks for Linux), then the rest of item 3 (`audit.log`, `/var/log/messages`, who is logged in, containers, changed files of packages), then what is left of item 8. The button, the page and Investigate for Linux and ESXi servers are built: do not build them again. v3.3 and everything before it is built. What needs the owner is in `owner-actions.md`.
+Newest entry first. **Next for a scheduled run: v3.6, macOS** (item 1; item 2 is done by Add evidence and the pages for the customer, so check it and say so). v3.5 and everything before it is built: do not build it again. What needs the owner is in `owner-actions.md`.
+
+## 2026-12-25: the rest for Linux, and vCenter (v3.4 and v3.5)
+
+- **Memory checks for Linux** (off unless asked for): code that runs without a file, and code that was changed after it was loaded. Nothing is attached to or stopped. Programs that compile code by themselves are named as "not judged".
+- **More of a Linux host is read:** the audit log, the messages log, who is logged in, containers by name, and, when asked for, programs that differ from their package.
+- **A memory image of a Linux host** by a tool that the operator brings, checked by its hash, on the host itself.
+- **A Linux server's clock is measured** and taken out of its times once.
+- **Logins that both ends recorded** are held against each other: both ends, named, or one end. They stand beside the attack path.
+- **From a Windows machine to a Linux server:** `ssh`, PuTTY, WinSCP and port 22 name servers for a list of their own, which goes to the page for servers with one press.
+- **vCenter Server through its own interface:** a fixed list of reading calls, a certificate that a person confirms once, a password that is typed in the window and kept nowhere. On the page, in Investigate, and as `afa collect-vcenter`.
+- **Each Linux server and ESXi host has a menu of its own**, with seven pages, like a Windows host.
+- **A machine's memory** from a snapshot is recorded by path, size and hash, marked as sensitive, and never read. vSAN's pointer files are refused.
+- **A page for the customer:** open SSH on an ESXi host for one hour, and close it again.
+- **Fresh reviews before each merge found 106 points.** Three would have mattered most: a file name on a host could forge a login in the stream, a vCenter server's error text could have carried the password into a log, and a real vCenter would have sent its events without their texts, which the simulator does not show.
+- **Tests:** 3022, with PowerShell and Chromium. The workflow runs the memory checks on three of GitHub's Linux machines, which have to stay quiet, and the vCenter collection against `vcsim`.
+
+Known limits:
+
+- **vCenter has met a made-up server and a simulator, ESXi a stand-in.** Neither has met a real one.
+- Global permissions of vCenter may be missing in the list of roles, and its appliance's sign-in log has to be brought as a file.
+- The memory checks see nothing in a program that a rootkit hides, and do not judge Java, .NET, browsers and other programs that compile code.
+- The check of packages does not run on Red Hat and its rebuilds: asking `rpm` there writes into its folder.
+- **The public demo was not rebuilt**, although pages changed: this session cannot reach that repository. See `owner-actions.md`.
 
 ## 2026-12-24, asked by the owner: Linux and ESXi servers from the console (v3.4 and v3.5)
 

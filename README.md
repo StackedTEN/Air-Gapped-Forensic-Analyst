@@ -15,12 +15,12 @@
 - **[Says what is still missing](#is-it-complete).** Eight fixed questions decide whether a timeline may be called complete.
 - **[Finds the root cause](#root-cause-analysis) and the [attack path](#cross-host-correlation-one-case-many-hosts)**, on one clock, with every step cited to its record.
 - **[Reads memory](#memory-the-live-tier-and-a-volatility-run-you-already-have)** for injected and changed code when you switch it on, and answers [whether LSASS was dumped](#was-lsass-dumped).
-- **[Collects from Linux and ESXi servers](#linux-and-esxi-servers-at-the-press-of-a-button)** over SSH, goes on by itself to the Linux servers they lead to, and reads them alone or beside the Windows machines.
-- **Reads what other systems recorded:** [VPN](#vpn-logs-who-was-behind-the-inside-address) and vCenter logs that you bring.
+- **[Collects from Linux and ESXi servers](#linux-and-esxi-servers-at-the-press-of-a-button)** over SSH, goes on by itself to the Linux servers they lead to, and reads them alone or beside the Windows machines. A [vCenter Server](#vcenter-server-through-its-own-interface) is read through its own interface.
+- **Reads what other systems recorded:** [VPN](#vpn-logs-who-was-behind-the-inside-address) logs and vCenter exports that you bring.
 - **[Carries the engagement](#the-engagement-from-the-first-call-to-the-report)** from the first call to the signed report, as Word and PDF.
 - **[Answers questions](#ask-questions-across-the-whole-case)** in plain words, by fixed rules or with a local model, always with the source shown.
 
-**Where it stops today.** It collects by itself from Windows machines, Linux servers and ESXi hosts. vCenter and VPN logs come from files that you bring. The root cause and the attack path are worked out from Windows records only: servers stand beside the path, with what they recorded on the same timeline. The ESXi part was tested against a stand-in and has not met a real host. It only reads: disconnecting a machine or blocking an address stays a person's decision. It has not yet run on a real network of several machines, so try it in a [lab](docs/lab-check.md) first.
+**Where it stops today.** It collects by itself from Windows machines, Linux servers, ESXi hosts and vCenter Servers. VPN logs come from files that you bring. The root cause and the attack path are worked out from Windows records only: servers stand beside the path, with what they recorded on the same timeline. The ESXi part was tested against a stand-in and the vCenter part against a simulator. Neither has met a real one. It only reads: disconnecting a machine or blocking an address stays a person's decision. It has not yet run on a real network of several machines, so try it in a [lab](docs/lab-check.md) first.
 
 ## Start
 
@@ -482,7 +482,7 @@ It reads Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. A logon t
 
 ### Linux and ESXi servers at the press of a button
 
-The page **Linux and ESXi servers** takes a list, such as `admin@web-01` or `root@esx-01`, and collects them over SSH with your own `ssh`, one after the other. It runs from a Windows or Linux computer. From a Mac it has not been tried.
+The page **Linux and VMware servers** takes a list, such as `admin@web-01` or `root@esx-01`, and collects them over SSH with your own `ssh`, one after the other. It runs from a Windows or Linux computer. From a Mac it has not been tried.
 
 - **Passwords stay with you.** `ssh` and `sudo` ask in a window of their own. AFA never sees them. A key file works too. An unknown server's key is shown and asked about, and a changed one ends the connection.
 - **It follows the trail.** With **Go on by itself to the Linux servers they lead to**, AFA looks at accounts that did something telling, or whose password was guessed. It collects the servers they went to by SSH and the machines they came from, until nothing new comes. Only inside the names and networks you allow. The rest is named with its reason.
@@ -495,6 +495,21 @@ The page **Linux and ESXi servers** takes a list, such as `admin@web-01` or `roo
 **Inside an investigation**, the same servers are fields on the page Investigate. They are collected first, while you are there to type. What stands out on them is then looked for on every Windows machine in scope, and what is found there is looked for on them, in every round. An investigation can also begin with the servers.
 
 A test does this for real on every change: five Linux distributions, each leading to the next, are collected from one typed name, and the ESXi stand-in with them. The same page runs from a Windows machine with Windows' own `ssh`.
+
+### vCenter Server through its own interface
+
+Name it on the page **Linux and VMware servers** or in **Investigate**, or run:
+
+```bash
+python -m afa.cli collect-vcenter reader@vsphere.local@vc-01 --out vc-01.json
+```
+
+- **An account that may only read is enough**: the role "Read-only" on the whole vCenter Server. AFA sends a short, fixed list of calls and changes nothing. Its own sign-in stands in vCenter's events.
+- **The certificate is confirmed like an SSH key.** The first time AFA shows its fingerprint and waits for your yes. From then on it takes only that one, and a changed one ends the run before a password is asked for.
+- **The password** is asked for in the window, goes to that server and is written nowhere.
+- **What comes back:** the events of the days you ask for, with sign-ins, who has which role, the ESXi hosts and the virtual machines, and how far vCenter's clock was off, which is taken out of every time. A part that vCenter refuses is named. Global permissions may be missing in the list of roles.
+
+It goes beside a case with Windows, Linux or ESXi hosts, and makes none by itself. It was tested against a simulator of vCenter and has not met a real one. More in the [field guide](docs/field-guides/v3.5-vcenter.md).
 
 ### Linux hosts: one script that needs nothing installed
 
@@ -516,6 +531,14 @@ From the running host AFA lists what stands out: a program that runs from memory
 
 - `maps` reads the kernel's list of what each program has loaded as code. It shows code without a file, code from memory or a temporary folder, and files whose code was changed after it was loaded. No memory is read.
 - `code` also compares changed code with its file and says where it differs: a jump to somewhere else, a breakpoint, or other code. And it says when a piece of memory without a file begins like a program. Nothing is stopped or changed, a program's data is not read, and only places, sizes and one word about each come back.
+
+A whole **memory image** needs a tool that you bring, such as [AVML](https://github.com/microsoft/avml), and is taken on the server itself:
+
+```bash
+sudo sh afa-capture-linux.sh /mnt/usb/avml <its SHA-256> /mnt/usb/web-01.lime > /mnt/usb/web-01.afa
+```
+
+AFA checks the tool's hash before and after, refuses a disk of the server unless you add `on-host-disk`, writes down the image's place, size and hash, and then collects the server. It brings no tool, builds no kernel module and does not read the image. This was tested with a harmless stand-in only.
 
 Java, .NET, Node, browsers and others make such code every day. AFA names them as not judged, never as clean. Everything else is a lead, because debuggers and monitoring tools change code too.
 
@@ -568,7 +591,7 @@ Or let it run by itself, from the page [Investigate](#investigate-one-machine-in
 
 Each round asks the hosts of the scope whether the case's indicators show on them (a light, read-only check that brings back only matching rows), collects the hosts that hit and the hosts the evidence names, and starts again. It stops when a round adds no host. No host outside the scope is contacted, and a host that did not answer is never called clean.
 
-`next/targets.txt` goes straight into the collector's `-ComputerName`. A target is a place to look, never a compromised host by itself. Read the list first: a machine that connects chooses the name it gives, so names that no machine can have are left out, and addresses outside the network are listed apart. The [field guide](docs/field-guides/v2.16.md) has the sources and their limits.
+`next/targets.txt` goes straight into the collector's `-ComputerName`. Servers that a Windows machine reached over SSH (OpenSSH, PuTTY, WinSCP or port 22) stand in a list of their own, and one press takes them to the page **Linux and VMware servers**. A target is a place to look, never a compromised host by itself. Read the list first: a machine that connects chooses the name it gives, so names that no machine can have are left out, and addresses outside the network are listed apart. The [field guide](docs/field-guides/v2.16.md) has the sources and their limits.
 
 ### Hunt without intel: timing, amounts and one-off commands
 
@@ -706,14 +729,16 @@ afa/memory.py     an existing Volatility 3 run, read offline beside a package
 afa/journal.py    a Velociraptor collection's change journal and $MFT, read beside a package
 afa/vpn.py        VPN logs, and the Windows logons that came from the addresses they gave out
 afa/esxi.py       ESXi host logs: logins, typed commands, servers stopped, and where the login came from
+afa/vcapi.py      vCenter Server collected through its own interface: a fixed list of reading calls, a confirmed certificate
 afa/vcenter.py    vCenter Server: sign-ins, servers stopped, rights changed, from its sign-in log and an event export
 afa/linux.py      Linux hosts, from our own script or UAC: logins, commands, what runs by itself, keys and accounts
 afa/servers.py    Linux and ESXi hosts as hosts of a case: searched, on the timeline, and where they lead
-afa/serverruns.py the page "Linux and ESXi servers": what may be contacted, one after the other, and on to the next
+afa/serverruns.py the page "Linux and VMware servers": what may be contacted, one after the other, and on to the next
 afa/overssh.py    runs our scripts on a Linux or ESXi host over SSH, with your own ssh
 afa/esxilive.py   what our own ESXi script brings: the host's lists, and its logs
 afa/linuxlive.py  what our own Linux script brings: its stream, and the running host in it
 afa/linuxmem.py   the memory checks for Linux: code without a file, and code that differs from its file
+afa/bothends.py   logins with a Linux server at one end, held against what the other end recorded
 afa/linuxaudit.py the Linux audit log: logins, programs that ran, and watching switched off
 afa/linuxhost.py  who is logged in, containers by name, and changed programs of packages
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have
@@ -753,7 +778,7 @@ afa/loader.py     loads the artifacts of one host · afa/models.py  what every m
 afa/cli.py        ask · repl · report · attack · brief · rootcause · verify · gui · tools
                   case · case-ask · case-repl · case-tools · sweep · checks · stack · targets · hunt · complete · gui --packages
                   engage (start · scope · plan · runbook · requests · request · receive · use · targets · findings · review · advice · blocklist · readout · sign-off · report)
-                  intake · register-verify · memory · journal · vpn · esxi · vcenter · linux · collect-linux · collect-esxi
+                  intake · register-verify · memory · journal · vpn · esxi · vcenter · linux · collect-linux · collect-esxi · collect-vcenter
 ```
 
 The tools are the substance. They're plain functions over the parsed evidence, 59 of them: `list_autoruns`, `query_registry`, `usb_history`, `search_events`, `count_events`, `timeline`, `find_indicator`, `detect_antiforensics`, `process_tree`, `scheduled_tasks`, `account_changes`, `service_installs`, `explicit_credentials`, `logon_sessions`, `collection_coverage`, `running_processes`, `network_connections`, `local_users`, `program_execution`, `powershell_activity`, `prefetch_execution`, `shimcache_entries`, `filesystem_timeline`, `browser_history`, `wmi_persistence`, `sysmon_events`, `process_injection`, `image_loads`, `dns_queries`, `sysmon_network`, `detect_lolbins`, `analyze_command_intent`, `detect_lineage_anomalies`, `detect_timestomping`, `map_attack`, and (v2.8) `event_source`, `defender_detections`, `inbound_rdp`, `group_changes` (privileged groups recognized by well-known SID or RID first, since group names are localized), `dc_authentication` (RC4 service tickets and every failure with its status code's meaning), `directory_changes` (replication rights named from their GUIDs, Group Policy objects called out), `share_access` and `powershell_engine` (hidden or encoded launches decoded), and (v2.9) `amcache_entries`, `srum_usage` (bytes sent per program and account, with the period and the limits stated), `execution_evidence` (which programs ran and which were only present), `collection_sources` (what was denied, locked or off) and `privilege_escalation` (admin-group adds, DCSync, NTDS theft and Kerberoasting, each a finding or a lead with what it still needs), `attacker_toolkit`, `staging_exfiltration` and `encryption_activity`, and (v2.11) `memory_analysis` (an existing Volatility 3 run) and `live_memory` (what each running process had mapped), and (v2.13) `process_memory` (code that was put into a process or changed there) and `lsa_packages` (what Windows is told to load into LSASS, and who signed it), and (v2.12) `file_journal` (deleted, renamed and new files from the change journal). `logon_sessions` names each remote logon's account local or domain with its auth package; `collection_coverage` reports how far back the event log was read; the five Sysmon tools read `sysmon.json` when a host ran Sysmon and otherwise report `present: false` rather than a false all-clear. They're exposed to the model through the standard tool-calling schema (`afa tools` lists them). The 28 case tools in `afa/case_tools.py` follow the same contract across hosts (`afa case-tools` lists them).
@@ -785,13 +810,20 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Next, in this order:
 
-- **v3.4, the rest for Linux:** the server's clock, a login that both ends recorded, and a memory image by your own tool.
-- **v3.5, vCenter** through its own interface, and **v3.6, macOS**.
+- **v3.6, macOS.**
 
-Built for v3.4 and v3.5, Linux and ESXi servers:
+Built for v3.4 and v3.5, Linux and VMware servers:
 
+- **vCenter Server through its own interface**, with an account that may only read and a certificate that is confirmed once.
+- **A virtual machine's memory** from a snapshot that the customer makes: recorded by path, size and hash under Add evidence, marked as sensitive, never read by AFA. A `.vmem` file that is only vSAN's pointer is refused.
+- **Pages of its own for each Linux server and ESXi host**, as a Windows host has them: what stands out, its timeline, logins, commands, what was running, accounts and keys, and what was read.
+- **A page for the customer on SSH for ESXi**: open it for an hour, and close it again.
 - **A page that collects them over SSH** and goes on by itself to the Linux servers they lead to. Also as fields of Investigate, so that Windows, Linux and ESXi machines are one investigation.
 - **The memory checks for Linux**, off unless you ask: code that runs without a file, and code that was changed after it was loaded.
+- **A memory image of a Linux server** by a tool that you bring, such as AVML, checked by its hash.
+- **Logins that both ends recorded.** A login to a Linux server from a host of the case is held against what that host recorded: both ends, only named there, or one end. The same for logons on Windows that came from a Linux server. They stand beside the attack path.
+- **The way from a Windows machine to a Linux server** is read from its SSH commands and connections, and those servers are named under **Hosts to collect**.
+- **A Linux server's clock** is measured when AFA collects it over SSH, and its times are corrected.
 - **More of a Linux server:** the audit log, the messages log, who is logged in, containers by name, and changed programs of packages.
 - **Our own collectors** for both systems. They only read, need nothing installed and leave no file on the host.
 - **A case of servers alone**, and servers beside Windows machines: searched for every indicator, dated on the timeline, and named among the machines to collect.

@@ -607,7 +607,7 @@ def relate(hosts: list[dict], campaign: dict, vpn: dict | None = None) -> list[d
                 said = h["host"]
                 if after:
                     close = (timeutil.seconds_between(after[-1], start) or 0) <= 300
-                    said += (f", compromised from {start} on; by the ESXi host's own clock, which was not measured, "
+                    said += (f", compromised from {start} on; by the ESXi host's own clock, {'which was measured at collection' if (r.get('clock') or {}).get('measured') else 'which was not measured'}, "
                              + ("this lies within five minutes of it, so which came first is not established" if close else f"{len(after)} of these {x['count']} came after that, first at {after[0]}"))
                     x["after_compromise"] = 0 if close else len(after)
                 x["from"].append(said)

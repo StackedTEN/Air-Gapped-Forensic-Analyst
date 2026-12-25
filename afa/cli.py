@@ -390,7 +390,7 @@ def targets(packages: str = _CASE_PKGS, linux: list[Path] = _LINUX, esxi: list[P
             iocs: Path = typer.Option(None, "--iocs", exists=True, dir_okay=False, help="an intel list file (one IOC per line) to add to indicators.txt"),
             ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to add to indicators.txt (repeatable)"),
             top: int = typer.Option(25, help="how many targets to print"),
-            out: Path = typer.Option(None, help="a folder for targets.txt, targets.json and indicators.txt")):
+            out: Path = typer.Option(None, help="a folder for targets.txt, servers.txt (reached over SSH only), targets.json and indicators.txt")):
     """Which hosts to collect next: every machine the case's records name that has no package, each with
     the record that names it. Contacts nothing. With --out, also writes the list for the collector's
     -ComputerName and the case's indicators for the sweep."""
@@ -407,7 +407,7 @@ def targets(packages: str = _CASE_PKGS, linux: list[Path] = _LINUX, esxi: list[P
         seed = seed_indicators(case, given, True, pivot=True)
         from .further import again
         left = write_files(out, {**result, "further": again(case)}, seed)
-        typer.echo(f"  wrote targets.txt, targets.json and indicators.txt ({len(seed) - len(left)} indicators) -> {out}")
+        typer.echo(f"  wrote targets.txt, servers.txt, targets.json and indicators.txt ({len(seed) - len(left)} indicators) -> {out}")
         if left:
             typer.echo(f"  {len(left)} indicator(s) do not fit on one line of a list and are only in targets.json")
 
@@ -758,6 +758,23 @@ def collect_esxi(host: str = typer.Argument(..., help="the host, with the accoun
                  identity: str = typer.Option("", "--identity", help="a private key file for ssh to use")):
     """Collect one ESXi host over SSH with AFA's own script: what runs, its connections, virtual machines, packages, accounts, settings and logs. SSH has to be switched on there already; AFA never switches it on. ssh asks for the password here in the terminal, and AFA does not see it. AFA writes no file on the host; its own login and command stand in the host's logs. An engagement's list of machines that must not be touched is not read here: check it yourself."""
     _over_ssh("esxi", host, out, 30, port, identity, False)
+
+
+@app.command("collect-vcenter")
+def collect_vcenter(server: str = typer.Argument(..., help="the vCenter Server, with an account if you like: reader@vsphere.local@vc-01"),
+                    out: Path = typer.Option(..., "--out", help="the file to write, ending in .json"),
+                    days: int = typer.Option(30, "--days", help="how many days of events")):
+    """Collect one vCenter Server through its own interface: events with sign-ins, who has which role, the ESXi hosts and the virtual machines. An account that may only read is enough. The password is asked for here in the terminal and goes to that server only. The certificate is shown and asked about the first time. An engagement's list of machines that must not be touched is not read here: check it yourself."""
+    from .vcapi import Refused, collect
+    try:
+        got = collect(server, out, days, say=lambda t: typer.echo(t.replace("\r\n", "\n"), nl=False))
+    except (Refused, OSError) as exc:
+        typer.secho(f"  {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1) from None
+    typer.echo(f"\n  {got['file']}\n  SHA-256 {got['sha256']}")
+    for x in got["trouble"]:
+        typer.secho(f"  {x}", fg=typer.colors.YELLOW)
+    typer.echo(f"  Read it: python -m afa.cli vcenter {got['file']}")
 
 
 def _over_ssh(system: str, host: str, out: Path, days: int, port: int, identity: str, sudo: bool, memory: str = "", packages: bool = False) -> None:

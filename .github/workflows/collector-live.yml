@@ -28,12 +28,19 @@ on:
       - "afa/linuxmem.py"
       - "afa/linuxaudit.py"
       - "afa/linuxhost.py"
+      - "afa/bothends.py"
+      - "tests/test_both_ends.py"
+      - "tests/test_linux_capture.py"
+      - "tests/test_linux_clock.py"
       - "tests/test_linux_sources.py"
       - "tests/test_linux_memory.py"
       - "tests/live_linux_memory.py"
       - "tests/lab/linux_memory.py"
       - "afa/overssh.py"
       - "afa/serverruns.py"
+      - "afa/vcapi.py"
+      - "afa/vcenter.py"
+      - "tests/test_vcapi.py"
       - "afa/servers.py"
       - "afa/esxi.py"
       - "afa/esxilive.py"
@@ -567,8 +574,16 @@ jobs:
           python -m pip install -r requirements.txt -r requirements-dev.txt
           sudo apt-get update -q && sudo apt-get install -y -q busybox dash openssh-server
 
+      - name: A simulator of vCenter Server (govmomi, Apache-2.0), known by its hash
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          mkdir vcsim-tool && cd vcsim-tool
+          curl -sSfL -o v.tgz https://github.com/vmware/govmomi/releases/download/v0.54.0/vcsim_Linux_x86_64.tar.gz
+          echo "e4e567545de16efdf817a89f56854555ad57915a73a08db993299c9fb78b7c04  v.tgz" | sha256sum -c -
+          tar xzf v.tgz vcsim && pwd >> "$GITHUB_PATH"
+
       - name: The script's own tests, on this machine
-        run: python -m pytest -q -rs tests/test_linux_collector.py tests/test_linux_memory.py tests/test_linux_sources.py tests/test_linux.py tests/test_overssh.py tests/test_servers.py tests/test_serverruns.py tests/test_esxi_collector.py tests/test_esxi.py
+        run: python -m pytest -q -rs tests/test_vcapi.py tests/test_vcenter.py tests/test_linux_collector.py tests/test_linux_memory.py tests/test_linux_sources.py tests/test_linux_clock.py tests/test_both_ends.py tests/test_linux_capture.py tests/test_linux.py tests/test_overssh.py tests/test_servers.py tests/test_serverruns.py tests/test_esxi_collector.py tests/test_esxi.py
 
       - name: As root, on a machine nobody attacked
         run: |
@@ -586,7 +601,7 @@ jobs:
       - name: The memory checks, beside everyday programs that compile code as they run
         run: python tests/live_linux_memory.py
 
-  # The page "Linux and ESXi servers", pressed for real: five distributions and a stand-in for ESXi's shell, each with an SSH server.
+  # The page "Linux and VMware servers", pressed for real: five distributions and a stand-in for ESXi's shell, each with an SSH server.
   # Each one's history leads to the next, and AFA has to follow it through all of them.
   servers:
     runs-on: ubuntu-24.04

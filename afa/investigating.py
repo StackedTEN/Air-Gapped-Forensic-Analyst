@@ -1,4 +1,4 @@
-"""The pages "Investigate", "Hunt the enterprise", "Collect machines" and "Linux and ESXi servers": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3 to v3.5).
+"""The pages "Investigate", "Hunt the enterprise", "Collect machines" and "Linux and VMware servers": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3 to v3.5).
 
 The work is done by Invoke-AfaSweep.ps1 in a window of its own. This module checks what was asked for, starts it, reads what it
 writes down, and stops it. What keeps it inside its fence:
@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import collecting, serverruns
+from .opening import BASES
 from .collecting import CHECKS, CLOSED, COLLECTOR, OPEN, START_LIMIT, Refused, _Elevated, _json, is_administrator, powershell, windows_environment
 
 NAMES = {"investigate": "An investigation", "hunt": "A hunt", "collect": "A collection", "servers": "A collection of servers"}
@@ -38,7 +39,7 @@ NEEDS = ("Invoke-AfaSweep.ps1", "AfaSweepCheck.ps1", *collecting.NEEDS)
 NUMBERS = {"days": (1, 365, 30), "max_events": (100, 1000000, 20000), "max_hosts": (1, 10000, 100), "max_rounds": (1, 100, 100), "max_hunt_hosts": (5, 10000, 200), "host_minutes": (1, 10080, 120)}
 MOST_ENTRIES, MOST_INDICATORS, ROWS = 2000, 2000, 200
 REPORTS = ("report", "readout", "blocklist", "campaign", "targets", "findings", "sweep", "stack", "hunt", "attack-map", "checks")
-STEPS = {"scope": "Reading the scope", "servers": "Collecting the Linux and ESXi servers. ssh asks its questions in the window of the run", "hunt": "Collecting lightly from every machine", "compare": "Comparing the machines with each other", "first": "Collecting the machines you named",
+STEPS = {"scope": "Reading the scope", "servers": "Collecting the servers. Passwords are asked for in the window of the run", "hunt": "Collecting lightly from every machine", "compare": "Comparing the machines with each other", "first": "Collecting the machines you named",
          "analyze": "Analyzing everything collected so far", "check": "Looking for the indicators on the machines in scope", "collect": "Collecting the machines that came up", "again": "Collecting once more, further back in time", "finish": "Putting the answer together", "done": "Done"}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}\.?")
 _PATTERN = re.compile(r"[A-Za-z0-9_*?][A-Za-z0-9_.*?-]{0,252}")
@@ -88,6 +89,10 @@ def _number(given: dict, k: str) -> int:
     return v
 
 
+ALONE = "What a vCenter Server says goes beside the hosts of a case and makes none by itself. Name a Linux server or an ESXi host too, or open the engagement it belongs to first."
+ONLY = "Only a vCenter Server could be collected, and that makes no case by itself. Its file is kept. Open the case it belongs to and add it there, under Add evidence: "
+
+
 def _exclusions(b: dict, engaged: dict | None) -> list[str]:
     from .engagement import UNKNOWN
     if engaged:
@@ -106,7 +111,7 @@ def _whose(b: dict, engaged: dict | None) -> dict:
     case_id = str((engaged or {}).get("case_id") or b.get("case_id") or "").strip()
     if case_id and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", case_id):
         raise Refused("The case number may hold letters, digits, dot, dash and underscore (64 at most).")
-    return {"case_id": case_id}
+    return {"case_id": case_id, "engaged": bool(engaged)}
 
 
 def asked(body: dict, engaged: dict | None = None, have_case: bool = False, named=()) -> dict:
@@ -122,7 +127,9 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
         raise Refused(str(e)) from None
     if kind == "servers":
         if not there:
-            raise Refused("Name at least one Linux server or ESXi host.")
+            raise Refused("Name at least one Linux server, ESXi host or vCenter Server.")
+        if not engaged and all(r["system"] == "vcenter" for r in there["rows"]):
+            raise Refused(ALONE)
         return {"kind": kind, "start": "servers", "start_with": [], "domain": "", "scope": [], "exclude": _exclusions(b, engaged), "indicators": [], "memory": "none", **_whose(b, engaged), "follow": there["onward"],
                 "targets_only": False, "ask_each_round": False, "ask_account": False, "servers": there, **{k: NUMBERS[k][2] for k in NUMBERS}}
     domain = str(b.get("domain") or "").strip()
@@ -144,7 +151,7 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
         raise Refused("Say which machines are in scope: the domain, or names, addresses, networks or OUs. Nothing outside it is ever contacted.")
     exclude = _exclusions(b, engaged)
     if there and any("=" in x for x in exclude):
-        raise Refused("An OU among what must never be touched cannot be held against a Linux or ESXi server. Name those machines with a pattern or a network.")
+        raise Refused("An OU among what must never be touched cannot be held against a Linux, ESXi or vCenter server. Name those machines with a pattern or a network.")
     lines = [x for x in str(b.get("indicators") or "").splitlines() if x.strip()]
     iocs = parse_intel(lines) if lines else []
     if len(iocs) > MOST_INDICATORS:
@@ -161,7 +168,7 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
             raise Refused("No case is open to go on from.")
         elif first == "indicators" and not iocs:
             raise Refused("Give at least one indicator: an address, a domain, a hash, a file or an account.")
-        elif first == "servers" and not there:
+        elif first == "servers" and all(r["system"] == "vcenter" for r in there.get("rows") or []):
             raise Refused("Name at least one Linux server or ESXi host to begin with.")
         elif first not in ("case", "indicators", "here", "servers"):
             raise Refused("Say where to begin.")
@@ -302,6 +309,10 @@ class Investigations:
         if out["kind"] == "servers":
             out["stopped"] = out["servers"]["stopped"] if out["servers"] else ""
         out["can_open"] = state not in OPEN and (out["packages"] > 0 or bool(out["servers"] and out["servers"]["got"]))
+        spec = self.spec(run) if out["can_open"] and not out["packages"] else {}
+        out["only"] = spec.get("vcenter") or [] if not any(spec.get(k) for k in BASES) else []
+        if out["only"] and job.get("engaged") is not True:
+            out["can_open"], out["detail"] = False, f"{detail} {ONLY}{', '.join(out['only'])}".strip()
         out["can_open_hunt"] = out["hunt_packages"] > 0 and (state not in OPEN or out["now"]["step"] not in ("scope", "hunt"))
         return out
 
@@ -369,7 +380,11 @@ class Investigations:
 
     @staticmethod
     def _server_folders(folder: Path) -> dict:
-        return {s: [str(folder / "servers" / s)] for s in serverruns.SYSTEMS if any(not f.stem.endswith("-not-finished") for f in (folder / "servers" / s).glob("*.afa"))}
+        """The folder of each system that holds a whole collection. Each vCenter Server has a folder of its own."""
+        out = {s: [str(folder / "servers" / s)] for s in ("linux", "esxi") if any(not f.stem.endswith("-not-finished") for f in (folder / "servers" / s).glob("*.afa"))}
+        if theirs := sorted({str(f.parent) for f in (folder / "servers" / "vcenter").glob("*/*.json")}):
+            out["vcenter"] = theirs
+        return out
 
     def new_packages(self, run: str) -> list[str]:
         """What the run itself brought, without the copies it went on from."""
@@ -391,6 +406,8 @@ class Investigations:
         from . import engagement as eng
         folder, s = self._folder(run), self.state(run)
         home, job, spec = folder / s["case_id"], _json(folder / "job.json"), self.spec(run)
+        if not any(spec.get(k) for k in opening.BASES):
+            raise ValueError(ONLY + ", ".join(spec.get("vcenter") or ["no file"]))
         by = by or s["operator"]
         if not (home / "scope.json").is_file():
             eng.start(home, s["case_id"])

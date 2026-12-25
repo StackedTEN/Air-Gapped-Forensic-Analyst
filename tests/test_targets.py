@@ -5,6 +5,7 @@ import shutil
 
 import pytest
 from fastapi.testclient import TestClient
+from test_console_navigation import _serve, browser  # noqa: F401  (browser is a fixture)
 from typer.testing import CliRunner
 
 from afa.case_tools import case_targets, seed_indicators
@@ -273,3 +274,89 @@ class TestWhatTheReviewFound:
         c = case([ev(4624, src_host=f"LONG-MACHINE-NAME-{n}") for n in range(20000)], others=[(f"SRV-{n}", []) for n in range(1000)])
         began = time.monotonic()
         assert find_targets(c)["count"] == 20000 and time.monotonic() - began < 40
+
+
+class TestTheWayToALinuxServer:
+    """SSH from a Windows machine: its servers stand in a list of their own, because no WinRM reaches them."""
+
+    @pytest.mark.parametrize("line, want", [
+        (r'"C:\Windows\System32\OpenSSH\ssh.exe" -i C:\k\id -p 2222 root@db-7 uptime', [("ssh", "db-7")]), ("ssh -o StrictHostKeyChecking=no admin@10.0.0.7", [("ssh", "10.0.0.7")]),
+        (r"scp.exe C:\Users\bob\a.zip backup@nas-1:/srv/", [("scp", "nas-1")]), (r'plink.exe -ssh -P 22 -pw hunter2 root@app-5 "id"', [("plink", "app-5")]), ("putty -load office", []), ("putty.exe -ssh ops@app-5 22", [("putty", "app-5")]),
+        (r"pscp -pw hunter2 C:\a.zip root@app-5:/tmp/", [("pscp", "app-5")]), (r'"C:\Program Files (x86)\WinSCP\WinSCP.com" /command "open sftp://root:hunter2@app-5:22/" "put C:\a"', [("winscp", "app-5")]),
+        (r'cmd.exe /c "ssh root@db-7"', [("ssh", "db-7")]), ("Set-Location C:\\x; ssh root@db-7", [("ssh", "db-7")]), ("ssh git@git.corp.example \"git-upload-pack 'x'\"", []), ("ssh git@github.com", []), ("ssh git@git.corp.example \"git-lfs-authenticate x\"", []),
+        # a password must never pass for a machine
+        ("kitty.exe -ssh -pass hunter2 root@app-5", [("kitty", "app-5")]), ("putty -unknown hunter2 root@app-5", []), ('plink -pw "a;ssh hunter2" root@app-5', [("plink", "app-5")]), ('plink -pw "a&b" root@app-5', [("plink", "app-5")]),
+        ('winscp.com /command "open sftp://root:p@ssw0rd@app-5/"', []), ('winscp.com /command "open sftp://martin:secret;fingerprint=ssh-rsa-x@app-5/"', [("winscp", "app-5")]), ('winscp.com /command "open sftp://root@app-5/home/a@b/"', []),
+        # options of each program
+        ("pscp -r root@app-5:/etc C:\\x", [("pscp", "app-5")]), ("pscp -p root@app-5:/etc/x C:\\x", [("pscp", "app-5")]), ("plink -D 1080 root@app-5", [("plink", "app-5")]), ("psftp -b C:\\s.txt root@app-5", [("psftp", "app-5")]),
+        ("sftp -P 22 root@app-5", [("sftp", "app-5")]), ("sftp root@app-5:/srv", [("sftp", "app-5")]), ("ssh -p2222 -vvo X=y root@db-7 ls", [("ssh", "db-7")]), ("ssh ssh://root@app-5:22", [("ssh", "app-5")]), ("scp scp://root@app-5/x .", [("scp", "app-5")]),
+        ("ssh root@fd00::7", [("ssh", "fd00::7")]), ("scp a [fd00::7]:/x", [("scp", "fd00::7")]), ("scp C:\\a.txt D:\\b.txt", []),
+        # another way than SSH, and a saved session
+        ("putty -serial COM3", []), ("putty -telnet old-switch 23", []), ("putty @office", []),
+        ('powershell.exe -NoProfile -Command "ssh root@db-7"', [("ssh", "db-7")]), (r"C:\Program Files\Git\usr\bin\ssh.exe root@db-7", [("ssh", "db-7")]), ("plink root@app-5. id", [("plink", "app-5")]), ("notepad ssh root@db-7", []), ("ssh-keygen -t ed25519", [])])
+    def test_what_a_command_line_reaches(self, line, want):
+        from afa.targets import ssh_to
+        assert ssh_to(line) == want
+
+    def made(self, **kw):
+        return case([{"event_id": 4688, "ts": T, "user": "CORP\\bob", "process": "plink.exe", "cmdline": "plink.exe -ssh -pw hunter2 root@app-5 id", "detail": "x"}], bad=True,
+                    network=[{"local": "10.0.0.1:50000", "remote": "10.0.0.7:22", "state": "Established", "process": "ssh.exe"}, {"local": "10.0.0.1:22", "remote": "10.0.0.8:50000", "state": "Established"}], **kw)
+
+    def test_they_are_a_list_of_their_own(self, tmp_path):
+        r = find_targets(self.made())
+        assert [(t["target"], t["tier"]) for t in r["servers"]] == [("app-5", REACHED), ("10.0.0.7", REACHED)] and not r["items"]
+        assert "hunter2" not in str(r) and "went there by SSH, as bob" in r["servers"][0]["records"][0]["text"] and r["servers"][0]["records"][0]["evidence"] == f"{T} H1 [event 4688]: plink was started for app-5"
+        write_files(tmp_path, r, [])
+        assert (tmp_path / "servers.txt").read_text() == "app-5\n10.0.0.7\n" and (tmp_path / "targets.txt").read_text() == ""
+        assert "SERVERS REACHED OVER SSH ONLY" in render_targets_terminal(r) and "app-5" in render_targets_terminal(r)
+
+    def test_one_that_windows_records_name_too_stays_with_the_machines(self):
+        c = case([{"event_id": 4688, "ts": T, "user": "bob", "process": "ssh.exe", "cmdline": "ssh root@fs-1", "detail": "x"}, {"event_id": 4648, "ts": T, "user": "bob", "target_host": "fs-1", "detail": "x"}], bad=True)
+        r = find_targets(c)
+        assert [t["target"] for t in r["items"]] == ["fs-1"] and not r["servers"]
+
+    def test_a_name_under_another_domain_is_in_no_list(self, tmp_path):
+        line = lambda h: {"event_id": 4688, "ts": T, "user": "bob", "process": "ssh.exe", "cmdline": f"ssh root@{h}", "detail": "x"}          # noqa: E731
+        r = find_targets(case([line("evil.example"), line("app-5.corp.example")], bad=True))
+        assert [t["target"] for t in r["servers"]] == ["app-5.corp.example"] and [t["target"] for t in r["servers_far"]] == ["evil.example"]
+        write_files(tmp_path, r, [])
+        assert "evil" not in (tmp_path / "servers.txt").read_text() and "PERHAPS OUTSIDE" in render_targets_terminal(r)
+
+    def test_an_older_list_does_not_stay(self, tmp_path):
+        write_files(tmp_path, find_targets(self.made()), [])
+        write_files(tmp_path, find_targets(case()), [])
+        assert (tmp_path / "servers.txt").read_text().startswith("# No server")
+
+    def test_the_exclusions_hold_for_them(self):
+        from afa.results import targets_of
+        r, _ = targets_of(self.made(), {"answers": {"exclude": {"value": ["app-*"]}}})
+        assert "app-5" not in [t["target"] for t in r["servers"]] and "app-5" in [x["target"] for x in r["left_out"]]
+        r, first = targets_of(self.made(), {"answers": {}})
+        assert first and not r["servers"]
+
+    def test_is_it_complete_asks_for_them(self):
+        from afa.complete import _named
+        said, because, _ = _named(self.made(), {})
+        assert said == "no" and any(x.startswith("app-5: reached from a compromised host") for x in because)
+
+    def test_the_page_leads_on_to_the_page_for_servers(self, browser, tmp_path, monkeypatch):
+        import json
+        monkeypatch.setenv("AFA_STATE_DIR", str(tmp_path))
+        server, url = _serve({"packages": CASE})
+        page = browser.new_page()
+        page.on("pageerror", lambda e: pytest.fail(str(e)))
+        more = find_targets(self.made())["servers"]
+
+        def answer(route):
+            got = route.fetch()
+            route.fulfill(response=got, body=json.dumps({**got.json(), "servers": more}))
+        try:
+            page.route("**/api/targets", answer)
+            page.goto(url + "#c_targets")
+            page.click("#tg-servers")
+            page.wait_for_selector("#au-linux")
+            page.wait_for_function("document.querySelector('#au-linux').value!==''")
+            assert page.input_value("#au-linux") == "app-5\n10.0.0.7" and page.input_value("#au-smem") == "" and not page.is_checked("#au-spack")
+        finally:
+            page.close()
+            server.should_exit = True

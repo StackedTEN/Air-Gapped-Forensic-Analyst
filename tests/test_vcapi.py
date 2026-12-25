@@ -56,7 +56,9 @@ class Made:
         self.cert, self.key = folder / f"{name}.pem", folder / f"{name}.key"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(self.key), "-out", str(self.cert), "-days", "2", "-subj", "/CN=vc-01.corp.example"], check=True, capture_output=True)
         if over:                    # one whose time is over
-            subprocess.run(["openssl", "x509", "-in", str(self.cert), "-signkey", str(self.key), "-days", "-1", "-out", str(self.cert) + ".old"], check=True, capture_output=True)
+            how = ["openssl", "x509", "-in", str(self.cert), "-signkey", str(self.key), "-out", str(self.cert) + ".old"]
+            if subprocess.run([*how, "-days", "-1"], capture_output=True).returncode:              # newer versions refuse that and take dates
+                subprocess.run([*how, "-not_before", "20240101000000Z", "-not_after", "20240201000000Z"], check=True, capture_output=True)
             self.cert = Path(str(self.cert) + ".old")
         self.calls, self.change, self.older, self.raw = [], {}, [OLDER, []], {}
         me = self

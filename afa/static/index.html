@@ -517,7 +517,7 @@ function campaignHome(view){ HOSTVIEW=""; CASE=null; renderCampaignMeta(); rende
 const serverCards=c=>(c.servers||[]).map(s=>`<div class="hcard"><div class="hc-top"><span class="hc-name">${esc(s.host)}</span><span class="htag ${s.findings?"compromised":s.reached?"reached":""}">${s.findings?plural(s.findings,"finding"):s.reached?"part of it":s.leads?plural(s.leads,"lead"):"nothing stood out"}</span></div>
     <div class="hc-ip">${esc(s.system)}</div><div class="hc-how">${s.first?esc(s.first):"No act that AFA looks for is in what was read. That is no proof that nothing happened."}</div>
     ${s.indicators.length?`<div class="hc-rc">Also on it: ${s.indicators.slice(0,4).map(i=>`<b>${esc(i.value)}</b>`).join(", ")}${s.indicators.length>4?` and ${s.indicators.length-4} more`:""}</div>`:""}
-    <button class="hc-open" data-host="${esc(s.host)}" onclick="openServer(this.dataset.host,'${s.page}')">Open ${esc(s.host)} \u2192</button></div>`).join("");
+    <button class="hc-open" data-server="${esc(s.host)}" onclick="openServer(this.dataset.server,'${s.page}')">Open ${esc(s.host)} \u2192</button></div>`).join("");
 function serverOverview(c){
   const v=c.servers||[], sum=k=>v.reduce((a,s)=>a+s[k],0);
   return `<header class="vhead"><h1>Case overview</h1><p>${plural(v.length,"server")}, and no Windows host</p></header>
@@ -555,7 +555,7 @@ function renderCampaignMeta(){
   $("#meta").innerHTML=html;
 }
 function renderCampaignNav(){
-  const hosts=attackOrder().map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("")+(CAMP.servers||[]).map(s=>`<button data-host="${esc(s.host)}" onclick="openServer(this.dataset.host,'${s.page}')">${esc(s.host)}<span class="htag">${esc(s.system)}</span></button>`).join("");
+  const hosts=attackOrder().map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("")+(CAMP.servers||[]).map(s=>`<button data-server="${esc(s.host)}" onclick="openServer(this.dataset.server,'${s.page}')">${esc(s.host)}<span class="htag">${esc(s.system)}</span></button>`).join("");
   $("#nav").innerHTML=navHtml([AUTO_NAV,ENGAGED?ENGAGE_NAV:["Engagement",[["s_add","Add evidence"],["s_results","Reports and files"]]]])+CAMP_NAV.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
     (items?items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join(""):hosts)+`</div>`).join("")+navHtml([CONSOLE_NAV]);
 }

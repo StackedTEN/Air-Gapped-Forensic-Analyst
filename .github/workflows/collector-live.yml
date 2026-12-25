@@ -599,10 +599,10 @@ jobs:
       - name: Press the button
         run: xvfb-run -a python tests/live_servers.py lab out-pictures
 
-      - name: Two of them for a Windows machine
+      - name: One of them for a Windows machine
         run: |
-          mkdir roots && cp lab/key lab/ubuntu.pub lab/esx-07.pub roots/
-          for n in ubuntu esx-07; do docker export "afa-$n" | gzip > "roots/$n.tar.gz"; done
+          mkdir roots && cp lab/key lab/key.pub lab/ubuntu.pub lab/esxi-root.tar roots/
+          docker export afa-ubuntu | gzip > roots/ubuntu.tar.gz
 
       - uses: actions/upload-artifact@v7
         with:
@@ -646,7 +646,10 @@ jobs:
           $env:WSL_UTF8 = '1'
           New-Item -ItemType Directory -Force C:\wsl | Out-Null
           wsl --import ubuntu C:\wsl\ubuntu "$lab\ubuntu.tar.gz" --version 1
-          wsl --import esx-07 C:\wsl\esx-07 "$lab\esx-07.tar.gz" --version 1
+          # Alpine's sshd does not run in WSL 1, so here the stand-in for ESXi lies over a second Ubuntu
+          wsl --import esx-07 C:\wsl\esx-07 "$lab\ubuntu.tar.gz" --version 1
+          Copy-Item "$lab\ubuntu.pub" "$lab\esx-07.pub"
+          wsl -d esx-07 --cd "$lab" -u root -- sh -c 'tar -C / -o --keep-directory-symlink -xf esxi-root.tar && mkdir -p /run/sshd /root/.ssh && cp key.pub /root/.ssh/authorized_keys && chmod 755 / && chmod 700 /root /root/.ssh && chmod 600 /root/.ssh/authorized_keys && ls -l /bin/esxcli'
           Start-Process wsl -ArgumentList '-d','ubuntu','-u','root','--','sh','-c','"mkdir -p /run/sshd; /tmp/.cache-x/upd -c ''while :; do sleep 1000; done'' & exec /usr/sbin/sshd -D -e -p 2201"' -WindowStyle Hidden
           Start-Process wsl -ArgumentList '-d','esx-07','-u','root','--','/usr/sbin/sshd','-D','-e','-p','2207' -WindowStyle Hidden
           wsl --list --verbose

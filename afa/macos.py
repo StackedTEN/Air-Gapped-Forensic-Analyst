@@ -40,7 +40,8 @@ _MONTHS = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct N
 _DAYS = {d: i for i, d in enumerate("Mon Tue Wed Thu Fri Sat Sun".split())}
 _PS = re.compile(r"\s{0,12}(\d{1,10})\s{1,12}(\d{1,10})\s{1,12}(-?\d{1,10})\s{1,12}([A-Z][a-z]{2})\s{1,3}([A-Z][a-z]{2})\s{1,3}(\d{1,2})\s(\d\d):(\d\d):(\d\d)\s(\d{4})\s{0,8}(.*)$", re.S)
 _LAST = re.compile(r"(\S{1,64})\s{1,60}(\S{1,40})\s{1,60}(?:(\S{1,256})\s{1,60})?([A-Z][a-z]{2}) ([A-Z][a-z]{2}) ([ \d]\d) (?:(\d{4}) )?(\d\d):(\d\d)(?:\s.{0,60})?$")
-_APPLE = re.compile(r"/(?:System/(?!Volumes/)|usr/(?:bin|sbin|libexec|lib)/|bin/|sbin/)", re.I)          # the sealed volume, which not even root can write to
+# the sealed volume, which not even root can write to, without the folders in it that lead to the other volume (/usr/share/firmlinks)
+_APPLE = re.compile(r"/(?:System/(?!Volumes/|Library/(?:Caches|Speech|(?:Preinstalled)?Assets(?:V2)?|CoreServices/CoreTypes\.bundle/Contents/Library)/)|usr/(?:bin|sbin|libexec(?!/cups/)|lib)/|bin/|sbin/)", re.I)
 _ODD = re.compile(r"^/(?:private/)?(?:tmp|var/tmp|var/folders)/|^/Users/Shared/|/\.[^/]{1,200}/[^/]*$", re.I)          # most Macs do not tell large letters from small ones
 _RUNS_SCRIPTS = re.compile(r"/(?:env|osascript|(?:ba|z|da|k|tc|c)?sh|perl|ruby|python|node|php|awk|curl|tclsh|expect)[\d.]{0,6}$", re.I)
 _LIBRARY = re.compile(r"\.(?:dylib|so|bundle)$|/[^/]{1,200}\.framework/")
@@ -71,7 +72,7 @@ def real(path: str) -> str:
 
 def apples(path: str) -> bool:
     """Does it lie on the sealed volume?"""
-    return bool(_APPLE.match(real(path)))
+    return bool(_APPLE.match(posixpath.normpath(path))) if path[:1] == "/" else False
 
 
 def odd(path: str) -> bool:
@@ -163,12 +164,13 @@ def job(data: bytes) -> dict | None:
         return None
     if not isinstance(d, dict):
         return None
-    words = [str(x) for x in d.get("ProgramArguments") or [] if isinstance(x, (str, int, float))] if isinstance(d.get("ProgramArguments"), list) else []
-    program = str(d.get("Program") or (words[0] if words else ""))
+    text = lambda v: v if isinstance(v, str) else ""             # anything else can be made to grow without end when it is printed        # noqa: E731
+    words = [x for x in d["ProgramArguments"] if isinstance(x, str)] if isinstance(d.get("ProgramArguments"), list) else []
+    program = text(d.get("Program")) or (words[0] if words else "")
     env = d.get("EnvironmentVariables")
-    env = {str(k): str(v) for k, v in env.items() if str(k).startswith("DYLD_")} if isinstance(env, dict) else {}
-    line = " ".join(" ".join([program, *words[1:]] if d.get("Program") else words).splitlines())
-    return {"label": str(d.get("Label") or ""), "words": [program, *words[1:]], "program": program, "command": line[:1 << 16], "env": env}
+    env = {k: text(v) for k, v in env.items() if isinstance(k, str) and k.startswith("DYLD_")} if isinstance(env, dict) else {}
+    line = " ".join(" ".join([program, *words[1:]] if text(d.get("Program")) else words).splitlines())
+    return {"label": text(d.get("Label")), "words": [program, *words[1:]], "program": program, "command": line[:1 << 16], "env": env}
 
 
 def _signatures(text: str) -> dict[str, dict]:
@@ -179,9 +181,10 @@ def _signatures(text: str) -> dict[str, dict]:
         for x in b["more"]:
             k, _, v = x.partition("=")
             f[k].append(v)
-        by = f["Authority"][0] if f["Authority"] else ""
+        # leaf, its issuer, Apple's root. A signer can write what he likes into the identifier, which comes before them, a line break too
+        by = f["Authority"][0] if len(f["Authority"]) == 3 else ""
         how = ("gone" if "gone" in f else "nobody" if "code object is not signed" in f else "itself" if "adhoc" in f["Signature"] else "apple" if "holds apple" in f else "developer" if "holds developer" in f and by
-               else "broken" if "holds no" in f else "unchecked")
+               else "broken" if "holds no" in f and (f["Authority"] or f["Identifier"]) else "unchecked")
         out[b["id"]] = {"by": by, "how": how}
     return out
 
@@ -206,7 +209,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         if line[:1] == "p" and _number(line[1:]):
             pid = files.setdefault(int(line[1:]), [])
         elif line[:1] == "n" and line[1:2] == "/" and pid is not None:
-            pid.append(line[1:])
+            pid.append(re.sub(r"(?:\\x[89a-f][0-9a-f])+", lambda m: bytes.fromhex(m[0].replace("\\x", "")).decode("utf-8", "replace"), line[1:]))         # lsof writes é as \xc3\xa9
     procs, strange = [], 0
     for line in _rows(text.get("programs", "")):
         if not line.strip():
@@ -293,13 +296,15 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
 
     # ---- what starts by itself ----
     lone: dict[str, list[str]] = {}
+    theirs: list[str] = []
     for path, data in jobs:
         j = job(data)
         if j is None:
             notes.append(f"{path} is no launchd file that can be read, so what it starts is not known.")
             continue
         servers.add(records, "", j["command"], path, True)
-        shown = f"{_plain(j['program'], 400)} {show(' '.join(j['words'][1:]))}".strip()
+        named = _plain(j["program"], 400) if j["program"] in signed and signed[j["program"]]["how"] != "gone" else show(j["program"])          # a file that is there is no secret; a whole command written into that field may hold one
+        shown = f"{named} {show(' '.join(j['words'][1:]))}".strip()
         start = lambda words, line=shown: r["starts"].append({"path": path, "source": path, "text": line, "words": words})         # noqa: E731
         words = [w for s, w in signs(j["command"]) if s in _TELLING]
         if odd(j["program"]) and "runs a file from a folder everyone can write to" not in words:
@@ -307,6 +312,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         s = signed.get(j["program"], {})
         elsewhere = [w for w in j["words"][1:] if w[:1] == "/" and not apples(w)]
         if j["label"].lower().startswith("com.apple.") or path.rpartition("/")[2].lower().startswith("com.apple."):
+            theirs.append(f"{path} ({named or 'nothing'})")
             if j["program"][:1] == "/" and not apples(j["program"]) and s.get("how") != "apple":
                 words.append(f"calls itself Apple's, and its program is {by(j['program']) or 'not on the system volume'}")
             elif elsewhere or _RUNS_SCRIPTS.search(real(j["program"])) or j["program"][:1] != "/":
@@ -321,6 +327,8 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
             if k == "DYLD_INSERT_LIBRARIES":
                 r["starts"].append({"path": path, "source": path, "text": show(v), "words": ["loads a library into the program that it starts"]})
         r["files_started"] = r.get("files_started", 0) + 1
+    if theirs:
+        facts.append(f"{len(theirs)} start entries outside the system volume carry a name of Apple's: {', '.join(theirs[:20])}{' and more' if len(theirs) > 20 else ''}.")
     for program, paths in lone.items():
         leads.append(item("starts without a developer's signature", "", "lead", "", f"{_plain(program, 400)} starts by itself and is {by(program)}", [f"{_plain(program, 400)} [{x}]" for x in paths[:5]], "Homebrew's programs and those that a company builds for itself are like that too.", ["who put it there, and when"]))
     for line in _rows(text.get("hooks", "")):
@@ -344,8 +352,8 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         leads.append(item("protection switched off", "", "lead", "", "Gatekeeper is off, so programs start whoever signed them", [f"{_plain(v)} [spctl --status]"], "Some companies steer it in another way.", ["who switched it off, and when"]))
     kexts = [m[1] for line in _rows(text.get("kexts", "")) if (m := re.search(r"\s([A-Za-z0-9_-]{1,60}(?:\.[A-Za-z0-9_-]{1,80}){1,12}) \(", line))]
     if kexts:
-        theirs = sorted({k for k in kexts if not k.startswith("com.apple.")})
-        facts.append(f"{len(kexts)} kernel extension(s) loaded, " + (f"and not Apple's by their name: {', '.join(theirs[:20])}." if theirs else "all Apple's by their names."))
+        strangers = sorted({k for k in kexts if not k.startswith("com.apple.")})
+        facts.append(f"{len(kexts)} kernel extension(s) loaded, " + (f"and not Apple's by their name: {', '.join(strangers[:20])}." if strangers else "all Apple's by their names."))
     more = sorted({_plain(m[1], 200) for line in _rows(text.get("sysext", "")) if (m := re.search(r"([\w.-]{1,200} \([^)]{1,60}\)).{0,300}\[activated enabled\]", line))})
     if more:
         facts.append(f"System extensions that are switched on: {', '.join(more[:20])}.")
@@ -425,6 +433,9 @@ def _accounts(text: str, about: dict, r: dict, facts: list, leads: list, plain, 
     for p in people:
         made, uid = number(p.get("creationTime", "")), p.get("uid", "")
         where = f"{p['name']}: UID {uid}, home {p.get('home', '?')}, shell {p.get('shell', '?')}"
+        if (p["name"], uid) == ("Guest", "201"):
+            facts.append("Guests may log in: the account Guest of macOS is switched on.")
+            continue
         if (p["name"], uid) in _SERVICE:
             facts.append(f"Apple's own service account {p['name']} has a shell, as on every Mac.")
             continue

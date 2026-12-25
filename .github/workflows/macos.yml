@@ -53,4 +53,5 @@ jobs:
           ssh -o StrictHostKeyChecking=accept-new -i ~/k 127.0.0.1 true
 
       - name: Collect, as it is and with harmless things planted
+        if: success() || failure()
         run: python tests/live_macos.py

@@ -703,7 +703,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
             for src, to in linked:
                 if (macos.kind_of(src) if mac else _of_ours(src)[0]) == "history":
                     r["facts"].append(("history switched off", f"{src} is a link to {_show(to) or 'another file'}, so no typed command is kept there", f"{src} -> {_show(to)}"))
-                elif not (macos.kind_of(src) if mac else _of_ours(src)[0]) and not re.search(r"/\.(?:ssh|config|zsh_sessions|bash_sessions)(?:/|$)|/Library(?:/LaunchAgents)?$", src):
+                elif not mac and not _of_ours(src)[0] and not re.search(r"/\.(?:ssh|config)(?:/|$)", src):
                     pass                             # a link of a kind that is not read
                 elif not (_of_ours(src)[0] == "unit" and _PLACES.match(posixpath.normpath(posixpath.join(posixpath.dirname(src), to))) or posixpath.normpath(posixpath.join(posixpath.dirname(src), to)) in {f["name"] for f in r["files"]}) and src != "/etc/init.d":      # an enabled unit is a link to a packaged one
                     r["notes"].append(f"{src} is a link to {_show(to) or 'another file'} and was not followed.")

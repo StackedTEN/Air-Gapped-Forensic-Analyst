@@ -139,7 +139,7 @@ signed() {
     if [ $(($(date +%s) - since)) -gt 600 ]; then echo '//late'; return; fi
     printf 'program %s\n' "$f"
     waits 5 stat -f %z "$f" > /dev/null < /dev/null; how=$?
-    if [ "$how" = 1 ]; then echo gone; continue; elif [ "$how" != 0 ]; then continue; fi
+    if [ "$how" = 1 ]; then case "$f" in *\\*) ;; *) echo gone ;; esac; continue; elif [ "$how" != 0 ]; then continue; fi
     waits 10 codesign -d --verbose=2 "$f" 2>&1 < /dev/null | sed -n -e 's/^\(Identifier=\)/\1/p' -e 's/^\(TeamIdentifier=\)/\1/p' -e 's/^\(Authority=\)/\1/p' -e 's/^\(Signature=\)/\1/p' -e 's/.*\(code object is not signed\).*/\1/p' | cut -c 1-300
     if waits 20 codesign --verify --ignore-resources -R='anchor apple' "$f" < /dev/null; then echo 'holds apple'
     else
@@ -151,13 +151,17 @@ signed() {
 # what a launchd file starts. The file is opened as every other: no link, no pipe, not too large
 word_of() { { take 1048576 "$2" "$3" 3> /dev/null; } | waits 10 plutil -extract "$1" xml1 -o - - | sed -n -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g' -e 's,^<string>\(.*\)</string>$,\1,p' | head -n 1; }
 starts_of() { while IFS= read -r p; do case "$p" in /*) v=$(word_of Program "$p" "$1"); printf '%s\n' "${v:-$(word_of ProgramArguments.0 "$p" "$1")}" ;; '//more '*) printf '%s\n' "$p" ;; esac; done; }
-# the program of each process first, then those that start by themselves. Not the ones on Apple's sealed volume, and each once
+# lsof writes a letter beyond ASCII as \xc3\xa9. Control characters stay as it wrote them
+letters() { if [ -n "$PERL" ]; then perl -pe 's/\\x([89a-f][0-9a-f])/chr hex $1/ge'; else cat; fi; }
+# the program of each process first, then those that start by themselves. Not the ones on Apple's sealed volume (some folders
+# there lead to the other one, /usr/share/firmlinks lists them), and each once
 to_sign() {
-  { waits 60 lsof -nPw -d txt -F pn | awk '/^p/ { first = 1; next } /^n/ && first { print substr($0, 2); first = 0 }'
+  { waits 60 lsof -nPw -d txt -F pn | awk '/^p/ { first = 1; next } /^n/ && first { print substr($0, 2); first = 0 }' | letters
     entries | starts_of ''
     files_at_home | grep -E '/Library/LaunchAgents/[^/]*$|^//more .*LaunchAgents$' | starts_of home; } | awk '
       /^\/\/more / { print; next } !/^\// || seen[$0]++ { next }
-      /^\/(System|usr\/(bin|sbin|libexec|lib)|bin|sbin)\// && !/^\/System\/Volumes\// && !/\/\.\.?\// { next } { print }' | first 600 'programs whose signature was to be read'
+      { l = tolower($0) }
+      l ~ /^\/(system|usr\/(bin|sbin|libexec|lib)|bin|sbin)\// && l !~ /\/\.\.?\/|\/\/|\\/ && l !~ /^\/(system\/(volumes|library\/(caches|speech|assets|assetsv2|preinstalledassets|preinstalledassetsv2|coreservices\/coretypes\.bundle\/contents\/library))|usr\/libexec\/cups)\// { next } { print }' | first 600 'programs whose signature was to be read'
 }
 entries() { names /Library/LaunchDaemons /Library/LaunchAgents -maxdepth 1 \( -type f -o -type l \) -name '*.plist'; }
 
@@ -198,14 +202,14 @@ home() {
 }
 homes() {
   echo /private/var/root          # first: an account with a full home must not push it out
-  { waits 20 dscl . -list /Users NFSHomeDirectory | awk '$1 !~ /^_/ { sub(/^[^ ]+ +/, ""); print }'; for h in /Users/*; do case "$h" in *"$NL"*) echo '//odd 1' ;; *) printf '%s\n' "$h" ;; esac; done; } | sort -u
+  { waits 20 dscl . -list /Users NFSHomeDirectory | awk -v "open=$(waits 20 dscl . -list /Users UserShell | awk '/^_/ && $2 !~ /\/(false|nologin)$/ { printf " %s ", $1 }')" '$1 !~ /^_/ || index(open, " " $1 " ") { sub(/^[^ ]+ +/, ""); print }'; for h in /Users/*; do case "$h" in *"$NL"*) echo '//odd 1' ;; *) printf '%s\n' "$h" ;; esac; done; } | sort -u
 }
 files_at_home() {
   homes | while IFS= read -r h; do
     case "$h" in
       '//odd '*) printf '%s\n' "$h" ;;
       */../*|*/..|/dev|/dev/*|/var/root|/private/var/root/|/var/empty|/|[!/]*) ;;
-      *) if [ -d "$h" ] && [ ! -L "$h" ]; then home "$h"; fi ;;
+      *) if [ -L "$h" ]; then printf '%s\n' "$h"; elif [ -d "$h" ]; then home "$h"; fi ;;
     esac
   done
 }

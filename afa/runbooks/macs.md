@@ -1,6 +1,6 @@
 # Macs
 
-For: the person who looks after the Macs. Time: 20 minutes for each Mac. You need: an administrator account on it, and a USB drive or a share.
+For: the person who looks after the Macs. Time: up to 40 minutes for each Mac, most of it waiting. You need: an administrator account on it, and a USB drive or a share.
 
 We send you one small script, `afa-collect-macos.sh`. It is plain text, so you can read it first. It only reads the Mac and puts everything into one file. It installs nothing and changes nothing. It leaves out password hashes, keychains, private keys, mail, messages and browsers. Command lines and shell histories are in it as they were typed.
 
@@ -15,7 +15,7 @@ We send you one small script, `afa-collect-macos.sh`. It is plain text, so you c
 sudo sh /Volumes/USB/afa-collect-macos.sh 30 > /Volumes/USB/mac-01.afa
 ```
 
-3. Wait until the prompt comes back. That can take 20 minutes. The last line of the file then begins with `Z`. You can check it with `tail -n 1 /Volumes/USB/mac-01.afa`.
+3. Wait until the prompt comes back. That can take from a few to 40 minutes. The last line of the file then begins with `Z`. You can check it with `tail -n 1 /Volumes/USB/mac-01.afa`.
 4. Tell us the Mac's time next to your own at the same moment.
 5. Hand the file over as the page "How to hand files to us" says.
 

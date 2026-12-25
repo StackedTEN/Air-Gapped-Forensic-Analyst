@@ -211,8 +211,12 @@ def _streams(kit: Path) -> list[dict]:
             return []
         files = sorted(p for p in (kit / "collections").iterdir() if p.suffix == ".afa" and not p.name.startswith(".") and not _linked(p) and p.is_file())        # macOS leaves a file ._name beside each on a drive
         for p in files:
-            s = p.stat()
-            host, mac, ended = _begins(str(p), s.st_size, s.st_mtime_ns)
+            try:
+                s = p.stat()
+                host, mac, ended = _begins(str(p), s.st_size, s.st_mtime_ns)
+            except OSError:             # root wrote it, onto a drive that knows owners
+                out.append({"name": p.name, "host": p.name.rsplit("-", 1)[0], "whole": False, "system": "linux", "closed": True})
+                continue
             out.append({"name": p.name, "host": host or p.name.rsplit("-", 1)[0], "whole": ended and not p.name.endswith(UNFINISHED), "system": "macos" if mac else "linux"})
     except OSError:             # the drive went away while it was looked at
         pass
@@ -225,8 +229,8 @@ def _begins(path: str, size: int, changed: int) -> tuple[str, bool, bool]:
     if not linuxlive.is_stream(path):
         return "", False, False
     host = ""
-    for name, _, _, data in linuxlive.sections(path, []):
-        if name in ("file:/etc/hostname", "live:end"):
+    for name, state, _, data in linuxlive.sections(path, []):
+        if name == "file:/etc/hostname" and state == "read":
             host = "".join(c for c in data[:255].decode("utf-8", "replace").strip() if c.isprintable())
             break
     with open(path, "rb") as f:
@@ -239,6 +243,8 @@ def status(engagement, hosts=()) -> dict:
     rows, home, used, rules = [], _home(engagement), set(adding.paths_of(adding.sources_of(engagement))), _rules(engagement)
 
     def state(p: dict) -> str:
+        if p.get("closed"):
+            return "this account may not read it"
         if not p["whole"]:
             return "not finished"
         if str(home / p["name"]) in used:
@@ -294,10 +300,10 @@ def take(engagement, spec: dict, path: str, by: str, say=lambda text="": None, h
         case = got.get("case")
         try:
             new = adding.add(engagement, got.get("spec", spec), kind, [str(home / p["name"]) for p in ps], {"by": by, "via": "USB drive", "note": f"copied from {path}"}, say, sorted(case.evidence) if case else hosts)
-        except (ValueError, Stopped) as exc:            # the other kind may be in the case by now, and stays there
-            if isinstance(exc, Stopped) and not got:
+        except Exception as exc:        # the other kind may be in the case by now. Then it stays there, and the page has to hear of it
+            if not isinstance(exc, (ValueError, OSError)) and not got:
                 raise
-            left.insert(0, f"{', '.join(p['name'] for p in ps)}: {exc if isinstance(exc, ValueError) else 'it was stopped before this was read'}")
+            left.insert(0, f"{', '.join(p['name'] for p in ps)}: {'it was stopped before this was read' if isinstance(exc, Stopped) else exc}")
             continue
         got = new
         taken += [p["host"] for p in ps]

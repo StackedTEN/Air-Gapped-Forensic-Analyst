@@ -169,6 +169,9 @@ class TestOnAMacOrALinuxServer:
         """A search domain is no proof of a membership. It can stop the run, and it cannot settle a doubt."""
         assert run_sh(tmp_path, "check", "hmi1 ?hmi1.plant.example", "10.0.4.7", rules=["*.plant.example"]).returncode == 3
         assert "in no domain" in run_sh(tmp_path, "check", "hmi1 ?hmi1.corp.example", "10.0.4.7", rules=["*.plant.example"]).stdout
+        for end in ("localdomain", "lan", "home.arpa", "internal"):
+            assert "in no domain" in run_sh(tmp_path, "check", f"hmi1.{end} hmi1", "10.0.4.7", rules=["*.plant.example"]).stdout, end
+            assert run_sh(tmp_path, "check", f"med-7.{end}", "10.0.4.7", rules=["med-7.corp.example"]).returncode == 3, end
         assert "in no domain" in run_sh(tmp_path, "check", "mac-1 mac-1.local", "10.0.4.7", rules=["mac-*.plant.example"]).stdout
         assert run_sh(tmp_path, "check", "mac-1 mac-1.corp.local", "10.0.4.7", rules=["mac-*.plant.example"]).returncode == 0
 
@@ -192,7 +195,7 @@ class TestOnAMacOrALinuxServer:
         assert re.findall(r"\brm (.*?);", body) == ['-f "$part"']
 
     # what macOS's own programs say, in their form
-    MAC = {"scutil": 'case "$1$2" in --getHostName) exit 1 ;; --getLocalHostName) echo Macs-1 ;; --getComputerName) echo "A Mac" ;; --dns) printf "resolver #1\\n  search domain[0] : lab.example\\n  nameserver[0] : 10.0.4.1\\n" ;; esac',
+    MAC = {"scutil": 'case "$1$2" in --getHostName) exit 1 ;; --getLocalHostName) echo Macs-1 ;; --getComputerName) echo "A Mac 2.0" ;; --dns) printf "resolver #1\\n  search domain[0] : lab.example\\n  nameserver[0] : 10.0.4.1\\n" ;; esac',
            "uname": "case $1 in -s) echo Darwin ;; *) echo Macs-1.local ;; esac", "hostname": "echo Macs-1.local", "dsconfigad": "exit 0",
            "ifconfig": 'printf "lo0: flags=8049<UP,LOOPBACK> mtu 16384\\n\\tinet 127.0.0.1 netmask 0xff000000\\nen0: flags=8863<UP,BROADCAST> mtu 1500\\n\\tether 02:00:00:00:00:01\\n\\tinet6 fe80::1%%en0 prefixlen 64 scopeid 0x4\\n\\tinet 10.0.4.7 netmask 0xffffff00 broadcast 10.0.4.255\\n\\tinet6 fd00:4::7 prefixlen 64 autoconf\\nbridge100: flags=8863<UP> mtu 1500\\n\\tinet 192.168.64.1 netmask 0xffffff00\\n"',
            "netstat": 'printf "Routing tables\\n\\nInternet:\\nDestination Gateway Flags Netif Expire\\ndefault 10.0.4.1 UGScg en0\\n\\nInternet6:\\ndefault fe80::%%utun0 UGcIg utun0\\n"'}
@@ -209,7 +212,7 @@ class TestOnAMacOrALinuxServer:
     def test_what_a_mac_says_of_itself(self, tmp_path):
         r = self.mac(tmp_path, [])
         names, _, at_ = r.stdout.partition("--\n")
-        assert names.split("\n")[:-1] == ["macs-1", "a mac", "macs-1.local", "?macs-1.lab.example"] and set(at_.split()) == {"10.0.4.7", "127.0.0.1", "192.168.64.1", "fd00:4::7", "fe80::1"}, r.stdout + r.stderr
+        assert names.split("\n")[:-1] == ["macs-1", "?a mac 2.0", "?macs-1.local", "?macs-1.lab.example"] and set(at_.split()) == {"10.0.4.7", "127.0.0.1", "192.168.64.1", "fd00:4::7", "fe80::1"}, r.stdout + r.stderr
         for rules in (["macs-1"], ["10.0.4.0/24"], ["*.lab.example"], ["192.168.64.0/24"], ["fd00:4::/64"], ["*.plant.example"]):
             assert self.mac(tmp_path, rules).returncode == 3, rules
         assert self.mac(tmp_path, ["med-*", "10.0.9.0/24", "fd00:9::/32"]).returncode == 0
@@ -217,8 +220,22 @@ class TestOnAMacOrALinuxServer:
     def test_a_mac_in_a_domain_and_one_that_was_cut_off(self, tmp_path):
         joined = {"dsconfigad": 'echo "Active Directory Domain          = corp.example"'}
         assert self.mac(tmp_path, ["*.plant.example"], **joined).returncode == 0 and self.mac(tmp_path, ["*.corp.example"], **joined).returncode == 3
+        other = {"dsconfigad": 'printf "Active Directory Domain          = corp.example\\nComputer Account                 = med-7$\\n"'}
+        assert "med-7 is meant by med-7" in self.mac(tmp_path, ["med-7"], **other).stdout and self.mac(tmp_path, ["med-7.corp.example"], **other).returncode == 3
         off = {"netstat": "exit 0"}
         assert "no connection that leads anywhere" in self.mac(tmp_path, ["10.0.9.0/24"], **off).stdout and self.mac(tmp_path, ["med-*"], **off).returncode == 0
+
+    def test_macos_own_shell_can_read_it(self):
+        """bash 3.2 ends $( ... ) at the bracket of a `case` pattern that has no opening one."""
+        depth, at = 0, SH.read_text(encoding="utf-8")
+        for m in re.finditer(r"\$\((?!\()", re.sub(r"'[^']*'", "''", at)):
+            inner, depth = "", 1
+            for c in re.sub(r"'[^']*'", "''", at)[m.end():]:
+                depth += (c == "(") - (c == ")")
+                if not depth:
+                    break
+                inner += c
+            assert inner.count("case ") <= inner.count(" in ("), inner[:200]
 
     def test_a_system_that_has_no_collector(self, tmp_path):
         r = self.mac(tmp_path, [], uname="echo VMkernel")
@@ -308,6 +325,25 @@ class TestTakingFromMacsAndLinuxServers:
         got = usbkit.take(ir, {}, str(kit), "A")
         assert got["taken"] == ["lin-1"] and "wrote none" in got["left"][0]
 
+    def test_a_server_that_does_not_say_its_name(self, ir, tmp_path):
+        kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
+        p = a_stream(kit, "med-3", summed=False)
+        p.write_bytes(re.sub(rb"(file:/etc/hostname\n(?:\|[^\n]*\n)*)E read", rb"\1E link", p.read_bytes()))
+        assert [(x["host"], x["state"]) for x in usbkit.status(ir)["kits"][0]["packages"]] == [("med-3", "excluded by the customer")]
+
+    def test_one_that_may_not_be_read_hides_no_other(self, ir, tmp_path, monkeypatch):
+        kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
+        a_stream(kit, "a-1")
+        a_stream(kit, "b-1")
+        real = usbkit._begins
+
+        def closed(path, *a):
+            if "a-1" in path:
+                raise PermissionError("no")
+            return real(path, *a)
+        monkeypatch.setattr(usbkit, "_begins", closed)
+        assert {x["host"]: x["state"] for x in usbkit.status(ir)["kits"][0]["packages"]} == {"a-1": "this account may not read it", "b-1": "new"}
+
     def test_a_link_and_an_excluded_one_are_left(self, ir, tmp_path):
         kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
         a_stream(kit, "med-3")
@@ -319,7 +355,8 @@ class TestTakingFromMacsAndLinuxServers:
             pytest.skip("this account may not make links")
         assert [(p["host"], p["state"]) for p in usbkit.status(ir)["kits"][0]["packages"]] == [("med-3", "excluded by the customer")]
 
-    def test_what_cannot_be_read_keeps_the_other_kind(self, ir, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("wrong", [ValueError, OSError, KeyError])
+    def test_what_cannot_be_read_keeps_the_other_kind(self, ir, tmp_path, monkeypatch, wrong):
         kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
         collected(kit)
         a_stream(kit)
@@ -327,7 +364,7 @@ class TestTakingFromMacsAndLinuxServers:
 
         def fails(e, spec, kind, *a, **k):
             if kind == "linux":
-                raise ValueError("it could not be read")
+                raise wrong("it could not be read")
             return real(e, spec, kind, *a, **k)
         monkeypatch.setattr(adding, "add", fails)
         got = usbkit.take(ir, {}, str(kit), "A")

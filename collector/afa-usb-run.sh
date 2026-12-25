@@ -27,10 +27,14 @@ low() { tr '[:upper:]' '[:lower:]'; }
 # one name on each line. "?" stands before one that it may have: a search domain does not say that it is a member of it
 my_names() {
   { if [ "$SYSTEM" = Darwin ]; then
-      for k in HostName LocalHostName ComputerName; do scutil --get "$k"; done
-      hostname
+      for k in HostName LocalHostName; do scutil --get "$k"; done
+      # the first is free text, and the second can come from the network
+      scutil --get ComputerName | sed 's/^/?/'; hostname | sed 's/^/?/'
+      # its account in Active Directory may have another name
       d=$(dsconfigad -show | sed -n 's/^Active Directory Domain *= *//p' | head -n 1)
-      if [ -n "$d" ]; then printf '%s.%s\n' "$(scutil --get LocalHostName)" "$d"; fi
+      c=$(dsconfigad -show | sed -n 's/^Computer Account *= *//p' | head -n 1)
+      if [ -n "$c" ]; then printf '%s\n' "${c%?}"; fi          # without the $ at its end
+      if [ -n "$d" ]; then for k in "$(scutil --get LocalHostName)" "${c%?}"; do if [ -n "$k" ]; then printf '%s.%s\n' "$k" "$d"; fi; done; fi
     else
       uname -n; cat /etc/hostname
     fi
@@ -117,12 +121,19 @@ END { if (!done) print "no" }'
 # does an address say where this computer stands? One that was cut off has none left
 telling() { case "$1" in ''|127.*|169.254.*|0.0.0.0|::|::1|fe[89ab]?:*) return 1 ;; esac; return 0; }
 
+# a name that says nothing about a domain: it has none, or one that home networks and installers give to everybody
+bare() {
+  case "$1" in *.localdomain|*.lan|*.home|*.home.arpa|*.internal) return 0 ;; *.local) case "${1%.local}" in *.*) return 1 ;; esac; return 0 ;; *.*) ;; *) return 0 ;; esac
+  case "$1" in *[!a-z0-9_.-]*|.*|*.|*..*) return 0 ;; esac
+  return 1
+}
+
 # why this computer is on the customer's list, or nothing. $1 the rules, $2 the names, $3 the addresses, $4 "yes" when it stands somewhere
 why_not() {
   rules=$1; names=$2; addresses=$3; placed=$4
   domain=
   oldifs=$IFS; IFS=$NL; set -f
-  for n in $names; do case "$n" in '?'*) ;; *.local) case "${n%.local}" in *.*) domain=1 ;; esac ;; *.*) domain=1 ;; esac; done
+  for n in $names; do case "$n" in '?'*) ;; *) if ! bare "$n"; then domain=1; fi ;; esac; done
   for rule in $rules; do
     x=$(printf '%s' "$rule" | low | sed 's/^ *//; s/[. ]*$//')
     if [ -z "$x" ]; then continue; fi
@@ -150,7 +161,7 @@ why_not() {
       case "$s" in $x) hit=1 ;; esac
       if [ -z "$wild" ]; then
         case "$n" in *".$x") hit=1 ;; esac
-        if [ "$first" = "$s" ]; then case "$x" in *.*) if { [ "$n" = "$s" ] || [ "$n" = "$s.local" ]; } && [ -z "$domain" ]; then hit=1; fi ;; *) hit=1 ;; esac; fi
+        if [ "$first" = "$s" ]; then case "$x" in *.*) if [ -z "$domain" ] && bare "$n"; then hit=1; fi ;; *) hit=1 ;; esac; fi
       elif [ -z "$hit" ] && [ -z "$domain" ]; then
         case "$x" in *.*) case "$s" in "$begins"*) printf '%s\n' "it is in no domain, so it cannot be told whether $rule means it"; hit=2 ;; esac ;; esac
       fi
@@ -193,12 +204,12 @@ collect() {
   if [ "$(id -u)" != 0 ]; then say 'Most of it can be read only with administrator rights, so sudo asks for your password now.'; fi
   say 'It takes a few minutes, on a busy computer up to 40. Leave this window open and the drive in place.'
   # says every half minute that it still works, once the collector has begun
-  { while sleep 30; do size=$(wc -c < "$part") || exit; if [ "$size" -gt 0 ]; then say "still reading, $((size / 1048576)) MB so far"; fi; done; } 2>/dev/null &
+  { cd /; trap 'kill "$nap"; exit' TERM; while sleep 30 & nap=$!; wait "$nap"; do size=$(wc -c < "$part") || exit; if [ "$size" -gt 0 ]; then say "still reading, $((size / 1048576)) MB so far"; fi; done; } 2>/dev/null &
   ticker=$!
   trap 'kill "$ticker" 2>/dev/null' EXIT
   trap 'exit 1' HUP INT TERM
   "$@" < "$KIT/collector/$collector" > "$part"
-  kill "$ticker" 2>/dev/null
+  kill "$ticker" 2>/dev/null; wait "$ticker" 2>/dev/null
   echo
   if [ ! -s "$part" ]; then rm -f "$part"; failed 'The lines above say why. sudo needs an account that administers this computer.'; fi
   end=$(tail -c 100 "$part" | tail -n 1)
@@ -237,7 +248,7 @@ main() {
   else
     names=$(my_names); rows=$(my_addresses); addresses=$(printf '%s\n' "$rows" | sed 's/^[^ ]* //' | sort -u)
     out=" $(ways_out | tr '\n' ' ') "
-    placed=$(printf '%s\n' "$rows" | while read -r i a; do case "$out" in *" $i "*) if telling "$a"; then echo yes; break; fi ;; esac; done)
+    placed=$(printf '%s\n' "$rows" | while read -r i a; do case "$out" in (*" $i "*) if telling "$a"; then echo yes; break; fi ;; esac; done)      # macOS's bash 3.2 needs the opening bracket here
     if [ -z "$names" ]; then stopped 'it does not say its own name, so that cannot be told'; fi
   fi
   why=$(why_not "$rules" "$names" "$addresses" "$placed")

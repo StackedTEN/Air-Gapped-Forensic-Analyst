@@ -1645,7 +1645,7 @@ function hostLogs(v,title,none,from){
 const RENDER={
   // ---- the pages of one Linux server or ESXi host ----
   v_over(){ return ofServer((h,p,s)=>{ const about=(CAMP.servers||[]).find(x=>x.host===SERVERVIEW)||{indicators:[]};
-    return serverHead("What stands out",`${SERVERVIEW}, ${s.title==="ESXi hosts"?"ESXi":"Linux"}`)+tileRow([["Findings",String((h.findings||[]).length),"acts that add up"],["Leads",String((h.leads||[]).length),"places to look, not verdicts"],["Logins from",String((h.logins||[]).length),"accounts and addresses"],["Commands",String(h.command_count||0),"typed or run, in the logs"]])
+    return serverHead("What stands out",`${s.title==="ESXi hosts"?"ESXi host":"Linux server"} ${SERVERVIEW}`)+tileRow([["Findings",String((h.findings||[]).length),"acts that add up"],["Leads",String((h.leads||[]).length),"places to look, not verdicts"],["Logins from",String((h.logins||[]).length),"accounts and addresses"],["Commands",String(h.command_count||0),"typed or run, in the logs"]])
       +p.act+(about.indicators.length?`<h2 class="sec">Of this case, also on it</h2><ul class="list">${about.indicators.map(i=>`<li><b>${esc(i.value)}</b></li>`).join("")}</ul>`:"")
       +(s.steps.length?`<h2 class="sec">Logins between it and other hosts of this case</h2>${s.steps.map(loginBetween).join("")}`:"")+`<p class="subnote" style="margin-top:14px">${esc(s.limits.join(" "))}</p>`; }); },
   v_time(){ return ofServer((h,p)=>{ const rows=(CAMP.timeline||[]).filter(r=>r.host===SERVERVIEW&&r.system);
@@ -1659,7 +1659,7 @@ const RENDER={
   v_read(){ return ofServer((h,p,s)=>{ const reach=Object.entries(h.reach||{});
     return serverHead("What was read","how far each log goes back, and what is missing")+(reach.length?`<table><thead><tr><th>Log</th><th>First record</th><th>Last record</th></tr></thead><tbody>${reach.map(([k,x])=>`<tr><td>${esc(k)}</td><td>${esc(x[0])}</td><td>${esc(x[1])}</td></tr>`).join("")}</tbody></table>`:nothingOf("No log with a usable time was read."))
       +((h.notes||[]).length?`<h2 class="sec">What to know</h2><ul class="list">${h.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:"")
-      +((h.files||[]).length?`<h2 class="sec">Files</h2><table><thead><tr><th>File</th><th>Lines used</th><th>SHA-256</th></tr></thead><tbody>${h.files.map(f=>`<tr><td>${esc(f.name)}</td><td>${esc(f.used)} of ${esc(f.lines)}</td><td><span class="hash">${esc(f.sha256)}</span></td></tr>`).join("")}</tbody></table>`:"")+(h.collection?`<p class="subnote">From ${esc(h.collection)}</p>`:"")+`<p class="subnote">${esc(s.limits.join(" "))}</p>`; }); },
+      +((h.files||[]).length?`<h2 class="sec">Files</h2><table><thead><tr><th>File</th><th>Lines used</th><th>SHA-256</th></tr></thead><tbody>${h.files.map(f=>`<tr><td>${esc(f.name)}</td><td>${esc(f.used)} of ${esc(f.lines)}</td><td><span class="hash">${esc(f.sha256)}</span></td></tr>`).join("")}</tbody></table>`:"")+(h.collection?`<p class="subnote" style="margin-top:14px">From ${esc(h.collection)}</p>`:"")+`<p class="subnote">${esc(s.limits.join(" "))}</p>`; }); },
   // ---- host pages: the two lateral-movement artifact tables ----
   services_inst(){ return table("Service installs (7045 / 4697)",CASE.artifacts.service_installs,
     [["ts","Time"],["service","Service"],["image","Image"],["account","Runs as"],["installed_by","Installed by"]],

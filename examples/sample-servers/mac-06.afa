@@ -1,0 +1,157 @@
+AFA-MACOS 1 1.4.0
+S text live:host
+|at 2026-05-11T09:00:00Z
+|now 1778490000
+|uid 0
+|self 900
+|days 30
+|system Darwin 25.6.0 arm64
+|release macOS 26.7.3 (25G342)
+|boot 1778000000
+|sip System Integrity Protection status: enabled.
+|gatekeeper assessments enabled
+|fulldisk yes
+E read 
+S text live:programs
+|    1     0     0 Mon May 11 06:00:00 2026     /sbin/launchd
+|  300     1   501 Mon May 11 07:00:00 2026     /Applications/Notes Plus.app/Contents/MacOS/Notes Plus
+|  301     1   501 Mon May 11 07:01:00 2026     /Applications/Chat.app/Contents/MacOS/Chat
+|  302     1   501 Mon May 11 07:02:00 2026     /Library/Support/agent
+|  303     1   501 Mon May 11 07:03:00 2026     /Users/ann/Library/Application Support/Updater/upd
+E read 
+S text live:files
+|p1
+|ftxt
+|n/sbin/launchd
+|p300
+|ftxt
+|n/Applications/Notes Plus.app/Contents/MacOS/Notes Plus
+|p301
+|ftxt
+|n/Applications/Chat.app/Contents/MacOS/Chat
+|p302
+|ftxt
+|n/Library/Support/agent
+|p303
+|ftxt
+|n/Users/ann/Library/Application Support/Updater/upd
+E read 
+S text live:sockets
+|p300
+|cNotes
+|f5
+|PTCP
+|n127.0.0.1:7770
+|TST=LISTEN
+E read 
+S text live:kexts
+E read 
+S text live:sysext
+E read 
+S text live:profiles
+|level _computerlevel
+|profile
+|ProfileDisplayName Company management
+|ProfileIdentifier com.example.mdm
+|ProfileInstallDate 2026-03-02 09:00:00 +0000
+|payload
+|PayloadType com.apple.mdm
+|ProfileVerificationState verified
+|profile
+|ProfileDisplayName Company Wi-Fi
+|ProfileIdentifier com.example.wifi
+|ProfileInstallDate 2026-03-02 09:00:00 +0000
+|payload
+|PayloadType com.apple.wifi.managed
+|ProfileVerificationState verified
+|profile
+|ProfileDisplayName Free VPN
+|ProfileIdentifier com.free.vpn
+|ProfileInstallDate 2026-03-02 09:00:00 +0000
+|payload
+|PayloadType com.apple.vpn.managed
+|ProfileVerificationState unsigned
+|done
+E read 
+S text live:who
+E read 
+S text live:signatures
+|program /Applications/Notes Plus.app/Contents/MacOS/Notes Plus
+|Authority=Developer ID Application: Example Software (ABCDE12345)
+|Authority=Developer ID Certification Authority
+|Authority=Apple Root CA
+|holds developer
+|program /Applications/Chat.app/Contents/MacOS/Chat
+|Authority=Developer ID Application: Example Chat Inc. (FGHIJ67890)
+|Authority=Developer ID Certification Authority
+|Authority=Apple Root CA
+|holds developer
+|program /Library/Support/agent
+|Authority=Developer ID Application: Example Corp (KLMNO12345)
+|Authority=Developer ID Certification Authority
+|Authority=Apple Root CA
+|holds developer
+|program /Users/ann/Library/Application Support/Updater/upd
+|Signature=adhoc
+E read 
+S text live:accounts
+|account root
+|uid 0
+|home /var/root
+|shell /bin/sh
+|account ann
+|uid 501
+|home /Users/ann
+|shell /bin/zsh
+|admins root ann
+E read 
+S text live:last
+E read 
+S text live:background
+E read 
+S text file:/etc/timezone
+|Europe/Berlin
+E read 
+S text file:/etc/hostname
+|mac-06
+E read 
+S text live:unified
+|{"processImagePath": "/usr/libexec/sshd-session", "userID": 0, "timestamp": "2026-05-04 08:06:00.000000+0000", "eventMessage": "Accepted publickey for ann from 10.0.4.21 port 5004 ssh2: ED25519 SHA256:abcann"}
+|{"processImagePath": "/usr/libexec/sshd-session", "userID": 0, "timestamp": "2026-05-05 08:06:00.000000+0000", "eventMessage": "Accepted publickey for ann from 10.0.4.21 port 5005 ssh2: ED25519 SHA256:abcann"}
+|{"processImagePath": "/usr/libexec/sshd-session", "userID": 0, "timestamp": "2026-05-06 08:06:00.000000+0000", "eventMessage": "Accepted publickey for ann from 10.0.4.21 port 5006 ssh2: ED25519 SHA256:abcann"}
+|{"processImagePath": "/usr/libexec/sshd-session", "userID": 0, "timestamp": "2026-05-07 08:06:00.000000+0000", "eventMessage": "Accepted publickey for ann from 10.0.4.21 port 5007 ssh2: ED25519 SHA256:abcann"}
+|{"processImagePath": "/usr/libexec/sshd-session", "userID": 0, "timestamp": "2026-05-08 08:06:00.000000+0000", "eventMessage": "Accepted publickey for ann from 10.0.4.21 port 5008 ssh2: ED25519 SHA256:abcann"}
+|{"processImagePath": "/usr/libexec/sshd-session", "userID": 0, "timestamp": "2026-05-09 08:06:00.000000+0000", "eventMessage": "Accepted publickey for ann from 10.0.4.21 port 5009 ssh2: ED25519 SHA256:abcann"}
+|{"processImagePath": "/usr/libexec/sshd-session", "userID": 0, "timestamp": "2026-05-10 08:06:00.000000+0000", "eventMessage": "Accepted publickey for ann from 10.0.4.21 port 5010 ssh2: ED25519 SHA256:abcann"}
+|{"count":7,"finished":1}
+E read 
+S text live:kept
+|1770000000
+E read 
+S text file:/Library/LaunchDaemons/com.example.agent.plist
+|<?xml version="1.0" encoding="UTF-8"?>
+|<plist version="1.0"><dict><key>Label</key><string>com.example.agent</string><key>ProgramArguments</key><array><string>/Library/Support/agent</string></array></dict></plist>
+E read 
+S text file:/Library/LaunchDaemons/com.updater.plist
+|<?xml version="1.0" encoding="UTF-8"?>
+|<plist version="1.0"><dict><key>Label</key><string>com.updater</string><key>ProgramArguments</key><array><string>/Users/ann/Library/Application Support/Updater/upd</string></array></dict></plist>
+E read 
+S text live:hooks
+E read 
+S text live:receipts
+|com.apple.pkg.CLTools
+|com.example.agent
+E read 
+S text live:also
+E read 
+S text live:suid
+E read 
+S text file:/Users/ann/.zsh_history
+|brew update
+|git pull
+|ls
+E read 
+S text live:end
+|older_logs 0
+E read 
+Z 24

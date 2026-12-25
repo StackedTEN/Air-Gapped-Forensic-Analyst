@@ -450,12 +450,12 @@ if ($Hunt) {
     $run.hunt.got = @($wide.Keys | Where-Object { & $cameBack $_ $there })
     $run.hunt.no_package = @($wide.Keys | Where-Object { $run.hunt.got -notcontains $_ })
     if (Test-Stop) { $run.stopped = 'the operator stopped it' }
-    if ($there.Count) {
+    if ($there.Count -or $beside.Count) {          # the servers and Macs were collected before, and can be compared by themselves
       & $at 'compare' $run.hunt.got
       $found = Join-Path $huntFolder 'leads.json'
-      Invoke-Analyzer @('hunt', '--packages', $light, '--out', $found, '--follow', (Join-Path $huntFolder 'follow'))
+      Invoke-Analyzer (@('hunt') + $(if ($there.Count) { @('--packages', $light) }) + $beside + @('--out', $found, '--follow', (Join-Path $huntFolder 'follow')))
       $leads = Read-Json $found; $follow = Read-Json (Join-Path (Join-Path $huntFolder 'follow') 'follow.json')
-      $run.hunt.leads = [int]$leads.count
+      $run.hunt.leads = [int]$leads.count + $(if ($leads.servers) { [int]$leads.servers.count } else { 0 })
       if ($FollowLeads -and -not $run.stopped) {
         $run.hunt.followed = @($follow.hosts | Where-Object { $_ }); $run.hunt.indicators = @($follow.indicators | Where-Object { $_ })
         $StartWith = @(@($StartWith) + @($follow.hosts | ForEach-Object { "$($_.host)" }) | Where-Object { $_ } | Select-Object -Unique)

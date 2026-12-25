@@ -144,14 +144,33 @@ def case_host_ranking(case: Case) -> dict:
 
 
 def case_rare_items(case: Case, kind: str | None = None, host: str | None = None) -> dict:
-    """Frequency stacking: services, drivers, tasks, autoruns and processes that only one or two hosts of a role have. Leads, never verdicts."""
-    name = case.resolve_host(host) if host else None
-    if host and not name:
-        return {"error": f"unknown host: {host}", "count": 0, "items": [], "hosts": sorted(case.evidence)}
-    r = _stacking.stack(case.evidence, kind, name)
+    """Frequency stacking: services, drivers, tasks, autoruns and processes that only one or two hosts of a role have. The same for Macs and Linux servers. Leads, never verdicts."""
+    name, server = _one_of(case, host)
+    if host and not name and not server:
+        return {"error": f"unknown host: {host}", "count": 0, "items": [], "hosts": sorted([*case.evidence, *case.servers])}
+    r = _stacking.stack({} if server else case.evidence, kind, name)
+    r["servers"] = _on_servers(case, name, server, "rare item")
     for row in r["items"]:
         for e in row["evidence"]:
             e["package"] = case.package_of(e["host"], e)
+    return r
+
+
+def _one_of(case: Case, host: str | None) -> tuple[str | None, str]:
+    """(a Windows host, a Linux server or Mac) for the name that was asked for."""
+    name = case.resolve_host(host) if host else None
+    return name, case.resolve_server(host) if host and not name else ""
+
+
+def _on_servers(case: Case, name: str | None, server: str, only: str = "") -> dict:
+    """What serverhunt.py says of the case's Macs and Linux servers. Nothing when one Windows host was asked for."""
+    from .serverhunt import hunt
+    r = hunt([] if name else (case.campaign.get("linux") or {}).get("hosts") or [], case.servers, server)
+    if only:
+        r = {**r, "items": [i for i in r["items"] if i["kind"] == only], "tests": [t for t in r["tests"] if t["name"] == "Rare items"]}
+        r["count"] = len(r["items"])
+        if r["present"] and not r["count"]:
+            r["quiet"] = "Nothing compared is on only one or two of these machines." if any(t["state"] != "thin" for t in r["tests"]) else "Too few machines of one kind to compare, so nothing is called rare. That is not a clean result."
     return r
 
 
@@ -217,13 +236,13 @@ def case_live_memory(case: Case) -> dict:
 
 
 def case_hunt(case: Case, host: str | None = None) -> dict:
-    """Hunting without an indicator across the case: steady connections, unusual transfers, accounts on many hosts within an hour, and commands only one or two hosts ran. Leads, never verdicts."""
+    """Hunting without an indicator across the case, on Windows hosts and, by the records they keep, on Macs and Linux servers: steady connections, unusual transfers, accounts on many hosts within an hour, and commands only one or two hosts ran. Leads, never verdicts."""
     from .hunting import hunt_fleet
-    name = case.resolve_host(host) if host else None
-    if host and not name:
-        return {"error": f"unknown host: {host}", "count": 0, "items": [], "hosts": sorted(case.evidence)}
-    r = hunt_fleet(case.evidence, name or "")
-    return {**r, "items": [{**i, "package": case.package_of(i["host"], i)} for i in r["items"]]}
+    name, server = _one_of(case, host)
+    if host and not name and not server:
+        return {"error": f"unknown host: {host}", "count": 0, "items": [], "hosts": sorted([*case.evidence, *case.servers])}
+    r = hunt_fleet({} if server else case.evidence, name or "")
+    return {**r, "items": [{**i, "package": case.package_of(i["host"], i)} for i in r["items"]], "servers": _on_servers(case, name, server)}
 
 
 def case_targets(case: Case) -> dict:

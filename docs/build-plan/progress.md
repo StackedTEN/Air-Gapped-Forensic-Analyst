@@ -1,6 +1,38 @@
+PHASE COMPLETE
+
+Every release of the plan is built, v2.9 to v3.8. What is left needs the owner: see `owner-actions.md`. The public demo is still that of v3.6.
+
 # Progress
 
 Newest entry first.
+
+## 2026-12-25: hunting on Macs and Linux servers (v3.8)
+
+- **The hunt compares them too**, each with its own kind: Macs with Macs, a Linux server with its own family of distributions. On the pages "Hunt without intel" and "Rare items", in the reports, and as `afa hunt --linux` and `afa stack --linux`.
+- **What stands out:** start entries, programs, ports, keys, accounts, administrators, packages, signers, profiles and commands that only one or two have; a login at a new hour; one account on many machines; rejected logins from inside; names that look random; a machine unlike the others.
+- **"Hunt the enterprise" takes them** beside Windows machines, collects them first over SSH, and goes on from their strong leads inside the scope.
+- **Seven of the fourteen tests are listed as not possible** on these systems, with what is missing. They keep no history of their connections.
+- **A fresh review found 11 points, all fixed.** Three mattered most: a machine that was collected twice hid an attacker's items, a cut or linked file of keys still counted as whole, and one busy server pushed another one's new key off the list.
+
+- **GitHub's Windows machine found two more:** Git had changed the line ends of the new samples there, and reading the engagement's answers in the very moment they are saved could be refused. Both are fixed.
+
+Known limits:
+
+- Five machines of one kind are needed. On Red Hat and its rebuilds the installed packages are not known.
+- The hunt has met made-up fleets, GitHub's machines and containers. No customer's fleet of servers or Macs was compared yet.
+- **The public demo was not rebuilt**, although pages changed: this session cannot reach that repository. See `owner-actions.md`.
+
+## 2026-12-25: Macs, all the way (v3.7)
+
+- **The USB drive collects from Macs and Linux servers too.** One drive, a file to start for each system, the same check of what must never be touched. GitHub's Macs opened the file from a disk image, once excluded and once not. Five Linux distributions ran it.
+- **A trail goes on to a Mac.** A Mac among the Linux servers, or the other way round, is recognized by its first answer and collected once more with the right script.
+- **More of a Mac:** configuration profiles without their settings, the mark of a download with its time and program, and commands that matter there. The list of downloads and the permissions come only with a tick each. GitHub's Macs gave a real list of permissions, and it was read.
+- **Two fresh reviews and the real Macs found 20 points, all fixed.** Three mattered most: the drive's script did not start in macOS's old shell, a dot in a Mac's name let an excluded Mac pass, and one made-up list could have filled the analyst's memory.
+
+Known limits:
+
+- **No customer's Mac was collected yet**, and no real list of downloads was read. A real installed profile was not seen either: GitHub's Macs have none.
+- An alias, or a machine that was moved to another network, the drive cannot know.
 
 ## 2026-12-25, asked by the owner: what Macs still lack
 

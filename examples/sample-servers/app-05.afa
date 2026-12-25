@@ -1,0 +1,259 @@
+AFA-LINUX 1 1.4.0
+S text live:host
+|at 2026-05-11T09:00:00Z
+|now 1778490000
+|uid 0
+|self 900
+|days 30
+|system Linux 6.1.0 x86_64
+|ticks 100
+|uptime 864000.00 1
+|release "Debian GNU/Linux 12 (bookworm)"
+E read 
+S text live:processes
+|P 1
+|stat 1 (systemd) S 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 100 0 0
+|exe /usr/lib/systemd/systemd
+|cmd /sbin/init
+|uid 0
+|sockets
+|P 500
+|stat 500 (sshd) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 8000 0 0
+|exe /usr/sbin/sshd
+|cmd /usr/sbin/sshd
+|uid 0
+|sockets 7000
+|P 501
+|stat 501 (nginx) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 8001 0 0
+|exe /usr/sbin/nginx
+|cmd /usr/sbin/nginx
+|uid 0
+|sockets 7001
+|P 502
+|stat 502 (node_exporter) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 8002 0 0
+|exe /usr/local/bin/node_exporter
+|cmd /usr/local/bin/node_exporter
+|uid 0
+|sockets 7002
+|P 503
+|stat 503 (cron) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 8003 0 0
+|exe /usr/sbin/cron
+|cmd /usr/sbin/cron
+|uid 0
+|sockets 
+|P 504
+|stat 504 (rsyslogd) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 8004 0 0
+|exe /usr/sbin/rsyslogd
+|cmd /usr/sbin/rsyslogd
+|uid 0
+|sockets 
+|P 505
+|stat 505 (app) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 8005 0 0
+|exe /opt/app/2.2.1/bin/app
+|cmd /opt/app/2.2.1/bin/app
+|uid 0
+|sockets 7005
+E read 
+S text live:tcp
+|  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+|   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 7000 1 0000000000000000 100 0 0 10 0
+|   1: 00000000:01BB 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 7001 1 0000000000000000 100 0 0 10 0
+|   2: 00000000:238C 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 7002 1 0000000000000000 100 0 0 10 0
+|   5: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 7005 1 0000000000000000 100 0 0 10 0
+E read 
+S text live:udp
+|  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+E read 
+S text live:modules
+|ext4 1 0 - Live 0x0
+E read 
+S text live:sysmodules
+|ext4
+E read 
+S text file:/etc/timezone
+|Etc/UTC
+E read 
+S text file:/etc/hostname
+|app-05
+E read 
+S text file:/var/log/auth.log
+|2026-05-01T01:05:00.000000+00:00 app-05 sshd[812]: Accepted publickey for backup from 10.0.4.5 port 4010 ssh2: ED25519 SHA256:backup
+|2026-05-01T05:00:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.20 port 60000 ssh2
+|2026-05-01T05:07:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.21 port 61000 ssh2
+|2026-05-01T05:14:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.22 port 62000 ssh2
+|2026-05-01T05:21:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.23 port 63000 ssh2
+|2026-05-02T01:05:00.000000+00:00 app-05 sshd[812]: Accepted publickey for backup from 10.0.4.5 port 4009 ssh2: ED25519 SHA256:backup
+|2026-05-02T05:00:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.20 port 60000 ssh2
+|2026-05-02T05:07:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.21 port 61000 ssh2
+|2026-05-02T05:14:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.22 port 62000 ssh2
+|2026-05-02T05:21:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.23 port 63000 ssh2
+|2026-05-02T08:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5009 ssh2: ED25519 SHA256:abcann
+|2026-05-02T09:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5009 ssh2: ED25519 SHA256:abcann
+|2026-05-02T10:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5009 ssh2: ED25519 SHA256:abcben
+|2026-05-02T13:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5009 ssh2: ED25519 SHA256:abcann
+|2026-05-02T21:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5009 ssh2: ED25519 SHA256:abcben
+|2026-05-03T01:05:00.000000+00:00 app-05 sshd[812]: Accepted publickey for backup from 10.0.4.5 port 4008 ssh2: ED25519 SHA256:backup
+|2026-05-03T05:00:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.20 port 60000 ssh2
+|2026-05-03T05:07:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.21 port 61000 ssh2
+|2026-05-03T05:14:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.22 port 62000 ssh2
+|2026-05-03T05:21:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.23 port 63000 ssh2
+|2026-05-03T08:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5008 ssh2: ED25519 SHA256:abcann
+|2026-05-03T09:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5008 ssh2: ED25519 SHA256:abcann
+|2026-05-03T13:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5008 ssh2: ED25519 SHA256:abcann
+|2026-05-03T16:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5008 ssh2: ED25519 SHA256:abcben
+|2026-05-03T23:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5008 ssh2: ED25519 SHA256:abcben
+|2026-05-04T01:05:00.000000+00:00 app-05 sshd[812]: Accepted publickey for backup from 10.0.4.5 port 4007 ssh2: ED25519 SHA256:backup
+|2026-05-04T05:00:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.20 port 60000 ssh2
+|2026-05-04T05:07:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.21 port 61000 ssh2
+|2026-05-04T05:14:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.22 port 62000 ssh2
+|2026-05-04T05:21:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.23 port 63000 ssh2
+|2026-05-05T01:05:00.000000+00:00 app-05 sshd[812]: Accepted publickey for backup from 10.0.4.5 port 4006 ssh2: ED25519 SHA256:backup
+|2026-05-05T01:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5006 ssh2: ED25519 SHA256:abcben
+|2026-05-05T05:00:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.20 port 60000 ssh2
+|2026-05-05T05:07:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.21 port 61000 ssh2
+|2026-05-05T05:14:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.22 port 62000 ssh2
+|2026-05-05T05:21:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.23 port 63000 ssh2
+|2026-05-05T06:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5006 ssh2: ED25519 SHA256:abcben
+|2026-05-05T08:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5006 ssh2: ED25519 SHA256:abcann
+|2026-05-05T09:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5006 ssh2: ED25519 SHA256:abcann
+|2026-05-05T13:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5006 ssh2: ED25519 SHA256:abcann
+|2026-05-06T01:05:00.000000+00:00 app-05 sshd[812]: Accepted publickey for backup from 10.0.4.5 port 4005 ssh2: ED25519 SHA256:backup
+|2026-05-06T01:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5005 ssh2: ED25519 SHA256:abcben
+|2026-05-06T05:00:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.20 port 60000 ssh2
+|2026-05-06T05:07:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.21 port 61000 ssh2
+|2026-05-06T05:14:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.22 port 62000 ssh2
+|2026-05-06T05:21:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.23 port 63000 ssh2
+|2026-05-06T08:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5005 ssh2: ED25519 SHA256:abcann
+|2026-05-06T09:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5005 ssh2: ED25519 SHA256:abcann
+|2026-05-06T13:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5005 ssh2: ED25519 SHA256:abcann
+|2026-05-06T14:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5005 ssh2: ED25519 SHA256:abcben
+|2026-05-07T01:05:00.000000+00:00 app-05 sshd[812]: Accepted publickey for backup from 10.0.4.5 port 4004 ssh2: ED25519 SHA256:backup
+|2026-05-07T05:00:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.20 port 60000 ssh2
+|2026-05-07T05:07:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.21 port 61000 ssh2
+|2026-05-07T05:14:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.22 port 62000 ssh2
+|2026-05-07T05:21:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.23 port 63000 ssh2
+|2026-05-08T01:05:00.000000+00:00 app-05 sshd[812]: Accepted publickey for backup from 10.0.4.5 port 4003 ssh2: ED25519 SHA256:backup
+|2026-05-08T05:00:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.20 port 60000 ssh2
+|2026-05-08T05:07:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.21 port 61000 ssh2
+|2026-05-08T05:14:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.22 port 62000 ssh2
+|2026-05-08T05:21:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.23 port 63000 ssh2
+|2026-05-08T08:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5003 ssh2: ED25519 SHA256:abcann
+|2026-05-08T09:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5003 ssh2: ED25519 SHA256:abcann
+|2026-05-08T13:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5003 ssh2: ED25519 SHA256:abcann
+|2026-05-08T15:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5003 ssh2: ED25519 SHA256:abcben
+|2026-05-08T16:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5003 ssh2: ED25519 SHA256:abcben
+|2026-05-09T01:05:00.000000+00:00 app-05 sshd[812]: Accepted publickey for backup from 10.0.4.5 port 4002 ssh2: ED25519 SHA256:backup
+|2026-05-09T03:22:00.000000+00:00 app-05 sshd[812]: Accepted password for svc_sync from 10.0.4.77 port 51000 ssh2
+|2026-05-09T05:00:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.20 port 60000 ssh2
+|2026-05-09T05:07:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.21 port 61000 ssh2
+|2026-05-09T05:14:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.22 port 62000 ssh2
+|2026-05-09T05:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5002 ssh2: ED25519 SHA256:abcben
+|2026-05-09T05:21:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.23 port 63000 ssh2
+|2026-05-09T08:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5002 ssh2: ED25519 SHA256:abcann
+|2026-05-09T09:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5002 ssh2: ED25519 SHA256:abcann
+|2026-05-09T10:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ben from 10.0.4.22 port 5002 ssh2: ED25519 SHA256:abcben
+|2026-05-09T13:15:00.000000+00:00 app-05 sshd[812]: Accepted publickey for ann from 10.0.4.21 port 5002 ssh2: ED25519 SHA256:abcann
+|2026-05-10T01:05:00.000000+00:00 app-05 sshd[812]: Accepted publickey for backup from 10.0.4.5 port 4001 ssh2: ED25519 SHA256:backup
+|2026-05-10T05:00:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.20 port 60000 ssh2
+|2026-05-10T05:07:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.21 port 61000 ssh2
+|2026-05-10T05:14:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.22 port 62000 ssh2
+|2026-05-10T05:21:05.000000+00:00 app-05 sshd[812]: Failed password for invalid user admin from 198.51.100.23 port 63000 ssh2
+E read 
+S text live:journal
+E read 
+S text file:/etc/passwd
+|root:x:0:0:root:/root:/bin/bash
+|daemon:x:1:1::/usr/sbin:/usr/sbin/nologin
+|ann:x:1001:1001::/home/ann:/bin/bash
+|ben:x:1002:1002::/home/ben:/bin/bash
+|backup:x:34:34::/var/backups:/bin/sh
+|svc_sync:x:998:998::/opt/sync:/bin/sh
+E read 
+S text file:/etc/group
+|root:x:0:
+|sudo:x:27:ann,ben
+|docker:x:998:
+E read 
+S text file:/etc/crontab
+|17 * * * * root cd / && run-parts --report /etc/cron.hourly
+E read 
+S text file:/etc/systemd/system/nginx.service
+|[Service]
+|ExecStart=/usr/sbin/nginx -g 'daemon on;'
+E read 
+S text file:/etc/systemd/system/cron.service
+|[Service]
+|ExecStart=/usr/sbin/cron -f
+E read 
+S text file:/etc/systemd/system/ssh.service
+|[Service]
+|ExecStart=/usr/sbin/sshd -D
+E read 
+S text file:/etc/systemd/system/rsyslog.service
+|[Service]
+|ExecStart=/usr/sbin/rsyslogd -n
+E read 
+S text file:/etc/systemd/system/node-exporter.service
+|[Service]
+|ExecStart=/usr/local/bin/node_exporter --web.listen-address=:9100
+E read 
+S text file:/etc/systemd/system/app.service
+|[Service]
+|ExecStart=/opt/app/2.2.1/bin/app --host app-05
+E read 
+S text file:/etc/systemd/system/chrony.service
+|[Service]
+|ExecStart=/usr/sbin/chronyd -F 1
+E read 
+S text file:/etc/systemd/system/unattended-upgrades.service
+|[Service]
+|ExecStart=/usr/share/unattended-upgrades/unattended-upgrade-shutdown
+E read 
+S text file:/etc/systemd/system/postfix.service
+|[Service]
+|ExecStart=/usr/sbin/postfix start
+E read 
+S text file:/etc/systemd/system/fail2ban.service
+|[Service]
+|ExecStart=/usr/bin/fail2ban-server -xf start
+E read 
+S text live:suid
+|/usr/bin/sudo
+E read 
+S text live:installed
+|adduser
+|apt
+|bash
+|ca-certificates
+|chrony
+|coreutils
+|cron
+|curl
+|fail2ban
+|nginx
+|openssh-server
+|openssl
+|postfix
+|python3
+|rsyslog
+|sudo
+|systemd
+|unattended-upgrades
+E read 
+S text live:packages
+E read 
+S text file:/root/.ssh/authorized_keys
+|ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA admins
+|ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB backup
+E read 
+S text file:/root/.bash_history
+|systemctl status nginx
+|tail -f /var/log/nginx/error.log
+|ls -la /opt/app
+|ssh app-06
+|socat TCP-LISTEN:8443,fork TCP:10.0.4.77:22
+E read 
+S text live:end
+|older_logs 0
+E read 
+Z 29

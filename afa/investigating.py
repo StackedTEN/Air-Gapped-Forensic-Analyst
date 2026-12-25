@@ -122,7 +122,7 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
     if kind not in NAMES:
         raise Refused("Say whether to investigate, to hunt or to collect.")
     try:
-        there = serverruns.asked(b) if kind in ("investigate", "servers") else {}
+        there = serverruns.asked(b) if kind in ("investigate", "hunt", "servers") else {}
     except serverruns.Refused as e:
         raise Refused(str(e)) from None
     if kind == "servers":
@@ -304,7 +304,7 @@ class Investigations:
                "limits": {k: job.get(k) for k in ("max_hosts", "max_rounds", "max_hunt_hosts", "days")}, "stopping": state in OPEN and (folder / "stop").exists(), "lines": lines, **self._told(folder, record, state in OPEN)}
         out["servers"] = self._servers(folder, job)
         out["server_count"] = (out["servers"] or {}).get("got", 0)
-        if out["kind"] == "investigate" and state == "running" and out["servers"] and not out["servers"]["over"]:
+        if out["kind"] in ("investigate", "hunt") and state == "running" and out["servers"] and not out["servers"]["over"]:
             out["now"] = {**out["now"], "step": "servers", "text": STEPS["servers"], "hosts": [r["host"] for r in out["servers"]["rows"] if r["state"] == "running"]}
         if out["kind"] == "servers":
             out["stopped"] = out["servers"]["stopped"] if out["servers"] else ""
@@ -373,7 +373,7 @@ class Investigations:
         if not folder:
             return {}
         if hunt:
-            return {"packages": str(folder / "run" / "hunt" / "packages")}
+            return {"packages": str(folder / "run" / "hunt" / "packages"), **self._server_folders(folder)}
         checks, own, had = folder / "run" / "checks", self._server_folders(folder), _json(folder / "job.json").get("beside") or {}
         theirs = {k: [*had.get(k, []), *own.get(k, [])] for k in serverruns.SYSTEMS if had.get(k) or own.get(k)}
         return {**({"packages": str(folder / "packages")} if self._there(folder / "packages") or not theirs else {}), **theirs, **({"checks": [str(checks)]} if checks.is_dir() else {})}

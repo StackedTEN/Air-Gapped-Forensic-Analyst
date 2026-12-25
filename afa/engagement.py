@@ -161,7 +161,15 @@ def _load(folder) -> dict:
     p = Path(folder) / "scope.json"
     if not p.exists():
         raise FileNotFoundError(f"no engagement at {folder}: start one with `afa engage start`")
-    s = json.loads(p.read_text(encoding="utf-8-sig"))
+    for n in range(40):
+        try:
+            text = p.read_text(encoding="utf-8-sig")
+            break
+        except PermissionError:             # Windows: it is being written right now
+            if n == 39:
+                raise
+            time.sleep(0.05)
+    s = json.loads(text)
     if not isinstance(s, dict) or not isinstance(s.get("answers"), dict) or not all(isinstance(a, dict) for a in s["answers"].values()):
         raise ValueError(f"{p} is not a scope file")
     s["case_id"] = _case_id(s.get("case_id"))

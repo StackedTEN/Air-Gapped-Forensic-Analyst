@@ -488,6 +488,12 @@ def follow(result: dict) -> dict:
             # an address or a domain, and a program only when it is not one that every machine has: looking for that would collect them all
             if not x.startswith("account:") and (own or x != file_name(str(i.get("path") or "")) and x != i.get("path")):
                 indicators.setdefault(x, i["statement"])
+    from .serverhunt import follow as theirs
+    places, look = theirs(result.get("servers"))
+    for h, why in places.items():
+        hosts.setdefault(h, []).extend(why)
+    for x, why in look.items():
+        indicators.setdefault(x, why)
     return {"hosts": [{"host": h, "why": w[:5]} for h, w in hosts.items()], "indicators": [{"value": v, "why": w} for v, w in indicators.items()]}
 
 

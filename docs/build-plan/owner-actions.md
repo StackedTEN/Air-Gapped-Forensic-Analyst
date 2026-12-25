@@ -1,6 +1,6 @@
 # Owner actions
 
-- **Let the scheduled runs reach the public demo.** Until then somebody has to rebuild the demo by hand after each release. The demo was rebuilt by hand on 2026-12-25 from v3.6. Every page that v3.7 and v3.8 change makes it older again. A run cannot add a repository to itself. Cost: none. Five minutes. Deadline: none; nothing else waits on it.
+- **Let the scheduled runs reach the public demo.** Until then somebody has to rebuild the demo by hand after each release. The demo was rebuilt by hand on 2026-12-25 from v3.6. v3.7 and v3.8 changed the pages for the USB drive, for servers, Macs, the hunt and rare items since. A run cannot add a repository to itself. Cost: none. Five minutes. Deadline: none; nothing else waits on it.
   1. Open a new chat with Claude Code at claude.ai and ask it to add both repositories: `StackedTEN/Air-Gapped-Forensic-Analyst` and `StackedTEN/Air-Gapped-Forensic-Analyst-Demo`.
   2. Ask it, in that chat, to replace this scheduled task with a new one that has the same instructions. Then delete the old one.
   3. The words of the refusal on 2026-12-24: "GitHub access to this repository is not enabled for this session. [...] This is a run of a scheduled task, and a run cannot add repositories, so do not retry this request. [...] The user can fix that in a new chat on claude.ai, by asking Claude there to add every repository that the task needs, not only the missing one, and then to replace this scheduled task with a new one created in that chat."
@@ -24,6 +24,11 @@
   2. The capture tool: only if you want to use one. Take a tool you trust to a lab machine with nothing on it, and use the second command in the [field guide](../field-guides/v2.17.md) with its hash. A wrong driver can crash the machine. Never put the image in this repository.
 - **Optional: try the new readers on files of your own.** The readers for Velociraptor, Volatility 3, VPN and ESXi logs, vCenter Server and UAC collections of Linux hosts have only seen made-up data. The DHCP reader has never seen a real lease. If you have a lab with any of these, run `afa journal`, `afa memory`, `afa vpn`, `afa esxi`, `afa vcenter`, `afa linux` or `afa targets` on its export and report only what was misread, in your own words. Never put the files in this public repository. Cost: none. Deadline: none.
 - **Decide whether AFA gets its own memory image reader.** You chose on 2026-12-22 that AFA captures memory (plan, v2.17). Without a reader, another tool such as Volatility reads the image, and AFA reads that tool's output. Nothing waits on it.
+- **Try the USB drive on a Mac of your own (ready now, new in v3.7).** Cost: none. About 15 minutes, with the step below. Deadline: before you take a drive to a customer.
+  1. Format a USB drive as exFAT. In AFA, open the engagement, then "Collect with a USB drive", choose the drive, and press "Write the drive".
+  2. On the Mac, open the folder `AFA-<case number>` on it and double-click `Collect-this-Mac.command`. Note what macOS asks, word for word, and whether it opens the file at all.
+  3. Bring the drive back and press "Take" on the same page. The Mac has to stand in the case.
+  4. Say what was wrong or unclear. Never put the collected file into this public repository.
 - **One run on a Mac of your own (ready now).** Only GitHub's Macs were collected so far. Cost: none. About 20 minutes, most of it waiting. Deadline: before you use it with a customer.
   1. On the Mac: System Settings > General > Sharing > the info button beside Remote Login. Switch it on for your account only. Leave "Allow full disk access for remote users" off the first time, to see what AFA says about it.
   2. Start AFA, open the page "Linux, Macs and VMware", and write `yourname@the-mac` into the field "Macs". Tick "Nothing is left out", give your name, and press "Collect them". Type the passwords in the window that opens.

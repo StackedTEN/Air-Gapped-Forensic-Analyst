@@ -60,7 +60,7 @@ KINDS = [(k, re.compile(p)) for k, p in (
     ("unit", r"(?:(?:etc|usr/lib|lib|run|usr/local/lib)/systemd/(?:system|user)|" + _USERS + r"/\.config/systemd/user)/(?:[^/]{1,200}/)?[^/]{1,200}\.(?:service|timer|conf)"),
     ("script", r"etc/cron\.(?:hourly|daily|weekly|monthly)/[^/]{1,128}|var/spool/(?:at|cron/atjobs)/[^/]{1,128}|etc/(?:rc\.d/)?init\.d/[^/]{1,128}"),
     ("startup", r"etc/(?:rc\.local|rc\.d/rc\.local|profile|bash\.bashrc|bashrc|zsh/zshrc|zshrc|profile\.d/[^/]{1,128}\.sh)|" + _USERS + r"/\.(?:bashrc|bash_profile|bash_login|profile|zshrc)"),
-    ("keys", _USERS + r"/\.ssh/authorized_keys2?"), ("passwd", r"etc/passwd"), ("preload", r"etc/ld\.so\.preload"),
+    ("keys", _USERS + r"/\.ssh/authorized_keys2?"), ("passwd", r"etc/passwd"), ("group", r"etc/group"), ("preload", r"etc/ld\.so\.preload"),
     ("hostname", r"etc/hostname"), ("timezone", r"etc/timezone"))]
 _UNREAD = re.compile(r"(var/log/journal|etc/sudoers(?:\.d)?|etc/pam\.d|etc/ssh|var/log/(?:syslog|cron))(?:$|[/.-])")      # telling, and not read yet: said when they are there
 _TREE = re.compile(r"(?:^|/)\[root\]/(.*)$", re.S)
@@ -527,7 +527,7 @@ def _twice(rows: list[dict], clock: _Clock) -> int:
 def read_host(path, zone: str = "", year: str = "") -> dict:
     """One collection, or one folder with a host's files. What was read before an archive breaks off is kept."""
     p = Path(path)
-    r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0, "ran": 0, "live": {}, "records": [], "points": [], "went": [], "uids": {}, "collection": str(p)}
+    r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0, "ran": 0, "live": {}, "records": [], "points": [], "went": [], "uids": {}, "lists": {}, "cut": {}, "collection": str(p)}
     stream, live, linked = p.is_file() and linuxlive.is_stream(p), {}, []
     mac, jobs, lists = stream and linuxlive.from_a_mac(p), [], {}
     r["system"] = "macOS" if mac else "Linux"
@@ -567,6 +567,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                 if state == "link" and not (mac and kind in ("downloads", "permissions")):
                     linked.append((src, data.decode("utf-8", "replace").strip()))
                 elif state != "read":
+                    r["cut"].setdefault(_LIST_OF.get(kind, ""), f"{src} was not read whole")
                     what = {"downloads": f"{macdata.DOWNLOADS} in ", "permissions": f"{macdata.PERMISSIONS} in "}.get(kind, "") if mac else ""
                     notes.append(f"{what}{src}: {_clean(detail) or state}.")
     broken = (tarfile.TarError, lzma.LZMAError, zipfile.BadZipFile, OSError, EOFError, zlib.error, RuntimeError, NotImplementedError)
@@ -647,9 +648,13 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
             used = total
             r["typed"] += total
         elif kind in ("cron", "unit", "startup", "script"):
+            if kind == "script":             # its name only: what is in it differs with each release
+                r["lists"].setdefault("start", ("", []))[1].append((src, "", src))
             for n, cmd in _started(kind, src, data):
                 total += 1
                 servers.add(r["records"], "", cmd, f"{src} line {n}", True)
+                if kind in ("cron", "unit") or src.endswith("/rc.local") and cmd.strip() != "exit 0":
+                    r["lists"].setdefault("start", ("", []))[1].append((src, cmd, f"{src} line {n}"))
                 if words := [w for s, w in signs(cmd) if s in _TELLING]:
                     r["starts"].append({"path": src, "source": f"{src} line {n}", "text": _show(cmd), "words": words})
                     for value, kind_of in servers.named_in(_show(cmd)):
@@ -681,8 +686,18 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                 if len(f) >= 7:
                     used += 1
                     r["uids"].setdefault(f[2], []).extend(x[:64] for x in (f[0], f[5].rpartition("/")[2]) if x)
+                    if not re.search(r"/(?:false|nologin|sync|shutdown|halt)$", f[6].strip()):
+                        r["lists"].setdefault("account", ("", []))[1].append((f[0][:64], "", f"{src} line {n}"))
                     if f[2] == "0" and f[0] != "root":
                         r["facts"].append(("full rights", f"The account {f[0][:64]} has UID 0, the same rights as root", f"{src} line {n}: {f[0][:64]}, home {f[5][:200]}, shell {f[6][:200]}"))
+        elif kind == "group":
+            for n, line in _text_lines(data):
+                f = line.strip().split(":")
+                if len(f) == 4:
+                    used += 1
+                    if f[0] in ("sudo", "wheel", "admin", "root", "docker", "lxd"):
+                        r["lists"].setdefault("administrator", ("", []))[1].extend((x[:64], f[0], f"{src} line {n}") for x in f[3].split(",") if x)
+            r["lists"].setdefault("administrator", ("", []))
         elif kind == "preload":
             for n, line in _text_lines(data):
                 if line.strip() and not line.strip().startswith("#"):
@@ -706,6 +721,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                 _twins(r)
                 _corrected(r, ahead)
             r["live"] = linuxlive.read(live, _show, ahead)
+            r["lists"] |= r["live"].pop("lists")
         if stream:
             r["notes"] += r["live"].pop("notes")
             r["records"] += r["live"].pop("records")
@@ -718,6 +734,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                     pass                             # a link of a kind that is not read
                 elif not (_of_ours(src)[0] == "unit" and _PLACES.match(posixpath.normpath(posixpath.join(posixpath.dirname(src), to))) or posixpath.normpath(posixpath.join(posixpath.dirname(src), to)) in {f["name"] for f in r["files"]}) and src != "/etc/init.d":      # an enabled unit is a link to a packaged one
                     r["notes"].append(f"{src} is a link to {_show(to) or 'another file'} and was not followed.")
+                    r["cut"].setdefault(_LIST_OF.get(macos.kind_of(src) if mac else _of_ours(src)[0], ""), f"{src} is a link that was not followed")
     except broken as exc:
         r["notes"].append(f"{_clean(p.name)} could not be read to its end ({type(exc).__name__}). What it holds after the {len(r['files'])} file(s) that were read is not known.")
     if any(f["name"].endswith(".gz") for f in r["files"]):
@@ -748,6 +765,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
     if r["clock"]["measured"]:
         r["notes"].append(f"The clock of this host was {abs(ahead):,} second(s) {'ahead of' if ahead > 0 else 'behind'} the computer that collected it. All times here are corrected by that. A line in a log on the host still shows the host's own time." if ahead
                           else f"The clock of this host agreed with the computer that collected it, to within {r['clock']['tolerance']} seconds.")
+    _listed(r, live, stream, mac)
     r["entries"] = r.pop("files_started", 0) + sum(f["lines"] for f in r["files"] if (macos.kind_of(f["name"]) if mac else _kind(f["name"])[0]) in ("cron", "unit"))
     return assess(r)
 
@@ -916,6 +934,47 @@ def _twins(r: dict) -> None:
     r["rows"] = [e for e in r["rows"] if not e.get("twin") or id(e) in keep]
 
 
+_LIST_OF = {"keys": "key", "cron": "start", "unit": "start", "script": "start", "launchd": "start", "passwd": "account", "group": "administrator", "history": "command", "auth": "login", "audit": "command"}         # which list a file belongs to
+_COMMAND_LOG = re.compile(r"/\.\w*history\b|\.history(?:new)? line|^/var/log/|" + re.escape(JOURNAL) + "|" + re.escape(macos.UNIFIED))
+
+
+def _listed(r: dict, live: dict, stream: bool, mac: bool) -> None:
+    """The lists that the hunt on servers compares (serverhunt.py): {kind: (why it is not whole or '', rows)}. Nothing raw is kept, because a line can hold a password."""
+    from . import serverhunt
+    whole = not any(re.search(r"cut off|could not be read to its end|holds more than", n) for n in r["notes"])
+    root = not stream or re.search(rb"^uid 0$", live.get("host", ("", "", b""))[2], re.M)
+    refused = any(re.match(r"/[^:]*(?:cron|systemd|Launch|var/at)[^:]*: ", n) for n in r["notes"])
+    lists = r["lists"]
+    if stream or r["keys"]:
+        lists["key"] = ("", [(k["key"], f"opens {k['user']}", k["source"]) for k in r["keys"]])
+    for k in ("start", "account", "administrator", "key"):
+        why, rows = lists.get(k) or ("that collection does not hold it", [])
+        lists[k] = (why or r["cut"].get(k, "") or ("" if root else "it was collected without root") or ("a folder was refused" if k == "start" and refused else ""), rows)
+    odd = macos.odd if mac else lambda path: bool(linuxlive._ODD.search(path))
+    r["login_log"] = "login" not in r.pop("cut") and root and any(re.search(r"/(?:auth\.log|secure|messages|audit)|" + re.escape(JOURNAL) + "|" + re.escape(macos.UNIFIED), x) for x in r["reach"])
+    r["lists"] = {k: (why or ("" if whole else "the collection is not whole"), [serverhunt.row(k, _clean(n), what, src, r["host"], _show, signs, odd) for n, what, src in dict.fromkeys(rows)]) for k, (why, rows) in lists.items()}
+
+
+def _seen(records: list) -> tuple[list[tuple], int]:
+    """(what was typed or run on a host, masked, each command once: (command, times, first time, source, what it does, its programs, programs that may not be named), how many were left out)."""
+    from .serverhunt import MOST_COMMANDS, programs
+    out: dict[str, list] = {}
+    left = int(len(records) >= servers.MOST)
+    for ts, text, src, command in records:
+        if not command or not _COMMAND_LOG.search(src) or not text.strip():
+            continue
+        if (c := _show(text)[:500]) not in out:
+            if len(out) >= MOST_COMMANDS:
+                left += 1
+                continue
+            out[c] = [0, "", src, [w for _, w in signs(text)], *programs(text, _show)]
+        x = out[c]
+        x[0] += 1
+        if ts and (not x[1] or timeutil.key(ts) < timeutil.key(x[1])):
+            x[1], x[2] = ts, src
+    return [(c, *x) for c, x in out.items()], left
+
+
 def assess(r: dict) -> dict:
     from .bothends import _user_in
     r["rows"], lone = _once(r["rows"], r["notes"])
@@ -988,6 +1047,7 @@ def assess(r: dict) -> dict:
     if len(shown) > KEEP or len(changes) > KEEP or len(r["starts"]) > KEEP:
         r["notes"].append(f"Too many to list: {max(0, len(shown) - KEEP):,} more commands that stand out, {max(0, len(changes) - KEEP):,} more account changes, {max(0, len(r['starts']) - KEEP):,} more entries that run by themselves.")
     r.update(leads=leads, findings=[], commands=shown[:KEEP], command_count=r.pop("typed") + r.pop("ran") + sum(e["how"].startswith("sudo") for e in commands), starts_count=r.pop("entries"), starts=[],
+             commands_seen=_seen(r["records"]),
              changes=[{"ts": e["ts"] or f"{e['stated']} (as written)", "text": e["text"], "source": e["source"]} for e in changes[:KEEP]])
     return r
 

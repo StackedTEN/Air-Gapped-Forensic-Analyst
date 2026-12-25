@@ -2,6 +2,19 @@
 
 Newest entry first.
 
+## 2026-12-25: hunting on Macs and Linux servers (v3.8)
+
+- **A module of its own beside `hunting.py`.** Windows' tests rest on event IDs, SRUM and Sysmon. Here the evidence is lists and logins, so the rules and the thresholds are shared and the reading is not.
+- **Families of distributions, and no roles.** A Linux server does not say what it is for. Debian and Red Hat differ in nearly every start entry, so mixing them would bury a real outlier.
+- **Compared raw, kept masked.** Comparing the masked form alone would make two lines equal that differ in a hidden word, and that word can be the attacker's. So a hash of the whole line is kept beside the masked one.
+- **Packages are one lead for each server**, at the end of the list. A database server has dozens that no other has.
+- **Seven of Windows' fourteen tests cannot be made here.** They stay on the list as not possible, with what would make them possible.
+- **An address outside that knocks is no lead.** Every server that the internet reaches has hundreds of them each night.
+- **Sessions at a machine's own keyboard do not count for "one account on many machines".** On Macs of a company the same local account name belongs to different people.
+- **The lists of packages are read and never asked for** where asking writes: `dpkg`'s and `apk`'s own files. On Red Hat it stays missing, and that is said.
+- **A strong lead goes on to an address inside, and not to the server again.** The server was collected whole at the start of the hunt.
+- **A hunt on servers and Macs alone has no page of its own.** Collecting them opens a case, and the hunt is already on its page there.
+
 ## 2026-12-25: Macs, all the way (v3.7)
 
 - **One drive for all three systems**, and one script for Macs and Linux servers together. What differs between the two is which programs say a computer's name and addresses. The rules are held against the same list of cases as those of the Windows script.

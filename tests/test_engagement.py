@@ -7,6 +7,7 @@ import time
 import zipfile
 import zlib
 from datetime import date
+from pathlib import Path
 from xml.dom import minidom
 
 import pytest
@@ -343,8 +344,8 @@ def test_the_answers_can_be_read_while_they_are_written(tmp_path):
         while not done.is_set():
             try:
                 eng.scope(tmp_path / "e")
-            except ValueError as e:
-                wrong.append(str(e))
+            except Exception as e:              # a refusal too: Windows gives one while the file is put in place
+                wrong.append(repr(e))
             time.sleep(0.002)
     readers = [threading.Thread(target=read) for _ in range(3)]
     for t in readers:
@@ -355,3 +356,20 @@ def test_the_answers_can_be_read_while_they_are_written(tmp_path):
     for t in readers:
         t.join()
     assert not wrong and [p.name for p in (tmp_path / "e").iterdir()] == ["scope.json"]
+
+
+def test_a_refused_read_is_tried_again_and_a_lasting_one_is_said(tmp_path, monkeypatch):
+    eng.start(tmp_path / "e", "IR-1")
+    real, left = Path.read_text, [3]
+
+    def refused(self, *a, **k):
+        if self.name == "scope.json" and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "Permission denied")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "read_text", refused)
+    monkeypatch.setattr(eng.time, "sleep", lambda s: None)
+    assert eng.scope(tmp_path / "e")["case_id"] == "IR-1" and not left[0]
+    left[0] = 1000
+    with pytest.raises(PermissionError):
+        eng.scope(tmp_path / "e")

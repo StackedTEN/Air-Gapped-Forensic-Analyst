@@ -836,6 +836,12 @@ def _say_hunt(r: dict) -> str:
     if r.get("error"):
         return r["error"]
     out = [f"Lead only: {i['statement']} Evidence: {'; '.join(i['evidence'][:2])}. {i['caveat']}" for i in r["items"][:12]]
+    if (s := r.get("servers") or {}).get("present"):
+        theirs = [f"On {', '.join(g['hosts'])} ({g['group']})" for g in s["groups"]]
+        theirs = " ".join([f"{'; '.join(theirs)}: {s['count']} lead(s)."] + [f"Lead only: {i['statement']} Evidence: {'; '.join(i['evidence'][:2])}. {i['caveat']}" for i in s["items"][:12]] + [x for x in (s["quiet"], *s["notes"]) if x])
+        if not r["reach"]:
+            return theirs
+        out.append(theirs)
     if r["count"] > 12:
         out.append(f"Not shown here: {r['count'] - 12} more lead(s), later in reading order.")
     return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What each host could show: " + " ".join(x["text"] for x in r["reach"])] + ["What this cannot show: " + " ".join(r["limits"])])

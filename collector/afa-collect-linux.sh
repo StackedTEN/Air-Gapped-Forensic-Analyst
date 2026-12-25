@@ -31,7 +31,7 @@
 #
 # No here-documents: an older shell writes each of them to a file in /tmp.
 
-VERSION=1.3.0
+VERSION=1.4.0
 DAYS=${1:-30}
 MOST=${2:-268435456}
 MEMORY=${3:-none}
@@ -356,6 +356,12 @@ containers() {
 }
 clean_lines() { tr '\000-\011\013-\037\177' ' '; }
 
+# the names of the installed packages, where the package manager's own list only has to be read
+installed() {
+  if [ -r /var/lib/dpkg/status ]; then awk '/^Package: / { p = $2 } /^Status: .* installed$/ && p != "" { print p; p = "" }' /var/lib/dpkg/status
+  elif [ -r /lib/apk/db/installed ]; then sed -n 's/^P://p' /lib/apk/db/installed
+  else waits 60 rpm -qa --qf '%{NAME}\n'; fi
+}
 # were the programs of installed packages changed? By the package manager's own check, which only reads. rpm writes into its own
 # folder even when it is only asked, except for the kind of database that SUSE has
 packages() {
@@ -470,7 +476,7 @@ main() {
 
   # ---- what starts by itself, accounts, keys, histories ----
   names /etc/crontab /etc/anacrontab /etc/cron.d /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /var/spool/cron /var/spool/at /etc/init.d /etc/rc.d/init.d /etc/rc.local /etc/rc.d/rc.local \
-    /etc/profile /etc/profile.d /etc/bash.bashrc /etc/bashrc /etc/zshrc /etc/zsh/zshrc /etc/ld.so.preload /etc/passwd ! -type d ! -name '.placeholder' | each_file
+    /etc/profile /etc/profile.d /etc/bash.bashrc /etc/bashrc /etc/zshrc /etc/zsh/zshrc /etc/ld.so.preload /etc/passwd /etc/group ! -type d ! -name '.placeholder' | each_file
   lib=/lib/systemd/system
   if [ -L /lib ]; then lib=; fi                # one folder with two names
   names /etc/systemd/system /etc/systemd/user /run/systemd/system /usr/local/lib/systemd /usr/lib/systemd/system $lib \( -type f -o -type l \) \( -name '*.service' -o -name '*.timer' -o -name '*.conf' \) | each_file
@@ -487,6 +493,12 @@ main() {
   done | sort | lines
   finish read 'the root file system and the folders where files are usually written; other file systems were not searched'
   fi
+
+  begin text live:installed
+  if [ -r /var/lib/dpkg/status ] || [ -r /lib/apk/db/installed ] || { command -v rpm > /dev/null && [ -n "$WAIT" ] && { [ -f /usr/lib/sysimage/rpm/Packages.db ] || [ -f /var/lib/rpm/Packages.db ]; }; }; then
+    through lines installed
+    if [ -n "$bad" ]; then finish partial 'the list did not come to its end'; else finish read ''; fi
+  else finish absent 'this system has no list of packages that can be read without writing'; fi
 
   # ---- only when it was asked for ----
   begin text live:packages

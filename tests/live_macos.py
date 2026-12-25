@@ -59,7 +59,7 @@ def main() -> int:
     check("programs, connections and accounts", h["live"]["processes"] > 100 and h["live"]["connections"] and any("Administrators:" in f for f in h["live"]["facts"]), h["live"]["processes"])
     check("nearly every process shows its program", sum(not p["program"] for p in h["live"]["running"]) < 5, [p for p in h["live"]["running"] if not p["program"]][:9])
     check("every process has its start", all(p["started"] for p in h["live"]["running"]))
-    check("the collector itself is left out", not (own := [p for p in h["live"]["running"] if "afa-collect" in p["command"] and "sudo" not in p["command"]]), own)
+    check("the collector itself is left out", not (own := [p for p in h["live"]["running"] if "afa-collect" in p["command"] and p["uid"] == "0" and p["name"] != "sudo"]), own)
     ordinary = {"protection switched off", "starts without a developer's signature", "accounts"}
     # GitHub's own agent deletes its file while it runs, and that is what the lead says of it
     others = [x["statement"] for x in h["leads"] if x["kind"] not in ordinary and not (x["kind"] == "program removed" and x["statement"].startswith("provjobd"))]

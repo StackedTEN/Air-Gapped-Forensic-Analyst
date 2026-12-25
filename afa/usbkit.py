@@ -97,7 +97,7 @@ def _for_shell(s: dict) -> str:
     if any(not re.fullmatch(r"[\x21-\x7e]+", r) for r in rules):
         raise ValueError("one of the exclusions cannot be written onto the drive")
     memory = "none" if not s["live_memory_seconds"] else "code" if s["process_memory_seconds"] else "maps"
-    return "\n".join(["AFA-DRIVE 1", f"case {s['case_id']}", f"days {s['days']}", f"memory {memory}", *(f"exclude {r}" for r in rules), f"end {len(rules)}"]) + "\n"
+    return "\n".join(["AFA-DRIVE 1", f"number {s['case_id']}", f"days {s['days']}", f"memory {memory}", *(f"exclude {r}" for r in rules), f"end {len(rules)}"]) + "\n"
 
 
 def write(engagement, place, check: str, options: dict | None, by: str) -> Path:

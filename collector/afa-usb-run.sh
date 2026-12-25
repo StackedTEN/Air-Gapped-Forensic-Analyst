@@ -200,7 +200,7 @@ collect() {
   name=$host-$(date -u '+%Y%m%dT%H%M%SZ'); part=$out/$name-not-finished.afa; file=$out/$name.afa
   if [ -e "$part" ] || [ -e "$file" ]; then failed "$name.afa is on the drive already."; fi
 
-  say "Collecting from this $called ($host) for case $(setting case). It only reads."
+  say "Collecting from this $called ($host) for case $(setting number). It only reads."
   if [ "$(id -u)" != 0 ]; then say 'Most of it can be read only with administrator rights, so sudo asks for your password now.'; fi
   say 'It takes a few minutes, on a busy computer up to 40. Leave this window open and the drive in place.'
   # says every half minute that it still works, once the collector has begun

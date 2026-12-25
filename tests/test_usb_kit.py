@@ -61,7 +61,7 @@ class TestWriting:
         assert all((kit / "collector" / n).read_bytes() == (usbkit.COLLECTOR / n).read_bytes() for n in (*usbkit.SCRIPTS, *usbkit.UNIX))
         for n in (usbkit.START_MAC, usbkit.START_LINUX):
             assert b"\r" not in (kit / n).read_bytes() and (sys.platform == "win32" or (kit / n).stat().st_mode & 0o100)
-        assert (kit / "settings.txt").read_bytes() == b"AFA-DRIVE 1\ncase IR-2026-045\ndays 20\nmemory maps\nexclude med-*\nexclude 10.0.9.0/24\nend 2\n"
+        assert (kit / "settings.txt").read_bytes() == b"AFA-DRIVE 1\nnumber IR-2026-045\ndays 20\nmemory maps\nexclude med-*\nexclude 10.0.9.0/24\nend 2\n"
 
     def test_every_script_the_collector_asks_for_is_there(self):
         import re
@@ -180,7 +180,7 @@ class TestOnAMacOrALinuxServer:
         rules = ["med-*", "10.0.9.0/24", "*.plant.example"]
         assert (run_sh(tmp_path, "check", f"{name.split('.')[0]} {name}", at_ or "127.0.0.1", rules=rules).returncode == 3) == bool(eng.off_limits(name, [at_] if at_ else [], rules))
 
-    @pytest.mark.parametrize("settings", ["", "AFA-DRIVE 1\ncase IR-1\ndays 1\nexclude x\n", "AFA-DRIVE 1\ncase IR-1\ndays 1\nexclude x\nend 2\n", "AFA-DRIVE 1\ndays 1\nend 0\nexclude x\n"])
+    @pytest.mark.parametrize("settings", ["", "AFA-DRIVE 1\nnumber IR-1\ndays 1\nexclude x\n", "AFA-DRIVE 1\nnumber IR-1\ndays 1\nexclude x\nend 2\n", "AFA-DRIVE 1\ndays 1\nend 0\nexclude x\n"])
     def test_a_list_that_is_not_whole_collects_nothing(self, tmp_path, settings):
         r = run_sh(tmp_path, settings=settings)
         assert r.returncode == 1 and "not whole" in r.stdout and not (tmp_path / "kit" / "collections").exists()
@@ -315,7 +315,7 @@ class TestTakingFromMacsAndLinuxServers:
     def test_one_that_lost_its_middle(self, ir, tmp_path):
         kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
         p = a_stream(kit, summed=False)
-        p.write_bytes(re.sub(rb"S text file:/etc/hostname\n\|[^\n]*\nE [^\n]*\n", b"", p.read_bytes().replace(b"S base64", b"S text")))
+        p.write_bytes(re.sub(rb"S text file:/etc/hostname\n\|[^\n]*\nE [^\n]*\n", b"", p.read_bytes().replace(b"\r", b"").replace(b"S base64", b"S text")))
         with pytest.raises(ValueError, match="not whole"):
             usbkit.take(ir, {}, str(kit), "A")
 
@@ -328,7 +328,7 @@ class TestTakingFromMacsAndLinuxServers:
     def test_a_server_that_does_not_say_its_name(self, ir, tmp_path):
         kit = usbkit.write(ir, tmp_path / "usb", "map", {}, "A")
         p = a_stream(kit, "med-3", summed=False)
-        p.write_bytes(re.sub(rb"(file:/etc/hostname\n(?:\|[^\n]*\n)*)E read", rb"\1E link", p.read_bytes()))
+        p.write_bytes(re.sub(rb"(file:/etc/hostname\n(?:\|[^\n]*\n)*)E read", rb"\1E link", p.read_bytes().replace(b"\r", b"")))
         assert [(x["host"], x["state"]) for x in usbkit.status(ir)["kits"][0]["packages"]] == [("med-3", "excluded by the customer")]
 
     def test_one_that_may_not_be_read_hides_no_other(self, ir, tmp_path, monkeypatch):

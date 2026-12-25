@@ -14,8 +14,8 @@ Newest entry first. **Next for a scheduled run: v3.6, macOS** (item 1; item 2 is
 - **Each Linux server and ESXi host has a menu of its own**, with seven pages, like a Windows host.
 - **A machine's memory** from a snapshot is recorded by path, size and hash, marked as sensitive, and never read. vSAN's pointer files are refused.
 - **A page for the customer:** open SSH on an ESXi host for one hour, and close it again.
-- **Fresh reviews before each merge found 91 points.** Three would have mattered most: a file name on a host could forge a login in the stream, a vCenter server's error text could have carried the password into a log, and a real vCenter would have sent its events without their texts, which the simulator does not show.
-- **Tests:** @N@, with PowerShell and Chromium. The workflow runs the memory checks on three of GitHub's Linux machines, which have to stay quiet, and the vCenter collection against `vcsim`.
+- **Fresh reviews before each merge found 106 points.** Three would have mattered most: a file name on a host could forge a login in the stream, a vCenter server's error text could have carried the password into a log, and a real vCenter would have sent its events without their texts, which the simulator does not show.
+- **Tests:** 3022, with PowerShell and Chromium. The workflow runs the memory checks on three of GitHub's Linux machines, which have to stay quiet, and the vCenter collection against `vcsim`.
 
 Known limits:
 

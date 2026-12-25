@@ -65,6 +65,8 @@ class TestWhatWasTyped:
         rows = entries("web-01\nadmin@10.0.4.21:2222, root@[2001:db8::1]:22 # a note\n2001:db8::2\nWEB-01\nadmin@web-01.corp.example.", "linux", "ir")
         assert [(r["account"], r["host"], r["port"]) for r in rows] == [("ir", "web-01", 0), ("admin", "10.0.4.21", 2222), ("root", "2001:db8::1", 22), ("ir", "2001:db8::2", 0), ("admin", "web-01.corp.example", 0)]
         assert entries("esx-01", "esxi")[0]["account"] == "root"
+        both = asked({**WANT, "linux": "admin@gate-1:2201", "esxi": "gate-1:2207"})["servers"]["rows"]              # two machines behind one address
+        assert [(r["system"], r["port"]) for r in both] == [("linux", 2201), ("esxi", 2207)]
 
     @pytest.mark.parametrize("text", ["-oProxyCommand=x", "web 01;rm", "admin@", "10.0.0", "10.0.0.300", "10.0.0.0/24", "web-01:99999", "a@b@c", "web$(x)", "-web", "http://web-01/"])
     def test_what_cannot_be_read_starts_nothing(self, text):

@@ -4,8 +4,8 @@
     python tests/live_servers.py lab [<folder for pictures>]      (needs a screen: on a build machine, under xvfb-run)
 
 <lab>/servers.txt has one line for each server: its name, linux or esxi, its address. <lab>/key opens the account ir there, and root on
-ESXi. Each Linux server's history leads to the one before it in the list, so one name typed on the page has to bring them all. The
-servers' keys are taken as they come (ssh-keyscan) into this account's known_hosts: right for a lab on this machine, and never elsewhere.
+ESXi. Each Linux server's history leads to the one before it in the list, so one name typed on the page has to bring them all.
+<lab>/<name>.pub is each server's own key. They go into this account's known_hosts, as an operator would do who got them from the customer.
 
   1. one name, a scope and one press: AFA follows the trail through all of them, and the ESXi host comes along
   2. what is excluded is never contacted, also when the trail leads there
@@ -13,6 +13,7 @@ servers' keys are taken as they come (ssh-keyscan) into this account's known_hos
 """
 
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -37,12 +38,12 @@ def main(lab: str, pictures: str) -> int:
     linux, esxi = [r for r in rows if r[1] == "linux"], [r for r in rows if r[1] == "esxi"]
     known = Path.home() / ".ssh" / "known_hosts"
     known.parent.mkdir(mode=0o700, exist_ok=True)
-    for _, _, at in rows:
+    for name, _, at in rows:
         host, _, port = at.partition(":")
-        got = subprocess.run(["ssh-keyscan", "-T", "10", *(["-p", port] if port else []), host], capture_output=True, text=True).stdout
-        check(f"{at} answers", got)
-        with known.open("a", encoding="utf-8") as f:
-            f.write(got)
+        with known.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(f"{f'[{host}]:{port}' if port else host} {' '.join((lab / f'{name}.pub').read_text(encoding='utf-8').split()[:2])}\n")
+        with socket.create_connection((host, int(port or 22)), 10) as s:
+            check(f"{name} answers", s.recv(20).startswith(b"SSH-2.0"))
     inv = Investigations(out)
     check("it may run here", inv.why_not("servers") == "", inv.why_not("servers"))
     addresses = [at for *_, at in linux]

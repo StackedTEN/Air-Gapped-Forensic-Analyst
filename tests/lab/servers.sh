@@ -1,7 +1,7 @@
 #!/bin/sh
 # Real Linux distributions, and a stand-in for ESXi, as containers with an SSH server: for tests/live_servers.py.
 #
-#   sh tests/lab/servers.sh start <folder> [image ...]     writes <folder>/servers.txt (name, system, address) and a key
+#   sh tests/lab/servers.sh start <folder> [image ...]     writes <folder>/servers.txt (name, system, address), a key, and each server's own public key
 #   sh tests/lab/servers.sh stop
 #
 # What is planted in them is harmless: made-up log lines, a history nobody typed, and a copy of `bash` that runs from /tmp and sleeps.
@@ -58,4 +58,5 @@ docker create --label "$label" --name afa-esx-07 --hostname esx-07 "$tag" sh -c 
 docker cp - afa-esx-07:/ < "$folder/esxi-root.tar"
 docker start afa-esx-07 > /dev/null
 echo "esx-07 esxi $(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' afa-esx-07)" >> "$folder/servers.txt"
+while read -r name _; do docker exec "afa-$name" cat /etc/ssh/ssh_host_ed25519_key.pub > "$folder/$name.pub"; done < "$folder/servers.txt"
 sleep 2; cat "$folder/servers.txt"

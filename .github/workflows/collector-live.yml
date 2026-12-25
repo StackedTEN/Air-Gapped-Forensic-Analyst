@@ -601,7 +601,7 @@ jobs:
 
       - name: Two of them for a Windows machine
         run: |
-          mkdir roots && cp lab/key roots/
+          mkdir roots && cp lab/key lab/ubuntu.pub lab/esx-07.pub roots/
           for n in ubuntu esx-07; do docker export "afa-$n" | gzip > "roots/$n.tar.gz"; done
 
       - uses: actions/upload-artifact@v7

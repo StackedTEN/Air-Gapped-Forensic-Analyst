@@ -70,9 +70,9 @@ def asked(b: dict) -> dict:
     rows = entries(b.get("linux"), "linux", str(b.get("linux_account") or "").strip()) + entries(b.get("esxi"), "esxi", str(b.get("esxi_account") or "").strip())
     if not rows:
         return {}
-    twice = {r["host"].lower() for r in rows if r["system"] == "linux"} & {r["host"].lower() for r in rows if r["system"] == "esxi"}
+    twice = {(r["host"].lower(), r["port"]) for r in rows if r["system"] == "linux"} & {(r["host"].lower(), r["port"]) for r in rows if r["system"] == "esxi"}
     if twice:
-        raise Refused(f"{sorted(twice)[0]} is in both lists. A server is either Linux or ESXi.")
+        raise Refused(f"{sorted(twice)[0][0]} is in both lists. A server is either Linux or ESXi.")
     if len(rows) > MOST:
         raise Refused(f"{len(rows):,} servers. {MOST:,} is the most of one run.")
     key = str(b.get("identity") or "").strip().strip('"')

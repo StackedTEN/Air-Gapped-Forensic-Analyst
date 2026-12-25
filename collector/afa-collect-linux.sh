@@ -3,11 +3,20 @@
 #
 #   sudo sh afa-collect-linux.sh > web-01.afa          the last 30 days of the logs
 #   sudo sh afa-collect-linux.sh 90 > web-01.afa       the last 90
+#   sudo sh afa-collect-linux.sh 30 268435456 maps > web-01.afa       also what each program has mapped as code
+#   sudo sh afa-collect-linux.sh 30 268435456 code > web-01.afa       the same, and code that was changed is read
+#
+# The second number is the most bytes of one log. The memory checks are off unless one of the two words is there.
 #
 # It only reads. Everything goes to standard output as one stream, so nothing is written on the host,
 # unless you send the output to a file there. It installs nothing, starts no service, changes no setting,
 # contacts no machine, and attaches to no process. Reading a file can update its access time, as with any
 # program that reads it.
+#
+# Only the word "code" makes it read the memory of programs, through /proc/<pid>/mem, which neither stops nor
+# changes them: pages that can be executed and not written, when the kernel says that they are no longer the
+# file's, and the first 4 bytes of executable memory without a file. What it writes down is where, how much, and
+# one word about it. No byte of it leaves the host.
 #
 # Never read: /etc/shadow, private keys, tokens, and the environment of a process, except for the three
 # variables that load code into it (LD_PRELOAD, LD_LIBRARY_PATH, LD_AUDIT).
@@ -18,10 +27,13 @@
 #
 # No here-documents: an older shell writes each of them to a file in /tmp.
 
-VERSION=1.1.0
+VERSION=1.2.0
 DAYS=${1:-30}
 MOST=${2:-268435456}
+MEMORY=${3:-none}
+SECONDS_FOR_MEMORY=300
 case "$DAYS$MOST" in *[!0-9]*) echo "usage: sh afa-collect-linux.sh [days] > host.afa" >&2; exit 2 ;; esac
+case "$MEMORY" in none|maps|code) ;; *) echo "the memory checks are called maps or code" >&2; exit 2 ;; esac
 while case "$DAYS" in 0?*) true ;; *) false ;; esac; do DAYS=${DAYS#0}; done      # 08 would be an octal number
 if [ -t 1 ]; then echo "Send the output to a file: sudo sh afa-collect-linux.sh > host.afa" >&2; exit 2; fi
 unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT
@@ -30,6 +42,7 @@ NL='
 '
 if command -v base64 >/dev/null 2>&1; then CODE=base64; else CODE=hex; fi
 FIND=$(command -v find 2>/dev/null)
+if command -v timeout >/dev/null 2>&1; then WAIT="timeout 5"; else WAIT=; fi      # a program can make whoever reads its own command line wait
 AGES=$(date -r /etc/passwd +%s 2>/dev/null)          # can date tell a file's last change? Only asked when there is no find
 
 begin() { printf 'S %s %s\n' "$1" "$2"; }
@@ -119,12 +132,132 @@ running() {
     printf '|stat %s\n' "$stat"
     printf '|exe %s\n' "$exe"
     case "$exe" in *' (deleted)') if [ -e "${exe% (deleted)}" ]; then echo '|there yes'; else echo '|there no'; fi ;; esac
-    printf '|cmd %s\n' "$(head -c 65536 "$d/cmdline" | clean)"
+    printf '|cmd %s\n' "$($WAIT head -c 65536 "$d/cmdline" | clean)"
     printf '|uid %s\n' "$(sed -n 's/^Uid:[^0-9]*\([0-9]*\).*/\1/p' "$d/status")"
-    tr '\000\n' '\n ' < "$d/environ" | sed -n -e 's/^LD_PRELOAD=/|env &/p' -e 's/^LD_LIBRARY_PATH=/|env &/p' -e 's/^LD_AUDIT=/|env &/p' | cut -c 1-4000 | tr '\001-\011\013-\037\177' ' '
+    $WAIT tr '\000\n' '\n ' < "$d/environ" | sed -n -e 's/^LD_PRELOAD=/|env &/p' -e 's/^LD_LIBRARY_PATH=/|env &/p' -e 's/^LD_AUDIT=/|env &/p' | cut -c 1-4000 | tr '\001-\011\013-\037\177' ' '
     ls -l "$d/fd" | sed -n 's/.*-> socket:\[\([0-9]*\)\]$/|sockets \1/p'
   done
   if [ "$shut" = 0 ]; then finish read ''; else finish partial "$shut process(es) did not show their program"; fi
+}
+
+# ---- the memory checks, only when they were asked for ----
+# What every program has mapped as code, from the kernel's own list (smaps). A line that begins with T or X goes through the
+# shell once more. On a program with very much memory that list takes long and holds the program up, so the short one is read
+mapped() {
+  for d in /proc/[0-9]*; do printf '%s\n' "${d#/proc/}"; done | timeout "$SECONDS_FOR_MEMORY" awk -v "page=$PAGE" '
+    function number(p) { if (!(p in seen)) { seen[p] = ++files; print "|F " files " " p }; return seen[p] }
+    function done_with() { if (at != "" && (own > 0 || large)) { if (++t <= 300) kept[t] = at }; at = "" }
+    {
+      pid = $1; stat = ""; f = "/proc/" pid "/stat"
+      while ((getline l < f) > 0) stat = stat l " "
+      close(f)
+      if (stat == "") next
+      sub(/.*\) /, "", stat); split(stat, s, " ")
+      large = 0; f = "/proc/" pid "/statm"
+      if ((getline l < f) > 0) { split(l, m, " "); large = m[2] * page > 8589934592 }
+      close(f)
+      f = "/proc/" pid (large ? "/maps" : "/smaps"); at = list = ""; rows = t = x = all = 0; split("", had)
+      while ((got = (getline l < f)) > 0) {
+        if (l ~ /^[0-9a-f]+-[0-9a-f]+ /) {
+          done_with(); rows++; own = 0; split(l, a, " ")
+          if (a[2] !~ /x/) continue
+          p = l; sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ */, "", p)
+          if (p ~ /^\[(vdso|vsyscall|vectors|sigpage)\]/) continue
+          if (p ~ /^\// && p !~ /^\/dev\/zero|^\/SYSV/) {
+            n = number(p)
+            if (!(n in had)) { had[n] = 1; list = list " " n }
+            if (a[2] !~ /w/) { if (p !~ /^\/dev\//) at = pid " " a[1] " " a[3] " " n; continue }
+          }
+          if (p == "[heap]") all = 1
+          if (++x <= 200) region[x] = pid " " a[1] " " a[2] " " p
+        } else if (at != "" && l ~ /^(Anonymous|Swap):/) { split(l, b, " "); own += b[2] }
+      }
+      close(f); done_with()
+      if (got < 0) { denied++; next }
+      if (!rows) next
+      print "|P " pid " " s[2] " " s[20] " " all
+      if (list != "") print "|f" list
+      for (i = 1; i <= x && i <= 200; i++) print "X " all " " region[i]
+      for (i = 1; i <= t && i <= 300; i++) print "T " kept[i]
+      if (x > 200 || t > 300) print "|more " (x > 200 ? x - 200 : 0) + (t > 300 ? t - 300 : 0)
+    }
+    END { print "|refused " denied + 0; print "|whole" }'
+}
+late() { [ $(($(date +%s) - BEGAN)) -gt "$SECONDS_FOR_MEMORY" ]; }
+still() { grep -c "^$2 $3" "/proc/$1/maps"; }
+
+# the first 4 bytes of executable memory without a file: is it a program? Never of a heap or a stack, and never where the
+# kernel makes everything executable that can be read, because that is data
+marked() {
+  if [ "$MEMORY" != code ] || [ "$1" = 1 ]; then echo "|X $3 $4 - $5"; return; fi
+  case "$5" in '[heap]'*|'[stack'*) echo "|X $3 $4 - $5"; return ;; esac
+  if late; then echo '|late'; echo "|X $3 $4 - $5"; return; fi
+  b=$(timeout 5 dd "if=/proc/$2/mem" bs=4 skip=$((0x${3%-*} / 4)) count=1 | od -An -v -tx1)
+  if [ "$(still "$2" "$3" "$4")" != 1 ]; then b=gone; fi
+  case "$b" in *'7f 45 4c 46'*) b=program ;; *'00 00 00 00'*) b=empty ;; gone) ;; '') b=unread ;; *) b=other ;; esac
+  echo "|X $3 $4 $b $5"
+}
+
+# code of a file: which of its pages are the program's own copy (pagemap: there or swapped out, and not a page of the file)
+changed() {
+  if late; then echo '|late'; return; fi
+  first=$((0x${2%-*} / PAGE)); count=$((0x${2#*-} / PAGE - first))
+  runs=$(timeout 20 dd "if=/proc/$1/pagemap" bs=8 skip="$first" count="$count" | od -An -v -tx1 | awk '
+    BEGIN { i = 0 }
+    function one(b) { if (b ~ /^[48c]/) { if (n && n < 64) n++; else { if (n) print from, n; from = i; n = 1 } } else if (n) { print from, n; n = 0 }; i++ }
+    NF >= 8 { one($8) } NF >= 16 { one($16) } END { if (n) print from, n }')
+  if [ -z "$runs" ]; then return; fi
+  printf '%s\n' "$runs" | awk -v "at=$2 $4" '{ n += $2 } END { print "|T " at " " n }'
+  if [ "$MEMORY" = code ]; then printf '%s\n' "$runs" | awk 'NR <= 40 { print } NR == 41 { print "over" }' | while read -r from n; do
+    if [ "$from" = over ] || late; then echo '|late'; break; fi
+    compared "$1" "$2" $((0x$3 / PAGE + from)) "$from" "$n"
+  done; fi
+}
+# the program's copy beside the same part of its file. The link in map_files leads to the very file that was mapped
+compared() {
+  link=/proc/$1/map_files/$(printf '%x-%x' $((0x${2%-*})) $((0x${2#*-})))
+  {
+    timeout 5 dd "if=/proc/$1/mem" bs="$PAGE" skip=$((0x${2%-*} / PAGE + $4)) count="$5" | od -An -v -tx1
+    echo =
+    timeout 5 dd "if=$link" bs="$PAGE" skip="$3" count="$5" | od -An -v -tx1
+    echo =
+    still "$1" "$2" r-x
+  } | awk -v "from=$(($4 * PAGE))" -v "arm=$ARM" '
+    function byte(k,   q) { split(m[int(k / 16) + 1], q, " "); return q[k % 16 + 1] }
+    function tell(   k, w) {
+      w = "other"
+      if (arm) { k = begin - begin % 4; if (byte(k + 3) == "d4" && byte(k + 2) ~ /^[23]/ && last < k + 4) w = "breakpoint"; else if (byte(k + 3) ~ /^1[4-7]$/ || byte(k + 3) byte(k + 2) == "d61f") w = "jump" }
+      else if (byte(begin) == "cc" && last == begin) w = "breakpoint"
+      else if (byte(begin) ~ /^e[9b]$/ || byte(begin) byte(begin + 1) == "ff25") w = "jump"
+      if (++told <= 40) print "|D " from + begin " " last - begin + 1 " " bytes " " w
+    }
+    /^=/ { part++; next }
+    part == 0 { m[++n] = $0 } part == 1 { f[++k] = $0 } part == 2 { there = $1 }
+    END {
+      if (!n || !k || there != 1) { print "|D unread"; exit }
+      for (i = 1; i <= n; i++) if (m[i] != f[i]) {
+        split(m[i], a, " "); split(f[i], b, " ")
+        for (j = 1; j <= 16; j++) if (a[j] != (b[j] == "" ? "00" : b[j])) {
+          at = (i - 1) * 16 + j - 1
+          if (bytes && at - last <= 8) bytes++; else { if (bytes) tell(); begin = at; bytes = 1 }
+          last = at
+        }
+      }
+      if (bytes) tell(); else print "|D same"
+      if (told > 40) print "|D more " told - 40
+    }'
+}
+memory() {
+  PAGE=$(getconf PAGESIZE); PAGE=${PAGE:-4096}; BEGAN=$(date +%s); ARM=
+  case "$(uname -m)" in aarch64*|arm64*) ARM=1 ;; esac
+  echo "|asked $MEMORY"
+  mapped | while IFS= read -r l; do
+    case "$l" in
+      'T '*) l=${l#T }; pid=${l%% *}; l=${l#* }; at=${l%% *}; l=${l#* }; changed "$pid" "$at" "${l%% *}" "${l#* }" ;;
+      'X '*) l=${l#X }; all=${l%% *}; l=${l#* }; pid=${l%% *}; l=${l#* }; at=${l%% *}; l=${l#* }; marked "$all" "$pid" "$at" "${l%% *}" "${l#* }" ;;
+      *) printf '%s\n' "$l" ;;
+    esac
+  done
 }
 
 journal() {
@@ -191,6 +324,11 @@ main() {
   begin text live:sysmodules
   for m in /sys/module/*/initstate; do if [ -r "$m" ]; then printf '%s\n' "$m"; fi; done | sed 's,^/sys/module/,,; s,/initstate$,,' | lines
   finish read ''
+
+  begin text live:memory
+  if [ "$MEMORY" = none ]; then finish skipped 'it was not asked for'
+  elif ! command -v timeout > /dev/null; then finish absent 'this host has no program called timeout, without which a prepared program could hold the collection up'
+  else memory; finish read ''; fi
 
   # ---- the logs ----
   begin text file:/etc/timezone

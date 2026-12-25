@@ -64,6 +64,7 @@ def main(lab: str, pictures: str) -> int:
             page.fill("#au-esxi", "\n".join(at for *_, at in esxi))
             page.fill("#au-key", str(lab / "key"))
             page.fill("#au-sdays", "3")
+            page.select_option("#au-smem", "code")
             if len(linux) > 1:
                 page.check("#au-onward")
                 page.fill("#au-sscope", "\n".join(addresses))
@@ -98,6 +99,7 @@ def main(lab: str, pictures: str) -> int:
         want = {"download and run", "runs by itself", "guessed login", "runs from memory", "odd place", "program in an odd place"}
         check(f"{h['host']} ({h['live'].get('release')}): what was planted is found", {"download and run", "runs by itself", "guessed login"} <= kinds and any("/tmp/.cache-x/upd" in str(x) for x in h["leads"]), kinds & want or kinds)
         check(f"{h['host']}: it came back whole", not any("cut off" in n or "no form that is read" in n for n in h["notes"]), h["notes"])
+        check(f"{h['host']}: the memory checks ran", h["live"].get("memory") == "code" and any("changed code was compared" in x for x in h["live"]["facts"]) and not any("get through everything" in n for n in h["notes"]), (h["live"].get("memory"), h["notes"]))
         check(f"{h['host']}: nothing else stands out", len(h["leads"]) == 4, [x["statement"] for x in h["leads"]])
     for h in (camp.get("esxi") or {}).get("hosts") or []:
         kinds = {x["kind"] for x in h["leads"]}

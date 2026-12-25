@@ -22,6 +22,7 @@ from collections import defaultdict
 from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 
+from . import linuxmem
 from .findings import item
 
 MAGIC = b"AFA-LINUX 1 "
@@ -247,6 +248,10 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
         for m, where, other in [(m, "/proc/modules", "/sys/module") for m in sorted(first - second)] + [(m, "/sys/module", "/proc/modules") for m in sorted(second - first)]:
             leads.append(item("lists disagree", "", "lead", "", f"The kernel module {_plain(m, 80)} is in {where} and not in {other}", [f"{_plain(m, 80)} [{where}]"], "A module that is loaded or removed at that moment is in one of them only.", ["the same two lists once more"]))
         facts.append(f"{len(first)} kernel module(s), read from two lists.")
+    memory = linuxmem.read(*(given["memory"][:2] if "memory" in given else ("", "")), text.get("memory", ""), procs, own, show, _plain)
+    leads += memory["leads"]
+    facts += memory["facts"]
+    notes += memory["notes"]
     said = {"processes": "The processes", "journal": "The systemd journal", "modules": "The list of kernel modules", "sysmodules": "The second list of kernel modules", "suid": "The search for programs with their owner's rights",
             "tcp": "The TCP connections", "tcp6": "The TCP connections over IPv6", "udp": "The UDP connections", "udp6": "The UDP connections over IPv6", "host": "The host"}
     for k, (state, detail, _) in given.items():
@@ -272,7 +277,7 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     suid = [x for x in _rows(text.get("suid", "")) if _ODD.search(x)]
     for x in suid[:20]:
         leads.append(item("runs as its owner", "", "lead", "", f"{show(x)} runs with its owner's rights, whoever starts it", [f"{show(x)} [SUID]"], "Few programs need that, and none in such a folder.", ["who set it, and when"]))
-    return {"records": records, "points": points, "at": at, "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],
+    return {"records": records, "points": points, "at": at, "memory": memory["asked"], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],
             "connections": links[:SHOWN], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "started": p["started"], "program": show(p["exe"].removesuffix(" (deleted)")), "command": show(p["cmd"])} for p in procs[:SHOWN * 4]]}
 
 

@@ -307,7 +307,8 @@ to survive another examiner checking it. These are invariants, each with a test:
 
 - The methods, thresholds and rules of `stacking.py`, `hunting.py` and `measures.py`, on `Records.lists`, `.commands` and `.logins`. A Mac with Macs, a Linux server with its own family of distributions. Never mix them.
 - **Nothing raw is kept**: `row()` makes the masked form and two hashes of the leveled line. Two lines that differ only in a hidden word stay two. A command whose program may not be shown is not compared.
-- A list carries why it is not whole (`_listed` in `linux.py`), and such a machine counts for nobody in it. A new kind of list needs that reason, a row in `KINDS`, a plant and a twin in `make_sample_servers.py`.
+- A list carries why it is not whole (`_listed` in `linux.py`: cut, refused, a link, without root), and such a machine counts for nobody in it. What only such machines have goes in `apart`, never away. A machine that was collected twice counts once.
+- "Quiet" on a test of logins needs the login log of every machine of that kind, and on commands all of them as root. Otherwise "thin", with the names. A new kind of list needs that reason, a row in `KINDS`, a plant and a twin in `make_sample_servers.py`.
 - What these systems do not record is in `_THIN` and stays "thin" with what is missing. **Never a quiet answer in its place.**
 - An address outside with many rejected logins is counted and never a lead. `level()` leaves an address alone.
 - What a strong lead leads to: an address inside is a place to go, and the loop's fence decides about it; one outside is an indicator. The server itself is not collected again.

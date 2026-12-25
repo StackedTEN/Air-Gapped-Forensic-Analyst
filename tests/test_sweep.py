@@ -409,6 +409,10 @@ class TestAnInvestigationOnItsOwn:
         assert found["servers"]["count"] == 15 and run["hunt"]["leads"] == found["count"] + 15
         assert "10.0.4.77" in {h["host"] for h in run["hunt"]["followed"]} and "10.0.4.77" in log[1] and "app-07" not in " ".join(log)
 
+    def test_servers_are_compared_when_no_windows_machine_came_back(self, tmp_path):
+        r, log, run = loop(tmp_path, f"-Hunt -Scope off-9 -Linux '{(CASE.parent / 'sample-servers').resolve()}'", start=(), case=CASE.parent / "sample-fleet")
+        assert r.returncode == 0 and run["stopped"] == "the hunt is done" and run["hunt"]["leads"] == 15, r.stdout + r.stderr
+
     def test_a_hunt_keeps_to_its_limit_and_names_the_rest(self, tmp_path):
         r, log, run = loop(tmp_path, "-Hunt -MaxHuntHosts 2 -Scope app-15,app-16,web-13", start=())
         assert log == ["light app-15,app-16"] and run["hunt"]["not_contacted"] == [{"host": "web-13", "reason": "the limit of 2 host(s) for the hunt"}], r.stdout + r.stderr

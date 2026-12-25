@@ -40,7 +40,7 @@ class Records:
     package: str
     rows: list = field(default_factory=list)
     lists: dict = field(default_factory=dict)           # what the hunt compares: {kind: (why it is not whole, [(name, what, source)])}
-    commands: list = field(default_factory=list)        # (masked command, times, first time, source, what it does) of what was typed or run
+    commands: tuple = ((), 0)                           # what was typed or run, masked (linux._seen), and how much of it was left out
     logins: dict = field(default_factory=dict)          # {"logins": [...], "rejected": [...]} with every time, which the page does not get
 
     def __post_init__(self):
@@ -144,11 +144,11 @@ def take(given: list[dict], system: str, taken: set[str]) -> tuple[list[dict], d
     """A copy of these hosts for one case, and beside it their records, which are only searched: there can be many. A server that is called like another host of the case is told apart."""
     out, looks = [], {}
     for h in given:
-        c = deepcopy({k: v for k, v in h.items() if k not in ("records", "lists", "commands_seen")})
+        c = deepcopy({k: v for k, v in h.items() if k not in ("records", "lists", "commands_seen", "login_log")})
         name = c["host"] if c["host"].lower() not in taken else f"{c['host']} ({c.get('system') or SYSTEMS[system][0]})"
         taken.add(name.lower())
         c["as"] = name
-        looks[name] = Records(system, c.get("collection") or "", h.get("records") or [], h.get("lists") or {}, h.get("commands_seen") or [], {k: [{x: g.get(x) for x in ("user", "ip", "count", "source", "times")} for g in h.get(k) or [] if "times" in g] for k in ("logins", "rejected")})
+        looks[name] = Records(system, c.get("collection") or "", h.get("records") or [], h.get("lists") or {}, h.get("commands_seen") or ((), 0), {"read": h.get("login_log") is True} | {k: [{x: g.get(x) for x in ("user", "ip", "count", "source", "times")} for g in h.get(k) or [] if "times" in g] for k in ("logins", "rejected")})
         out.append(c)
     return out, looks
 

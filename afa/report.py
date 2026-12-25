@@ -133,6 +133,8 @@ def _serverhunt_html(r: dict | None) -> str:
     for g in r["groups"]:
         tests = "".join(f'<div class="tc"><span class="tn">{esc(t["family"])}</span><span class="ta"><b>{esc(t["name"])}</b>{": " + esc(t["what"]) if t["what"] else ""}</span><span class="tr">{esc(t["on"])} · {esc(_CAME[t["state"]](t))}</span></div>' for t in r["tests"] if t["group"] == g["group"])
         more += f'<p class="sub">The tests for {esc(g["group"])} ({esc(", ".join(g["hosts"]))}):</p><div class="prov">{tests}</div>'
+    if r["apart"]:
+        more += '<p class="sub">Not compared, listed apart, because they are only on machines whose list is not whole:</p><div class="prov">' + "".join(f'<div class="tc"><span class="tn">{esc(x["kind"])}</span><span class="ta">{esc(x["name"])} {esc(x["what"])}</span><span class="tr">{esc(x["why"])}</span></div>' for x in r["apart"][:60]) + "</div>"
     return (f'<section class="attack-wrap"><div class="attack-head"><h2>Hunting on Macs and Linux servers</h2><span class="attack-meta">{r["count"]} lead(s) against machines of the same kind; none changes a conclusion</span></div>'
             f'<div class="prov">{rows}</div>{more}<p class="sub">{esc(r["quiet"])} {esc(" ".join(r["notes"]))}</p><p class="sub">What this cannot show: {esc(" ".join(r["limits"]))}</p></section>')
 
@@ -148,6 +150,8 @@ def render_serverhunt_terminal(r: dict | None, top: int = 25) -> str:
     out += [r["quiet"]] if r["quiet"] else []
     for g in r["groups"]:
         out += ["", f"THE TESTS FOR {g['group'].upper()} ({', '.join(g['hosts'])})"] + [f"  {t['family']}, {t['name'].lower()}: {_CAME[t['state']](t)}" + (f"  ({t['on']})" if t["on"] != "nothing" else "") for t in r["tests"] if t["group"] == g["group"]]
+    if r["apart"]:
+        out += ["", "NOT COMPARED, LISTED APART (only on machines whose list is not whole)"] + [f"  {x['kind']} {x['name']}  {x['what']}   {x['why']}" for x in r["apart"][:top]] + ([f"  and {len(r['apart']) - top} more"] if len(r["apart"]) > top else [])
     return "\n".join(out + [""] + [f"  {n}" for n in r["notes"]])
 
 
@@ -1276,7 +1280,7 @@ def render_stack_html(result: dict, case_id: str = "") -> str:
            if own else "")
     s = result.get("servers") or {"present": False}
     theirs = ("<h2>Macs and Linux servers</h2>" + "".join(f'<p class="corr-note">{e(n)}</p>' for n in [s["quiet"], *s["notes"]] if n) + ("<table><thead><tr><th>Machines</th><th>What, and where it stands</th><th>What would settle it</th></tr></thead><tbody>" + "".join(
-        f'<tr><td>{e(i["group"])}</td><td><b>{e(i["statement"])}</b>' + "".join(f'<div class="prov">{e(x)}</div>' for x in i["evidence"][:5]) + f'</td><td>{e("; ".join(i["needs"]))}</td></tr>' for i in s["items"]) + "</tbody></table>" if s["items"] else "")) if s["present"] else ""
+        f'<tr><td>{e(i["group"])}</td><td><b>{e(i["statement"])}</b>' + "".join(f'<div class="prov">{e(x)}</div>' for x in i["evidence"][:5]) + f'</td><td>{e("; ".join(i["needs"]))}</td></tr>' for i in s["items"]) + "</tbody></table>" if s["items"] else "") + "".join(f'<p class="corr-note">Not compared: {e(x["kind"])} {e(x["name"])} {e(x["what"])} ({e(x["why"])})</p>' for x in s["apart"][:60])) if s["present"] else ""
     tag = f" · case {e(case_id)}" if case_id else ""
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'

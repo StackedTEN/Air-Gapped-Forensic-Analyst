@@ -30,7 +30,8 @@ from .hunting import FAR, MIN_FAILED, MIN_SPREAD, _spread
 from .measures import AWAY, MIN_DAYS, MIN_LOGONS, MIN_THINGS, UNLIKE_BY, _drawn, groups_of
 from .stacking import MIN_HOSTS, WIDE
 
-KEEP = 40                   # leads listed for each test and kind of machine
+KEEP = 15                   # leads listed for one test, one kind of thing and one machine, so that a busy server hides nobody else's
+MOST_APART = 200            # things listed that only machines outside a count have
 MOST_COMMANDS = 20_000      # different commands kept of one machine
 RARE, COMMAND, HOUR, SPREAD, FAILED, RANDOM, UNLIKE = ("rare item", "rare command", "a login at an hour the account never uses", "one account on many machines within an hour", "rejected logins from inside the network",
                                                       "a name that looks random", "a machine unlike its peers")
@@ -42,7 +43,8 @@ KINDS = {"start": ("start entry", "start entries", "when the file was written, a
 OTHER, TELLING, PLACE = "on most of the others, the same name runs something else", "it ", "it lies in a folder where that is unusual"
 LIMITS = ["What is on every machine, or on most of them, is not listed. An attacker who reached all of them looks ordinary here.",
           "A file that was replaced under its usual name and place is not seen here. The check of packages looks for that.",
-          "Start files of a shell (.bashrc, .zshrc, /etc/profile) are not compared, because everybody has his own."]
+          "Start files of a shell (.bashrc, .zshrc, /etc/profile) are not compared, because everybody has his own. Of scripts in folders such as cron.daily and init.d only the name is compared.",
+          "A typed command is compared by its programs, and only when their names are known words or paths. How many were not is said beside the test."]
 _FAMILIES = ((r"debian|ubuntu|mint|raspbian|kali|proxmox", "Debian and Ubuntu"), (r"red hat|rocky|alma|centos|fedora|oracle|amazon", "Red Hat and its relatives"), (r"suse|sles", "SUSE"), (r"alpine", "Alpine"), (r"arch|manjaro", "Arch"))
 
 
@@ -55,6 +57,31 @@ def level(text: str, host: str = "") -> str:
     if host and len(short := re.escape(host.split(".")[0])) > 2:
         t = re.sub(rf"(?<![A-Za-z0-9<]){short}(?![A-Za-z0-9>])", "<host>", t, flags=re.I)
     return t
+
+
+def programs(text: str, show) -> tuple[list[str], int]:
+    """(the programs that a typed line starts, how many of them may not be named). What stands in the place of a program can be a password that was typed at a prompt."""
+    out, hidden = [], 0
+    for part in re.split(r"&&|\|\|?|;|\n", text[:4000]):
+        words, sudo = part.split(), False
+        while words:
+            w = words[0]
+            if re.match(r"\w+=", w) or w in ("env", "nohup", "time", "exec", "then", "do", "else", "if", "while", "!", "{", "("):
+                words.pop(0)
+            elif w == "sudo":
+                sudo = bool(words.pop(0))
+            elif sudo and w.startswith("-"):
+                words = words[2:] if re.fullmatch(r"-\w*[ugphCTrtRD]", w) else words[1:]
+            else:
+                break
+        if not words or words[0].startswith(("#", "-", ")", "}")) or words[0] in ("fi", "done", "for", "esac", "case"):
+            continue
+        name = words[0].strip("\"'()")
+        if show(name) == name and re.fullmatch(r"[\w./+~-]{2,200}", name):
+            out.append(name.rpartition("/")[2] or name)
+        else:
+            hidden += 1
+    return list(dict.fromkeys(out)), hidden
 
 
 def row(kind: str, name: str, what: str, source: str, host: str, show, signs, odd) -> dict:
@@ -113,9 +140,9 @@ def _some(n: int, of: int) -> str:
 
 
 # ---- frequency ---------------------------------------------------------------
-def rare(group: str, lists: dict[str, dict]) -> tuple[list[dict], dict[str, int], list[str]]:
-    """(leads, kind -> machines compared, notes). `lists`: machine -> {kind: (why it is not whole, rows)}."""
-    items, on, notes = [], {}, []
+def rare(group: str, lists: dict[str, dict]) -> tuple[list[dict], list[dict], dict[str, int], list[str]]:
+    """(leads, what only machines outside the count have, kind -> machines compared, notes). `lists`: machine -> {kind: (why it is not whole, rows)}."""
+    items, apart, on, notes = [], [], {}, []
     for kind, (one, many, needs) in KINDS.items():
         have = {h: x[kind] for h, x in lists.items() if kind in x}
         if not have:                # no machine of this kind has such a list at all: signers and profiles are Apple's
@@ -136,12 +163,14 @@ def rare(group: str, lists: dict[str, dict]) -> tuple[list[dict], dict[str, int]
                 for k in r["keys"]:
                     forms.setdefault(k, set()).add(h)
         seen: dict[str, dict[str, dict]] = {}
-        named: dict[str, set] = {}
+        named: dict[str, dict[str, set]] = {}               # a name -> each thing under it -> its machines
+        mine: dict[str, set] = {}
         for h in whole:
             for r in have[h][1]:
                 key = next((k for k in r["keys"] if len(forms[k]) > 1), r["keys"][-1])
                 seen.setdefault(key, {}).setdefault(h, r)
-                named.setdefault(r["names"][-1], set()).add(h)
+                named.setdefault(r["names"][-1], {}).setdefault(key, set()).add(h)
+                mine.setdefault(h, set()).add(key)
         lone: dict[tuple, list] = {}
         for found in seen.values():
             if len(found) > most:
@@ -152,8 +181,8 @@ def rare(group: str, lists: dict[str, dict]) -> tuple[list[dict], dict[str, int]
                 lone.setdefault(tuple(hosts), []).append(r["name"])
                 continue
             signs = list(dict.fromkeys(f"{TELLING}{w}" for w in r["does"]))
-            others = named[r["names"][-1]] - set(hosts)
-            if kind == "start" and len(others) * 2 > len(whole):
+            # the line that most have under this name is missing here. One more line in a file that all of them have is only one more
+            if kind == "start" and any(len(x) * 2 > len(whole) and k not in mine[hosts[0]] for k, x in named[r["names"][-1]].items()):
                 signs.insert(0, OTHER)
             also = [h for h, (why, rows) in have.items() if why and any(set(x["keys"]) & set(r["keys"]) for x in rows)]
             items.append(_lead(RARE, hosts[0] if len(hosts) == 1 else "", "", f"The {one} {r['name']}{' (' + r['what'][:300] + ')' if r['what'] else ''} is on {_some(len(hosts), len(whole))}: {', '.join(hosts)}." + (f" Also on {', '.join(sorted(also))}, outside this count." if also else ""),
@@ -162,36 +191,50 @@ def rare(group: str, lists: dict[str, dict]) -> tuple[list[dict], dict[str, int]
             names.sort()
             items.append(_lead(RARE, hosts[0] if len(hosts) == 1 else "", "", f"{len(names)} {many if len(names) > 1 else one} only on {', '.join(hosts)}, of {len(whole)} machines: {', '.join(names[:30])}{f' and {len(names) - 30} more' if len(names) > 30 else ''}.",
                                [f"{h}: {', '.join(names[:10])} [{have[h][1][0]['source']}]" for h in hosts], "A server's own job brings its own packages.", [needs], [], group, hosts=list(hosts), thing=kind, name=""))
-    return items, on, notes
+        # never dropped: what no counted machine has cannot be told from the reason why its list is not whole
+        beside: dict[tuple, dict] = {}
+        for h in sorted(set(have) - set(whole)):
+            for r in have[h][1]:
+                if not set(r["keys"]) & forms.keys():
+                    beside.setdefault((r["name"], r["what"]), {"kind": one, "name": r["name"], "what": r["what"][:300], "group": group, "hosts": {}, "does": r["does"]})["hosts"][h] = f"{h}: {off[h]}"
+        apart += [{**x, "why": "; ".join(x["hosts"].values()), "hosts": sorted(x["hosts"])} for x in beside.values()] if kind != "package" else []
+    return items, sorted(apart, key=lambda x: (not x["does"], x["kind"], x["name"])), on, notes
 
 
-def commands(group: str, seen: dict[str, list]) -> tuple[list[dict], int, str]:
-    """(leads, machines with commands, what clustering says). `seen`: machine -> [(masked command, times, first time, source, what it does)].
+def commands(group: str, seen: dict[str, tuple]) -> tuple[list[dict], int, str, str]:
+    """(leads, machines with commands, what clustering says, what was not compared). `seen`: machine -> (rows of linux._seen, how many were left out).
 
-    A command is known here by the words that may be shown. A program whose name is not one of them can be a password that was typed at a prompt, so it is not compared."""
-    have = {h: rows for h, rows in seen.items() if rows}
+    A command is known here by the programs in it whose names may be shown."""
+    have = {h: rows for h, (rows, _) in seen.items() if rows}
     near = groups_of([re.sub(r"\d+", "<n>", c) for rows in have.values() for c, *_ in rows])
     n = Counter(g for g, _, _ in near.values())
     said = f"{len(near):,} different commands of {group} form {len(n):,} groups, {sum(v == 1 for v in n.values()):,} command(s) stand alone" if near else ""
+    hidden = sum(r[6] > 0 for rows in have.values() for r in rows)
+    said_not = f"{hidden:,} command(s) name a program that is no known word, which can be a password typed by mistake, and were not compared by it" if hidden else ""
     if len(have) < MIN_HOSTS:
-        return [], len(have), said
+        return [], len(have), said, said_not
     of: dict[str, dict[str, list]] = {}
+    whole: dict[str, dict[str, list]] = {}
     for h, rows in have.items():
         for r in rows:
-            words = [w for w in r[0].split() if w not in ("sudo", "nohup", "env", "time", "exec") and not w.startswith("-") and "=" not in w]
-            if words and words[0] != "[not" and re.fullmatch(r"[\w./+-]{2,200}", words[0]):
-                of.setdefault(words[0].rpartition("/")[2], {}).setdefault(h, []).append(r)
-    items, most = [], 1 if len(have) < WIDE else 2
-    for program, found in of.items():
-        if len(found) > most:
+            for program in r[5]:
+                of.setdefault(program, {}).setdefault(h, []).append(r)
+            if r[4]:                # a line that does something telling, whatever its programs
+                whole.setdefault(re.sub(r"\d+", "<n>", r[0]), {}).setdefault(h, []).append(r)
+    items, most, told = [], 1 if len(have) < WIDE else 2, set()
+    for what, by, program in [(f"{p} was run", f, p) for p, f in of.items()] + [("A command that stands out was run", f, "") for f in whole.values()]:
+        if len(by) > most:
             continue
-        for h, rows in found.items():
+        for h, rows in by.items():
+            if not program and all((h, r[0]) in told for r in rows):
+                continue
             rows.sort(key=lambda r: (not r[4], r[2] or "9"))
-            c, times, ts, source, does = rows[0]
+            told |= {(h, r[0]) for r in rows}
+            c, _, ts, _, does, *_ = rows[0]
             like = near.get(re.sub(r"\d+", "<n>", c), (0, 0.0, ""))
-            items.append(_lead(COMMAND, h, ts, f"{program} was run on {_some(len(found), len(have))} with commands kept: {c[:300]}" + (f", and {len(rows) - 1} more with it" if len(rows) > 1 else "") + f". Its nearest neighbor shares {like[1]:.0%} of its words.",
+            items.append(_lead(COMMAND, h, ts, f"{what} on {_some(len(by), len(have))} with commands kept: {c[:300]}" + (f", and {len(rows) - 1} more like it" if len(rows) > 1 else "") + f". Its nearest neighbor shares {like[1]:.0%} of its words.",
                                [f"{h}: {r[2] or 'no time'} {r[0][:300]} [{r[3]}]" for r in rows[:3]], "Every administrator has his own habits.", ["who used the account at that time"], [f"{TELLING}{w}" for w in does], group, hosts=[h], name=program, look_for=_names(c) if does else []))
-    return items, len(have), said
+    return items, len(have), said, said_not
 
 
 # ---- logins --------------------------------------------------------------------
@@ -203,7 +246,16 @@ def _logins(hosts: dict[str, dict]) -> dict[str, list]:
             for ts in g["times"]:
                 if (t := timeutil.parse(ts)) and g["user"]:
                     out.setdefault(g["user"], []).append((t, h, g["ip"], g["source"]))
-    return {u: sorted(set(rows), key=lambda r: (r[0], r[1])) for u, rows in out.items()}
+    for u, rows in out.items():              # auth.log and wtmp hold one login each, a second apart, and not always both with the address
+        kept, last = [], {}
+        for r in sorted(set(rows), key=lambda r: (r[0], r[1], not r[2])):
+            if (n := last.get(r[1])) is not None and r[0] - kept[n][0] <= timedelta(seconds=2) and (r[2] == kept[n][2] or not r[2] or not kept[n][2]):
+                kept[n] = kept[n] if kept[n][2] else r
+                continue
+            last[r[1]] = len(kept)
+            kept.append(r)
+        out[u] = kept
+    return out
 
 
 def new_hours(logins: dict[str, list], where: dict[str, str]) -> tuple[list[dict], int]:
@@ -342,25 +394,52 @@ def _order(i: dict) -> tuple:
     return (0 if OTHER in i["signs"] else 1 if i["signs"] else 2 if i["kind"] in (SPREAD, FAILED, HOUR, UNLIKE) else 3 if i["kind"] != RARE or i.get("thing") != "package" else 4, i.get("again", 0) > 0, i["kind"], list(KINDS).index(i["thing"]) if i.get("thing") else 0, i["host"], i["statement"])
 
 
+def _once_each(hosts: list[dict]) -> tuple[dict[str, dict], dict[str, list[str]]]:
+    """(machine -> its newest collection, machine -> the names of its older ones). linux.load calls a second collection of web-01 "web-01 (2)"."""
+    by: dict[tuple, list] = {}
+    for h in hosts:
+        by.setdefault((h.get("system"), re.sub(r" \(\d+\)$", "", h["host"]).lower()), []).append(h)
+    named, twice = {}, {}
+    for same in by.values():
+        same.sort(key=lambda h: timeutil.key((h.get("live") or {}).get("at") or ""), reverse=True)
+        n = same[0].get("as") or same[0]["host"]
+        named[n] = same[0]
+        if same[1:]:
+            twice[n] = [h.get("as") or h["host"] for h in same[1:]]
+    return named, twice
+
+
 def hunt(hosts: list[dict], records: dict, host: str = "") -> dict:
     """`hosts`: the Linux servers and Macs of a case, `records`: their Records. {present, items, count, groups, tests, notes, quiet, limits}. With `host` the answer is cut to it after everything was compared."""
-    named = {h.get("as") or h["host"]: h for h in hosts}
+    named, twice = _once_each(hosts)
     if not named:
-        return {"present": False, "count": 0, "items": [], "groups": [], "tests": [], "notes": [], "quiet": "", "limits": []}
+        return {"present": False, "count": 0, "items": [], "apart": [], "groups": [], "tests": [], "notes": [], "quiet": "", "limits": []}
     groups: dict[str, list[str]] = {}
     for n, h in named.items():
         groups.setdefault(family(h), []).append(n)
     where = {n: g for g, names in groups.items() for n in names}
     seen = {n: records[n].logins if n in records else {} for n in named}
+    for n, older in twice.items():              # an older collection brings its logins and commands, and its lists are of another day
+        for o in older:
+            theirs = records[o].logins if o in records else {}
+            seen[n] = {"read": seen[n].get("read") or theirs.get("read"), **{k: [*(seen[n].get(k) or []), *(theirs.get(k) or [])] for k in ("logins", "rejected")}}
     logins = _logins(seen)
-    all_items, tests, notes, shown = [], [], [], []
+    all_items, tests, notes, shown, beside = [], [], [], [], []
+    notes += [f"{n} was collected {len(o) + 1} times, or several machines call themselves that. It counts as one, with the lists of the newest collection: look at {', '.join(o)} by itself." for n, o in sorted(twice.items())]
     people, known = new_hours(logins, where)
     wide = spread(logins, where)
     knocks, rejected, far = failed(seen, where)
     for g, names in sorted(groups.items()):
         lists = {n: records[n].lists for n in names if n in records and records[n].lists}
-        a, on, said = rare(g, lists)
-        b, typed, clusters = commands(g, {n: records[n].commands for n in names if n in records})
+        a, out_, on, said = rare(g, lists)
+        beside += out_
+        rootless = sorted(n for n, x in lists.items() if any("without root" in why for why, _ in x.values()))
+        given = {n: ([r for c in (n, *twice.get(n, ())) if c in records for r in records[c].commands[0]], sum(records[c].commands[1] for c in (n, *twice.get(n, ())) if c in records)) for n in names if n not in rootless}
+        b, typed, clusters, hidden = commands(g, given)
+        full = sorted(n for n, (_, left) in given.items() if left)
+        mute = sorted(n for n in names if not seen[n].get("read"))
+        said += [f"{g}, commands: {', '.join(full)} hold more than are compared here. The rest was searched and not compared."] * bool(full) + [f"{g}, commands: {', '.join(rootless)} was collected without root, so the commands of the others there are not known."] * bool(rootless)
+        said += [f"{g}, logins: no login log was read of {', '.join(mute[:20])}, so nothing is said about logins there."] * bool(mute)
         c, looked = random_names(g, lists)
         d, likeness, compared = alike(g, lists)
         notes += said
@@ -371,12 +450,14 @@ def hunt(hosts: list[dict], records: dict, host: str = "") -> dict:
         def test(name, what, kind, ran_on, ok, needs, count=None, family_=""):
             c = n[kind] if count is None else count
             return {"group": g, "family": family_ or FAMILY[kind], "name": name, "what": what, "on": ran_on, "leads": c, "state": "leads" if c else "quiet" if ok else "thin", "needs": "" if ok or c else needs}
-        account = sum(1 for u, rows in logins.items() if any(where[r[1]] == g for r in rows))
+        account = [u for u, rows in logins.items() if any(where[r[1]] == g for r in rows)]
+        sure = [u for u in account if len(logins[u]) >= MIN_LOGONS and len({r[0].date() for r in logins[u]}) >= MIN_DAYS]
+        log = f"the login log of every machine; it is missing for {', '.join(mute[:5])}" if mute else ""
         rows = [test("Rare items", "counts on how many machines of its kind each thing is", RARE, "; ".join(f"{KINDS[k][1]} on {v}" for k, v in on.items()) or "no list", any(v >= MIN_HOSTS for v in on.values()), f"{enough} with whole lists"),
-                test("Rare commands", "counts on how many machines each program was typed or run", COMMAND, f"{typed} machine(s) with commands", typed >= MIN_HOSTS, f"{enough} with a history, sudo records or an audit log"),
-                test("Logins at a new hour", "distance on the clock from any time of day the account used on another day", HOUR, f"{known} account(s) with {MIN_LOGONS} logins on {MIN_DAYS} days, on all kinds of machines", known, f"an account with {MIN_LOGONS} logins on {MIN_DAYS} days"),
-                test("One account on many machines", "different machines within one hour, by account", SPREAD, f"{account} account(s) that logged in", account and len(named) >= MIN_SPREAD, f"{MIN_SPREAD} machines with their logins"),
-                test("Rejected logins", "rejected ones and the machines they were tried on, by address", FAILED, f"{rejected:,} rejected logins on all kinds of machines" + (f"; {far} address(es) outside with many, as at every server that the internet reaches" if far else ""), any(seen[x].get("rejected") or seen[x].get("logins") for x in names), "the log of logins"),
+                test("Rare commands", "counts on how many machines each program was typed or run", COMMAND, f"{typed} of {len(names)} machines with commands" + (f"; {hidden}" if hidden else ""), typed >= MIN_HOSTS and not full and not rootless, f"{enough} with a history, sudo records or an audit log, all of it kept and collected as root"),
+                test("Logins at a new hour", "distance on the clock from any time of day the account used on another day", HOUR, f"{len(sure)} account(s) with {MIN_LOGONS} logins on {MIN_DAYS} days", sure and not mute, log or f"an account with {MIN_LOGONS} logins on {MIN_DAYS} days"),
+                test("One account on many machines", "different machines within one hour, by account", SPREAD, f"{len(account)} account(s) that logged in", account and len(named) >= MIN_SPREAD and not mute, log or f"{MIN_SPREAD} machines with their logins"),
+                test("Rejected logins", "rejected ones and the machines they were tried on, by address", FAILED, f"{rejected:,} rejected logins on all kinds of machines" + (f"; {far} address(es) outside with many, as at every server that the internet reaches" if far else ""), not mute, log),
                 test("Random names", "letters, digits and entropy of the names of programs, start entries and accounts", RANDOM, f"{looked:,} names", looked, "a list of programs or start entries"),
                 test("Groups of commands", "commands that share half of their words are one group (Jaccard, single link)", "", clusters or "no commands", clusters, "commands", 0, "Clustering"),
                 test("Machines that are alike", "what two machines share of start entries, programs, ports, packages and accounts (Jaccard)", UNLIKE, likeness or f"{compared} machine(s)", likeness, enough + " with whole lists")]
@@ -388,16 +469,19 @@ def hunt(hosts: list[dict], records: dict, host: str = "") -> dict:
             notes.append(f"{g}: {len(names)} machine(s), too few to compare with each other (it takes {MIN_HOSTS}). Nothing is called rare there, and that is not a clean result.")
         all_items += mine
     if host:
+        beside = [x for x in beside if host in x["hosts"]]
         all_items = [i for i in all_items if host in (i["host"], *i["hosts"])]
         notes = [x for x in notes if x.startswith(where.get(host, "?"))]
         tests = [t for t in tests if t["group"] == where.get(host)]
     all_items.sort(key=_order)
     kept, out = Counter(), []
     for i in all_items:
-        kept[(i["group"], i["kind"])] += 1
-        if kept[(i["group"], i["kind"])] <= KEEP:
+        kept[k := (i["hosts"][0], i["kind"], i.get("thing", ""))] += 1
+        if kept[k] <= KEEP:
             out.append(i)
-    notes += [f"{g}: {n - KEEP} more lead(s) of the kind '{k}' are counted and not listed." for (g, k), n in sorted(kept.items()) if n > KEEP]
+    notes += [f"{h}: {n - KEEP} more lead(s) of the kind '{k}{' (' + KINDS[t][0] + ')' if t else ''}' are counted and not listed." for (h, k, t), n in sorted(kept.items()) if n > KEEP]
+    if len(beside) > MOST_APART:
+        notes.append(f"{len(beside) - MOST_APART:,} more things are only on machines whose list is not whole, and are not listed.")
     judged = [t["group"] for t in tests if t["state"] != "thin"]
     quiet = "" if all_items else f"Nothing stood out in what was compared, on {', '.join(dict.fromkeys(judged))}. The tests say how much that was." if judged else "Too little was collected to compare anything, so nothing is called unusual. That is not a clean result."
-    return {"present": True, "count": len(all_items), "items": out, "groups": shown, "tests": tests, "notes": notes, "quiet": quiet, "limits": LIMITS}
+    return {"present": True, "count": len(all_items), "items": out, "apart": beside[:MOST_APART], "groups": shown, "tests": tests, "notes": notes, "quiet": quiet, "limits": LIMITS}

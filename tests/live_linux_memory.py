@@ -21,7 +21,7 @@ SCRIPT = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-lin
 JAVA = "public class Busy { public static void main(String[] a) throws Exception { long s = 0; for (int i = 0; i < 90000000; i++) s += i % 7; System.out.println(s); Thread.sleep(600000); } }"
 BUSY = "function f(n){return n<2?n:f(n-1)+f(n-2)} f(30); setTimeout(()=>{},600000)"
 CALLBACK = "import ctypes,time; f=ctypes.CFUNCTYPE(ctypes.c_int)(lambda: 1); f(); time.sleep(600)"
-KINDS = {"program loaded by hand", "code without a file", "code that can be written", "library from memory", "library from an odd place", "breakpoint in code", "changed code"}
+KINDS = {"program loaded by hand", "code without a file", "code that can be written", "library from memory", "library removed", "hidden behind an ended thread", "library from an odd place", "breakpoint in code", "changed code"}
 
 
 def main(folder: str) -> int:

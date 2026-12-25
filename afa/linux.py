@@ -872,7 +872,7 @@ def assess(r: dict) -> dict:
     went = r.pop("went") + [{"user": e["user"], "ts": e["ts"], "text": e["text"], "source": e["source"]} for e in commands if not e["how"].startswith("typed")]
     r["onward"], r["addresses"] = servers.onward(went, r["logins"], users, r["live"]), servers.own_addresses(r["live"])
     order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "runs from memory", "lists disagree", "runs as its owner", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login", "missing in a log"])}
-    order |= {"program loaded by hand": 2.5, "changed code": 2.6, "breakpoint in code": 2.7, "library from memory": 2.8, "code without a file": 9, "library from an odd place": 9, "code that can be written": 9.5}
+    order |= {"program loaded by hand": 2.5, "changed code": 2.6, "breakpoint in code": 2.7, "library from memory": 2.8, "hidden behind an ended thread": 2.9, "code without a file": 9, "library from an odd place": 9, "code that can be written": 9.5, "library removed": 21}
     order |= {"program removed": 20, "library forced into a program": 21}
     leads.sort(key=lambda i: order.get(i["kind"], 10))
     if len(shown) > KEEP or len(changes) > KEEP or len(r["starts"]) > KEEP:

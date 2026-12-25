@@ -202,9 +202,30 @@ class TestInABrowser:
             assert page.locator("#nav button[data-v=c_overview]").count() == 1 and page.evaluate("SERVERVIEW") == ""
             page.click("#main button[data-server='db-7']")
             _at(page, "server/db-7/v_over")
+            assert "is no proof that nothing happened" in page.inner_text("#main") and "Findings" not in page.inner_text("#main .tiles")            # a Linux server gives leads only
+            page.evaluate("openServer('esx-01', 'v_access')")                      # ESXi has no list of changes. What is known of them stands elsewhere, and is said here
+            assert "What was read names what is missing" in page.inner_text("#main") or page.locator("#main .find").count()
             page.click("#homebtn")
             _at(page, "c_overview")
             assert not page.errors
+        finally:
+            server.should_exit = True
+
+    def test_what_is_known_of_accounts_on_an_esxi_host(self, browser, tmp_path):
+        import shutil
+        shutil.copytree("examples/sample-esxi/esx-01", tmp_path / "in" / "e/1".replace("/", "%"))
+        log = next((tmp_path / "in").rglob("shell.log"))
+        last = log.read_text(encoding="utf-8").splitlines()[0]
+        log.write_text(log.read_text(encoding="utf-8") + re.sub(r"\]: .*", "]: [root]: esxcli system account add -i helper", last) + "\n", encoding="utf-8")
+        hosts = esxi.load([tmp_path / "in"])
+        hosts[0]["host"] = "e/1 50%"                                               # a name with a slash keeps its address
+        server, url = _serve({"esxi": hosts})
+        try:
+            page = _open(browser, url + "#server/e%2F1%2050%25/v_access", 1280)
+            assert page.evaluate("SERVERVIEW") == "e/1 50%" and "system account add" in page.inner_text("#main")
+            page.reload()
+            page.wait_for_selector("#main .view")
+            assert page.evaluate("SERVERVIEW") == "e/1 50%" and not page.errors
         finally:
             server.should_exit = True
 

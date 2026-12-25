@@ -493,13 +493,13 @@ async function boot(){
 }
 // every view has an address: #c_path, #host/DB-02/overview, #events
 async function openAddress(){
-  let hash=""; try{ hash=decodeURIComponent(location.hash.slice(1)); }catch(e){}
+  const part=x=>{ try{ return decodeURIComponent(x); }catch(e){ return ""; } }, raw=location.hash.slice(1), hash=part(raw);         // a name may hold a slash, so it is taken apart first
   if(MODE==="case"){
     if(!CAMP) return;
-    const m=hash.match(/^host\/([^/]+)(?:\/(\w+))?$/);
-    if(m&&await openHost(m[1], m[2])) return;
-    const n=hash.match(/^server\/([^/]+)(?:\/(\w+))?$/);
-    if(n&&openServer(n[1], n[2])) return;
+    const m=raw.match(/^host\/([^/]+)(?:\/(\w+))?$/);
+    if(m&&await openHost(part(m[1]), m[2])) return;
+    const n=raw.match(/^server\/([^/]+)(?:\/(\w+))?$/);
+    if(n&&openServer(part(n[1]), n[2])) return;
     HOSTVIEW=""; SERVERVIEW=""; campaignHome(canShow(hash)?hash:"c_overview"); return;
   }
   if(MODE==="host"){ if(CASE) show(canShow(hash)?hash:"overview"); return; }
@@ -516,7 +516,7 @@ function attackOrder(){
   CAMP.hosts.forEach(h=>add(h.host));
   return order.map(n=>CAMP.hosts.find(h=>h.host===n)).filter(Boolean);
 }
-function campaignHome(view){ HOSTVIEW=""; SERVERVIEW=""; CASE=null; renderCampaignMeta(); renderCampaignNav(); show(view||"c_overview"); }
+function campaignHome(view){ arriving++; HOSTVIEW=""; SERVERVIEW=""; CASE=null; renderCampaignMeta(); renderCampaignNav(); show(view||"c_overview"); }
 // the Linux and ESXi hosts of the case: what stands out on each, and what of the case is on it too
 const serverCards=c=>(c.servers||[]).map(s=>`<div class="hcard"><div class="hc-top"><span class="hc-name">${esc(s.host)}</span><span class="htag ${s.findings?"compromised":s.reached?"reached":""}">${s.findings?plural(s.findings,"finding"):s.reached?"part of it":s.leads?plural(s.leads,"lead"):"nothing stood out"}</span></div>
     <div class="hc-ip">${esc(s.system)}</div><div class="hc-how">${s.first?esc(s.first):"No act that AFA looks for is in what was read. That is no proof that nothing happened."}</div>
@@ -531,22 +531,24 @@ function serverOverview(c){
     ${(c.notes||[]).length?`<h2 class="sec">What to know</h2><ul class="list">${c.notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:""}
     <h2 class="sec">Servers</h2><div class="hgrid">${serverCards(c)}</div>`;
 }
-const serverOf=name=>[["esxi","ESXi hosts"],["linux","Linux hosts"]].flatMap(([k,title])=>((CAMP&&CAMP[k]||{}).hosts||[]).filter(h=>(h.as||h.host)===name).map(h=>({h,title,limits:CAMP[k].limits||[],steps:((CAMP[k].steps||{}).items||[]).filter(x=>x.from===name||x.to===name)})))[0];
+const serverOf=name=>[["esxi","ESXi hosts"],["linux","Linux hosts"]].flatMap(([k,title])=>((CAMP&&CAMP[k]||{}).hosts||[]).filter(h=>(h.as||h.host)===name).map(h=>({h,title,system:k==="esxi"?"ESXi":"Linux",measured:!!(h.clock||{}).measured,limits:[...((h.clock||{}).measured?[]:["The clock of this server was not measured, so its times can be off by its clock error."]),...(CAMP[k].limits||[]).filter(x=>!/^The (clock of|ESXi host's clock) /.test(x))],steps:((CAMP[k].steps||{}).items||[]).filter(x=>x.from===name||x.to===name)})))[0];
 function openServer(name,view){
   if(!serverOf(name)) return false;
-  HOSTVIEW=""; CASE=null; SERVERVIEW=name; renderServerNav();
+  arriving++; HOSTVIEW=""; CASE=null; SERVERVIEW=name; renderServerNav();
   show(SERVER_NAV[0][1].some(x=>x[0]===view)?view:"v_over");
   return true;
 }
 function renderServerNav(){
-  const s=(CAMP.servers||[]).find(x=>x.host===SERVERVIEW)||{}, others=(CAMP.servers||[]).filter(x=>x.host!==SERVERVIEW), open=$("#nav-others")?$("#nav-others").open:others.length<6;
-  $("#meta").innerHTML=[["Server",SERVERVIEW],["System",s.system||""],["Case",CAMP.case_id]].filter(x=>x[1]).map(([k,v])=>`<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("")+(s.clock_measured?"":`<div class="custody warn">Clock not measured</div>`);
+  const s=serverOf(SERVERVIEW), others=(CAMP.servers||[]).filter(x=>x.host!==SERVERVIEW), open=$("#nav-others")?$("#nav-others").open:others.length<6;
+  $("#meta").innerHTML=[["Server",SERVERVIEW],["System",s.system||""],["Case",CAMP.case_id]].filter(x=>x[1]).map(([k,v])=>`<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("")+(s.measured?"":`<div class="custody warn">Clock not measured</div>`);
   $("#nav").innerHTML=`<div class="navgroup"><button class="back-btn" onclick="campaignHome('c_overview')">\u2190 Back to the case</button></div>${others.length?`<details class="navgroup" id="nav-others"${open?" open":""}><summary class="navhead">Other servers (${others.length})</summary>${others.map(o=>`<button data-server="${esc(o.host)}" onclick="openServer(this.dataset.server,(document.querySelector('#nav button.active')||{dataset:{}}).dataset.v)">${esc(o.host)}<span class="htag">${esc(o.system)}</span></button>`).join("")}</details>`:""}`+navHtml(SERVER_NAV);
 }
 const hostPage=v=>NAV_GROUPS.some(g=>g[1].some(x=>x[0]===v));
+let arriving=0;                   // a slow host must not land on top of what was opened after it
 async function openHost(name, view){
-  let payload;
+  let payload; const mine=++arriving;
   try{ payload=await (await fetch("/api/host/"+encodeURIComponent(name))).json(); }catch(e){ return false; }
+  if(mine!==arriving) return true;
   if(!payload||!payload.host) return false;
   SERVERVIEW=""; CASE=payload; HOSTVIEW=CASE.host; renderMeta(); renderNav();
   show(hostPage(view)?view:"overview");
@@ -854,7 +856,7 @@ function drawRun(){
 async function showRun(id,host){
   let p; try{ p=await apiJson(`/api/collect/${encodeURIComponent(id)}/host/${encodeURIComponent(host)}`); }
   catch(e){ const r=$("#cm-runs"); if(r) r.insertAdjacentHTML("beforeend",`<p class="subnote">${esc(e.message)}</p>`); return; }
-  CASE=p; if(MODE==="case") HOSTVIEW=p.host; if(RUN&&RUN.id===id) RUN.seen=true;
+  arriving++; SERVERVIEW=""; CASE=p; if(MODE==="case") HOSTVIEW=p.host; if(RUN&&RUN.id===id) RUN.seen=true;
   renderMeta(); renderNav(); show("memory"); drawRun();
 }
 // beginning an engagement loads the page again, and what was to be added must not be forgotten on the way
@@ -1644,18 +1646,22 @@ function hostLogs(v,title,none,from){
 
 const RENDER={
   // ---- the pages of one Linux server or ESXi host ----
-  v_over(){ return ofServer((h,p,s)=>{ const about=(CAMP.servers||[]).find(x=>x.host===SERVERVIEW)||{indicators:[]};
-    return serverHead("What stands out",`${s.title==="ESXi hosts"?"ESXi host":"Linux server"} ${SERVERVIEW}`)+tileRow([["Findings",String((h.findings||[]).length),"acts that add up"],["Leads",String((h.leads||[]).length),"places to look, not verdicts"],["Logins from",String((h.logins||[]).length),"accounts and addresses"],["Commands",String(h.command_count||0),"typed or run, in the logs"]])
-      +p.act+(about.indicators.length?`<h2 class="sec">Of this case, also on it</h2><ul class="list">${about.indicators.map(i=>`<li><b>${esc(i.value)}</b></li>`).join("")}</ul>`:"")
-      +(s.steps.length?`<h2 class="sec">Logins between it and other hosts of this case</h2>${s.steps.map(loginBetween).join("")}`:"")+`<p class="subnote" style="margin-top:14px">${esc(s.limits.join(" "))}</p>`; }); },
-  v_time(){ return ofServer((h,p)=>{ const rows=(CAMP.timeline||[]).filter(r=>r.host===SERVERVIEW&&r.system);
-    return rows.length?table("Timeline of this server",rows,[["ts","Time"],["process","What"],["detail","Record"],["file","Source"]])+`<p class="subnote" style="margin-top:14px">Only records with a usable time stand here, 300 at most, with what stands out first in line for a place.</p>`:serverHead("Timeline of this server","")+nothingOf("No record of this server has a time that can be compared with the others. The other pages show what was read."); }); },
+  v_over(){ return ofServer((h,p,s)=>{ const about=(CAMP.servers||[]).find(x=>x.host===SERVERVIEW)||{indicators:[]}, no=(h.rejected||[]).reduce((a,x)=>a+(+x.count||0),0), some=(h.findings||[]).length+(h.leads||[]).length;
+    return serverHead("What stands out",`${s.title==="ESXi hosts"?"ESXi host":"Linux server"} ${SERVERVIEW}`)+tileRow([...(s.system==="ESXi"?[["Findings",String((h.findings||[]).length),"acts that add up"]]:[]),["Leads",String((h.leads||[]).length),"places to look, not verdicts"],["Accepted logins",String((h.logins||[]).reduce((a,x)=>a+(+x.count||0),0)),`from ${plural((h.logins||[]).length,"account and address","accounts and addresses")}`],["Rejected logins",String(no),"wrong passwords and keys"],["Commands",String(h.command_count||0),"typed or run, in the logs"]])
+      +p.act+(some?"":`<p class="subnote" style="margin-top:14px">That is no proof that nothing happened.</p>`)
+      +(about.indicators.length?`<h2 class="sec">Of this case, also on it</h2><table><thead><tr><th>Value</th><th>Records</th><th>First</th><th>The first of them</th><th>Source</th></tr></thead><tbody>${about.indicators.map(i=>`<tr><td><b>${esc(i.value)}</b></td><td>${esc(i.hits)}</td><td>${esc(i.first||"no usable time")}</td><td>${esc(i.what)}</td><td>${esc(i.source)}</td></tr>`).join("")}</tbody></table>${about.indicators_cut?`<p class="subnote">${esc(about.indicators_cut)} more are not listed.</p>`:""}`:"")
+      +(s.steps.length?`<h2 class="sec">Logins between it and other hosts of this case</h2>${s.steps.map(loginBetween).join("")}`:"")
+      +`<div class="acts" style="margin-top:18px"><button class="btn quiet" onclick="show('v_read')">See what was read, and what is missing</button></div><p class="subnote" style="margin-top:14px">${esc(s.limits.join(" "))}</p>`; }); },
+  v_time(){ return ofServer((h,p)=>{ const rows=(CAMP.timeline||[]).filter(r=>r.host===SERVERVIEW&&r.system), what="What goes on it: findings and leads, commands that stand out, changes of accounts, and the first login of each account and address. Rejected logins and ordinary commands do not.";
+    return (rows.length?table("Timeline of this server",rows,[["ts","Time"],["process","What"],["detail","Record"],["file","Source"]]):serverHead("Timeline of this server","")+nothingOf("Nothing that goes on the timeline has a usable time on this server."))+`<p class="subnote" style="margin-top:14px">${what}${h.timeline_cut?` ${esc(h.timeline_cut)} more rows are not shown, those that say least.`:""}</p>`; }); },
   v_logins(){ return ofServer((h,p,s)=>serverHead("Logins","accepted and rejected, by account and address")+(p.logins.trim()||nothingOf("No login is in what was read. The page What was read says which logs that was."))+(s.steps.length?`<h2 class="sec">Held against the other end</h2>${s.steps.map(loginBetween).join("")}`:"")); },
-  v_cmds(){ return ofServer((h,p)=>serverHead("Commands","what stands out among what was typed or run")+(p.cmds?p.cmds+`<p class="subnote" style="margin-top:14px">${esc(h.command_count)} were read. Words that may be a secret are left out of what is shown.</p>`:nothingOf(h.command_count?`${h.command_count} commands were read, and none of them does what AFA looks for.`:"No command is in what was read."))); },
-  v_run(){ return ofServer((h,p)=>{ const run=(h.live||{}).running||[], n=(h.live||{}).processes||0;
-    return serverHead("Running at collection","programs and connections at one moment")+p.facts+(p.live||nothingOf("What was running is not known: the collection holds logs only."))
-      +(run.length?`<h2 class="sec">Programs</h2><div class="toolbar"><input class="filter" id="filter" placeholder="Filter\u2026" aria-label="Filter the programs"><span class="count" id="fcount">${run.length} rows</span></div><table><thead><tr><th>Number</th><th>Name</th><th>Program</th><th>Command</th><th>Started</th></tr></thead><tbody id="tbody">${run.map(r=>`<tr data-s="${esc(JSON.stringify([r.pid,r.name,r.program,r.command]).toLowerCase())}"><td>${esc(r.pid)}</td><td>${esc(r.name)}</td><td>${esc(r.program)}</td><td>${esc(r.command)}</td><td>${esc(r.started)}</td></tr>`).join("")}</tbody></table>${n>run.length?`<p class="subnote">${esc(n-run.length)} more are not listed.</p>`:""}`:""); }); },
-  v_access(){ return ofServer((h,p)=>serverHead("Accounts and keys","what changed, and which keys open which account")+(p.access||nothingOf("No change of an account and no key is in what was read."))); },
+  v_cmds(){ return ofServer((h,p,s)=>serverHead("Commands",s.system==="ESXi"?"what was typed; the fourth column says what stands out":"what stands out among what was typed or run")+(p.cmds?p.cmds+`<p class="subnote" style="margin-top:14px">${esc(h.command_count)} were read. Words that may be a secret are left out of what is shown.</p>`:nothingOf(h.command_count?`${h.command_count} commands were read, and none of them does what AFA looks for.`:"No command is in what was read."))); },
+  v_run(){ return ofServer((h,p,s)=>{ const run=(h.live||{}).running||[], n=(h.live||{}).processes||0;
+    return serverHead("Running at collection","programs and connections at one moment")+p.facts+(p.live||nothingOf(`No list of running programs was read from this collection, so what was running is not known.${s.system==="Linux"?" Of a UAC archive, AFA does not read the live response folder.":""} The page What was read names what is missing.`))
+      +(run.length?`<h2 class="sec">Programs</h2><div class="toolbar"><input class="filter" id="filter" placeholder="Filter\u2026" aria-label="Filter the programs"><span class="count" id="fcount">${run.length} rows</span></div><table><thead><tr><th>Number</th><th>Name</th><th>Program</th><th>Command</th><th>Started</th></tr></thead><tbody id="tbody">${run.map(r=>`<tr data-s="${esc(JSON.stringify([r.pid,r.name,r.program,r.command]).toLowerCase())}"><td>${esc(r.pid)}</td><td>${esc(r.name)}</td><td>${esc(r.program)}</td><td>${esc(r.command)}</td><td>${esc(r.started)}</td></tr>`).join("")}</tbody></table>`:"")+(n>run.length?`<p class="subnote">${run.length?`${esc(n-run.length)} more are not listed.`:"The programs are counted here and not listed. Those that stand out are leads."}</p>`:""); }); },
+  v_access(){ return ofServer((h,p,s)=>{ const own=/account, a password or a login key/, typed=(h.commands||[]).filter(c=>own.test(c.does||"")), leads=s.system==="ESXi"?(h.leads||[]).filter(x=>own.test(x.statement||"")):[];
+    const said=leads.map(x=>`<div class="find"><div class="ft"><span class="tag susp">lead</span> ${esc(x.statement)}</div><div class="fr">${esc(x.ts||"no usable time")}</div>${(x.evidence||[]).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")+(typed.length&&!leads.length?`<ul class="list">${typed.map(c=>`<li>${esc(c.ts)} ${esc(c.user)}: ${esc(c.text)} (${esc(c.source)})</li>`).join("")}</ul>`:"");
+    return serverHead("Accounts and keys","what changed, and which keys open which account")+said+(p.access||(said?"":nothingOf("No change of an account and no key was found in what was read. The page What was read names what is missing."))); }); },
   v_read(){ return ofServer((h,p,s)=>{ const reach=Object.entries(h.reach||{});
     return serverHead("What was read","how far each log goes back, and what is missing")+(reach.length?`<table><thead><tr><th>Log</th><th>First record</th><th>Last record</th></tr></thead><tbody>${reach.map(([k,x])=>`<tr><td>${esc(k)}</td><td>${esc(x[0])}</td><td>${esc(x[1])}</td></tr>`).join("")}</tbody></table>`:nothingOf("No log with a usable time was read."))
       +((h.notes||[]).length?`<h2 class="sec">What to know</h2><ul class="list">${h.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:"")
@@ -2234,7 +2240,7 @@ function table(title,rows,cols,flag){
     return `<tr data-s="${esc(JSON.stringify(Object.values(r)).toLowerCase())}">${tds}${flag?`<td>${flag(r)}</td>`:""}</tr>`;
   }).join("");
   return `<header class="vhead"><h1>${esc(title)}</h1></header>
-    <div class="toolbar"><input class="filter" id="filter" placeholder="Filter…">
+    <div class="toolbar"><input class="filter" id="filter" placeholder="Filter…" aria-label="Filter the rows">
       <span class="count" id="fcount">${rows.length} rows</span></div>
     <table><thead><tr>${head}</tr></thead><tbody id="tbody">${body}</tbody></table>`;
 }

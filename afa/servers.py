@@ -181,6 +181,7 @@ def timeline(campaign: dict) -> list[dict]:
             row(x["first"], f"{x['user'] or 'an account not named'} logged in by {x['how']} from {x['ip'] or 'an address not recorded'}" + (f", the first of {x['count']} times" if x["count"] > 1 else ""), x["source"], "login")
         # what stands out goes first when it is too much
         own.sort(key=lambda r: {"finding": 0, "lead": 1, "command": 2, "account": 3}.get(r["process"], 4))
+        h["timeline_cut"] = max(0, len(own) - SHOWN)
         out += own[:SHOWN]
     return out
 
@@ -213,7 +214,7 @@ def join(campaign: dict, looks: dict[str, Records], seeds: list[dict]) -> None:
                 first = min((x["when"] for x in hits if _dated(x["when"])), key=timeutil.key, default="")
                 found.append({"value": s["value"], "type": s["type"], "from": s["origins"], "hits": len(hits), "first": first, "what": hits[0]["what"], "source": hits[0]["artifact"]})
         after = sum(x.get("after_compromise") or 0 for x in h["logins"])
-        out.append({"host": h["as"], "system": SYSTEMS[system][0], "page": SYSTEMS[system][1], "findings": len(h["findings"]), "leads": len(h["leads"]), "clock_measured": bool((h.get("clock") or {}).get("measured")), "indicators": found[:50], "after_compromise": after,
+        out.append({"host": h["as"], "system": SYSTEMS[system][0], "page": SYSTEMS[system][1], "findings": len(h["findings"]), "leads": len(h["leads"]), "clock_measured": bool((h.get("clock") or {}).get("measured")), "indicators": found[:50], "indicators_cut": max(0, len(found) - 50), "after_compromise": after,
                     "first": next((x["statement"] for x in (*h["findings"], *h["leads"])), ""), "reached": bool(found or after or h["findings"])})
     campaign["servers"] = sorted(out, key=lambda x: (not x["reached"], -x["findings"], -x["leads"], x["host"]))
     if not campaign["hosts"]:

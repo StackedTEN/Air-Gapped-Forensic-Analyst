@@ -69,7 +69,7 @@ class TestTheMemoryChecks:
 
     @pytest.mark.parametrize("word", ["all", "code maps", 3, ["code"], True])
     def test_nothing_else_is_taken(self, word):
-        with pytest.raises(overssh.Refused, match="memory checks"):
+        with pytest.raises(Exception, match="The memory checks: none, maps or code"):
             job(server_memory=word)
 
 

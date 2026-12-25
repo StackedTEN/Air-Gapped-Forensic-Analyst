@@ -159,14 +159,7 @@ class Fence:
 # ---- the run -------------------------------------------------------------------------
 
 def _write(path: Path, what: dict) -> None:
-    new = path.with_suffix(".new")
-    new.write_text(json.dumps(what, indent=1), encoding="utf-8")
-    for _ in range(20):
-        try:
-            os.replace(new, path)
-            return
-        except PermissionError:                 # Windows: the page reads it at this moment
-            time.sleep(0.1)
+    eng.put(path, json.dumps(what, indent=1))
 
 
 def _file(folder: Path, r: dict) -> Path:

@@ -3,6 +3,7 @@
 import io
 import json
 import re
+import time
 import zipfile
 import zlib
 from datetime import date
@@ -330,3 +331,27 @@ class TestDocument:
     def test_unknown_kind_of_file(self, tmp_path):
         with pytest.raises(ValueError):
             doc.write(tmp_path / "x.rtf", BLOCKS)
+
+
+def test_the_answers_can_be_read_while_they_are_written(tmp_path):
+    """The console's pages read the file while a press writes it. Half a file once ended a collection's way into the case."""
+    import threading
+    eng.start(tmp_path / "e", "IR-1")
+    done, wrong = threading.Event(), []
+
+    def read():
+        while not done.is_set():
+            try:
+                eng.scope(tmp_path / "e")
+            except ValueError as e:
+                wrong.append(str(e))
+            time.sleep(0.002)
+    readers = [threading.Thread(target=read) for _ in range(3)]
+    for t in readers:
+        t.start()
+    for n in range(150):
+        eng.answer(tmp_path / "e", {"noticed": f"note {n} " + "x" * 1500}, "A")
+    done.set()
+    for t in readers:
+        t.join()
+    assert not wrong and [p.name for p in (tmp_path / "e").iterdir()] == ["scope.json"]

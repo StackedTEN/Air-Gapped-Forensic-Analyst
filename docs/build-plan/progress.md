@@ -12,7 +12,8 @@ Newest entry first. **Next for a scheduled run: v3.4, item 5** (the memory check
 - **Tried for real** on Debian 12, Ubuntu 24.04, Rocky Linux 9, openSUSE Leap 15.6 and Amazon Linux 2023, as containers: one name typed, and the trail led through all five. Amazon Linux's small image has no `find`, and the script had read almost nothing there. It now goes through the folders itself.
 - **Red Hat's log gives no year and no zone.** AFA takes the year from the day of its own collection, and finds the zone's name by its rules when `/etc/localtime` is only a copy.
 
-- **Tests:** 2696, with PowerShell and Chromium. GitHub's Linux machine presses the button against the five distributions, and its Windows machine does it with Windows' own `ssh`.
+- **Fixed on the way:** the engagement's answers were written while another part of the console could be reading them, which ended one in twenty test runs with half a file. They are written whole now.
+- **Tests:** 2701, with PowerShell and Chromium. GitHub's Linux machine presses the button against the five distributions, and its Windows machine does it with Windows' own `ssh`.
 
 Known limits:
 

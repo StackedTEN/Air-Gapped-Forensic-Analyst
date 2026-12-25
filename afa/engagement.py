@@ -17,7 +17,10 @@ from __future__ import annotations
 import fnmatch
 import ipaddress
 import json
+import os
 import re
+import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -57,6 +60,20 @@ QUESTIONS = [
     ("done_already", "What was already restarted, restored, cleaned or reset, and when?", "It explains traces that are missing, and traces that you made yourselves.", "text"),
 ]
 _Q = {q[0]: q for q in QUESTIONS}
+
+
+def put(path: Path, text: str) -> None:
+    """Writes a file whole or not at all: another part of the console may read it at this very moment, and half a file is no answer."""
+    new = path.with_name(f"{path.name}.{threading.get_ident()}.new")
+    new.write_text(text, encoding="utf-8")
+    for n in range(40):
+        try:
+            os.replace(new, path)
+            return
+        except PermissionError:             # Windows: somebody has it open right now
+            if n == 39:
+                raise
+            time.sleep(0.05)
 
 
 def now_utc() -> str:
@@ -161,7 +178,7 @@ def start(folder, case_id: str, customer: str = "") -> dict:
         raise ValueError(f"{p} exists already")
     s = {"case_id": _case_id(case_id), "customer": " ".join(customer.split())[:200], "started": now_utc(), "answers": {}, "changed": []}
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(s, indent=1) + "\n", encoding="utf-8")
+    put(p, json.dumps(s, indent=1) + "\n")
     return s
 
 
@@ -175,7 +192,7 @@ def answer(folder, given: dict, by: str = "") -> dict:
             s["changed"].append({"question": k, **old, "replaced_at": now_utc()})
         if not old or old["value"] != v:
             s["answers"][k] = {"value": v, "by": by, "at": now_utc()}
-    (Path(folder) / "scope.json").write_text(json.dumps(s, indent=1) + "\n", encoding="utf-8")
+    put(Path(folder) / "scope.json", json.dumps(s, indent=1) + "\n")
     return s
 
 

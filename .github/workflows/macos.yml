@@ -15,6 +15,7 @@ on:
       - "afa/linuxlive.py"
       - "afa/overssh.py"
       - "afa/servers.py"
+      - "afa/serverruns.py"
       - "tests/live_macos.py"
       - "tests/test_macos.py"
       - "tests/lab/mac_program.c"

@@ -401,7 +401,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         notes.append(f"The unified log on this Mac begins about {back(_epoch(int(oldest)))}, later than the {days} days that were asked for. macOS removes the older part by itself.")
     if strange := sum(int(x.removeprefix("//odd ")) for k in ("odd", "suid") for x in _rows(text.get(k, "")) if _number(x.removeprefix("//odd "))):
         notes.append(f"{strange} file(s) with a line break in their name were not read. Nobody names a file like that by accident.")
-    return {"records": records, "points": points, "at": at, "memory": "", "sessions": here, "containers": [], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", ""), 200), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, *LIMITS],
+    return {"records": records, "points": points, "at": at, "memory": "", "sessions": here, "containers": [], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", ""), 200), "stood_out": sorted({uid for (kind, _, _, uid) in found if kind == "odd place"}), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, *LIMITS],
             "connections": links[:500], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "box": "", "started": p["started"], "program": _plain(p["exe"], 400), "command": said(p)} for p in procs[:2000]]}
 
 
@@ -430,6 +430,8 @@ def _accounts(text: str, about: dict, r: dict, facts: list, leads: list, plain, 
     number = lambda v: int(v) if re.fullmatch(r"-?[0-9]{1,12}", v) else None         # noqa: E731
     begin = number(about.get("now", "")) or 0
     begin = begin and begin - (number(about.get("days", "")) or 0) * 86400
+    for p in people:
+        r["uids"].setdefault(p.get("uid", ""), []).extend(x for x in (p["name"], p.get("home", "").rpartition("/")[2]) if x)
     for p in people:
         made, uid = number(p.get("creationTime", "")), p.get("uid", "")
         where = f"{p['name']}: UID {uid}, home {p.get('home', '?')}, shell {p.get('shell', '?')}"

@@ -39,7 +39,9 @@ from . import esxilive, linuxlive
 ESXI = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-esxi.sh"
 SCRIPT = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-linux.sh"
 MACOS = SCRIPT.with_name("afa-collect-macos.sh")
-OTHER = {"linux": ("Darwin", "this is a Mac. Name it in the field for Macs, or use collect-macos."), "macos": ("Linux", "this is no Mac but a Linux host. Name it in the field for Linux servers, or use collect-linux.")}
+# what uname says when the host is the other of the two, what that is, how the host's own window says it, and what a person does about it
+OTHER = {"linux": ("Darwin", "macos", "this is a Mac, so the script for Linux was not started.", "it is a Mac. Name it in the field for Macs, or use collect-macos"),
+         "macos": ("Linux", "linux", "this is no Mac but a Linux host, so the script for Macs was not started.", "it is no Mac but a Linux host. Name it in the field for Linux servers, or use collect-linux")}
 MEMORY = ("", "maps", "code")                   # the memory checks of the Linux script: none, what is mapped as code, and changed code beside its file
 MOST_OF_A_LOG = 1 << 28                         # the script's own usual limit
 MOST = 4 << 30                                  # bytes that are taken from a host
@@ -58,17 +60,25 @@ class Refused(Exception):
     """The run was not started, or brought nothing."""
 
 
+class OtherSystem(Refused):
+    """The host answered that it is a Mac and not a Linux host, or the other way round. Nothing was collected."""
+
+    def __init__(self, text: str, system: str):
+        super().__init__(text)
+        self.system = system
+
+
 def remote(script: bytes, days: int, sudo: bool = True, mark: str = "", memory: str = "", packages: bool = False, packed: bool | None = None, system: str = "linux") -> str:
     """The one command the host runs. The script is in it, so nothing is copied there. sudo gets it as its input and asks at the terminal.
     `packed`: from Windows it goes with gzip, because Windows allows 32,767 characters for a whole command. Elsewhere it does not: a small system may have no gzip."""
     packed = sys.platform == "win32" if packed is None else packed
     text = base64.b64encode(gzip.compress(script, 9, mtime=0) if packed else script).decode()
     decode = "base64 -d" if system == "linux" else "base64 --decode"          # an older macOS knows only the long word, and BusyBox only the short one
-    wrong, instead = OTHER[system]
+    wrong, other, instead, _ = OTHER[system]
     needs = ("command -v base64 >/dev/null && command -v gzip >/dev/null", " | gzip -dc", "no base64 or no gzip") if packed else ("command -v base64 >/dev/null", "", "no base64")
     given = f"{days} {MOST_OF_A_LOG} {memory or 'none'}{' packages' if packages else ''}" if memory or packages else f"{days}"
     ask = f'elif command -v sudo >/dev/null; then set -- sudo -p "{ASKS}" sh -s {given}; ' if sudo else ""
-    inner = (f'PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; stty -echo -opost || {{ echo "AFA: this terminal cannot be made silent, so nothing was collected."; exit 1; }}; if [ "$(uname -s)" = {wrong} ]; then echo "AFA: {instead}"; exit 1; fi; set -- sh -s {given}; '
+    inner = (f'PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; stty -echo -opost || {{ echo "AFA: this terminal cannot be made silent, so nothing was collected."; exit 1; }}; if [ "$(uname -s)" = {wrong} ]; then echo "AFA: {instead} {mark}-{other}"; exit 1; fi; set -- sh -s {given}; '
              f'if [ "$(id -u)" = 0 ]; then :; {ask}else echo "AFA: collecting without root. Much of this host cannot be read that way."; fi; '
              f'if {needs[0]}; then {{ echo "echo; echo {mark}"; printf %s {text} | {decode}{needs[1]}; }} | "$@" | cat; else echo "AFA: this host has {needs[2]}. Copy the script there and run it."; fi')
     return f"/bin/sh -c {shlex.quote(inner)}"
@@ -118,11 +128,12 @@ def _aloud(text: str) -> None:
 
 def take(source, target, say, mark: str, began: list | None = None) -> str:
     """Copies the stream from the connection into the file and gives its SHA-256. `began` gets this computer's time at which the mark came. What comes before this run's mark is said, and never kept."""
-    held, begun, told, size, digest = b"", False, 0, 0, hashlib.sha256()
+    held, begun, told, size, digest, newest = b"", False, 0, 0, hashlib.sha256(), b""
     first = re.compile(rb"(?:^|[\r\n])" + mark.encode() + rb"\r?\n")
     while data := source.read1(1 << 16):
         if not begun:
             held += data
+            newest = (newest + data)[-1000:]
             if not (m := first.search(held)):
                 whole = b"\n" + mark.encode() + b"\r"          # the mark may come in pieces. A question must not wait
                 keep = next((n for n in range(min(len(whole), len(held)), 0, -1) if whole.startswith(held[-n:])), 0)
@@ -143,6 +154,8 @@ def take(source, target, say, mark: str, began: list | None = None) -> str:
         digest.update(data)
     if not begun:
         say(_shown(held))
+        if m := re.search(re.escape(mark.encode()) + rb"-(macos|linux)\b", newest):            # only the command of this run knows the mark
+            raise OtherSystem("nothing was collected", m[1].decode())
         raise Refused("nothing was collected: the connection ended before the script began")
     return digest.hexdigest().upper()
 
@@ -244,6 +257,8 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
     except Refused as exc:
         if stopped.is_set():
             raise Refused("it was stopped while it ran") from None
+        if isinstance(exc, OtherSystem):
+            raise OtherSystem(OTHER[system][3], exc.system) if system in OTHER and exc.system == OTHER[system][1] else Refused(str(exc)) from None
         raise Refused(f"{exc}. What came is in {part}" if part.stat().st_size else str(exc)) from None
     finally:
         if p:

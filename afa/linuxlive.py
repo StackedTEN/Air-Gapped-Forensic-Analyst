@@ -326,7 +326,7 @@ def read(given: dict[str, tuple[str, str, bytes]], show, ahead: int = 0) -> dict
     suid = [x for x in _rows(text.get("suid", "")) if _ODD.search(x)]
     for x in suid[:20]:
         leads.append(item("runs as its owner", "", "lead", "", f"{show(x)} runs with its owner's rights, whoever starts it", [f"{show(x)} [SUID]"], "Few programs need that, and none in such a folder.", ["who set it, and when"]))
-    return {"records": records, "points": points, "at": at, "memory": memory["asked"], "sessions": here, "containers": [{"id": n[:12], **c} for n, c in known.items()][:SHOWN], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],
+    return {"records": records, "points": points, "at": at, "memory": memory["asked"], "sessions": here, "containers": [{"id": n[:12], **c} for n, c in known.items()][:SHOWN], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "stood_out": sorted({p["uid"] for (kind, *_), same in found.items() if kind in ("odd place", "runs from memory") for p, *_ in same if p["uid"] and not p["box"]}), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],
             "connections": links[:SHOWN], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "box": p["box"], "started": p["started"], "program": show(p["exe"].removesuffix(" (deleted)")), "command": show(p["cmd"])} for p in procs[:SHOWN * 4]]}
 
 

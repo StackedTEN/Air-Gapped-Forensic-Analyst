@@ -148,55 +148,59 @@ running() {
 # shell once more. On a program with very much memory that list takes long and holds the program up, so the short one is read.
 # all: 1 when the stack may be executed, 2 when everything may be that can be read. Such memory is data, so it is not read
 mapped() {
-  for d in /proc/[0-9]*; do printf '%s\n' "${d#/proc/}"; done | waits 900 awk -v "page=$PAGE" '
+  for d in /proc/[0-9]*; do
+    stat=; pages=; can=; big=0; list=smaps
+    read -r stat < "$d/stat"; read -r l pages l < "$d/statm"; read -r can < "$d/personality"
+    if [ -z "$stat" ]; then continue; fi
+    if [ $((${pages:-0} * (PAGE / 1024))) -gt 8388608 ]; then big=1; list=maps; fi
+    printf '@ %s %s %s %s\n' "${d#/proc/}" "${can:--}" "$big" "$stat"
+    waits 20 cat "$d/$list" || echo '@refused'          # read by cat: an awk may end altogether when a process ends under it
+  done | awk -v "page=$PAGE" '
     function number(p) { if (!(p in seen)) { seen[p] = ++files; print "F " files " " p }; return seen[p] }
     function done_with() { if (at != "" && (own > 0 || large)) { if (++t <= 300) kept[t] = at " " (large ? "-" : int(own * 1024 / page)) " " t }; at = "" }
-    {
-      pid = $1; stat = ""; f = "/proc/" pid "/stat"
-      while ((getline l < f) > 0) stat = stat l " "
-      close(f)
-      if (stat == "") next
-      sub(/.*\) /, "", stat); split(stat, s, " ")
-      large = all = 0; f = "/proc/" pid "/statm"
-      if ((getline l < f) > 0) { split(l, m, " "); large = m[2] * page > 8589934592 }
-      close(f); f = "/proc/" pid "/personality"
-      if ((getline l < f) > 0 && substr(l, 3, 1) ~ /[4-7c-f]/) all = 2
-      close(f)
-      f = "/proc/" pid (large ? "/maps" : "/smaps"); at = list = beside = before = ""; rows = t = x = bare = 0; split("", had)
-      while ((got = (getline l < f)) > 0) {
-        if (l ~ /^[0-9a-f]+-[0-9a-f]+ /) {
-          done_with(); rows++; own = 0; split(l, a, " "); split(a[1], ends, "-")
-          p = l; sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ */, "", p)
-          # a heap or a stack that was cut in pieces keeps its name on one of them only: what lies against it belongs to it
-          if (ends[1] != before) { beside = ""; bare = x + 1 }
-          before = ends[2]
-          if (p == "[heap]" || p ~ /^\[stack/) {
-            for (i = bare; i <= x && i <= 200; i++) region[i] = region[i] p " part"
-            beside = p " part"
-            if (p != "[heap]" && a[2] ~ /x/ && !all) all = 1
-          } else if (p != "") { beside = ""; bare = x + 1 }
-          else if (beside != "") p = beside
-          if (a[2] !~ /x/) continue
-          if (p ~ /^\[(vdso|vsyscall|vectors|sigpage)\]/) continue
-          if (p ~ /^\[uprobes/) { probed++; continue }
-          if (p ~ /^\// && p !~ /^\/dev\/zero|^\/SYSV|^\/anon_hugepage/) {
-            n = number(p)
-            if (!(n in had)) { had[n] = 1; list = list " " n }
-            if (a[2] !~ /w/) { if (p !~ /^\/dev\// || p ~ /^\/dev\/shm\//) at = pid " " a[1] " " a[3] " " n; continue }
-          }
-          if (++x <= 200) region[x] = pid " " a[1] " " a[2] " " p
-        } else if (at != "" && l ~ /^(Anonymous|Swap):/) { split(l, b, " "); own += b[2] }
-      }
-      close(f); done_with()
-      if (got < 0) { denied++; next }
-      if (!rows) { if (s[1] == "Z" && s[18] > 1) print "|L " pid " " s[2] " " s[20] " " s[18]; next }
+    function end(i) {
+      if (pid == "") return
+      done_with()
+      if (!rows) { if (s[1] == "Z" && s[18] > 1) print "|L " pid " " s[2] " " s[20] " " s[18]; return }
       print "|P " pid " " s[2] " " s[20] " " all
       if (list != "") print "|f" list
       for (i = 1; i <= x && i <= 200; i++) print "X " all " " region[i]
       for (i = 1; i <= t && i <= 300; i++) print "T " all " " kept[i]
       if (x > 200 || t > 300) print "|more " (x > 200 ? x - 200 : 0) + (t > 300 ? t - 300 : 0)
     }
-    END { print "|probed " probed + 0; print "|refused " denied + 0; print "|whole" }'
+    /^@refused/ { denied++; if (!rows) pid = ""; next }
+    /^@ / {
+      end(); pid = $2; large = $4; all = 0
+      if (substr($3, 3, 1) ~ /[4-7c-f]/) all = 2
+      l = $0; sub(/.*\) /, "", l); split(l, s, " ")
+      at = list = beside = before = ""; rows = t = x = bare = 0; split("", had); split("", region); next
+    }
+    { l = $0 }
+    {
+      if (l ~ /^[0-9a-f]+-[0-9a-f]+ /) {
+        done_with(); rows++; own = 0; split(l, a, " "); split(a[1], ends, "-")
+        p = l; sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ */, "", p)
+        # a heap or a stack that was cut in pieces keeps its name on one of them only: what lies against it belongs to it
+        if (ends[1] != before) { beside = ""; bare = x + 1 }
+        before = ends[2]
+        if (p == "[heap]" || p ~ /^\[stack/) {
+          for (i = bare; i <= x && i <= 200; i++) region[i] = region[i] p " part"
+          beside = p " part"
+          if (p != "[heap]" && a[2] ~ /x/ && !all) all = 1
+        } else if (p != "") { beside = ""; bare = x + 1 }
+        else if (beside != "") p = beside
+        if (a[2] !~ /x/) next
+        if (p ~ /^\[(vdso|vsyscall|vectors|sigpage)\]/) next
+        if (p ~ /^\[uprobes/) { probed++; next }
+        if (p ~ /^\// && p !~ /^\/dev\/zero|^\/SYSV|^\/anon_hugepage/) {
+          n = number(p)
+          if (!(n in had)) { had[n] = 1; list = list " " n }
+          if (a[2] !~ /w/) { if (p !~ /^\/dev\// || p ~ /^\/dev\/shm\//) at = pid " " a[1] " " a[3] " " n; next }
+        }
+        if (++x <= 200) region[x] = pid " " a[1] " " a[2] " " p
+      } else if (at != "" && l ~ /^(Anonymous|Swap):/) { split(l, b, " "); own += b[2] }
+    }
+    END { end(); print "|probed " probed + 0; print "|refused " denied + 0; print "|whole" }'
 }
 late() { [ $(($(date +%s) - BEGAN)) -gt "$SECONDS_FOR_MEMORY" ]; }
 still() { grep -c "^$2 $3" "/proc/$1/maps"; }

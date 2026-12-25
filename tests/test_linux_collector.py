@@ -91,7 +91,7 @@ class TestTheScript:
         words = {"if", "then", "else", "elif", "fi", "for", "do", "done", "while", "case", "esac", "in", "unset", "export", "exec", "exit", "echo", "printf", "read", "command", "return", "continue", "sh"}
         words |= {"stat", "exe", "cmd", "uid", "env", "sockets", "s", "there", "other", "n", "print", "whole", "main", "running", "journal", "newest", "newest_journal", "home", "homes", "names", "through", "files_at_home", "older_logs", "next", "found", "limit", "more", "d", "f", "unit", "arm64", "wtmp", "btmp", "secure", "log", "all", "shift", "break", "maps", "code", "none", "end"}         # what a line of the stream begins with
         assert ran - ours - words <= {"awk", "base64", "cksum", "cut", "date", "find", "getconf", "id", "journalctl", "ls", "od", "head", "readlink", "sed", "sort", "tail", "tr", "uname", "wc", "cat", "grep", "timeout"}, ran - ours - words
-        assert {x.split()[0] for x in re.findall(r"\bwaits\s+\d+\s+(.*)", body)} == {"awk", "dd", "head", "tr"} and body.count("timeout") == 3
+        assert {x.split()[0] for x in re.findall(r"\bwaits\s+\d+\s+(.*)", body)} == {"cat", "dd", "head", "tr"} and body.count("timeout") == 3
 
     @pytest.mark.parametrize("shell", SHELLS or [pytest.param("", marks=pytest.mark.skip)])
     def test_every_shell_reads_it(self, shell):

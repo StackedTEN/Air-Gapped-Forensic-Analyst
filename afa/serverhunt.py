@@ -51,7 +51,7 @@ def level(text: str, host: str = "") -> str:
     t = re.sub(r"\s+", " ", str(text or "").strip())
     t = re.sub(r"/(home|Users)/(?!Shared/)[^/\s]+(?=/)", r"/\1/<user>", t)
     t = re.sub(r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b", "<guid>", t)
-    t = re.sub(r"(?<=/)v?\d+(?:\.\d+)+(?:[-+~][\w.]{1,40})?(?=/)|(?<=/snap/)([\w-]+)/\d+(?=/)", lambda m: f"{m[1]}/<version>" if m[1] else "<version>", t)
+    t = re.sub(r"(?<=[^/]/)v?\d+(?:\.\d+)+(?:[-+~][\w.]{1,40})?(?=/)|(?<=/snap/)([\w-]+)/\d+(?=/)", lambda m: f"{m[1]}/<version>" if m[1] else "<version>", t)
     if host and len(short := re.escape(host.split(".")[0])) > 2:
         t = re.sub(rf"(?<![A-Za-z0-9<]){short}(?![A-Za-z0-9>])", "<host>", t, flags=re.I)
     return t
@@ -83,6 +83,29 @@ def family(h: dict) -> str:
 
 def _lead(kind, host, ts, statement, evidence, caveat, needs, signs, group, **more) -> dict:
     return item(kind, "", "lead", ts, statement + (f" Also: {'; '.join(signs)}." if signs else ""), evidence, caveat, needs, signs=signs, host=host, group=group, family=FAMILY[kind], **more)
+
+
+def _names(shown: str) -> list[str]:
+    """The addresses and sites outside that a masked line names: what can be looked for on other machines."""
+    from .servers import named_in
+    return [v for v, _ in named_in(shown)]
+
+
+def follow(r: dict | None) -> tuple[dict[str, list[str]], dict[str, str]]:
+    """What the leads with a second sign lead to: ({an address inside: why}, {an address or site outside: why}). The server itself was collected whole already. An address is a place to go to, and the fence of the run decides about it."""
+    from .servers import outside
+    places, look = {}, {}
+    for i in (r or {}).get("items") or []:
+        if not i["signs"]:
+            continue
+        for x in i.get("look_for") or []:
+            look.setdefault(x, i["statement"])
+        for ip in i.get("from") or []:
+            if outside(ip):
+                look.setdefault(ip, i["statement"])
+            else:
+                places.setdefault(ip, []).append(i["statement"])
+    return places, look
 
 
 def _some(n: int, of: int) -> str:
@@ -134,7 +157,7 @@ def rare(group: str, lists: dict[str, dict]) -> tuple[list[dict], dict[str, int]
                 signs.insert(0, OTHER)
             also = [h for h, (why, rows) in have.items() if why and any(set(x["keys"]) & set(r["keys"]) for x in rows)]
             items.append(_lead(RARE, hosts[0] if len(hosts) == 1 else "", "", f"The {one} {r['name']}{' (' + r['what'][:300] + ')' if r['what'] else ''} is on {_some(len(hosts), len(whole))}: {', '.join(hosts)}." + (f" Also on {', '.join(sorted(also))}, outside this count." if also else ""),
-                               [f"{h}: {found[h]['name']} {found[h]['what'][:300]}".strip() + f" [{found[h]['source']}]" for h in hosts], "A machine with a job of its own has rare things for good reasons.", [needs, "whether the people who run it know it"], signs, group, hosts=hosts, thing=kind, name=r["name"]))
+                               [f"{h}: {found[h]['name']} {found[h]['what'][:300]}".strip() + f" [{found[h]['source']}]" for h in hosts], "A machine with a job of its own has rare things for good reasons.", [needs, "whether the people who run it know it"], signs, group, hosts=hosts, thing=kind, name=r["name"], look_for=_names(r["what"]) if kind == "start" else []))
         for hosts, names in lone.items():
             names.sort()
             items.append(_lead(RARE, hosts[0] if len(hosts) == 1 else "", "", f"{len(names)} {many if len(names) > 1 else one} only on {', '.join(hosts)}, of {len(whole)} machines: {', '.join(names[:30])}{f' and {len(names) - 30} more' if len(names) > 30 else ''}.",
@@ -167,7 +190,7 @@ def commands(group: str, seen: dict[str, list]) -> tuple[list[dict], int, str]:
             c, times, ts, source, does = rows[0]
             like = near.get(re.sub(r"\d+", "<n>", c), (0, 0.0, ""))
             items.append(_lead(COMMAND, h, ts, f"{program} was run on {_some(len(found), len(have))} with commands kept: {c[:300]}" + (f", and {len(rows) - 1} more with it" if len(rows) > 1 else "") + f". Its nearest neighbor shares {like[1]:.0%} of its words.",
-                               [f"{h}: {r[2] or 'no time'} {r[0][:300]} [{r[3]}]" for r in rows[:3]], "Every administrator has his own habits.", ["who used the account at that time"], [f"{TELLING}{w}" for w in does], group, hosts=[h], name=program))
+                               [f"{h}: {r[2] or 'no time'} {r[0][:300]} [{r[3]}]" for r in rows[:3]], "Every administrator has his own habits.", ["who used the account at that time"], [f"{TELLING}{w}" for w in does], group, hosts=[h], name=program, look_for=_names(c) if does else []))
     return items, len(have), said
 
 
@@ -205,7 +228,7 @@ def new_hours(logins: dict[str, list], where: dict[str, str]) -> tuple[list[dict
         on = sorted({r[1] for _, r in odd})
         items.append(_lead(HOUR, on[0] if len(on) == 1 else "", t.strftime("%Y-%m-%dT%H:%M:%SZ"), f"{user} logged in at {t.strftime('%H:%M')} UTC to {', '.join(on)}, {off:.0f} hours away from any time of day at which it logged in on another day. Usually at {', '.join(f'{x:02d}:00' for x, _ in usual)}.",
                            [f"{r[0].strftime('%Y-%m-%dT%H:%M:%SZ')} {r[1]}: {user} from {r[2] or 'an address not recorded'} [{r[3]}]" for _, r in sorted(odd, key=lambda x: x[1][0])[:3]], "People travel, and are called at night.", ["whether the user knows this login"],
-                           ["it came from an address this account never used before"] if ip and ip not in before else [], where[h], hosts=on, account=user))
+                           ["it came from an address this account never used before"] if ip and ip not in before else [], where[h], hosts=on, account=user, **{"from": [ip] if ip else []}))
     return items, known
 
 

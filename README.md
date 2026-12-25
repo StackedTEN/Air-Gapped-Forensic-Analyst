@@ -20,7 +20,7 @@
 - **[Carries the engagement](#the-engagement-from-the-first-call-to-the-report)** from the first call to the signed report, as Word and PDF.
 - **[Answers questions](#ask-questions-across-the-whole-case)** in plain words, by fixed rules or with a local model, always with the source shown.
 
-**Where it stops today.** It collects by itself from Windows machines, Linux servers, Macs, ESXi hosts and vCenter Servers. VPN logs come from files that you bring. The root cause and the attack path are worked out from Windows records only: servers and Macs stand beside the path, with what they recorded on the same timeline. The hunt and its tests compare Windows machines only. Macs were tested on GitHub's own, the ESXi part against a stand-in and the vCenter part against a simulator. No customer's Mac, no real ESXi host and no real vCenter Server was collected yet. It only reads: disconnecting a machine or blocking an address stays a person's decision. It has not yet run on a real network of several machines, so try it in a [lab](docs/lab-check.md) first.
+**Where it stops today.** It collects by itself from Windows machines, Linux servers, Macs, ESXi hosts and vCenter Servers. VPN logs come from files that you bring. The root cause and the attack path are worked out from Windows records only: servers and Macs stand beside the path, with what they recorded on the same timeline. The hunt compares machines of one kind with each other, and on Macs and Linux servers its tests of traffic are not possible, because these systems keep no record of it. Macs were tested on GitHub's own, the ESXi part against a stand-in and the vCenter part against a simulator. No customer's Mac, no real ESXi host and no real vCenter Server was collected yet. It only reads: disconnecting a machine or blocking an address stays a person's decision. It has not yet run on a real network of several machines, so try it in a [lab](docs/lab-check.md) first.
 
 ## Start
 
@@ -625,6 +625,12 @@ python -m afa.cli hunt --packages examples/sample-fleet
 python -m afa.cli hunt --package examples/sample-fleet/app-15      # one host, against its own history
 ```
 
+**Macs and Linux servers** are hunted on too, each against its own kind: start entries, programs, ports, keys, accounts, packages and commands that only one or two have, logins at a new hour, one account on many machines, rejected logins from inside, random names, and machines unlike the others. They keep no history of their connections, so the tests of traffic are listed as not possible there. [Field guide](docs/field-guides/v3.8.md).
+
+```bash
+python -m afa.cli hunt --linux examples/sample-servers             # eight made-up servers and six Macs
+```
+
 There is no model and no training: fixed rules over the case's own records, so the same packages always give the same answer. Every lead shows the value, what is usual on that host and what its peers have. A lead never changes a conclusion. The sample fleet has one planted case of each kind and its everyday twin. The [field guide](docs/field-guides/v2.18.md) says what each rule needs and how to collect for a hunt.
 
 ## The engagement: from the first call to the report
@@ -768,6 +774,7 @@ afa/linuxhost.py  who is logged in, containers by name, and changed programs of 
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have
 afa/targets.py    which hosts to collect next, from the case's own records
 afa/nameservers.py  DHCP and DNS server logs: who held an address, who asked for a name
+afa/serverhunt.py the same on Macs and Linux servers, each against its own kind
 afa/hunting.py    hunting without an indicator: steady connections, unusual amounts, one-off commands
 afa/measures.py   the hunt's statistics, and the list of every test with what came of it
 afa/findings.py   findings and leads: the shape in which every rule answers
@@ -832,7 +839,9 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 ## Roadmap
 
-Next, v3.8: **the hunt on Macs and Linux servers**, each compared with its own kind.
+Built for v3.8:
+
+- **[The hunt on Macs and Linux servers](#hunt-without-intel-timing-amounts-and-one-off-commands)**, each compared with its own kind, on the pages "Hunt without intel" and "Rare items", in the reports, and in "Hunt the enterprise", which takes them beside Windows machines.
 
 Built for v3.7, Macs all the way ([field guide](docs/field-guides/v3.7.md)):
 

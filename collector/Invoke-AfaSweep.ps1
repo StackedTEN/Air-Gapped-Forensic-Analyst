@@ -453,9 +453,9 @@ if ($Hunt) {
     if ($there.Count) {
       & $at 'compare' $run.hunt.got
       $found = Join-Path $huntFolder 'leads.json'
-      Invoke-Analyzer @('hunt', '--packages', $light, '--out', $found, '--follow', (Join-Path $huntFolder 'follow'))
+      Invoke-Analyzer (@('hunt', '--packages', $light) + $beside + @('--out', $found, '--follow', (Join-Path $huntFolder 'follow')))
       $leads = Read-Json $found; $follow = Read-Json (Join-Path (Join-Path $huntFolder 'follow') 'follow.json')
-      $run.hunt.leads = [int]$leads.count
+      $run.hunt.leads = [int]$leads.count + $(if ($leads.servers) { [int]$leads.servers.count } else { 0 })
       if ($FollowLeads -and -not $run.stopped) {
         $run.hunt.followed = @($follow.hosts | Where-Object { $_ }); $run.hunt.indicators = @($follow.indicators | Where-Object { $_ })
         $StartWith = @(@($StartWith) + @($follow.hosts | ForEach-Object { "$($_.host)" }) | Where-Object { $_ } | Select-Object -Unique)

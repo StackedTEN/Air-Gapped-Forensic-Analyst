@@ -414,6 +414,7 @@ def targets(packages: str = _CASE_PKGS, linux: list[Path] = _LINUX, esxi: list[P
 
 @app.command()
 def hunt(package: Path = typer.Option(None, "--package", help="one host's collection package (folder or .zip)"),
+         linux: list[Path] = _LINUX, esxi: list[Path] = _ESXI,
          packages: str = typer.Option(None, "--packages", help="a folder of packages, or a glob: hosts are compared with each other"),
          host: str = typer.Option(None, help="with --packages: only what this host is in"),
          top: int = typer.Option(25, help="how many leads to print"),
@@ -423,12 +424,12 @@ def hunt(package: Path = typer.Option(None, "--package", help="one host's collec
     import json
     from .hunting import hunt_host
     from .report import render_hunt_terminal
-    if bool(package) == bool(packages):
-        typer.echo("give either --package for one host or --packages for a case")
+    if bool(package) == bool(packages or linux):
+        typer.echo("give either --package for one host, or --packages or --linux for a case")
         raise typer.Exit(2)
-    if packages:
+    if packages or linux:
         from .case_tools import case_hunt
-        result = case_hunt(_open_case_or_exit(packages), host=host)
+        result = case_hunt(_open_case_or_exit(packages, linux=_linux_hosts(linux), esxi=_esxi_logs(esxi)), host=host)
     else:
         result = hunt_host(_evidence(None, None, None, package))
     if result.get("error"):
@@ -466,14 +467,14 @@ def complete(packages: str = _CASE_PKGS, linux: list[Path] = _LINUX, esxi: list[
 
 
 @app.command()
-def stack(packages: str = _CASE_PKGS,
+def stack(packages: str = _CASE_PKGS, linux: list[Path] = _LINUX,
           kind: str = typer.Option(None, help="service | driver | task | autorun | process (default: all)"),
           host: str = typer.Option(None, help="only what this host has"),
           out: Path = typer.Option(None, help="optional standalone HTML report")):
     """Frequency stacking: what only one or two hosts of a role have. Leads to check, never verdicts."""
     from .case_tools import case_rare_items
     from .report import render_stack_html, render_stack_terminal
-    case = _open_case_or_exit(packages)
+    case = _open_case_or_exit(packages, linux=_linux_hosts(linux))
     result = case_rare_items(case, kind=kind, host=host)
     typer.echo("\n" + render_stack_terminal(result, case.campaign.get("case_id", "")) + "\n")
     if result.get("error"):

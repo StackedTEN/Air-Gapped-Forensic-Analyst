@@ -400,6 +400,15 @@ class TestAnInvestigationOnItsOwn:
         shown = (tmp_path / "run/round-01/indicators.txt").read_text(encoding="utf-8")
         assert "203.0.113.77" in shown and "svc_backup" not in (tmp_path / "run/hunt/indicators.txt").read_text(encoding="utf-8")
 
+    def test_a_hunt_beside_linux_servers_and_macs(self, tmp_path):
+        """They were collected over SSH before. The loop compares them too, never contacts them, and goes on to the address that a strong lead on one of them names, when it is in the scope."""
+        names = ",".join(p.name for p in sorted((CASE.parent / "sample-fleet").iterdir()) if p.is_dir())
+        r, log, run = loop(tmp_path, f"-Hunt -FollowLeads -Scope {names},10.0.4.77 -Linux '{(CASE.parent / 'sample-servers').resolve()}' -Servers app-07", start=(), case=CASE.parent / "sample-fleet")
+        assert r.returncode == 0, r.stdout + r.stderr
+        found = json.loads((tmp_path / "run/hunt/leads.json").read_text(encoding="utf-8"))
+        assert found["servers"]["count"] == 15 and run["hunt"]["leads"] == found["count"] + 15
+        assert "10.0.4.77" in {h["host"] for h in run["hunt"]["followed"]} and "10.0.4.77" in log[1] and "app-07" not in " ".join(log)
+
     def test_a_hunt_keeps_to_its_limit_and_names_the_rest(self, tmp_path):
         r, log, run = loop(tmp_path, "-Hunt -MaxHuntHosts 2 -Scope app-15,app-16,web-13", start=())
         assert log == ["light app-15,app-16"] and run["hunt"]["not_contacted"] == [{"host": "web-13", "reason": "the limit of 2 host(s) for the hunt"}], r.stdout + r.stderr

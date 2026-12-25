@@ -1,6 +1,6 @@
 # AFA build plan
 
-Version 2, 2026-12-23. This plan covers everything after v2.8. Everything up to v3.3 is built, and of v3.4 and v3.5 the part that the owner called critical on 2026-12-24: collecting from Linux and ESXi servers from the console, alone and inside an investigation. v3.2 to v3.6 are the owner's order of 2026-12-23: the console runs the whole tool, and collects from Linux and the other machines too. `CLAUDE.md` is the engineering contract and wins wherever the two disagree.
+Version 2, 2026-12-23. This plan covers everything after v2.8. Everything in it is built. v3.2 to v3.6 are the owner's order of 2026-12-23: the console runs the whole tool, and collects from Linux and the other machines too. `CLAUDE.md` is the engineering contract and wins wherever the two disagree.
 
 ## 1. Goal
 
@@ -253,6 +253,8 @@ The owner decided on 2026-12-23 that the same button has to work for Linux and t
 **Done means** also: tests against a stand-in for ESXi's shell and against `vcsim` (Apache-2.0) for vCenter, and a line in `owner-actions.md` for the first run on a real host. Until that run is reported, the page and the README say that it has not met a real ESXi host.
 
 ### v3.6 macOS, firewalls and network devices
+
+**Built 2026-12-25:** `collector/afa-collect-macos.sh`, `afa/macos.py`, `afa collect-macos`, a field on the page and in Investigate, and the pages `macs` and `storage` for the customer's staff. Item 2 was mostly there already: VPN exports are taken under Add evidence. Traffic and storage logs go into the register with their hash and are read by hand. No customer's Mac was collected yet.
 
 1. **macOS** over SSH with the script of v3.4 where it fits: processes, connections, what starts by itself, logons, shell histories, the unified log for the window. Apple protects the memory of programs, so the memory checks say "not available on this system". Tested on GitHub's macOS runner.
 2. **Firewalls, VPN gateways and storage** are not collected from by AFA: each vendor's way differs, and most need an administrator's rights that can change the device. The console takes their exports (v3.2) and gives the customer's staff the page for each.

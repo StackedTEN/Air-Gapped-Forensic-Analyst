@@ -1,4 +1,4 @@
-"""Presses the button of the page "Linux and VMware servers" for real: a real window, the computer's own ssh, real SSH servers.
+"""Presses the button of the page "Linux, Macs and VMware" for real: a real window, the computer's own ssh, real SSH servers.
 
     sh tests/lab/servers.sh start lab                             (five Linux distributions and a stand-in for ESXi, as containers)
     python tests/live_servers.py lab [<folder for pictures>]      (needs a screen: on a build machine, under xvfb-run)

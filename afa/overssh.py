@@ -1,4 +1,4 @@
-"""AFA's own Linux and ESXi collectors over SSH, with the workstation's own `ssh` (plan, v3.4 item 2 and v3.5).
+"""AFA's own Linux, macOS and ESXi collectors over SSH, with the workstation's own `ssh` (plan, v3.4 item 2, v3.5 and v3.6).
 
 One connection brings everything back. The script travels inside the command, `ssh -tt` gives the remote side a terminal, and what
 the script writes comes back through it. So the questions (is this the host's key, the password, sudo's password) are asked and
@@ -38,6 +38,8 @@ from . import esxilive, linuxlive
 
 ESXI = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-esxi.sh"
 SCRIPT = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-linux.sh"
+MACOS = SCRIPT.with_name("afa-collect-macos.sh")
+OTHER = {"linux": ("Darwin", "this is a Mac. Name it in the field for Macs, or use collect-macos."), "macos": ("Linux", "this is no Mac but a Linux host. Name it in the field for Linux servers, or use collect-linux.")}
 MEMORY = ("", "maps", "code")                   # the memory checks of the Linux script: none, what is mapped as code, and changed code beside its file
 MOST_OF_A_LOG = 1 << 28                         # the script's own usual limit
 MOST = 4 << 30                                  # bytes that are taken from a host
@@ -56,17 +58,19 @@ class Refused(Exception):
     """The run was not started, or brought nothing."""
 
 
-def remote(script: bytes, days: int, sudo: bool = True, mark: str = "", memory: str = "", packages: bool = False, packed: bool | None = None) -> str:
+def remote(script: bytes, days: int, sudo: bool = True, mark: str = "", memory: str = "", packages: bool = False, packed: bool | None = None, system: str = "linux") -> str:
     """The one command the host runs. The script is in it, so nothing is copied there. sudo gets it as its input and asks at the terminal.
     `packed`: from Windows it goes with gzip, because Windows allows 32,767 characters for a whole command. Elsewhere it does not: a small system may have no gzip."""
     packed = sys.platform == "win32" if packed is None else packed
     text = base64.b64encode(gzip.compress(script, 9, mtime=0) if packed else script).decode()
+    decode = "base64 -d" if system == "linux" else "base64 --decode"          # an older macOS knows only the long word, and BusyBox only the short one
+    wrong, instead = OTHER[system]
     needs = ("command -v base64 >/dev/null && command -v gzip >/dev/null", " | gzip -dc", "no base64 or no gzip") if packed else ("command -v base64 >/dev/null", "", "no base64")
     given = f"{days} {MOST_OF_A_LOG} {memory or 'none'}{' packages' if packages else ''}" if memory or packages else f"{days}"
     ask = f'elif command -v sudo >/dev/null; then set -- sudo -p "{ASKS}" sh -s {given}; ' if sudo else ""
-    inner = (f'PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; stty -echo -opost || {{ echo "AFA: this terminal cannot be made silent, so nothing was collected."; exit 1; }}; set -- sh -s {given}; '
+    inner = (f'PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; stty -echo -opost || {{ echo "AFA: this terminal cannot be made silent, so nothing was collected."; exit 1; }}; if [ "$(uname -s)" = {wrong} ]; then echo "AFA: {instead}"; exit 1; fi; set -- sh -s {given}; '
              f'if [ "$(id -u)" = 0 ]; then :; {ask}else echo "AFA: collecting without root. Much of this host cannot be read that way."; fi; '
-             f'if {needs[0]}; then {{ echo "echo; echo {mark}"; printf %s {text} | base64 -d{needs[1]}; }} | "$@" | cat; else echo "AFA: this host has {needs[2]}. Copy the script there and run it."; fi')
+             f'if {needs[0]}; then {{ echo "echo; echo {mark}"; printf %s {text} | {decode}{needs[1]}; }} | "$@" | cat; else echo "AFA: this host has {needs[2]}. Copy the script there and run it."; fi')
     return f"/bin/sh -c {shlex.quote(inner)}"
 
 
@@ -81,13 +85,13 @@ def command(target: str, days: int = 30, port: int = 0, identity: str = "", sudo
         raise Refused("the host has to be a name or an address, with an account before it if it needs one: admin@web-01")
     if not 1 <= days <= 3650 or not 0 <= port <= 65535:
         raise Refused("the days go from 1 to 3650, and the port from 1 to 65535")
-    if memory not in MEMORY or (memory or packages) and system == "esxi":
-        raise Refused("the memory checks are called maps or code, and ESXi has neither them nor the check of packages")
+    if memory not in MEMORY or (memory or packages) and system != "linux":
+        raise Refused("the memory checks are called maps or code, and only a Linux host has them and the check of packages")
     if identity and not Path(identity).is_file():
         raise Refused(f"there is no key file {identity}")
     esxi = system == "esxi"
     return ["ssh", *(["-T", *FIXED[3:]] if esxi else FIXED), *(["-p", str(port)] if port else []), *(["-i", str(Path(identity).resolve()), "-o", "IdentitiesOnly=yes"] if identity else []), "--", target,
-            remote_esxi(script if script is not None else ESXI.read_bytes(), mark) if esxi else remote(script if script is not None else SCRIPT.read_bytes(), days, sudo, mark, memory, packages)]
+            remote_esxi(script if script is not None else ESXI.read_bytes(), mark) if esxi else remote(script if script is not None else (MACOS if system == "macos" else SCRIPT).read_bytes(), days, sudo, mark, memory, packages, system=system)]
 
 
 def newer(ssh: str) -> list[str]:
@@ -193,7 +197,7 @@ def _trouble(part: Path, system: str) -> list[str]:
 
 
 def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, say=None, extra: list[str] | None = None, system: str = "linux", script: bytes | None = None, stop=None, memory: str = "", packages: bool = False) -> dict:
-    """Collects one Linux or ESXi host: {file, sha256, trouble}. `trouble` is empty when the stream is whole. An unfinished one is kept under a name that says so.
+    """Collects one Linux host, Mac or ESXi host: {file, sha256, trouble}. `trouble` is empty when the stream is whole. An unfinished one is kept under a name that says so.
     `stop` is asked while it runs, and a yes ends the connection. `extra` is for tests."""
     say, mark = say or _aloud, "AFA-" + secrets.token_hex(16)
     line = command(target, days, port, identity, sudo, script, mark, system, memory, packages)
@@ -254,7 +258,7 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
     if trouble and stopped.is_set():
         trouble = ["It was stopped while it ran.", *trouble]
     if not trouble:
-        if system == "linux" and began:
+        if system != "esxi" and began:
             digest = _with_clock(part, began[0]) or digest
         _keep(part, out)
     return {"file": str(part if trouble else out), "sha256": digest, "trouble": trouble}

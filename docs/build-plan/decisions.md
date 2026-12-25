@@ -2,6 +2,21 @@
 
 Newest entry first.
 
+## 2026-12-25: macOS, and what comes from devices (v3.6)
+
+- **A Mac is one more host among the Linux ones, not a kind of evidence of its own.** Logins over SSH, sudo, histories, cron and keys have the same form on both. So the case, the sweep, the timeline and the reports took Macs without a change.
+- **A script of its own.** Of the Linux script hardly a line fits: macOS has no `/proc`, no `timeout` and no systemd, and one script for both would be longer than Windows lets a command be.
+- **The program of a process comes from `lsof`.** `ps` shows the name that a process gives itself.
+- **"Signed by Apple" is checked and not read.** A review showed that anybody can write Apple's name into a certificate of his own. `codesign` checks it on the Mac without asking anybody over the network. It cannot say then that a certificate was withdrawn since, and the guide says so.
+- **Only entries that Apple's own programs wrote into the unified log count.** macOS itself notes which program and which account wrote a line, which Linux's text logs do not have.
+- **No memory checks.** Apple protects the memory of programs, and getting around that would change the Mac.
+- **Full disk access is asked of the owner and never taken.** What stays closed without it is named.
+- **The list of downloads and privacy permissions are left out for now.** Both are databases that an attacker on the Mac could prepare, and the first holds what a person did in the browser.
+- **All leads.** Homebrew, developers and a company's own support tools do nearly everything that stands out.
+- **The page is called "Linux, Macs and VMware" now.** Whoever looks for a Mac has to find it.
+- **Storage systems get a page for the customer and a place in the first plan, but no reader.** Each vendor's log is different, and none was at hand to test against.
+- **Two more questions for the first call:** which storage holds the files and backups, and whether there are Macs.
+
 ## 2026-12-25: the rest for Linux, and vCenter (v3.4 and v3.5)
 
 - **The memory checks are off unless asked for, and give leads only.** Reading `/proc/<pid>/mem` can raise an alarm, and much ordinary software makes executable memory. A program that compiles code is "not judged", never clean.

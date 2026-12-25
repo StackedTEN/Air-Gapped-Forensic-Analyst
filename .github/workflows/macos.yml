@@ -1,0 +1,57 @@
+# AFA's macOS collector on GitHub's Macs. It only reads. What is planted for the check is harmless: a program that waits, a start
+# entry that is never loaded, and a line of text in a history. Free for a public repository.
+name: macOS collector
+
+on:
+  push:
+    paths:
+      - ".github/workflows/macos.yml"
+      - "collector/afa-collect-macos.sh"
+      - "afa/macos.py"
+      - "afa/linux.py"
+      - "afa/linuxlive.py"
+      - "afa/overssh.py"
+      - "afa/servers.py"
+      - "tests/live_macos.py"
+      - "tests/test_macos.py"
+      - "tests/lab/mac_program.c"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the analyzer
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: The reader's and the script's own tests, on this Mac
+        run: if [ -f tests/test_macos.py ]; then python -m pytest -q -rs tests/test_macos.py; fi
+
+      - name: A key for this Mac's own account, and its own host key confirmed
+        run: |
+          sudo systemsetup -setremotelogin on || true
+          ssh-keygen -q -t ed25519 -N '' -f ~/k
+          mkdir -p ~/.ssh && cat ~/k.pub >> ~/.ssh/authorized_keys && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys
+          ssh -o StrictHostKeyChecking=accept-new -i ~/k 127.0.0.1 true
+
+      - name: Collect, as it is and with harmless things planted
+        if: success() || failure()
+        run: python tests/live_macos.py

@@ -1,4 +1,4 @@
-"""Linux, ESXi and vCenter servers at the press of a button: the first two collected over SSH, vCenter through its own interface (vcapi.py), in a window of its own, one after the other (plan, v3.4 and v3.5).
+"""Linux, ESXi and vCenter servers and Macs at the press of a button: all but vCenter collected over SSH, vCenter through its own interface (vcapi.py), in a window of its own, one after the other (plan, v3.4 and v3.5).
 
 The page writes down what was asked for, and this module does it in a window where ssh and sudo can ask their questions. What
 keeps it inside its fence:
@@ -32,9 +32,10 @@ from . import overssh, vcapi
 from .overssh import Refused
 
 SYSTEMS = ("linux", "esxi", "vcenter")          # each a folder of the run, and a kind of evidence of a case
-CALLED = {"linux": "Linux", "esxi": "ESXi", "vcenter": "vCenter Server"}
+OTHERS = {"macos": "linux"}                     # a Mac is read beside the Linux hosts, so its file lies with theirs
+CALLED = {"linux": "Linux", "macos": "macOS", "esxi": "ESXi", "vcenter": "vCenter Server"}
 MOST, MOST_FOLLOWED = 500, 200                  # servers in one run, and servers it goes on to by itself
-USUAL = {"linux": "", "esxi": "root"}           # the account when none is given: on ESXi it is root
+USUAL = {"linux": "", "macos": "", "esxi": "root"}           # the account when none is given: on ESXi it is root
 _ACCOUNT = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 _ENTRY = re.compile(r"(?:(?P<account>[^@\s]{1,64})@)?(?:\[(?P<six>[0-9A-Fa-f:]{2,45})\]|(?P<host>[A-Za-z0-9][A-Za-z0-9_.-]{0,252})|(?P<bare>[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}))(?::(?P<port>\d{1,5}))?")
 STOPPED = "Stopped from the console."
@@ -43,7 +44,7 @@ STOPPED = "Stopped from the console."
 def entries(text, system: str, account: str = "") -> list[dict]:
     """Servers as a person writes them, one on a line or with commas: web-01, admin@web-01, admin@web-01:2222, root@[2001:db8::1]:22."""
     out, seen = [], set()
-    what = "The Linux servers" if system == "linux" else "The ESXi hosts"
+    what = {"linux": "The Linux servers", "macos": "The Macs"}.get(system, "The ESXi hosts")
     if account and not _ACCOUNT.fullmatch(account):
         raise Refused(f"{what}: {account[:60]!r} is no account name")
     for word in [w for line in str(text or "").splitlines() for w in re.split(r"[,;\s]+", line.split("#")[0]) if w]:
@@ -85,14 +86,15 @@ def scope_of(text) -> list[str]:
 
 def asked(b: dict) -> dict:
     """The part of a request that is about servers, checked. {} when it names none. The exclusions, the person and the case number are checked by the caller."""
-    rows = entries(b.get("linux"), "linux", str(b.get("linux_account") or "").strip()) + entries(b.get("esxi"), "esxi", str(b.get("esxi_account") or "").strip())
+    account = str(b.get("linux_account") or "").strip()
+    rows = entries(b.get("linux"), "linux", account) + entries(b.get("macos"), "macos", account) + entries(b.get("esxi"), "esxi", str(b.get("esxi_account") or "").strip())
     known = {r["host"].lower() for r in rows}
     rows += (theirs := vcenters(b.get("vcenter")))
     if not rows:
         return {}
-    twice = {(r["host"].lower(), r["port"]) for r in rows if r["system"] == "linux"} & {(r["host"].lower(), r["port"]) for r in rows if r["system"] == "esxi"}
-    if twice:
-        raise Refused(f"{sorted(twice)[0][0]} is in both lists. A server is either Linux or ESXi.")
+    places = [(r["host"].lower(), r["port"]) for r in rows if r["system"] != "vcenter"]
+    if twice := {x for x in places if places.count(x) > 1}:
+        raise Refused(f"{sorted(twice)[0][0]} is in both lists. A machine is either Linux, a Mac or ESXi.")
     if both := next((r["host"] for r in theirs if r["host"].lower() in known), ""):
         raise Refused(f"{both} is in two lists. A server is either Linux, ESXi or vCenter.")
     if len(rows) > MOST:
@@ -195,10 +197,11 @@ def _file(folder: Path, r: dict) -> Path:
             n += 1
             p = folder / "vcenter" / f"{name}-{n}"
         return p / f"{name}.json"
-    n, p = 1, folder / r["system"] / f"{name}.afa"
+    kind = OTHERS.get(r["system"], r["system"])
+    n, p = 1, folder / kind / f"{name}.afa"
     while os.path.lexists(p) or os.path.lexists(p.with_name(p.stem + "-not-finished.afa")):
         n += 1
-        p = folder / r["system"] / f"{name}-{n}.afa"
+        p = folder / kind / f"{name}-{n}.afa"
     return p
 
 
@@ -249,7 +252,7 @@ def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = 
                 at = f"[{r['host']}]" if ":" in r["host"] else r["host"]
                 got = ask_vcenter((f"{r['account']}@" if r["account"] else "") + at + (f":{r['port']}" if r["port"] else ""), _file(folder, r), job["days"], say=say, stop=stop)
             else:
-                got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] == "linux", system=r["system"], stop=stop, **({"memory": job.get("memory", ""), "packages": job.get("packages") is True} if r["system"] == "linux" else {}))
+                got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] != "esxi", system=r["system"], stop=stop, **({"memory": job.get("memory", ""), "packages": job.get("packages") is True} if r["system"] == "linux" else {}))
             # what a vCenter Server gave is whole in itself, and each part that it kept back is named in the file
             r.update(state="done" if not got["trouble"] or r["system"] == "vcenter" else "part", why=" ".join(got["trouble"]), file=Path(got["file"]).name, sha256=got["sha256"])
         except KeyboardInterrupt:
@@ -351,7 +354,7 @@ def main(path: str, alone: bool = True, run_=run) -> int:
             import ctypes
             ctypes.windll.kernel32.SetConsoleTitleW(f"AFA: servers {job.get('case_id') or ''}")
     state("running")
-    overssh._aloud("AFA collects from servers: Linux and ESXi over SSH, vCenter through its own interface. It only reads there.\r\n"
+    overssh._aloud("AFA collects from servers: Linux, macOS and ESXi over SSH, vCenter through its own interface. It only reads there.\r\n"
                    "ssh asks here for passwords, for a key's passphrase, and whether you know a new server. AFA does not see what you type.\r\n"
                    "For vCenter AFA asks for the password itself, sends it to that server only, and keeps it nowhere.\r\n")
     try:

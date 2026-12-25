@@ -74,7 +74,7 @@ _TAKES_SECRET = re.compile(r"(?i)--?(?:p|c|u|k|w|s|user|h|d|data|header|communit
 
 
 # with `always`: paths under the usual top folders, and the variables every shell has
-_PLAIN_WORD = re.compile(r"[<>&\d]{0,3}/(?:bin|boot|data|dev|etc|home|lib\d{0,2}|lost\+found|media|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var|vmfs|backup)(?:/[\w./*-]{0,200})?|\$(?:HOME|PATH|USER|SHELL|PWD|HISTFILE|TMPDIR|LOGNAME)|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?|[<>&]{1,2}\d?")
+_PLAIN_WORD = re.compile(r"[<>&\d]{0,3}/(?:Applications|Library|System|Users|Volumes|private|bin|boot|data|dev|etc|home|lib\d{0,2}|lost\+found|media|mnt|opt|proc|root|run|sbin|srv|sys|tmp|usr|var|vmfs|backup)(?:/[\w./*-]{0,200})?|\$(?:HOME|PATH|USER|SHELL|PWD|HISTFILE|TMPDIR|LOGNAME)|(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?|[<>&]{1,2}\d?")
 
 
 def _may_hold(command: str) -> bool:

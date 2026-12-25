@@ -93,7 +93,7 @@ class TestPlan:
 
     def test_the_order_is_what_is_lost_first(self, case):
         keys = [x["key"] for x in _plan(case, encrypting_now="yes", affected="web01", domain_controllers="dc01")["steps"]]
-        assert keys == ["stop", "channel", "rules", "backups", "esxi", "memory", "vpn", "windows", "names", "cloud", "vcenter", "linux", "central", "analyze"]
+        assert keys == ["stop", "channel", "rules", "backups", "esxi", "memory", "vpn", "windows", "storage", "names", "cloud", "vcenter", "linux", "macs", "central", "analyze"]
 
     def test_the_command_is_the_collectors_own(self, case):
         c = _step(_plan(case, affected="web01,dc01", domain_controllers="dc01", noticed_at="2026-05-02", exclude="none"), "windows")["commands"][0]
@@ -242,7 +242,7 @@ class TestCli:
         e = tmp_path / "e"
         assert run("start", e, "--case", "IR-1").exit_code == 0
         r = run("scope", e, "--set", "esxi=yes", "--set", "affected=web01", "--by", "T")
-        assert r.exit_code == 0 and "2 of 23" in r.output
+        assert r.exit_code == 0 and "2 of 25" in r.output
         assert run("scope", e, "--set", "affected=a b'c").exit_code == 1
         r = run("plan", e)
         assert r.exit_code == 0, r.output

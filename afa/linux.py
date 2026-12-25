@@ -42,7 +42,7 @@ from functools import lru_cache
 from ipaddress import IPv6Address
 from pathlib import Path
 
-from . import linuxaudit, linuxlive, servers, timeutil
+from . import linuxaudit, linuxlive, macos, servers, timeutil
 from .esxi import _KNOWN as _WORDS, _ip, _safe
 from .findings import item
 from .vpn import _Clock, _year_for, _years, zone_of
@@ -78,15 +78,16 @@ _ACCOUNT = [(re.compile(p), w, much) for p, w, much in (
     (r"add '([^']{1,64})' to group '(sudo|wheel|admin|root|docker|lxd)'", "{0} was added to the group {1}", True), (r"user (\S{1,64}) added by \S{1,64} to group (sudo|wheel|admin|root|docker|lxd)$", "{0} was added to the group {1}", True),
     (r"delete user '([^']{1,64})'", "account {0} was deleted", False), (r"password changed for (\S{1,64})", "the password of {0} was changed", False),
     (r"change user '([^']{1,64})' UID from '\d{1,10}' to '(0)'", "{0} was given UID {1}", True))]
-_PROCS = {"sshd", "sshd-session", "sshd-auth", "sudo", "su", "useradd", "adduser", "usermod", "userdel", "passwd", "chpasswd", "gpasswd", "groupadd"}
+_SCREEN = re.compile(rf"Authentication: (SUCCEEDED|FAILED) :: .{{0,100}}?User Name: (.{{0,256}}) :: Viewer Address: {_ADDRESS}(?: :: Type: (.{{0,60}}))?$")       # screen sharing on a Mac; the name is typed by the caller
+_PROCS = {"sshd", "sshd-session", "sshd-auth", "screensharingd", "sudo", "su", "useradd", "adduser", "usermod", "userdel", "passwd", "chpasswd", "gpasswd", "groupadd"}
 
 # What a command does. The words are for an analyst: every one of them is also done by administrators. Case matters: curl -F sends a file, curl -f does not
 _AS = r"(?:\w{1,40}=[^\s$`\"'(]{0,100}\s{1,3}){0,3}(?:(?:sudo|env|/usr/bin/env|nohup|setsid|exec|time|timeout|nice)(?:\s{1,3}(?:-u\s{1,3}\S{1,64}|-{1,2}[\w-]{1,20}|\w{1,40}=\S{0,100}|\d{1,6}[smhd]?)){0,4}\s{1,3}){0,3}"
-_ODD = r"[\"']?/(?:tmp|var/tmp|dev/shm)/[^\s;&|]"
+_ODD = r"[\"']?/(?:(?:private/)?(?:tmp|var/tmp)|dev/shm|Users/Shared)/[^\s;&|]"
 _FETCH = r"\b(?:curl|wget)\b"
 _SH = r"(?:/(?:usr/)?(?:local/)?bin/)?(?:ba|z|da|k)?sh\b"
 _RUNS = rf"{_AS}(?:{_SH}|(?:/usr/bin/)?(?:python[\d.]{{0,5}}|perl|php|ruby)\s{{0,3}}(?:-\s{{0,3}})?(?:$|[;&|)\"']))"
-_BY_ITSELF = r"(?:(?:(?:/root|/home/[^/\s]{1,64}|~|\$HOME)/|\./)?\.ssh/authorized_keys|/(?:etc/cron|var/spool/cron|etc/ld\.so\.preload|etc/systemd/system/|lib/systemd/system/|etc/rc\.local|etc/sudoers|etc/passwd(?![\w.-])|etc/shadow(?![\w.-])))"
+_BY_ITSELF = r"(?:(?:(?:/root|/home/[^/\s]{1,64}|~|\$HOME)/|\./)?\.ssh/authorized_keys|/(?:etc/cron|var/spool/cron|etc/ld\.so\.preload|etc/systemd/system/|lib/systemd/system/|etc/rc\.local|etc/sudoers|etc/passwd(?![\w.-])|etc/shadow(?![\w.-]))|(?:/Users/[^/\s]{1,64}|~|\$HOME)?/Library/Launch(?:Agents|Daemons)/)"
 _RECORD = r"(?:/var/log/(?:wtmp|btmp|lastlog|auth|secure|syslog|messages|audit|journal|cron)|\S{0,200}_history\b)"
 _WATCH = r"(?:auditd?|rsyslogd?|syslog|falcon-sensor|mdatp|wazuh[\w-]{0,20}|osqueryd?|clamav[\w-]{0,20}|fail2ban|apparmor)\b"
 _START = r"(?:^|[;&|(]\s{0,3}|\b(?:sh|bash)\s{1,3}-c\s{1,3}[\"']|&&\s{0,3}|\b(?:then|do)\s{1,3})"
@@ -97,13 +98,13 @@ _DOES = [(sign, re.compile(p), what) for sign, p, what in (
     ("hidden code", rf"\b(?:base64|base32)\s{{1,3}}(?:-\w{{0,4}}[dD]\w{{0,4}}|--decode)\b[^\n]{{0,300}}\|\s{{0,3}}{_RUNS}|\bopenssl\s{{1,3}}enc\b[^\n|]{{0,300}}\s-d\b[^\n]{{0,300}}\|\s{{0,3}}{_RUNS}|\bxxd\s{{1,3}}-r\b[^\n]{{0,300}}\|\s{{0,3}}{_RUNS}", "decodes something and runs it"),
     ("odd place", rf"{_START}{_AS}(?:{_SH}\s{{1,3}}(?:-\w{{1,10}}\s{{1,3}}){{0,3}}|\.\s{{1,3}}|source\s{{1,3}}|(?:python[\d.]{{0,5}}|perl)\s{{1,3}})?{_ODD}|\bcd\s{{1,3}}/(?:tmp|var/tmp|dev/shm)\b[^;&|\n]{{0,200}}(?:;|&&)\s{{0,3}}(?:(?:chmod|curl|wget)\s[^;&|\n]{{1,300}}(?:;|&&)\s{{0,3}}){{0,3}}\./\w|\bLD_PRELOAD=/(?:tmp|var/tmp|dev/shm)/", "runs a file from a folder everyone can write to"),
     ("tracks", rf"\bhistory\s{{1,3}}-[cw]{{0,2}}c|\bunset\s{{1,3}}HISTFILE\b|\bHISTFILE=(?:/dev/null|[\"']{{0,2}}(?:\s|;|$))|\bHIST(?:FILE)?SIZE=0\b|\bset\s{{1,3}}\+o\s{{1,3}}history\b|\b(?:rm|shred|truncate|unlink)\b[^;&|]{{0,300}}(?:_history\b|/var/log(?:/|\s|$))|\bcp\s{{1,3}}/dev/null\s{{1,3}}{_RECORD}|"
-               rf"\bsed\s{{1,3}}-i[^;&|]{{0,300}}{_RECORD}|{_START}(?::|true|echo(?:\s{{1,3}}-n)?(?:\s{{1,3}}[\"']{{2}})?|cat\s{{1,3}}/dev/null)?\s{{0,3}}>\s{{0,3}}{_RECORD}|\bln\s[^;&|]{{0,100}}/dev/null\s[^;&|]{{0,200}}_history\b|\bjournalctl\b[^;&|]{{0,100}}--vacuum", "removes or stops a record of what was done"),
+               rf"\bsed\s{{1,3}}-i[^;&|]{{0,300}}{_RECORD}|{_START}(?::|true|echo(?:\s{{1,3}}-n)?(?:\s{{1,3}}[\"']{{2}})?|cat\s{{1,3}}/dev/null)?\s{{0,3}}>\s{{0,3}}{_RECORD}|\bln\s[^;&|]{{0,100}}/dev/null\s[^;&|]{{0,200}}_history\b|\bjournalctl\b[^;&|]{{0,100}}--vacuum|{_START}{_AS}(?:/usr/bin/)?log\s{{1,3}}erase\b", "removes or stops a record of what was done"),
     ("watchers off", rf"\b(?:systemctl|service)\b[^;&|]{{0,60}}\b(?:stop|disable|mask)\b[^;&|]{{0,60}}\b{_WATCH}|\bservice\s{{1,3}}{_WATCH}\s{{1,3}}stop\b|\b(?:apt|apt-get|yum|dnf|zypper)\b[^;&|]{{0,60}}\b(?:remove|purge|erase)\b[^;&|]{{0,100}}\b{_WATCH}|"
-                     rf"\bsetenforce\s{{1,3}}0\b|\bauditctl\s{{1,3}}(?:-e\s{{0,3}}0|-D)\b|\b(?:pkill|killall)\b[^;&|]{{0,60}}\b{_WATCH}", "stops logging or a security program"),
-    ("credentials", r"\b(?:cat|less|more|cp|scp|tar|vi|vim|nano|grep|head|tail|strings|unshadow|curl|base64)\b[^;&|]{0,300}(?:/etc/shadow\b|\.ssh/id_\w{2,10}\b(?!\.pub)|\.aws/credentials\b|\.kube/config\b|/etc/krb5\.keytab\b)", "reads stored credentials or password hashes"),
+                     rf"\bsetenforce\s{{1,3}}0\b|\bauditctl\s{{1,3}}(?:-e\s{{0,3}}0|-D)\b|\b(?:pkill|killall)\b[^;&|]{{0,60}}\b{_WATCH}|\bspctl\s{{1,3}}--(?:master|global)-disable\b|\bcsrutil\s{{1,3}}disable\b", "stops logging or a security program"),
+    ("credentials", r"\b(?:cat|less|more|cp|scp|tar|vi|vim|nano|grep|head|tail|strings|unshadow|curl|base64)\b[^;&|]{0,300}(?:/etc/shadow\b|\.ssh/id_\w{2,10}\b(?!\.pub)|\.aws/credentials\b|\.kube/config\b|/etc/krb5\.keytab\b)|\bsecurity\s{1,3}(?:dump-keychain\b|export\s|find-(?:generic|internet)-password\b[^;&|]{0,300}\s-\w{0,6}[wg]\w{0,6}(?=\s|$))|/var/db/dslocal/nodes/Default/users/", "reads stored credentials or password hashes"),
     ("keeps access", rf">\s{{0,3}}[\"']?{_BY_ITSELF}|\btee\s{{1,3}}(?:-a\s{{1,3}})?[\"']?{_BY_ITSELF}|\b(?:cp|mv|install|ln)\s[^;&|]{{1,300}}\s[\"']?{_BY_ITSELF}[^\s;&|]{{0,200}}\s{{0,3}}(?:$|[;&|])|\bsed\s{{1,3}}-i[^;&|]{{0,300}}{_BY_ITSELF}|"
                      r"\bchmod\b[^;&|]{0,40}\s(?:[ugoa]{0,4}\+[rwxt]{0,4}s[rwxt]{0,4}|0?[4-7][0-7]{3})\s|\buseradd\b[^;&|]{0,200}(?:\s-\w{0,4}o|\s-\w{0,4}u\s{0,3}0\b)|\b(?:usermod|gpasswd|adduser)\b[^;&|]{0,100}\b(?:sudo|wheel|docker|root)\b|"
-                     r"\|\s{0,3}crontab\s{1,3}-|\bcrontab\s{1,3}(?:-u\s{1,3}\S{1,64}\s{1,3})?(?![-\s])[^\s;&|]", "changes who can come back, or what runs by itself"),
+                     r"\|\s{0,3}crontab\s{1,3}-|\bcrontab\s{1,3}(?:-u\s{1,3}\S{1,64}\s{1,3})?(?![-\s])[^\s;&|]|\bsysadminctl\b[^;&|]{0,200}\s-addUser\b|\bdscl\b[^;&|]{0,60}\s-(?:append|merge)\s{1,3}/Groups/admin\b|\bdseditgroup\b[^;&|]{0,200}\s-a\s[^;&|]{0,200}\sadmin\b|\bsystemsetup\b[^;&|]{0,40}\s-setremotelogin\s{1,3}on\b", "changes who can come back, or what runs by itself"),
     ("moves data", r"\brclone\s{1,3}(?:copy|sync|move|config)\b|\bmega-?(?:put|login|cmd)\b|\bcurl\b[^;&|]{0,300}\s(?:-T|--upload-file|-F|--form)[\s=]|\b(?:scp|rsync|sftp)\b[^;&|]{0,400}\s(?!-)(?:[^\s@]{1,200}@)?[\w.-]{1,255}:(?!\s)", "copies files to or from another machine"),
     ("stops servers", r"\bvirsh\s{1,3}(?:destroy|undefine)\b|\bqm\s{1,3}stop\b|\bdocker\s{1,3}(?:rm|kill)\b[^;&|]{0,60}\$\(|\b(?:esxcli|vim-cmd)\b", "stops or removes virtual machines or containers, or steers an ESXi host"))]
 FIRST = ["remote shell", "hidden code", "download and run", "watchers off", "tracks", "keeps access", "odd place", "credentials", "stops servers", "moves data"]
@@ -113,7 +114,7 @@ _NEEDS = {"tracks": "the same time in a log kept on another machine", "moves dat
 _KNOWN = _WORDS | set("""sudo su env nohup setsid exec time timeout nice eval source cd ls less more head tail vim nano strings touch ln install mkdir rmdir tee truncate shred unlink sleep kill pkill killall ps top id whoami uname hostname
 crontab systemctl service journalctl auditctl setenforce chattr useradd usermod userdel adduser gpasswd groupadd passwd apt apt-get yum dnf zypper pip npm git docker podman kubectl virsh qm python2 perl php ruby node nc ncat socat mkfifo
 base64 base32 xxd gzip gunzip bzip2 xz tar find sort uniq cut tr wc diff history unset set export histfile histsize histfilesize /dev/null start stop restart status enable disable mask unmask remove purge erase update upgrade
-auditd rsyslog rsyslogd syslog falcon-sensor mdatp wazuh-agent osqueryd fail2ban apparmor sync copy move destroy undefine wheel docker run rsync sftp mega-put mega-login zsh dash ksh iptables ufw firewall-cmd mount umount""".split())
+auditd rsyslog rsyslogd syslog falcon-sensor mdatp wazuh-agent osqueryd fail2ban apparmor sync copy move destroy undefine wheel docker run rsync osascript launchctl xattr security spctl csrutil dscl dseditgroup sysadminctl systemsetup codesign plutil brew com.apple.quarantine --master-disable --global-disable dump-keychain sftp mega-put mega-login zsh dash ksh iptables ufw firewall-cmd mount umount""".split())
 LIMITS = ["Root can change every one of these files. A copy that a syslog server kept is stronger.",
           "A shell history is written when the shell ends, can be switched off, and usually has no times. Anyone who can write the file can also type a time into it. A command that is not in it is not shown to be absent.",
           "Any local account can write a line into the system log under another program's name.",
@@ -341,6 +342,11 @@ def _auth(data: bytes, src: str, clock: _Clock, notes: list[str], numbered: bool
                 e.update(what="failed", how="SSH", ip=_ip(x[2]))
             else:
                 unknown += msg.startswith(("Accepted ", "Failed "))
+        elif proc == "screensharingd":
+            if x := _SCREEN.match(msg):
+                e.update(what="login", how="screen sharing", user=x[2], ip=_ip(x[3])) if x[1] == "SUCCEEDED" else e.update(what="failed", how="screen sharing", ip=_ip(x[3]))
+            else:
+                unknown += msg.startswith("Authentication: ")
         elif proc == "sudo":
             if not _sudo(msg, e):
                 unknown += "COMMAND=" in msg or "(command continued)" in msg
@@ -432,7 +438,7 @@ def _history(data: bytes, src: str, user: str, notes: list[str], records: list, 
 
 
 def _owner(path: str) -> str:
-    return "root" if path.startswith("/root/") else m[1] if (m := re.match(r"/(?:home|export/home|var/lib)/([^/]+)/", path)) else path.rpartition("/")[0]
+    return "root" if path.startswith(("/root/", "/var/root/")) else m[1] if (m := re.match(r"/(?:home|export/home|var/lib|Users)/([^/]+)/", path)) else path.rpartition("/")[0]
 
 
 def _started(kind: str, path: str, data: bytes):
@@ -517,6 +523,8 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
     p = Path(path)
     r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0, "ran": 0, "live": {}, "records": [], "points": [], "went": [], "collection": str(p)}
     stream, live, linked = p.is_file() and linuxlive.is_stream(p), {}, []
+    mac, jobs = stream and linuxlive.from_a_mac(p), []
+    r["system"] = "macOS" if mac else "Linux"
     picked: set[str] = set()                              # files of which our own collector brought only the lines that are read
 
     def files(notes, unread, only=None):
@@ -531,13 +539,15 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                 live[path] = (state, detail, live[path][2] + data if path in ("odd", "more") and path in live else data)
                 if path == "journal" and data.strip():
                     yield "auth", JOURNAL, data
+                elif path == "unified" and mac and data.strip():
+                    yield "auth", macos.UNIFIED, macos.log_lines(data, _clean(first.get("hostname", b"")[:200].decode("utf-8", "replace").strip()), notes)
             elif where in ("file", "picked"):
-                kind, src = _of_ours(path)
+                kind, src = _of_ours(path) if not mac else (macos.kind_of(macos.place(path)), _clean(macos.place(path)))
                 if where == "picked":
                     picked.add(src)
                     if not only and state not in ("read", "partial") and not kind:           # the audit folder itself
                         notes.append(f"{src}: {_clean(detail) or state}.")
-                if only and kind not in only or not kind and state != "link":
+                if only and kind not in only or not kind and state not in ("link", *(("denied",) if mac else ())):
                     continue
                 if state in ("read", "partial"):
                     data = data if where == "picked" else _unzipped(src, data, notes)
@@ -638,6 +648,9 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                     for value, kind_of in servers.named_in(_show(cmd)):
                         servers.point(r["points"], value, kind_of, f"named by {src}, which runs by itself")
             used = total
+        elif kind == "launchd":
+            jobs.append((src, data))
+            used = total = 1
         elif kind == "keys":
             for n, line in _text_lines(data):
                 if not line.strip() or line.strip().startswith("#"):
@@ -664,7 +677,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                 if line.strip() and not line.strip().startswith("#"):
                     used += 1
                     r["facts"].append(("library forced into every program", f"{_show(line)} is loaded into every program that starts", f"{src} line {n}: {_show(line)}"))
-        if any(len(x) > MAX_LINE for x in io.BytesIO(data)) and kind not in ("wtmp",):
+        if any(len(x) > MAX_LINE for x in io.BytesIO(data)) and kind not in ("wtmp", "launchd"):
             r["notes"].append(f"{src} has lines longer than {MAX_LINE:,} characters. Only the start of those was read.")
         r["rows"] += rows
         times = [e["ts"] for e in rows if e["ts"]]
@@ -674,19 +687,23 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
     try:
         for got in files(r["notes"], unread):
             one(*got)
-        if stream:
+        if mac:
+            r["live"] = macos.read(live, _show, ahead, clock.zone, jobs, r)
+            _corrected(r, ahead)
+        elif stream:
             if ahead:                       # what the running host brings next is corrected there
                 _twins(r)
                 _corrected(r, ahead)
             r["live"] = linuxlive.read(live, _show, ahead)
+        if stream:
             r["notes"] += r["live"].pop("notes")
             r["records"] += r["live"].pop("records")
             for x in r["live"].pop("points"):
                 servers.point(r["points"], x["value"], x["type"], x["why"])
             for src, to in linked:
-                if _of_ours(src)[0] == "history":
+                if (macos.kind_of(src) if mac else _of_ours(src)[0]) == "history":
                     r["facts"].append(("history switched off", f"{src} is a link to {_show(to) or 'another file'}, so no typed command is kept there", f"{src} -> {_show(to)}"))
-                elif not _of_ours(src)[0] and not re.search(r"/\.(?:ssh|config)(?:/|$)", src):
+                elif not mac and not _of_ours(src)[0] and not re.search(r"/\.(?:ssh|config)(?:/|$)", src):
                     pass                             # a link of a kind that is not read
                 elif not (_of_ours(src)[0] == "unit" and _PLACES.match(posixpath.normpath(posixpath.join(posixpath.dirname(src), to))) or posixpath.normpath(posixpath.join(posixpath.dirname(src), to)) in {f["name"] for f in r["files"]}) and src != "/etc/init.d":      # an enabled unit is a link to a packaged one
                     r["notes"].append(f"{src} is a link to {_show(to) or 'another file'} and was not followed.")
@@ -709,6 +726,9 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         r["notes"].append(f"Also in the collection, and not read here: {', '.join(sorted(unread))}. They can say more.")
     if not have:
         r["notes"].append("No file that is read here was found. That is not a clean result.")
+    elif mac:
+        if lacking := [w for k, w in (("auth", "logins and sudo in the unified log"), ("history", "a shell history")) if k not in have]:
+            r["notes"].append(f"Nothing came of: {', '.join(lacking)}. Nothing is said about what they would show.")
     elif lacking := [w for k, w in (("auth", "auth.log or secure"), ("wtmp", "wtmp"), ("history", "a shell history"), ("cron", "a cron table")) if k not in have]:
         r["notes"].append(f"Not in the collection: {', '.join(lacking)}. Nothing is said about what they would show.")
     if picked:
@@ -717,7 +737,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
     if r["clock"]["measured"]:
         r["notes"].append(f"The clock of this host was {abs(ahead):,} second(s) {'ahead of' if ahead > 0 else 'behind'} the computer that collected it. All times here are corrected by that. A line in a log on the host still shows the host's own time." if ahead
                           else f"The clock of this host agreed with the computer that collected it, to within {r['clock']['tolerance']} seconds.")
-    r["entries"] = sum(f["lines"] for f in r["files"] if _kind(f["name"])[0] in ("cron", "unit"))
+    r["entries"] = r.pop("files_started", 0) + sum(f["lines"] for f in r["files"] if (macos.kind_of(f["name"]) if mac else _kind(f["name"])[0]) in ("cron", "unit"))
     return assess(r)
 
 

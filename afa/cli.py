@@ -113,7 +113,7 @@ _VPN = typer.Option(None, "--vpn", help="VPN logs of the case: a file (repeatabl
 _VPN_ZONE = typer.Option("", "--vpn-zone", help="the zone of VPN lines that give none, e.g. -06:00 or America/Chicago")
 _VPN_YEAR = typer.Option("", "--vpn-year", help="the year of VPN lines that give none: the year of each file's first line, e.g. 2026, or 2026,vpn-2027*=2027 for files of different years")
 _ESXI = typer.Option(None, "--esxi", help="ESXi logs of the case: a folder per host, or a support bundle (.tgz). Repeatable")
-_LINUX = typer.Option(None, "--linux", help="Linux hosts of the case: a file of AFA's own collector or a UAC archive per host, or a folder of them. Repeatable")
+_LINUX = typer.Option(None, "--linux", help="Linux hosts and Macs of the case: a file of AFA's own collector or a UAC archive per host, or a folder of them. Repeatable")
 _VCENTER = typer.Option(None, "--vcenter", help="vCenter Server of the case: its audit_events.log and an event export (CSV or JSON), or a folder with them. Repeatable")
 _LINUX_ZONE = typer.Option("", "--linux-zone", help="the zone of Linux log lines that give none, when the host's own /etc/timezone was not collected")
 _LINUX_YEAR = typer.Option("", "--linux-year", help="the year of Linux log lines that give none: that of each file's first line, e.g. 2026, or 2026,*.log.1=2025")
@@ -718,10 +718,10 @@ def vcenter(logs: list[Path] = typer.Argument(..., help="audit_events.log and an
 
 
 @app.command()
-def linux(collections: list[Path] = typer.Argument(..., help="files of collector/afa-collect-linux.sh (.afa), UAC archives (.tar.gz, .tar, .zip), their unpacked folders, or a folder of them"),
+def linux(collections: list[Path] = typer.Argument(..., help="files of collector/afa-collect-linux.sh and afa-collect-macos.sh (.afa), UAC archives (.tar.gz, .tar, .zip), their unpacked folders, or a folder of them"),
           linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR,
           commands: bool = typer.Option(False, "--commands", help="also list the commands that stand out")):
-    """Read Linux hosts collected with AFA's own script or with UAC: logins, typed commands, what runs by itself, and with our own what was running. Use `case --linux` to read them beside the Windows hosts."""
+    """Read Linux hosts and Macs collected with AFA's own script or with UAC: logins, typed commands, what runs by itself, and with our own what was running. Use `case --linux` to read them beside the Windows hosts."""
     from .linux import lines, summary
     v = summary(_linux_hosts(collections, linux_zone, linux_year))
     for h in v["hosts"]:
@@ -749,6 +749,17 @@ def collect_linux(host: str = typer.Argument(..., help="the host, with the accou
                   packages: bool = typer.Option(False, "--packages", help="also check the programs of installed packages against the package manager's own list. It reads every program on the host, which can wipe the times at which they were last used")):
     """Collect one Linux host over SSH with AFA's own script. ssh and sudo ask for their passwords here in the terminal; AFA does not see them. AFA writes no file on the host; its own login and sudo records show the visit. An engagement's list of machines that must not be touched is not read here: check it yourself."""
     _over_ssh("linux", host, out, days, port, identity, not no_sudo, memory, packages)
+
+
+@app.command("collect-macos")
+def collect_macos(host: str = typer.Argument(..., help="the Mac, with the account: admin@mac-01"),
+                  out: Path = typer.Option(..., "--out", help="the file to write, ending in .afa"),
+                  days: int = typer.Option(30, "--days", help="how many days of the log"),
+                  port: int = typer.Option(0, "--port", help="another port than the usual one"),
+                  identity: str = typer.Option("", "--identity", help="a private key file for ssh to use"),
+                  no_sudo: bool = typer.Option(False, "--no-sudo", help="collect as this account only, without root")):
+    """Collect one Mac over SSH with AFA's own script. Remote Login has to be switched on there already; AFA never switches it on. ssh and sudo ask for their passwords here in the terminal; AFA does not see them. AFA writes no file on the Mac; its own login and sudo records show the visit. An engagement's list of machines that must not be touched is not read here: check it yourself."""
+    _over_ssh("macos", host, out, days, port, identity, not no_sudo)
 
 
 @app.command("collect-esxi")
@@ -788,7 +799,7 @@ def _over_ssh(system: str, host: str, out: Path, days: int, port: int, identity:
     if got["trouble"]:
         typer.secho("  Not whole. " + " ".join(got["trouble"]), fg=typer.colors.RED)
         raise typer.Exit(1)
-    typer.echo(f"  Read it: python -m afa.cli {system} {got['file']}")
+    typer.echo(f"  Read it: python -m afa.cli {'linux' if system == 'macos' else system} {got['file']}")
 
 
 @app.command("register-verify")

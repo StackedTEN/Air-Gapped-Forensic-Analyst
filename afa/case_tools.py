@@ -184,11 +184,11 @@ def case_vcenter(case: Case) -> dict:
 
 
 def case_linux(case: Case) -> dict:
-    """The Linux hosts of the case, from AFA's own collector or UAC: logins and where they came from, commands and scheduled entries that stand out, new accounts and keys. Leads only."""
+    """The Linux hosts and Macs of the case, from AFA's own collectors or UAC: logins and where they came from, commands and scheduled entries that stand out, new accounts and keys. Leads only."""
     v = case.campaign.get("linux")
     if not v:
         return {"count": 0, "present": False, "hosts": [], "limits": [
-            "No Linux collection was given (afa case --packages <packages> --linux <collections>), so nothing is known about Linux hosts. That is not a clean result."]}
+            "No collection of a Linux host or a Mac was given (afa case --packages <packages> --linux <collections>), so nothing is known about Linux hosts and Macs. That is not a clean result."]}
     return {**v, "present": True}
 
 

@@ -142,7 +142,7 @@ def take(given: list[dict], system: str, taken: set[str]) -> tuple[list[dict], d
     out, looks = [], {}
     for h in given:
         c = deepcopy({k: v for k, v in h.items() if k != "records"})
-        name = c["host"] if c["host"].lower() not in taken else f"{c['host']} ({SYSTEMS[system][0]})"
+        name = c["host"] if c["host"].lower() not in taken else f"{c['host']} ({c.get('system') or SYSTEMS[system][0]})"
         taken.add(name.lower())
         c["as"] = name
         looks[name] = Records(system, c.get("collection") or "", h.get("records") or [])
@@ -214,7 +214,7 @@ def join(campaign: dict, looks: dict[str, Records], seeds: list[dict]) -> None:
                 first = min((x["when"] for x in hits if _dated(x["when"])), key=timeutil.key, default="")
                 found.append({"value": s["value"], "type": s["type"], "from": s["origins"], "hits": len(hits), "first": first, "what": hits[0]["what"], "source": hits[0]["artifact"]})
         after = sum(x.get("after_compromise") or 0 for x in h["logins"])
-        out.append({"host": h["as"], "system": SYSTEMS[system][0], "page": SYSTEMS[system][1], "findings": len(h["findings"]), "leads": len(h["leads"]), "clock_measured": bool((h.get("clock") or {}).get("measured")), "indicators": found[:50], "indicators_cut": max(0, len(found) - 50), "after_compromise": after,
+        out.append({"host": h["as"], "system": h.get("system") or SYSTEMS[system][0], "page": SYSTEMS[system][1], "findings": len(h["findings"]), "leads": len(h["leads"]), "clock_measured": bool((h.get("clock") or {}).get("measured")), "indicators": found[:50], "indicators_cut": max(0, len(found) - 50), "after_compromise": after,
                     "first": next((x["statement"] for x in (*h["findings"], *h["leads"])), ""), "reached": bool(found or after or h["findings"])})
     campaign["servers"] = sorted(out, key=lambda x: (not x["reached"], -x["findings"], -x["leads"], x["host"]))
     if not campaign["hosts"]:

@@ -51,7 +51,9 @@ QUESTIONS = [
     ("vcenter", "Do you run a vCenter Server?", "Its events are kept for 30 days unless that was changed.", "yesno"),
     ("vpn", "Which VPN or firewall product do people log in through?", "Many break-ins begin there. Answer 'none' if there is none.", "text"),
     ("vpn_mfa", "Does every VPN user need a second factor?", "A stolen password alone would then not be enough.", "yesno"),
+    ("storage", "Which storage systems or NAS devices hold your files and backups?", "Attackers delete the snapshots there first. Answer 'none' if there is none.", "text"),
     ("linux", "Are there Linux servers?", "They are collected in another way.", "yesno"),
+    ("macs", "Are there Macs that are hit, or that administrators work on?", "They are collected in another way, and they hold keys to servers.", "yesno"),
     ("dhcp_dns", "Are DHCP and DNS run on Windows servers?", "They say which machine had which address, and who asked for the attacker's site.", "yesno"),
     ("edr", "Which security product (EDR, antivirus) runs on the machines?", "It may block our collector, and it has records of its own.", "text"),
     ("siem", "Are logs sent to a central place (SIEM, syslog server), and for how long are they kept?", "An attacker can clear a machine's own log. A copy elsewhere is harder to change.", "text"),
@@ -327,6 +329,9 @@ def make_plan(s: dict, today: date | None = None) -> dict:
     add("windows", "Collect the domain controllers and the machines that were hit", "you", "within hours or days on a busy domain controller",
         f"The logs are read {days} days back" + (f": from {noticed} and {LOOK_BACK} days before it, because a break-in is often older than what was noticed first." if noticed != UNKNOWN else ", because the day it was noticed is not known."),
         ["domain_controllers", "affected", "winrm", "noticed_at", "edr"], do, cmds, "windows-access", "An account for the collector, and access with WinRM or by hand")
+    if str(get("storage")).lower() not in ("none", "no"):
+        add("storage", "Keep the snapshots on the storage, and export its logs", "customer", "as old snapshots and logs are deleted by their schedule, often after days",
+            "Attackers delete snapshots so that nothing can be restored, and the storage writes down who did it.", ["storage"], runbook="storage", request="The audit and event logs of each storage system or NAS device, and a list of the snapshots that are missing")
     if maybe("dhcp_dns"):
         add("names", "Copy the DHCP, DNS and proxy logs", "customer", "after a week: Windows' DHCP log has one file for each weekday",
             "Many records name a machine only by its address. These logs say who had it.", ["dhcp_dns"], runbook="dhcp-dns-proxy", request="DHCP server logs, DNS logs if they were on, and the web proxy's log")
@@ -337,7 +342,9 @@ def make_plan(s: dict, today: date | None = None) -> dict:
     if maybe("vcenter"):
         add("vcenter", "Export vCenter Server's events and sign-ins", "customer", "after 30 days, unless that was changed", "From there one account can stop every server.", ["vcenter"], runbook="vcenter", request="vCenter events of the last 30 days and audit_events.log")
     if maybe("linux"):
-        add("linux", "Collect the Linux servers", "customer", "as their logs are rotated, often after four weeks", "Attackers use them because they are watched less.", ["linux"], runbook="linux-servers", request="A UAC collection of every Linux server that was hit or can be reached from outside")
+        add("linux", "Collect the Linux servers", "customer", "as their logs are rotated, often after four weeks", "Attackers use them because they are watched less.", ["linux"], runbook="linux-servers", request="The file of our script, or a UAC archive, of every Linux server that was hit or can be reached from outside")
+    if maybe("macs"):
+        add("macs", "Collect the Macs", "customer", "with a restart, and the log after some days or weeks", "Administrators and developers often work on Macs, and those hold keys to servers.", ["macs"], runbook="macs", request="The file of our script of every Mac that was hit or that an administrator uses")
     add("central", "Have the central logs and the security product's records kept", "customer", "when their storage time runs out",
         "An attacker can clear the log on a machine. A copy that was already sent away is harder to change. Ask to stop the deletion first, and export later.", ["siem", "edr"],
         request="Stop the deletion of old logs in the SIEM, syslog server and security product, and tell us how far back they go")

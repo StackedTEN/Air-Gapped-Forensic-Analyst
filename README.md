@@ -15,12 +15,12 @@
 - **[Says what is still missing](#is-it-complete).** Eight fixed questions decide whether a timeline may be called complete.
 - **[Finds the root cause](#root-cause-analysis) and the [attack path](#cross-host-correlation-one-case-many-hosts)**, on one clock, with every step cited to its record.
 - **[Reads memory](#memory-the-live-tier-and-a-volatility-run-you-already-have)** for injected and changed code when you switch it on, and answers [whether LSASS was dumped](#was-lsass-dumped).
-- **[Collects from Linux and ESXi servers](#linux-and-esxi-servers-at-the-press-of-a-button)** over SSH, goes on by itself to the Linux servers they lead to, and reads them alone or beside the Windows machines. A [vCenter Server](#vcenter-server-through-its-own-interface) is read through its own interface.
+- **[Collects from Linux and ESXi servers](#linux-and-esxi-servers-at-the-press-of-a-button) and [Macs](#macs-one-script-that-needs-nothing-installed)** over SSH, goes on by itself to the Linux servers they lead to, and reads them alone or beside the Windows machines. A [vCenter Server](#vcenter-server-through-its-own-interface) is read through its own interface.
 - **Reads what other systems recorded:** [VPN](#vpn-logs-who-was-behind-the-inside-address) logs and vCenter exports that you bring.
 - **[Carries the engagement](#the-engagement-from-the-first-call-to-the-report)** from the first call to the signed report, as Word and PDF.
 - **[Answers questions](#ask-questions-across-the-whole-case)** in plain words, by fixed rules or with a local model, always with the source shown.
 
-**Where it stops today.** It collects by itself from Windows machines, Linux servers, ESXi hosts and vCenter Servers. VPN logs come from files that you bring. The root cause and the attack path are worked out from Windows records only: servers stand beside the path, with what they recorded on the same timeline. The ESXi part was tested against a stand-in and the vCenter part against a simulator. Neither has met a real one. It only reads: disconnecting a machine or blocking an address stays a person's decision. It has not yet run on a real network of several machines, so try it in a [lab](docs/lab-check.md) first.
+**Where it stops today.** It collects by itself from Windows machines, Linux servers, Macs, ESXi hosts and vCenter Servers. VPN logs come from files that you bring. The root cause and the attack path are worked out from Windows records only: servers stand beside the path, with what they recorded on the same timeline. The ESXi part was tested against a stand-in and the vCenter part against a simulator. Neither has met a real one. It only reads: disconnecting a machine or blocking an address stays a person's decision. It has not yet run on a real network of several machines, so try it in a [lab](docs/lab-check.md) first.
 
 ## Start
 
@@ -482,7 +482,7 @@ It reads Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. A logon t
 
 ### Linux and ESXi servers at the press of a button
 
-The page **Linux and VMware servers** takes a list, such as `admin@web-01` or `root@esx-01`, and collects them over SSH with your own `ssh`, one after the other. It runs from a Windows or Linux computer. From a Mac it has not been tried.
+The page **Linux, Macs and VMware** takes a list, such as `admin@web-01` or `root@esx-01`, and collects them over SSH with your own `ssh`, one after the other. It runs from a Windows or Linux computer, and from a Mac.
 
 - **Passwords stay with you.** `ssh` and `sudo` ask in a window of their own. AFA never sees them. A key file works too. An unknown server's key is shown and asked about, and a changed one ends the connection.
 - **It follows the trail.** With **Go on by itself to the Linux servers they lead to**, AFA looks at accounts that did something telling, or whose password was guessed. It collects the servers they went to by SSH and the machines they came from, until nothing new comes. Only inside the names and networks you allow. The rest is named with its reason.
@@ -498,7 +498,7 @@ A test does this for real on every change: five Linux distributions, each leadin
 
 ### vCenter Server through its own interface
 
-Name it on the page **Linux and VMware servers** or in **Investigate**, or run:
+Name it on the page **Linux, Macs and VMware** or in **Investigate**, or run:
 
 ```bash
 python -m afa.cli collect-vcenter reader@vsphere.local@vc-01 --out vc-01.json
@@ -548,6 +548,24 @@ A [UAC](https://github.com/tclahr/uac) archive, or its unpacked folder, is read 
 
 AFA reads logins and rejected logins (`auth.log` or `secure`, `wtmp`, `btmp`), shell histories and sudo commands, cron tables, systemd units and start files, keys and accounts. It lists what stands out: a shell connected to another machine, a download that is run at once, a stopped log, a changed key file, a login after many rejected ones. In a case it says which compromised Windows host a login came from. All of it is leads, because root can change these files and administrators do such things too. Older syslog lines have no year, so you give it. The zone comes from the host's own setting. Commands are shown without words that could be a secret. The [field guide](docs/field-guides/v3.0.md) has the details.
 
+### Macs: one script that needs nothing installed
+
+`collector/afa-collect-macos.sh` does for a Mac what the Linux script does for a server. Name the Mac on the page **Linux, Macs and VMware** or in **Investigate**, or run:
+
+```bash
+python -m afa.cli collect-macos admin@mac-01 --out mac-01.afa   # over SSH, where Remote Login is already switched on
+sudo sh afa-collect-macos.sh 30 > /Volumes/USB/mac-01.afa       # or on the Mac itself
+
+python -m afa.cli linux mac-01.afa
+```
+
+- **What it takes:** processes with their program and start, connections, kernel and system extensions, sessions, who signed the programs that run or start by themselves, launchd entries, login items, cron, accounts, keys, shell histories, and logins, screen sharing and sudo from the unified log.
+- **What stands out:** a program from a temporary, shared or hidden folder, one whose file is gone, a start entry that calls itself Apple's and is not, a program that starts by itself and that no developer signed, a hidden account, protection that is switched off, and the commands and logins that stand out on Linux too. All of it is leads.
+- **What macOS keeps back** is said. Some folders stay closed, even to root, until the Mac's owner gives remote users full disk access. AFA never switches that on, nor Remote Login.
+- **No memory checks.** Apple protects the memory of programs.
+
+A Mac is read beside the Linux hosts: searched for every indicator, dated on the timeline, and never a step of the attack path. The script runs on GitHub's Macs on every change. More in the [field guide](docs/field-guides/v3.6-macos.md).
+
 ### ESXi hosts: what was typed before the servers went down
 
 When an intruder encrypts virtual machines from the ESXi host, the machines themselves record nothing. The host's own logs do. AFA collects them over SSH where SSH is already switched on, or you give it a folder of logs per host, or its support bundle:
@@ -591,7 +609,7 @@ Or let it run by itself, from the page [Investigate](#investigate-one-machine-in
 
 Each round asks the hosts of the scope whether the case's indicators show on them (a light, read-only check that brings back only matching rows), collects the hosts that hit and the hosts the evidence names, and starts again. It stops when a round adds no host. No host outside the scope is contacted, and a host that did not answer is never called clean.
 
-`next/targets.txt` goes straight into the collector's `-ComputerName`. Servers that a Windows machine reached over SSH (OpenSSH, PuTTY, WinSCP or port 22) stand in a list of their own, and one press takes them to the page **Linux and VMware servers**. A target is a place to look, never a compromised host by itself. Read the list first: a machine that connects chooses the name it gives, so names that no machine can have are left out, and addresses outside the network are listed apart. The [field guide](docs/field-guides/v2.16.md) has the sources and their limits.
+`next/targets.txt` goes straight into the collector's `-ComputerName`. Servers that a Windows machine reached over SSH (OpenSSH, PuTTY, WinSCP or port 22) stand in a list of their own, and one press takes them to the page **Linux, Macs and VMware**. A target is a place to look, never a compromised host by itself. Read the list first: a machine that connects chooses the name it gives, so names that no machine can have are left out, and addresses outside the network are listed apart. The [field guide](docs/field-guides/v2.16.md) has the sources and their limits.
 
 ### Hunt without intel: timing, amounts and one-off commands
 
@@ -614,7 +632,7 @@ There is no model and no training: fixed rules over the case's own records, so t
 
 ```bash
 python -m afa.cli engage start   ir-045 --case IR-2026-045 --customer "Example Corp"
-python -m afa.cli engage scope   ir-045 --ask            # 23 questions for the first call
+python -m afa.cli engage scope   ir-045 --ask            # 25 questions for the first call
 python -m afa.cli engage plan    ir-045                  # what to collect first, and why in that order
 python -m afa.cli engage use     ir-045 --packages examples/sample-case --esxi examples/sample-esxi
 python -m afa.cli engage findings ir-045                 # every finding and lead, with its records and who reviewed it
@@ -733,10 +751,11 @@ afa/vcapi.py      vCenter Server collected through its own interface: a fixed li
 afa/vcenter.py    vCenter Server: sign-ins, servers stopped, rights changed, from its sign-in log and an event export
 afa/linux.py      Linux hosts, from our own script or UAC: logins, commands, what runs by itself, keys and accounts
 afa/servers.py    Linux and ESXi hosts as hosts of a case: searched, on the timeline, and where they lead
-afa/serverruns.py the page "Linux and VMware servers": what may be contacted, one after the other, and on to the next
-afa/overssh.py    runs our scripts on a Linux or ESXi host over SSH, with your own ssh
+afa/serverruns.py the page "Linux, Macs and VMware": what may be contacted, one after the other, and on to the next
+afa/overssh.py    runs our scripts on a Linux host, a Mac or an ESXi host over SSH, with your own ssh
 afa/esxilive.py   what our own ESXi script brings: the host's lists, and its logs
 afa/linuxlive.py  what our own Linux script brings: its stream, and the running host in it
+afa/macos.py      what our own macOS script brings: the running Mac, launchd, the unified log
 afa/linuxmem.py   the memory checks for Linux: code without a file, and code that differs from its file
 afa/bothends.py   logins with a Linux server at one end, held against what the other end recorded
 afa/linuxaudit.py the Linux audit log: logins, programs that ran, and watching switched off
@@ -808,9 +827,12 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 ## Roadmap
 
-Next, in this order:
+The plan is built. Nothing further is planned at the moment.
 
-- **v3.6, macOS.**
+Built for v3.6, macOS, and what comes from devices:
+
+- **[Our own collector for Macs](#macs-one-script-that-needs-nothing-installed)**, over SSH or on the Mac itself, on the page, in Investigate and as `afa collect-macos`.
+- **Pages for the customer's staff** on Macs and on storage systems, beside those on VPN gateways and firewalls. AFA does not collect from such devices: it takes their exports.
 
 Built for v3.4 and v3.5, Linux and VMware servers:
 

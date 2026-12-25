@@ -1090,7 +1090,7 @@ class CaseOfflinePlanner:
         if re.search(r"\besxi?\b|hypervisor|vsphere|\bsnapshots? (?:were |was )?(?:removed|deleted)|remov\w+ (?:the )?snapshots", ql) or (
                 case.campaign.get("esxi") and re.search(r"virtual machines?\b|\bvms?\b", ql) and re.search(r"stopp|shut|power|snapshot|encrypt|datastore|kill", ql)):
             return [("case_esxi", {})]
-        if re.search(r"\blinux\b|\buac (?:collection|archive)", ql) or (case.campaign.get("linux") and re.search(r"\bsudo\b|\bcron(?:tab|jobs?)?\b|\bsystemd\b|\bbash\b|\bauthorized.keys\b", ql)):
+        if re.search(r"\blinux\b|\bmac(?:s|os|books?)?\b(?! addr)|\buac (?:collection|archive)", ql) or (case.campaign.get("linux") and re.search(r"\bsudo\b|\bcron(?:tab|jobs?)?\b|\bsystemd\b|\bbash\b|\bauthorized.keys\b", ql)):
             return [("case_linux", {})]
         if _asks_dumped(ql):
             return [("case_lsass", {})]
@@ -1240,7 +1240,7 @@ class CaseOfflinePlanner:
                 said = {"case_esxi": esxi, "case_linux": linux, "case_vcenter": vcenter}[c.name].lines
                 if (r.get("steps") or {}).get("note"):
                     ways = r["steps"]["items"]
-                    parts.append("Logins between the hosts of this case: " + " ".join(f"{x['text']} [{'; '.join(x['evidence'])}]" for x in ways[:20]) + (f" {r['steps']['count'] - 20} more are on the page Linux hosts." if r["steps"]["count"] > 20 else "") + f" {r['steps']['note']}")
+                    parts.append("Logins between the hosts of this case: " + " ".join(f"{x['text']} [{'; '.join(x['evidence'])}]" for x in ways[:20]) + (f" {r['steps']['count'] - 20} more are on the page Linux and Mac hosts." if r["steps"]["count"] > 20 else "") + f" {r['steps']['note']}")
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]

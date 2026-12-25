@@ -149,13 +149,13 @@ def read(lines, src: str, numbered: bool, clean, epoch, ip_of, stands_out):
                 e.update(what="account", text=f"{says}, by {clean(_who(f)) or 'a service'}", much=kind == "ADD_USER" and "home" not in op and "group" not in op or group in POWERFUL and "delet" not in op, twin=True)
         elif kind == "CONFIG_CHANGE" and f.get("audit_enabled") == "0" and f.get("old", "1") != "0" and f.get("res", "1") == "1":
             used += 1
-            off.append(("watchers off", f"Auditing was switched off by {clean(_who(f)) or 'a service'}", f"{ts} audit_enabled 0, before that {clean(f.get('old', '?'))} [{at}]", ts))
+            off.append(("watchers off", f"Auditing was switched off by {clean(_who(f)) or 'a service'}", f"audit_enabled 0, before that {clean(f.get('old', '?'))} [{at}]", ts))
         elif kind == "MAC_STATUS" and f.get("enforcing") == "0" and f.get("old_enforcing") == "1":
             used += 1
-            off.append(("watchers off", f"SELinux was told to stop enforcing by {clean(_who(f)) or 'a service'}", f"{ts} enforcing 0, before that 1 [{at}]", ts))
+            off.append(("watchers off", f"SELinux was told to stop enforcing by {clean(_who(f)) or 'a service'}", f"enforcing 0, before that 1 [{at}]", ts))
         elif kind == "DAEMON_ABORT":
             used += 1
-            off.append(("watchers off", "The audit service ended by an error", f"{ts} DAEMON_ABORT [{at}]", ts))
+            off.append(("watchers off", "The audit service ended by an error", f"DAEMON_ABORT [{at}]", ts))
         rows.append(e)
     close()
     return rows, total, used, off, ran

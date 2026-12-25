@@ -785,13 +785,14 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Next, in this order:
 
-- **v3.4, the rest for Linux:** the server's clock, a login that both ends recorded, and a memory image by your own tool.
+- **v3.4, the rest for Linux:** a login that both ends recorded, and a memory image by your own tool.
 - **v3.5, vCenter** through its own interface, and **v3.6, macOS**.
 
 Built for v3.4 and v3.5, Linux and ESXi servers:
 
 - **A page that collects them over SSH** and goes on by itself to the Linux servers they lead to. Also as fields of Investigate, so that Windows, Linux and ESXi machines are one investigation.
 - **The memory checks for Linux**, off unless you ask: code that runs without a file, and code that was changed after it was loaded.
+- **A Linux server's clock** is measured when AFA collects it over SSH, and its times are corrected.
 - **More of a Linux server:** the audit log, the messages log, who is logged in, containers by name, and changed programs of packages.
 - **Our own collectors** for both systems. They only read, need nothing installed and leave no file on the host.
 - **A case of servers alone**, and servers beside Windows machines: searched for every indicator, dated on the timeline, and named among the machines to collect.

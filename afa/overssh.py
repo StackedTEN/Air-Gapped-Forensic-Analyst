@@ -44,6 +44,7 @@ MOST = 4 << 30                                  # bytes that are taken from a ho
 NEWER = ("KnownHostsCommand=none", "SessionType=default", "StdinNull=no", "ForkAfterAuthentication=no")      # an ssh that does not know one of them cannot be led astray by it either
 BEFORE = 1 << 20                                # characters that a host may say before the stream
 KEPT = ("PATH", "HOME", "USER", "LOGNAME", "TERM", "SSH_AUTH_SOCK", "SYSTEMROOT", "WINDIR", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "PROGRAMDATA", "TEMP", "TMP", "KRB5CCNAME", "KRB5_CONFIG", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA")        # what ssh gets of this side's environment: its settings can send variables along
+CLOCK_TOLERANCE = 5                             # seconds: the way of the first line, and that the host gives whole seconds
 ASKS = "sudo on this host asks for the password of %u: "
 _TARGET = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_.-]{0,63}@)?(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,252}|[0-9A-Fa-f:]{2,45})")
 FIXED = ["-tt", "-e", "~", "-o", "StrictHostKeyChecking=ask", "-o", "UserKnownHostsFile=~/.ssh/known_hosts", "-o", "VerifyHostKeyDNS=no", "-o", "NoHostAuthenticationForLocalhost=no", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
@@ -111,8 +112,8 @@ def _aloud(text: str) -> None:
         sys.stdout.flush()
 
 
-def take(source, target, say, mark: str) -> str:
-    """Copies the stream from the connection into the file and gives its SHA-256. What comes before this run's mark is said, and never kept."""
+def take(source, target, say, mark: str, began: list | None = None) -> str:
+    """Copies the stream from the connection into the file and gives its SHA-256. `began` gets this computer's time at which the mark came. What comes before this run's mark is said, and never kept."""
     held, begun, told, size, digest = b"", False, 0, 0, hashlib.sha256()
     first = re.compile(rb"(?:^|[\r\n])" + mark.encode() + rb"\r?\n")
     while data := source.read1(1 << 16):
@@ -129,6 +130,8 @@ def take(source, target, say, mark: str) -> str:
                 continue
             say(_shown(held[:m.start()]))
             data, begun = held[m.end():], True
+            if began is not None:
+                began.append(time.time())
         size += len(data)
         if size > MOST:
             raise Refused(f"the host sent more than {MOST >> 30} GB, so the run was ended")
@@ -137,6 +140,22 @@ def take(source, target, say, mark: str) -> str:
     if not begun:
         say(_shown(held))
         raise Refused("nothing was collected: the connection ended before the script began")
+    return digest.hexdigest().upper()
+
+
+def _with_clock(part: Path, here: float) -> str:
+    """Writes behind the host's stream how far its clock is from this computer's: "W clock <seconds ahead> <tolerance> <this computer's time>". The host's
+    time is the first thing its script asks, in the moment after the mark. What the way took is in the tolerance. Gives the file's new SHA-256."""
+    with part.open("rb") as f:
+        m = re.search(rb"^\|now ([0-9]{9,11})\r?$", f.read(1 << 16), re.M)
+    if not m:
+        return ""
+    with part.open("ab") as f:
+        f.write(f"W clock {round(int(m[1]) + 0.5 - here)} {CLOCK_TOLERANCE} {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(here))}\n".encode())
+    digest = hashlib.sha256()
+    with part.open("rb") as f:
+        while data := f.read(1 << 20):
+            digest.update(data)
     return digest.hexdigest().upper()
 
 
@@ -193,7 +212,7 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
     if extra:
         line[1:1] = extra                   # ssh takes the first value it is given
     f = os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb")
-    digest, p, done, stopped = "", None, False, threading.Event()
+    digest, p, done, stopped, began = "", None, False, threading.Event(), []
     say("ssh asks its questions here. " + ("Ctrl+C breaks it off.\r\n" if system == "esxi" else "To break off, press Enter and then ~ and . (Ctrl+C goes to the host).\r\n"))
     try:
         with f:
@@ -216,7 +235,7 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
                             return
                         time.sleep(0.5)
                 threading.Thread(target=watch, daemon=True).start()
-            digest = take(p.stdout, f, say, mark)
+            digest = take(p.stdout, f, say, mark, began)
             done = True
     except Refused as exc:
         if stopped.is_set():
@@ -235,5 +254,7 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
     if trouble and stopped.is_set():
         trouble = ["It was stopped while it ran.", *trouble]
     if not trouble:
+        if system == "linux" and began:
+            digest = _with_clock(part, began[0]) or digest
         _keep(part, out)
     return {"file": str(part if trouble else out), "sha256": digest, "trouble": trouble}

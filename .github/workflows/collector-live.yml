@@ -568,7 +568,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q busybox dash openssh-server
 
       - name: The script's own tests, on this machine
-        run: python -m pytest -q -rs tests/test_linux_collector.py tests/test_linux_memory.py tests/test_linux_sources.py tests/test_linux.py tests/test_overssh.py tests/test_servers.py tests/test_serverruns.py tests/test_esxi_collector.py tests/test_esxi.py
+        run: python -m pytest -q -rs tests/test_linux_collector.py tests/test_linux_memory.py tests/test_linux_sources.py tests/test_linux_clock.py tests/test_linux.py tests/test_overssh.py tests/test_servers.py tests/test_serverruns.py tests/test_esxi_collector.py tests/test_esxi.py
 
       - name: As root, on a machine nobody attacked
         run: |

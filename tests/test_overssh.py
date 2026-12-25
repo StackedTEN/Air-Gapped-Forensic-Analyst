@@ -146,6 +146,7 @@ class TestARealServer:
         assert not got["trouble"] and got["file"] == str(tmp_path / "me.afa") and (tmp_path / "me.afa").stat().st_mode & 0o77 == 0
         h, = linux.load(got["file"])
         assert not any("cut off" in n or "no form that is read" in n for n in h["notes"]) and h["live"]["processes"] > 1
+        assert h["clock"]["measured"] and abs(h["clock"]["offset"]) <= 2             # it is the same machine
         passwd, = [f for f in h["files"] if f["name"] == "/etc/passwd"]
         import hashlib
         assert passwd["sha256"] == hashlib.sha256(open("/etc/passwd", "rb").read()).hexdigest().upper()      # the terminal in between changed nothing

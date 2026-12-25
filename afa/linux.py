@@ -116,7 +116,6 @@ base64 base32 xxd gzip gunzip bzip2 xz tar find sort uniq cut tr wc diff history
 auditd rsyslog rsyslogd syslog falcon-sensor mdatp wazuh-agent osqueryd fail2ban apparmor sync copy move destroy undefine wheel docker run rsync sftp mega-put mega-login zsh dash ksh iptables ufw firewall-cmd mount umount""".split())
 LIMITS = ["Root can change every one of these files. A copy that a syslog server kept is stronger.",
           "A shell history is written when the shell ends, can be switched off, and usually has no times. Anyone who can write the file can also type a time into it. A command that is not in it is not shown to be absent.",
-          "The host's clock was not measured, so its times can be off by its clock error.",
           "Any local account can write a line into the system log under another program's name.",
           "Commands are shown by their known words, options, paths and addresses only, because any other word can be a secret.",
           "Files that were not collected are not known here. Of a UAC collection, its live response part and the systemd journal are not read either."]
@@ -573,6 +572,8 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
             clock.zone, how = zone_of(own), f"the zone {own}, set on the host itself ({'/etc/timezone or /etc/localtime' if stream else '/etc/timezone'})"
         except ValueError:
             r["notes"].append(f"/etc/timezone names '{own}', which is no zone known here.")
+    r["clock"] = linuxlive.clock_of(p) if stream else {"measured": False, "offset": 0, "tolerance": 0, "at": ""}
+    ahead = r["clock"]["offset"] if abs(r["clock"]["offset"]) > r["clock"]["tolerance"] else 0
     names: Counter = Counter()
     have: set[str] = set()
     twice = 0
@@ -674,7 +675,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         for got in files(r["notes"], unread):
             one(*got)
         if stream:
-            r["live"] = linuxlive.read(live, _show)
+            r["live"] = linuxlive.read(live, _show, ahead)
             r["notes"] += r["live"].pop("notes")
             r["records"] += r["live"].pop("records")
             for x in r["live"].pop("points"):
@@ -710,6 +711,11 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
     if picked:
         r["notes"].append(f"Of {', '.join(sorted(picked)[:6])}{' and others' if len(picked) > 6 else ''} only the lines about logins, accounts and programs that ran were collected. Their SHA-256 is that of those lines.")
     _twins(r)
+    if ahead:
+        _corrected(r, ahead)
+    if r["clock"]["measured"]:
+        r["notes"].append(f"The clock of this host was {abs(ahead):,} second(s) {'ahead of' if ahead > 0 else 'behind'} the computer that collected it. All times here are corrected by that. A line in a log on the host still shows the host's own time." if ahead
+                          else f"The clock of this host agreed with the computer that collected it, to within {r['clock']['tolerance']} seconds.")
     r["entries"] = sum(f["lines"] for f in r["files"] if _kind(f["name"])[0] in ("cron", "unit"))
     return assess(r)
 
@@ -845,6 +851,17 @@ def _once(rows: list[dict], notes: list[str]) -> tuple[list[dict], list[dict]]:
     return [e if id(e) not in both else {**e, "n": left[id(e)]} for e in rows if id(e) not in both or left[id(e)] or not e["source"].startswith(JOURNAL)], lone
 
 
+def _corrected(r: dict, ahead: int) -> None:
+    """Takes the clock error out of every time that this host recorded. `stated` keeps what a line says."""
+    def move(ts: str) -> str:
+        return timeutil.shift(ts, -ahead) if ts and timeutil.parse(ts) else ts
+    for e in (*r["rows"], *r["went"]):
+        e["ts"] = move(e["ts"])
+    r["records"] = [(move(ts), *rest) for ts, *rest in r["records"]]
+    r["facts"] = [(k, text, evidence, *map(move, when)) for k, text, evidence, *when in r["facts"]]
+    r["reach"] = {k: (move(a), move(b)) for k, (a, b) in r["reach"].items()}
+
+
 def _twins(r: dict) -> None:
     """sudo and the account tools write to the text log or the journal and to the audit log. One that both have counts once. One that only the audit log has stays: whoever empties auth.log must not empty that too."""
     texts: dict[str, set[int]] = {}
@@ -948,7 +965,7 @@ def relate(hosts: list[dict], campaign: dict, vpn: dict | None = None) -> list[d
 
 
 def summary(hosts: list[dict]) -> dict:
-    return {"count": sum(len(h["leads"]) for h in hosts), "hosts": hosts, "limits": LIMITS}
+    return {"count": sum(len(h["leads"]) for h in hosts), "hosts": hosts, "limits": [*([f"The clock of {', '.join(lost[:10])}{' and others' if len(lost) > 10 else ''} was not measured, so these times can be off by the clock error."] if (lost := [h["host"] for h in hosts if not h["clock"]["measured"]]) else []), *LIMITS]}
 
 
 def lines(h: dict) -> list[str]:

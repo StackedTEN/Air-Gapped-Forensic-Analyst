@@ -1790,7 +1790,7 @@ const RENDER={
       ${notes?`<h2 class="sec">What to know</h2><ul class="list">${notes}</ul>`:""}
       ${(c.host_ranking&&c.host_ranking.items||[]).length?`<h2 class="sec">Which host first</h2><p class="subnote">${esc(c.host_ranking.note)}</p>`+c.host_ranking.items.map(r=>`<div class="find"><div class="ft"><b>${esc(r.rank)}. ${esc(r.host)}</b> \u00b7 ${esc(r.why)}${r.unread.length?` <span class="tag susp">not all read: ${esc(r.unread.join(", "))}</span>`:""}</div>${r.reasons.filter(x=>x.kind!=="nothing").slice(0,5).map(x=>`<div class="fr">${esc(x.ts)} ${esc(x.text)}</div>${x.evidence&&x.evidence!==x.text?`<div class="fp">${esc(x.evidence)}</div>`:""}`).join("")}</div>`).join(""):""}
       <h2 class="sec">Hosts</h2><div class="hgrid">${cards}</div>
-      ${(c.servers||[]).length?`<h2 class="sec">Linux and ESXi servers</h2><p class="subnote">Read beside the Windows hosts. Their clocks were not measured, so they stand beside the attack path and not on it.</p><div class="hgrid">${serverCards(c)}</div>`:""}`;
+      ${(c.servers||[]).length?`<h2 class="sec">Linux and ESXi servers</h2><p class="subnote">Read beside the Windows hosts. They stand beside the attack path and not on it.${(u=>u.length?` The clock of ${esc(u.join(", "))} was not measured.`:"")((c.servers||[]).filter(x=>!x.clock_measured).map(x=>x.host))}</p><div class="hgrid">${serverCards(c)}</div>`:""}`;
   },
   c_path(){
     const steps=CAMP.pivot_chain||[];

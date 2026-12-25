@@ -169,14 +169,14 @@ def _searched(run: dict) -> tuple:
 
 def _clocks(c: dict) -> tuple:
     rows = c["clock"]["hosts"]
-    if servers := _servers(c):
-        return "unsure", [f"The clock of {_some(h['as'] for h in servers)} was not measured at collection, so the order of events against the other hosts can be off by its clock error."], ["Compare the server's time with a clock you trust, and write the difference into the case."]
+    if servers := [h for h in _servers(c) if not (h.get("clock") or {}).get("measured")]:
+        return "unsure", [f"The clock of {_some(h['as'] for h in servers)} was not measured at collection, so the order of events against the other hosts can be off by its clock error."], ["Collect a Linux server over SSH, from the page: then its clock is measured. Compare an ESXi host's time with a clock you trust, and write the difference into the case."]
     lost = [r["host"] for r in rows if not r.get("measured")]
-    if len(rows) < 2:
+    if len(rows) + len(_servers(c)) < 2:
         return "yes", ["One host, one clock."], []
     if lost:
         return "unsure", [f"The clock of {_some(lost)} was not measured at collection, so the order of events against the other hosts rests on clocks that may disagree."], ["Collect over the network, or with -TimeReference, so that the clock is measured."]
-    fixed = c["clock"]["corrected"]
+    fixed = [*c["clock"]["corrected"], *(h["as"] for h in _servers(c) if abs(h["clock"]["offset"]) > h["clock"]["tolerance"])]
     return "yes", ["Every host's clock was measured at collection." + (f" {_some(fixed)} was off, and its times are corrected." if fixed else "")], []
 
 

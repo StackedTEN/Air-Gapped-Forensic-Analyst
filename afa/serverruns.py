@@ -112,7 +112,7 @@ def asked(b: dict) -> dict:
     scope = scope_of(b.get("server_scope")) if onward else []
     if onward and not scope:
         raise Refused("Say where the run may go on by itself: names, addresses or networks.")
-    return {"rows": rows, "identity": str(Path(key).expanduser()) if key else "", "days": days, "memory": memory, "packages": b.get("server_packages") is True, "sudo": b.get("sudo") is not False, "onward": onward, "scope": scope, "linux_account": str(b.get("linux_account") or "").strip()}
+    return {"rows": rows, "identity": str(Path(key).expanduser()) if key else "", "days": days, "memory": memory, "packages": b.get("server_packages") is True, "also": ",".join(w for w in ("downloads", "permissions") if b.get(f"server_{w}") is True), "sudo": b.get("sudo") is not False, "onward": onward, "scope": scope, "linux_account": str(b.get("linux_account") or "").strip()}
 
 
 # ---- the fence -----------------------------------------------------------------------
@@ -237,7 +237,7 @@ def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = 
     met |= {a for r in rows for a in (fence.at(r["host"]) if job["onward"] else ())}
     met |= {m for a in list(met) if eng._net(a) and (m := mine(a))}
     def one(r: dict) -> None:
-        target, began = f"{r['account']}@{r['host']}" if r["account"] else r["host"], time.monotonic()
+        turned, target, began = "", f"{r['account']}@{r['host']}" if r["account"] else r["host"], time.monotonic()
         if why := fence.why_not(r["host"], "" if r["system"] == "vcenter" else real(target, r["port"])):
             r.update(state="left", why=why)
             tell(f"{r['host']}: left alone, {why}.")
@@ -252,9 +252,20 @@ def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = 
                 at = f"[{r['host']}]" if ":" in r["host"] else r["host"]
                 got = ask_vcenter((f"{r['account']}@" if r["account"] else "") + at + (f":{r['port']}" if r["port"] else ""), _file(folder, r), job["days"], say=say, stop=stop)
             else:
-                got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] != "esxi", system=r["system"], stop=stop, **({"memory": job.get("memory", ""), "packages": job.get("packages") is True} if r["system"] == "linux" else {}))
+                for again in (False, True):
+                    try:
+                        got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] != "esxi", system=r["system"], stop=stop, **({"memory": job.get("memory", ""), "packages": job.get("packages") is True} if r["system"] == "linux" else {"also": job["also"]} if r["system"] == "macos" and job.get("also") else {}))
+                        break
+                    except overssh.OtherSystem as e:            # the same machine, which passed the fence a moment ago, with the script that fits it
+                        if again or stop():
+                            raise
+                        r["system"] = e.system
+                        turned = f"It is {'a Mac' if e.system == 'macos' else 'a Linux host'}, so it was collected as one."
+                        write()
+                        say(f"\r\n{r['host']} is {'a Mac' if e.system == 'macos' else 'a Linux host'}. AFA goes there once more with the script for it, so it can ask for the password again.\r\n")
+                        tell(f"{r['host']}: it is {'a Mac' if e.system == 'macos' else 'a Linux host'}, once more with the script for it.")
             # what a vCenter Server gave is whole in itself, and each part that it kept back is named in the file
-            r.update(state="done" if not got["trouble"] or r["system"] == "vcenter" else "part", why=" ".join(got["trouble"]), file=Path(got["file"]).name, sha256=got["sha256"])
+            r.update(state="done" if not got["trouble"] or r["system"] == "vcenter" else "part", why=" ".join([turned] * bool(turned) + list(got["trouble"])), file=Path(got["file"]).name, sha256=got["sha256"])
         except KeyboardInterrupt:
             r.update(state="failed", why="broken off in the window")
         except (Refused, vcapi.Refused, OSError, ValueError, EOFError) as e:

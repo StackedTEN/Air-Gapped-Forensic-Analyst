@@ -28,7 +28,7 @@ _SAMPLES = [ip_network("192.0.2.0/24"), ip_network("2001:db8::/32")]            
 # public name servers that whole companies depend on
 RESOLVERS = {"1.0.0.1", "1.1.1.1", "8.8.4.4", "8.8.8.8", "9.9.9.9", "149.112.112.112", "208.67.220.220", "208.67.222.222", "2606:4700:4700::1111", "2606:4700:4700::1001", "2001:4860:4860::8888", "2001:4860:4860::8844", "2620:fe::fe"}
 _SITE = re.compile(r"\b(?:https?|ftp)://([\w.-]{1,253})(?=[:/\s\"'|;]|$)", re.I)
-_BAD = re.compile(r"/(?:tmp|var/tmp|dev/shm|vmfs/volumes)/")
+_BAD = re.compile(r"/(?:(?:private/)?(?:tmp|var/tmp)|private/var/folders|Users/Shared|dev/shm|vmfs/volumes)/", re.I)
 _IP = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 _DEV = re.compile(r"/dev/(?:tcp|udp)/([\w.-]{3,253})/\d")
 
@@ -110,7 +110,7 @@ def reaches(command: str) -> list[str]:
 
 def onward(went: list[dict], logins: list[dict], users: set[str], live: dict) -> list[dict]:
     """Where a trail goes on from one server: [{host, came, user, ts, what, source}]. Only from accounts that did something telling there,
-    or were guessed: where they went by SSH, and which machine inside the network they came from. On an ordinary server that is nobody."""
+    whose program runs from a place where that is unusual, or that were guessed: where they went by SSH, and which machine inside the network they came from. On an ordinary server that is nobody."""
     if not users:
         return []
     users, out = {*users, "root"}, {}                # with one account in other hands, root's own steps count too

@@ -20,7 +20,7 @@
 - **[Carries the engagement](#the-engagement-from-the-first-call-to-the-report)** from the first call to the signed report, as Word and PDF.
 - **[Answers questions](#ask-questions-across-the-whole-case)** in plain words, by fixed rules or with a local model, always with the source shown.
 
-**Where it stops today.** It collects by itself from Windows machines, Linux servers, Macs, ESXi hosts and vCenter Servers. VPN logs come from files that you bring. The root cause and the attack path are worked out from Windows records only: servers and Macs stand beside the path, with what they recorded on the same timeline. The hunt and its tests compare Windows machines only, and the USB drive that AFA writes is for Windows only: a Mac or a server without SSH is collected by hand, with one script. Macs were tested on GitHub's own, the ESXi part against a stand-in and the vCenter part against a simulator. No customer's Mac, no real ESXi host and no real vCenter Server was collected yet. It only reads: disconnecting a machine or blocking an address stays a person's decision. It has not yet run on a real network of several machines, so try it in a [lab](docs/lab-check.md) first.
+**Where it stops today.** It collects by itself from Windows machines, Linux servers, Macs, ESXi hosts and vCenter Servers. VPN logs come from files that you bring. The root cause and the attack path are worked out from Windows records only: servers and Macs stand beside the path, with what they recorded on the same timeline. The hunt and its tests compare Windows machines only. Macs were tested on GitHub's own, the ESXi part against a stand-in and the vCenter part against a simulator. No customer's Mac, no real ESXi host and no real vCenter Server was collected yet. It only reads: disconnecting a machine or blocking an address stays a person's decision. It has not yet run on a real network of several machines, so try it in a [lab](docs/lab-check.md) first.
 
 ## Start
 
@@ -30,7 +30,7 @@ You need Python 3.10 or newer. To collect from Windows machines you also need Wi
 2. Double-click `Start-AFA.cmd` on Windows, `Start-AFA.command` on a Mac, or run `start-afa.sh` on Linux. It finds Python, says in plain words what is missing, asks before it downloads anything, and opens the start page in the browser.
 3. Press **Investigate from one machine**, **Hunt the enterprise**, or **Look at the sample case**.
 
-If a lab machine does not have WinRM yet, open PowerShell there as administrator and run `Enable-PSRemoting -Force`. AFA never switches it on. For a machine that cannot have it, the page **Collect with a USB drive** writes a drive that collects with one double click.
+If a lab machine does not have WinRM yet, open PowerShell there as administrator and run `Enable-PSRemoting -Force`. AFA never switches it on. For a machine that cannot have it, the page **Collect with a USB drive** writes a drive that collects with one double click, from Macs and Linux servers too.
 
 ## Why it is built this way
 
@@ -554,6 +554,7 @@ AFA reads logins and rejected logins (`auth.log` or `secure`, `wtmp`, `btmp`), s
 
 ```bash
 python -m afa.cli collect-macos admin@mac-01 --out mac-01.afa   # over SSH, where Remote Login is already switched on
+python -m afa.cli collect-macos admin@mac-01 --downloads --permissions --out mac-01.afa   # also the two lists that hold what a person did
 sudo sh afa-collect-macos.sh 30 > /Volumes/USB/mac-01.afa       # or on the Mac itself
 
 python -m afa.cli linux mac-01.afa
@@ -717,6 +718,9 @@ collector/        Invoke-AfaCollect.ps1 — read-only live triage collector (Win
                   Invoke-AfaSweep.ps1 — the loop: first machine or hunt, look, collect, analyze, again
                   Invoke-AfaInvestigateRun.ps1, Invoke-AfaConsoleRun.ps1 — run the loop and the collector for the console, in a window of their own
                   Invoke-AfaUsbRun.ps1 — collects from the USB drive that the console wrote
+                  afa-usb-run.sh — the same on a Mac or a Linux server
+                  afa-collect-linux.sh, afa-collect-macos.sh, afa-collect-esxi.sh — the collectors for those systems, sent over SSH
+                  afa-capture-linux.sh — a memory image of a Linux host by a tool of your own, then the collection
 afa/further.py    which hosts to collect once more because their logs do not reach back to the attack
 afa/investigating.py  the pages Investigate and Hunt the enterprise: starts the loop, follows it, makes the case
 afa/complete.py   is the timeline complete: eight fixed questions with their reasons
@@ -755,6 +759,7 @@ afa/serverruns.py the page "Linux, Macs and VMware": what may be contacted, one 
 afa/overssh.py    runs our scripts on a Linux host, a Mac or an ESXi host over SSH, with your own ssh
 afa/esxilive.py   what our own ESXi script brings: the host's lists, and its logs
 afa/linuxlive.py  what our own Linux script brings: its stream, and the running host in it
+afa/macdata.py    where a Mac's programs came from: profiles, marks of downloads, and the lists of downloads and permissions
 afa/macos.py      what our own macOS script brings: the running Mac, launchd, the unified log
 afa/linuxmem.py   the memory checks for Linux: code without a file, and code that differs from its file
 afa/bothends.py   logins with a Linux server at one end, held against what the other end recorded
@@ -827,13 +832,15 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 ## Roadmap
 
-Next, v3.7, Macs all the way:
+Next, v3.8: **the hunt on Macs and Linux servers**, each compared with its own kind.
 
-- **The USB drive collects from Macs and Linux servers too.** Remote Login is off on most Macs, so the drive is often the only way.
-- **A trail goes on to a Mac.** Today AFA goes on by itself to Linux servers only, and says so when it meets a Mac.
-- **More of a Mac:** installed profiles, where a program was downloaded from, and, only when you ask, the list of downloads and the privacy permissions.
+Built for v3.7, Macs all the way ([field guide](docs/field-guides/v3.7.md)):
 
-Then v3.8: **the hunt on Macs and Linux servers**, each compared with its own kind.
+- **The USB drive collects from Macs and Linux servers too**, with the same check of what must never be touched. Remote Login is off on most Macs, so the drive is often the only way.
+- **A trail goes on to a Mac.** A Mac among the Linux servers is recognized and collected as one, in the same run.
+- **Where a Mac's programs came from:** the mark of a download with its time, program and site, and the configuration profiles that are installed. Of a profile only its name, origin and kinds of settings leave the Mac.
+- **Two lists only when you ask for them**, because they hold what a person did: downloads, and which program may read files, watch the screen or steer others.
+- **Commands that matter on a Mac:** start entries under Apple's name, files kept from Apple's check, windows that ask for a password.
 
 Built for v3.6, macOS, and what comes from devices:
 
@@ -865,7 +872,7 @@ Built for v3.3, investigating and hunting by itself:
 - **Hunt the enterprise.** Every machine in scope collected lightly and compared, with the strong leads followed by itself.
 - **Is it complete?** Eight fixed questions about the timeline, each with its reason and what would settle it (`afa complete`).
 - **Fourteen statistical tests** in four families: frequency, time series, anomaly detection and clustering. The page and the reports show every test, the data it had and what came of it.
-- **A USB drive for computers without a way in.** A page of the engagement writes it, one double click on each computer collects, and the same page takes what came back into the case. It stops on a computer that the customer excluded, or where that cannot be told. [Field guide](docs/field-guides/v3.3.md).
+- **A USB drive for computers without a way in.** A page of the engagement writes one drive for Windows, Macs and Linux servers. One double click on each computer collects (on a Linux server, one line in a terminal), and the same page takes what came back into the case. It stops on a computer that the customer excluded, or where that cannot be told. [Field guide](docs/field-guides/v3.3.md).
 
 Shipped in v3.2, the console runs the whole tool:
 

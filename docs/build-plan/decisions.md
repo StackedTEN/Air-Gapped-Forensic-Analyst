@@ -2,6 +2,20 @@
 
 Newest entry first.
 
+## 2026-12-25: Macs, all the way (v3.7)
+
+- **One drive for all three systems**, and one script for Macs and Linux servers together. What differs between the two is which programs say a computer's name and addresses. The rules are held against the same list of cases as those of the Windows script.
+- **A search domain can stop the drive and never settles a doubt.** It is a setting for looking up names and no proof of a membership. The same holds for names that a router gives (`.lan`, `.internal`) and for the free text that is a Mac's "computer name".
+- **The settings travel twice**, as JSON for PowerShell and as plain lines for the shell, which has no reader for JSON. The last line says how many rules there are, so a file that was cut off collects nothing.
+- **A SHA-256 beside each file**, made on the computer it came from. A Windows package has that in its manifest.
+- **The host's first answer decides whether it is a Mac.** Asking beforehand would have meant one more login with one more password for every server. The answer counts only behind the mark of this run.
+- **An account whose program runs from an odd folder leads a trail on**, as the owner asked. A program whose file is gone does not: every update leaves that.
+- **Taking the mark off a download is a lead only in folders that everyone can write to.** Elsewhere developers do it daily, and Homebrew's own guides tell people to.
+- **Of a configuration profile only names and kinds leave the Mac.** The settings hold Wi-Fi and VPN passwords. A list of what to strip would never be complete, so there is a list of what to keep.
+- **A profile of a managed Mac is a fact.** Every company's Mac has certificates and filters. Who manages it is always said, because an attacker's own management would look the same.
+- **The two private lists have one tick each**, off by default, on the page, on the drive and in the command. This changes the decision of v3.6. They are read as files that an attacker wrote: SQLite itself is the reader, with an authorizer, one table, fixed columns and limits. A reader of our own would have had to handle its second file (`-wal`) as well, with more to go wrong.
+- **Nothing was tried on a list of a real person.** The columns come from public descriptions. GitHub's Macs show the list of permissions when their account has full disk access.
+
 ## 2026-12-25: what comes after the plan's last release (v3.7 and v3.8)
 
 - **The USB drive comes first.** A collector that needs SSH does not reach a Mac whose owner never switched Remote Login on, and that is most of them. AFA does not switch it on, so the drive is the way.

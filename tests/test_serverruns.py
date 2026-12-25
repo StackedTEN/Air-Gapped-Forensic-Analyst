@@ -142,6 +142,41 @@ class TestTheRun:
         assert state == {"web-9": ("done", ""), "db-7": ("done", "web-9"), "hmi-1": ("left", "web-9"), "app-5": ("done", "db-7")}
         assert [(x["host"], x["why"]) for x in got["further"]] == [("out-1", "it is outside the scope")]
 
+    @pytest.mark.parametrize("field, is_really", [("linux", "macos"), ("macos", "linux")])
+    def test_a_mac_among_the_linux_servers_and_the_other_way_round(self, tmp_path, field, is_really):
+        seen, told = [], []
+        inner = collector({"db-7": "ls\n"}, seen)
+
+        def collect(target, out, *a, system="linux", **k):
+            if system != is_really:
+                seen.append((target, "refused", system))
+                raise overssh.OtherSystem("it is the other one", is_really)
+            assert is_really == "linux" or not k.get("memory")
+            return inner(target, out, *a, system=system, **k)
+        got = run({**job(**{"linux": "", field: "admin@db-7", "server_memory": "maps"}), "exclude": []}, tmp_path / "servers", collect=collect, fence=fence(), real=lambda t, p: "", tell=told.append)
+        row, = got["servers"]
+        assert row["state"] == "done" and row["system"] == is_really and "collected as one" in row["why"] and len(seen) == 2 and any("once more" in t for t in told)
+
+    def test_one_that_says_both_is_asked_twice_and_no_more(self, tmp_path):
+        seen = []
+
+        def collect(target, out, *a, system="linux", **k):
+            seen.append(system)
+            raise overssh.OtherSystem("it is the other one", "macos" if system == "linux" else "linux")
+        got = run({**job(), "exclude": []}, tmp_path / "servers", collect=collect, fence=fence(), real=lambda t, p: "")
+        assert seen == ["linux", "macos"] and got["servers"][0]["state"] == "failed"
+
+    def test_the_trail_leads_to_a_mac(self, tmp_path):
+        seen = []
+        inner = collector({"web-9": HISTORY.replace("192.0.2.21", "db-7"), "db-7": "ls\n"}, seen)
+
+        def collect(target, out, *a, system="linux", **k):
+            if target.endswith("db-7") and system == "linux":
+                raise overssh.OtherSystem("it is a Mac", "macos")
+            return inner(target, out, *a, system=system, **k)
+        got = run({**job(onward=True, server_scope="10.0.0.0/24", linux_account="ir"), "exclude": []}, tmp_path / "servers", collect=collect, fence=fence(), real=lambda t, p: "", mine=lambda a: "")
+        assert [(r["host"], r["system"], r["state"], r["from"]) for r in got["servers"]] == [("web-9", "linux", "done", ""), ("db-7", "macos", "done", "web-9")]
+
     def test_the_trail_does_not_lead_back_to_this_computer(self, tmp_path):
         """AFA's own login from here is in the server's log, with the account that somebody else used too."""
         said = HISTORY.replace("ssh root@192.0.2.21\n", "ssh 10.0.0.77\nssh web-9\n")

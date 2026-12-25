@@ -81,6 +81,15 @@ class TestWhatComesBack:
         digest = overssh.take(Pieces(b"AFA-LINUX 1 x\r\nS text file:/etc/hostname\r\nWarning: AFA-0\x1b[2J\x07sudo asks: \n\n" + MARK.encode() + b"\n" + WHOLE), out, said.append, MARK)
         assert out.getvalue() == WHOLE and "".join(said).endswith("Warning: AFA-0[2Jsudo asks: \r\n") and len(digest) == 64
 
+    def test_a_mac_says_so_at_once(self):
+        with pytest.raises(overssh.OtherSystem) as e:
+            overssh.take(Pieces(b"hello\r\nAFA: this is a Mac. " + MARK.encode() + b"-macos\r\n"), io.BytesIO(), lambda t: None, MARK)
+        assert e.value.system == "macos"
+        for said in (b"AFA: this is a Mac. AFA-ffff-macos\r\n", b"macos\r\n", MARK.encode() + b"-esxi\r\n"):            # words that anybody could have put there
+            with pytest.raises(overssh.Refused) as e:
+                overssh.take(Pieces(said), io.BytesIO(), lambda t: None, MARK)
+            assert not isinstance(e.value, overssh.OtherSystem)
+
     def test_a_question_is_shown_at_once(self):
         class Waits:
             left = [b"sudo asks for the password: ", b"\n" + MARK.encode() + b"\n" + WHOLE]
@@ -152,6 +161,13 @@ class TestARealServer:
         assert passwd["sha256"] == hashlib.sha256(open("/etc/passwd", "rb").read()).hexdigest().upper()      # the terminal in between changed nothing
         with pytest.raises(overssh.Refused):            # and nothing is written over
             overssh.collect("web-01", tmp_path / "me.afa")
+
+    def test_a_linux_host_in_the_field_for_macs_says_so(self, server, tmp_path):
+        d, port = server
+        said = []
+        with pytest.raises(overssh.OtherSystem, match="use collect-linux") as e:
+            overssh.collect(f"{getpass.getuser()}@127.0.0.1", tmp_path / "x.afa", 1, port, str(d / "me"), sudo=False, say=said.append, extra=self.known(d, port, "host"), system="macos")
+        assert e.value.system == "linux" and "no Mac but a Linux host" in "".join(said) and not list(tmp_path.iterdir())
 
     @pytest.mark.skipif(not shutil.which("busybox"), reason="needs BusyBox")
     def test_it_brings_an_esxi_host(self, server, tmp_path):

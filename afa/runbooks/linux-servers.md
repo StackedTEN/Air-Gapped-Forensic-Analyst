@@ -4,7 +4,14 @@ For: the Linux administrator. Time: 20 minutes for each server. You need: root, 
 
 We send you one small script, `afa-collect-linux.sh`. It is plain text, so you can read it first. It only reads the server and puts everything into one file. It installs nothing and changes nothing. It leaves out password hashes, private keys and the settings that programs were started with. Command lines and shell histories are in it as they were typed.
 
-## Steps
+## With the drive that we give you
+
+1. **Do not restart the server** and do not clean up any files or users.
+2. Connect the drive and mount it. In its folder that begins with `AFA`, start one file: `sh /mnt/usb/AFA-<case>/collect-this-linux-server.sh`. If your account cannot write to the drive, put `sudo` before it.
+3. Type your password when `sudo` asks. Wait until it says "Done", then unmount the drive. If it says STOP, take the drive out and call us.
+4. Tell us the server's time zone, and its time next to your own at the same moment.
+
+## With the script alone
 
 1. **Do not restart the server** and do not clean up any files or users.
 2. Connect a USB drive or a share. Write to it and not to the server's own disk.

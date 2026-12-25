@@ -6,7 +6,15 @@ We send you one small script, `afa-collect-macos.sh`. It is plain text, so you c
 
 > Do not restart the Mac, do not log out, and do not install updates before this is done. What is running now is gone after a restart.
 
-## On the Mac itself
+## With the drive that we give you
+
+1. Connect the drive and open the folder on it whose name begins with `AFA`.
+2. Double-click `Collect-this-Mac.command`. If macOS asks whether Terminal may open files on the drive, say yes. If it does not open the file at all, open Terminal, type `sh` and a space, drag the file into the window and press Enter. Do not switch any protection off.
+3. Type the password of an administrator of this Mac when the window asks. Nothing shows while you type.
+4. Keep a laptop on its power supply and open. Wait until the window says "Done", then eject the drive. If it says STOP, take the drive out and call us.
+5. Tell us the Mac's time next to your own at the same moment.
+
+## With the script alone
 
 1. Connect the USB drive and copy the script to it.
 2. Open Terminal and run the script as administrator. Give the file the Mac's name:

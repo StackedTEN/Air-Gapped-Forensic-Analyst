@@ -500,7 +500,7 @@ def create_app(source: dict | None = None):
 
     @app.post("/api/kits")
     def kit_write(request: Request, body: dict = Body(...)):
-        return _write(request, "Writing a drive", lambda view, folder: {"path": str(usbkit.write(folder, body.get("folder"), str(body.get("check") or ""), body.get("options"), person["name"]))})
+        return _write(request, "Writing a drive", lambda view, folder: {"path": str(usbkit.write(folder, body.get("folder"), str(body.get("check") or ""), body.get("options"), person["name"], [w for w in usbkit.MAC_LISTS if body.get(f"mac_{w}") is True]))})
 
     @app.post("/api/kits/list")
     def kit_list(request: Request, body: dict = Body(...)):

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import gzip
 import hashlib
 import os
 import re
@@ -54,15 +55,14 @@ class Refused(Exception):
     """The run was not started, or brought nothing."""
 
 
-def remote(script: bytes, days: int, sudo: bool = True, mark: str = "", memory: str = "") -> str:
+def remote(script: bytes, days: int, sudo: bool = True, mark: str = "", memory: str = "", packages: bool = False) -> str:
     """The one command the host runs. The script is in it, so nothing is copied there. sudo gets it as its input and asks at the terminal."""
-    # without its comments and indents: Windows allows 32,767 characters for the whole command
-    text = base64.b64encode("".join(f"{x.strip()}\n" for x in script.decode("utf-8").splitlines() if x.strip() and not x.lstrip().startswith("#")).encode()).decode()
-    given = f"{days} {MOST_OF_A_LOG} {memory}" if memory else f"{days}"
+    text = base64.b64encode(gzip.compress(script, 9, mtime=0)).decode()            # packed: Windows allows 32,767 characters for the whole command
+    given = f"{days} {MOST_OF_A_LOG} {memory or 'none'}{' packages' if packages else ''}" if memory or packages else f"{days}"
     ask = f'elif command -v sudo >/dev/null; then set -- sudo -p "{ASKS}" sh -s {given}; ' if sudo else ""
     inner = (f'PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; stty -echo -opost || {{ echo "AFA: this terminal cannot be made silent, so nothing was collected."; exit 1; }}; set -- sh -s {given}; '
              f'if [ "$(id -u)" = 0 ]; then :; {ask}else echo "AFA: collecting without root. Much of this host cannot be read that way."; fi; '
-             f'if command -v base64 >/dev/null; then {{ echo "echo; echo {mark}"; printf %s {text} | base64 -d; }} | "$@" | cat; else echo "AFA: this host has no base64. Copy the script there and run it."; fi')
+             f'if command -v base64 >/dev/null && command -v gzip >/dev/null; then {{ echo "echo; echo {mark}"; printf %s {text} | base64 -d | gzip -dc; }} | "$@" | cat; else echo "AFA: this host has no base64 or no gzip. Copy the script there and run it."; fi')
     return f"/bin/sh -c {shlex.quote(inner)}"
 
 
@@ -72,18 +72,18 @@ def remote_esxi(script: bytes, mark: str = "") -> str:
     return f"/bin/sh -c {shlex.quote(f'# AFA collects evidence. It only reads.{chr(10)}echo; echo {mark}{chr(10)}{text}')}"
 
 
-def command(target: str, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, script: bytes | None = None, mark: str = "", system: str = "linux", memory: str = "") -> list[str]:
+def command(target: str, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, script: bytes | None = None, mark: str = "", system: str = "linux", memory: str = "", packages: bool = False) -> list[str]:
     if not _TARGET.fullmatch(target or ""):
         raise Refused("the host has to be a name or an address, with an account before it if it needs one: admin@web-01")
     if not 1 <= days <= 3650 or not 0 <= port <= 65535:
         raise Refused("the days go from 1 to 3650, and the port from 1 to 65535")
-    if memory not in MEMORY or memory and system == "esxi":
-        raise Refused("the memory checks are called maps or code, and there are none for ESXi")
+    if memory not in MEMORY or (memory or packages) and system == "esxi":
+        raise Refused("the memory checks are called maps or code, and ESXi has neither them nor the check of packages")
     if identity and not Path(identity).is_file():
         raise Refused(f"there is no key file {identity}")
     esxi = system == "esxi"
     return ["ssh", *(["-T", *FIXED[3:]] if esxi else FIXED), *(["-p", str(port)] if port else []), *(["-i", str(Path(identity).resolve()), "-o", "IdentitiesOnly=yes"] if identity else []), "--", target,
-            remote_esxi(script if script is not None else ESXI.read_bytes(), mark) if esxi else remote(script if script is not None else SCRIPT.read_bytes(), days, sudo, mark, memory)]
+            remote_esxi(script if script is not None else ESXI.read_bytes(), mark) if esxi else remote(script if script is not None else SCRIPT.read_bytes(), days, sudo, mark, memory, packages)]
 
 
 def newer(ssh: str) -> list[str]:
@@ -170,11 +170,11 @@ def _trouble(part: Path, system: str) -> list[str]:
     return trouble
 
 
-def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, say=None, extra: list[str] | None = None, system: str = "linux", script: bytes | None = None, stop=None, memory: str = "") -> dict:
+def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, say=None, extra: list[str] | None = None, system: str = "linux", script: bytes | None = None, stop=None, memory: str = "", packages: bool = False) -> dict:
     """Collects one Linux or ESXi host: {file, sha256, trouble}. `trouble` is empty when the stream is whole. An unfinished one is kept under a name that says so.
     `stop` is asked while it runs, and a yes ends the connection. `extra` is for tests."""
     say, mark = say or _aloud, "AFA-" + secrets.token_hex(16)
-    line = command(target, days, port, identity, sudo, script, mark, system, memory)
+    line = command(target, days, port, identity, sudo, script, mark, system, memory, packages)
     ssh = shutil.which("ssh")
     if not ssh or Path(ssh).resolve().parent == Path.cwd().resolve():             # Windows also looks in the folder one stands in
         raise Refused("this computer has no ssh. On Windows it is an optional feature called OpenSSH Client")

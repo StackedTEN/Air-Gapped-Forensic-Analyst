@@ -88,7 +88,7 @@ def asked(b: dict) -> dict:
     scope = scope_of(b.get("server_scope")) if onward else []
     if onward and not scope:
         raise Refused("Say where the run may go on by itself: names, addresses or networks.")
-    return {"rows": rows, "identity": str(Path(key).expanduser()) if key else "", "days": days, "memory": memory, "sudo": b.get("sudo") is not False, "onward": onward, "scope": scope, "linux_account": str(b.get("linux_account") or "").strip()}
+    return {"rows": rows, "identity": str(Path(key).expanduser()) if key else "", "days": days, "memory": memory, "packages": b.get("server_packages") is True, "sudo": b.get("sudo") is not False, "onward": onward, "scope": scope, "linux_account": str(b.get("linux_account") or "").strip()}
 
 
 # ---- the fence -----------------------------------------------------------------------
@@ -217,7 +217,7 @@ def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = 
         say(f"\r\n==== {r['host']} ({servers.SYSTEMS[r['system']][0]}), {done + 1} of {len(rows)} ====\r\n")
         tell(f"{r['host']}: collecting.")
         try:
-            got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] == "linux", system=r["system"], stop=stop, memory=job.get("memory", "") if r["system"] == "linux" else "")
+            got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] == "linux", system=r["system"], stop=stop, **({"memory": job.get("memory", ""), "packages": job.get("packages") is True} if r["system"] == "linux" else {}))
             r.update(state="done" if not got["trouble"] else "part", why=" ".join(got["trouble"]), file=Path(got["file"]).name, sha256=got["sha256"])
         except KeyboardInterrupt:
             r.update(state="failed", why="broken off in the window")

@@ -519,6 +519,8 @@ From the running host AFA lists what stands out: a program that runs from memory
 
 Java, .NET, Node, browsers and others make such code every day. AFA names them as not judged, never as clean. Everything else is a lead, because debuggers and monitoring tools change code too.
 
+**Also read:** the audit log (logins, programs that ran, auditing or SELinux switched off), the login lines of `/var/log/messages` where a system writes them there, who is logged in, and containers by name, with those that were given the host's own rights. With a tick on the page or `--packages`, AFA also checks whether the programs of installed packages were changed. That is off by default, because it reads every program and can wipe the times at which they were last used.
+
 A [UAC](https://github.com/tclahr/uac) archive, or its unpacked folder, is read too. There the running host and the journal are not read.
 
 AFA reads logins and rejected logins (`auth.log` or `secure`, `wtmp`, `btmp`), shell histories and sudo commands, cron tables, systemd units and start files, keys and accounts. It lists what stands out: a shell connected to another machine, a download that is run at once, a stopped log, a changed key file, a login after many rejected ones. In a case it says which compromised Windows host a login came from. All of it is leads, because root can change these files and administrators do such things too. Older syslog lines have no year, so you give it. The zone comes from the host's own setting. Commands are shown without words that could be a secret. The [field guide](docs/field-guides/v3.0.md) has the details.
@@ -712,6 +714,8 @@ afa/overssh.py    runs our scripts on a Linux or ESXi host over SSH, with your o
 afa/esxilive.py   what our own ESXi script brings: the host's lists, and its logs
 afa/linuxlive.py  what our own Linux script brings: its stream, and the running host in it
 afa/linuxmem.py   the memory checks for Linux: code without a file, and code that differs from its file
+afa/linuxaudit.py the Linux audit log: logins, programs that ran, and watching switched off
+afa/linuxhost.py  who is logged in, containers by name, and changed programs of packages
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have
 afa/targets.py    which hosts to collect next, from the case's own records
 afa/nameservers.py  DHCP and DNS server logs: who held an address, who asked for a name
@@ -781,13 +785,14 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Next, in this order:
 
-- **v3.4, the rest for Linux:** `audit.log`, the messages log, containers and changed files of packages.
+- **v3.4, the rest for Linux:** the server's clock, a login that both ends recorded, and a memory image by your own tool.
 - **v3.5, vCenter** through its own interface, and **v3.6, macOS**.
 
 Built for v3.4 and v3.5, Linux and ESXi servers:
 
 - **A page that collects them over SSH** and goes on by itself to the Linux servers they lead to. Also as fields of Investigate, so that Windows, Linux and ESXi machines are one investigation.
 - **The memory checks for Linux**, off unless you ask: code that runs without a file, and code that was changed after it was loaded.
+- **More of a Linux server:** the audit log, the messages log, who is logged in, containers by name, and changed programs of packages.
 - **Our own collectors** for both systems. They only read, need nothing installed and leave no file on the host.
 - **A case of servers alone**, and servers beside Windows machines: searched for every indicator, dated on the timeline, and named among the machines to collect.
 

@@ -237,7 +237,7 @@ def read(state: str, detail: str, text: str, procs: list[dict], own: set[int], s
         p, says, evidence, _, more = min(same, key=lambda x: (-x[3], x[0]["who"]["started"] or "9", x[0]["pid"]))
         w = p["who"]
         file = plain(about_) if about_.startswith("/memfd:") else show(about_)
-        who = f"{w['name'] or 'a process without a name'} ({p['pid']}), account {w['uid'] or '?'}" + (f", started {w['started']}" if w["started"] else "")
+        who = f"{w['name'] or 'a process without a name'} ({p['pid']}), account {w['uid'] or '?'}" + (f", in the container {w['box']}" if w.get("box") else "") + (f", started {w['started']}" if w["started"] else "")
         program = f", from {show(exe.removesuffix(' (deleted)'))}," if exe.startswith("/") else ""
         verb = "" if says.startswith("ended ") else "has "
         first = f"{who}{program} {verb}{says}"

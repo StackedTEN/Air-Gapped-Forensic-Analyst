@@ -6,6 +6,8 @@ unpacked folder and never runs UAC. Copied files lie under `[root]` in it (UAC d
 A folder with the same tree (var/log, etc, home) is read as well. From it, by path:
 
   var/log/auth.log*, var/log/secure*   OpenSSH's, sudo's and the account tools' own messages (Debian and Red Hat names)
+  var/log/messages*                    the same messages where a system writes them there (SUSE)
+  var/log/audit/audit.log*             the audit log (afa/linuxaudit.py); its times are UTC
   var/log/wtmp*, var/log/btmp*         sessions and failed ones, struct utmp of 384 bytes (utmp(5)); their times are UTC
   .bash_history, .zsh_history, ...     typed commands; a time only where the shell was set to keep it (bash(1), HISTTIMEFORMAT)
   cron tables and folders, at jobs, systemd units, etc/init.d, start files of shells, etc/ld.so.preload    what runs by itself
@@ -40,7 +42,7 @@ from functools import lru_cache
 from ipaddress import IPv6Address
 from pathlib import Path
 
-from . import linuxlive, servers, timeutil
+from . import linuxaudit, linuxlive, servers, timeutil
 from .esxi import _KNOWN as _WORDS, _ip, _safe
 from .findings import item
 from .vpn import _Clock, _year_for, _years, zone_of
@@ -52,7 +54,7 @@ JOURNAL = "the systemd journal"
 MANY = 10                                                 # rejected logins from one address before an accepted one. A judgment
 _USERS = r"(?:root|home/[^/]{1,64}|var/lib/[^/]{1,64}|export/home/[^/]{1,64})"
 KINDS = [(k, re.compile(p)) for k, p in (
-    ("auth", r"var/log/(?:auth\.log|secure)[\w.-]{0,60}"), ("wtmp", r"var/log/(?:wtmp|btmp)[\w.-]{0,60}"),
+    ("auth", r"var/log/(?:auth\.log|secure|messages)[\w.-]{0,60}"), ("audit", r"var/log/audit/audit\.log[\w.-]{0,60}"), ("wtmp", r"var/log/(?:wtmp|btmp)[\w.-]{0,60}"),
     ("history", r"(?:.{1,300}/)?\.(?:bash|zsh|sh|ash|ksh)_history|" + _USERS + r"/\.history"),
     ("cron", r"etc/(?:crontab|anacrontab|cron\.d/[^/]{1,128})|var/spool/cron/(?:crontabs/|tabs/)?[^/]{1,128}"),
     ("unit", r"(?:(?:etc|usr/lib|lib|run|usr/local/lib)/systemd/(?:system|user)|" + _USERS + r"/\.config/systemd/user)/(?:[^/]{1,200}/)?[^/]{1,200}\.(?:service|timer|conf)"),
@@ -60,7 +62,7 @@ KINDS = [(k, re.compile(p)) for k, p in (
     ("startup", r"etc/(?:rc\.local|rc\.d/rc\.local|profile|bash\.bashrc|bashrc|zsh/zshrc|zshrc|profile\.d/[^/]{1,128}\.sh)|" + _USERS + r"/\.(?:bashrc|bash_profile|bash_login|profile|zshrc)"),
     ("keys", _USERS + r"/\.ssh/authorized_keys2?"), ("passwd", r"etc/passwd"), ("preload", r"etc/ld\.so\.preload"),
     ("hostname", r"etc/hostname"), ("timezone", r"etc/timezone"))]
-_UNREAD = re.compile(r"(var/log/journal|var/log/audit|etc/sudoers(?:\.d)?|etc/pam\.d|etc/ssh|var/log/(?:syslog|messages|cron))(?:$|[/.-])")      # telling, and not read yet: said when they are there
+_UNREAD = re.compile(r"(var/log/journal|etc/sudoers(?:\.d)?|etc/pam\.d|etc/ssh|var/log/(?:syslog|cron))(?:$|[/.-])")      # telling, and not read yet: said when they are there
 _TREE = re.compile(r"(?:^|/)\[root\]/(.*)$", re.S)
 _ISO = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d)"
 _LINE = re.compile(rf"(?:<\d{{1,3}}>)?(?:(?P<iso>{_ISO})|(?P<old>[A-Z][a-z]{{2}}\s{{1,2}}\d{{1,2}} \d\d:\d\d:\d\d)) (?P<host>[\w.:-]{{1,255}}) (?P<proc>[A-Za-z][\w.-]{{0,40}})(?:\[\d{{1,10}}\])?: (?P<msg>.*)$")
@@ -117,7 +119,7 @@ LIMITS = ["Root can change every one of these files. A copy that a syslog server
           "The host's clock was not measured, so its times can be off by its clock error.",
           "Any local account can write a line into the system log under another program's name.",
           "Commands are shown by their known words, options, paths and addresses only, because any other word can be a secret.",
-          "Files that were not collected are not known here. The audit log is not read yet. Of a UAC collection, its live response part and the systemd journal are not read either."]
+          "Files that were not collected are not known here. Of a UAC collection, its live response part and the systemd journal are not read either."]
 
 
 @lru_cache(maxsize=20_000)
@@ -308,10 +310,12 @@ def _sudo(msg: str, e: dict) -> bool:
     return True
 
 
-def _auth(data: bytes, src: str, clock: _Clock, notes: list[str]):
-    """(rows, lines read, lines of the kind that is read)."""
+def _auth(data: bytes, src: str, clock: _Clock, notes: list[str], numbered: bool = False):
+    """(rows, lines read, lines of the kind that is read). `numbered`: our own collector picked the lines and wrote each one's number before it."""
     rows, total, used, unknown, cut, seen, last, tries = [], 0, 0, 0, 0, "", None, {}
     for n, line in _text_lines(data):
+        if numbered and (m := re.match(r"(\d{1,12}):(.*)$", line)):
+            n, line = int(m[1]), m[2]
         if not line:
             continue
         total += 1
@@ -512,8 +516,9 @@ def _twice(rows: list[dict], clock: _Clock) -> int:
 def read_host(path, zone: str = "", year: str = "") -> dict:
     """One collection, or one folder with a host's files. What was read before an archive breaks off is kept."""
     p = Path(path)
-    r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0, "live": {}, "records": [], "points": [], "went": [], "collection": str(p)}
+    r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0, "ran": 0, "live": {}, "records": [], "points": [], "went": [], "collection": str(p)}
     stream, live, linked = p.is_file() and linuxlive.is_stream(p), {}, []
+    picked: set[str] = set()                              # files of which our own collector brought only the lines that are read
 
     def files(notes, unread, only=None):
         """The files of the collection, whichever collector made it."""
@@ -527,12 +532,16 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                 live[path] = (state, detail, live[path][2] + data if path in ("odd", "more") and path in live else data)
                 if path == "journal" and data.strip():
                     yield "auth", JOURNAL, data
-            elif where == "file":
+            elif where in ("file", "picked"):
                 kind, src = _of_ours(path)
+                if where == "picked":
+                    picked.add(src)
+                    if not only and state not in ("read", "partial") and not kind:           # the audit folder itself
+                        notes.append(f"{src}: {_clean(detail) or state}.")
                 if only and kind not in only or not kind and state != "link":
                     continue
                 if state in ("read", "partial"):
-                    data = _unzipped(src, data, notes)
+                    data = data if where == "picked" else _unzipped(src, data, notes)
                     room, count = room - len(data), count + 1
                     if room < 0 or count > MAX_FILES:
                         notes.append(f"The collection holds more than is read at once. What comes after {src} was not read.")
@@ -572,12 +581,13 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         nonlocal twice
         used = total = 0
         rows: list[dict] = []
-        have.add("btmp" if "/btmp" in src else kind)
+        if "/messages" not in src:                    # that one counts when it holds a line about a login
+            have.add("btmp" if "/btmp" in src else kind)
         if kind == "auth":
             clock.year, (at, days) = _year_for(src.lstrip("/"), year), _collected(live) if stream else (None, 0)
             own_year = not clock.year and at
             clock.year = clock.year or own_year and at.year
-            rows, total, used = _auth(data, src, clock, r["notes"])
+            rows, total, used = _auth(data, src, clock, r["notes"], src in picked)
             names.update(e["named"] for e in rows)
             if own_year and any(not e["ts"] for e in rows):
                 clock.year = _own_year(rows, at, days)
@@ -588,8 +598,27 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
             elif clock.year and any(not e["ts"] for e in rows) and (text := _years(rows, clock.year, clock)):
                 r["notes"].append(f"{src}: {text}")
             twice += _twice(rows, clock)
-            if total and not used:
+            if used:
+                have.add("auth")
+            if total and not used and "/messages" not in src:             # that one also holds everything else
                 r["notes"].append(f"None of the {total} lines of {src} is in a form that is read here.")
+        elif kind == "audit":
+            rows, total, used, off, ran = linuxaudit.read(((n, x) for n, x in _text_lines(data)), src, src in picked, _clean, _epoch, _ip)
+            for ts, text, at in ran:
+                servers.add(r["records"], ts, text, at, True)
+                if len(r["went"]) < MAX_TYPED and servers.reaches(text):
+                    r["went"].append({"user": next((e["user"] for e in rows if e["source"] == at), ""), "ts": ts, "text": text, "source": at})
+            rows = [e for e in rows if not e.get("audit") or signs(e["text"])]
+            r["ran"] += len(ran)
+            r["facts"] += off
+            if len(rows) > MAX_ROWS:
+                kept = [e for e in rows if e["what"] == "login"] + [e for e in rows if e["what"] not in ("login", "reach")][:MAX_ROWS]
+                r["notes"].append(f"{src}: {len(rows) - len(kept):,} records were not used, because there are too many. Every login was.")
+                rows = kept
+            first_last = [e for e in rows if e["what"] == "reach"]
+            rows = [e for e in rows if e["what"] != "reach"] + ([first_last[0], first_last[-1]] if first_last else [])
+            if not total and data.strip():
+                r["notes"].append(f"No line of {src} is in a form that is read here.")
         elif kind == "wtmp":
             found = _wtmp(data, src, "/btmp" in src, r["notes"])
             if found is None:
@@ -679,6 +708,10 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         r["notes"].append("No file that is read here was found. That is not a clean result.")
     elif lacking := [w for k, w in (("auth", "auth.log or secure"), ("wtmp", "wtmp"), ("history", "a shell history"), ("cron", "a cron table")) if k not in have]:
         r["notes"].append(f"Not in the collection: {', '.join(lacking)}. Nothing is said about what they would show.")
+    if picked:
+        r["notes"].append(f"Of {', '.join(sorted(picked)[:6])}{' and others' if len(picked) > 6 else ''} only the lines about logins, accounts and programs that ran were collected. Their SHA-256 is that of those lines.")
+    if "auth" in have:                         # sudo and the account tools write to both: once is enough
+        r["rows"] = [e for e in r["rows"] if not e.get("twin")]
     r["entries"] = sum(f["lines"] for f in r["files"] if _kind(f["name"])[0] in ("cron", "unit"))
     return assess(r)
 
@@ -756,7 +789,7 @@ def _once(rows: list[dict], notes: list[str]) -> tuple[list[dict], list[dict]]:
     step = lambda e, at: at // 60 * 60 if e["what"] == "failed" else at       # noqa: E731
     dated: dict[tuple, list] = {}
     written: dict[tuple, list] = {}
-    texts = [e for e in rows if re.match(r"/var/log/(?:auth|secure)", e["source"])]
+    texts = [e for e in rows if re.match(r"/var/log/(?:auth|secure|messages)", e["source"])]
     journal = [e for e in rows if e["source"].startswith(JOURNAL) and e["what"] in told]
     if not texts or not journal:
         return rows, []
@@ -820,7 +853,7 @@ def assess(r: dict) -> dict:
     commands = [e for e in rows if e["what"] == "command"]
     for e in commands:
         found = signs(e["text"])
-        if not e["how"].startswith("typed"):            # a history has put its own in already
+        if not e["how"].startswith("typed") and not e.get("audit"):            # those have put their own in already
             servers.add(r["records"], e["ts"], e["text"], e["source"], True)
         for s, w in found:
             by.setdefault(s, (w, []))[1].append(e)
@@ -838,8 +871,8 @@ def assess(r: dict) -> dict:
                                "Administrators and installers do this too.", ["who used the account at that time", _NEEDS.get(s, "the file or address the command names")]))
     for x in r["starts"][:KEEP]:
         leads.append(_lead("runs by itself", "", f"{x['path']} on {r['host']} {'; '.join(x['words'])}", [f"{x['text']} [{x['source']}]"], "", ["when the file was written, and by which account"]))
-    for kind, text, evidence in r.pop("facts")[:KEEP]:
-        leads.append(_lead(kind, "", f"{text}, on {r['host']}", [evidence], "Some appliances and monitoring tools are set up this way.", ["when it was set, and by which account"]))
+    for kind, text, evidence, *when in r.pop("facts")[:KEEP]:
+        leads.append(_lead(kind, when[0] if when else "", f"{text}, on {r['host']}", [evidence], "Some appliances and monitoring tools are set up this way.", ["when it was set, and by which account"]))
     if lone:
         leads.append(_lead("missing in a log", lone[0]["ts"], f"{len(lone)} login(s) to {r['host']} are in the systemd journal and not in the text log, which has records from before and after", [_cite({**e, "text": f"logged in by {e['how']} from {e['ip'] or 'an address not recorded'}"}) for e in lone[:5]],
                            "The program that writes the text log also leaves out lines when it is flooded or restarted.", ["the same time in a log kept on another machine", "who could write to the text log"]))
@@ -853,11 +886,11 @@ def assess(r: dict) -> dict:
             servers.add(r["records"], e["ts"], e["text"] or f"{e['user']} logged in by {e['how']} from {e['ip'] or 'an address not recorded'}", e["source"])
     for x in r["rejected"]:                 # by address: a flood of them is one record
         servers.add(r["records"], x["times"][0] if x["times"] else "", f"{x['count']} rejected login(s) from {x['ip'] or 'an address not recorded'}", x["source"])
-    # auth.log and btmp record the same rejected login each: the larger of the two counts, never their sum
-    tries: dict[str, dict[bool, list]] = {}
+    # auth.log, btmp and the audit log record the same rejected login each: the largest of the counts, never their sum
+    tries: dict[str, dict[str, list]] = {}
     for e in rows:
         if e["what"] == "failed" and e["ip"] and e["ts"]:
-            tries.setdefault(e["ip"], {}).setdefault("/btmp" in e["source"], []).append((timeutil.key(e["ts"]), e["n"]))
+            tries.setdefault(e["ip"], {}).setdefault("audit" if "/audit/" in e["source"] else "btmp" if "/btmp" in e["source"] else "text", []).append((timeutil.key(e["ts"]), e["n"]))
     guessed = set()
     for x in sorted((x for x in r["logins"] if x["times"] and x["ip"] in tries), key=lambda x: timeutil.key(x["times"][0])):
         begun = timeutil.key(x["times"][0])
@@ -869,15 +902,15 @@ def assess(r: dict) -> dict:
             leads.append(_lead("guessed login", x["times"][0], f"{x['user']} logged in to {r['host']} from {x['ip']} after {before} rejected logins from that address", [f"{x['times'][0]} {x['how']} [{x['source']}]"],
                                "Someone who mistypes, or a program with an old password, leaves the same trace.", ["whether the user knows this login", "who holds that address"]))
     users = {e["user"] for s in (*_TELLING, "moves data") if s in by for e in by[s][1] if not e.get("refused")} | {u for u, _ in guessed}
-    went = r.pop("went") + [{"user": e["user"], "ts": e["ts"], "text": e["text"], "source": e["source"]} for e in commands if not e["how"].startswith("typed")]
+    went = r.pop("went") + [{"user": e["user"], "ts": e["ts"], "text": e["text"], "source": e["source"]} for e in commands if not e["how"].startswith("typed") and not e.get("audit")]
     r["onward"], r["addresses"] = servers.onward(went, r["logins"], users, r["live"]), servers.own_addresses(r["live"])
     order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "runs from memory", "lists disagree", "runs as its owner", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login", "missing in a log"])}
-    order |= {"program loaded by hand": 2.5, "changed code": 2.6, "breakpoint in code": 2.7, "library from memory": 2.8, "hidden behind an ended thread": 2.9, "code without a file": 9, "library from an odd place": 9, "code that can be written": 9.5, "library removed": 21}
+    order |= {"container with the host's rights": 8.5, "changed program of a package": 2.4, "program loaded by hand": 2.5, "changed code": 2.6, "breakpoint in code": 2.7, "library from memory": 2.8, "hidden behind an ended thread": 2.9, "code without a file": 9, "library from an odd place": 9, "code that can be written": 9.5, "library removed": 21}
     order |= {"program removed": 20, "library forced into a program": 21}
     leads.sort(key=lambda i: order.get(i["kind"], 10))
     if len(shown) > KEEP or len(changes) > KEEP or len(r["starts"]) > KEEP:
         r["notes"].append(f"Too many to list: {max(0, len(shown) - KEEP):,} more commands that stand out, {max(0, len(changes) - KEEP):,} more account changes, {max(0, len(r['starts']) - KEEP):,} more entries that run by themselves.")
-    r.update(leads=leads, findings=[], commands=shown[:KEEP], command_count=r.pop("typed") + sum(e["how"].startswith("sudo") for e in commands), starts_count=r.pop("entries"), starts=[],
+    r.update(leads=leads, findings=[], commands=shown[:KEEP], command_count=r.pop("typed") + r.pop("ran") + sum(e["how"].startswith("sudo") for e in commands), starts_count=r.pop("entries"), starts=[],
              changes=[{"ts": e["ts"] or f"{e['stated']} (as written)", "text": e["text"], "source": e["source"]} for e in changes[:KEEP]])
     return r
 

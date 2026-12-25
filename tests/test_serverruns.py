@@ -47,7 +47,7 @@ def job(**more):
 
 def collector(said: dict, asked_for: list):
     """A stand-in for the connection: `said` is each server's shell history, or an error."""
-    def collect(target, out, days, port, identity, sudo, system="linux", stop=None, memory=""):
+    def collect(target, out, days, port, identity, sudo, system="linux", stop=None, memory="", packages=False):
         name = target.rpartition("@")[2]
         asked_for.append((target, port, system, sudo) + ((memory,) if memory else ()))
         if isinstance(said.get(name), Exception) or name not in said:

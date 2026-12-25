@@ -22,7 +22,7 @@ from collections import defaultdict
 from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 
-from . import linuxmem
+from . import linuxhost, linuxmem
 from .findings import item
 
 MAGIC = b"AFA-LINUX 1 "
@@ -132,7 +132,7 @@ def _processes(text: str) -> list[dict]:
     for line in _rows(text):
         key, _, value = line.partition(" ")
         if key == "P" and _number(value):
-            p, had = {"pid": int(value), "ppid": 0, "name": "", "exe": "", "there": "", "cmd": "", "uid": "", "env": [], "sockets": [], "ticks": 0}, set()
+            p, had = {"pid": int(value), "ppid": 0, "name": "", "exe": "", "there": "", "cmd": "", "uid": "", "box": "", "env": [], "sockets": [], "ticks": 0}, set()
             out.append(p)
         elif p is None:
             continue
@@ -148,7 +148,7 @@ def _processes(text: str) -> list[dict]:
             p["name"] = _plain(head.partition("(")[2], 64)
             if len(rest) > 19 and _number(rest[1]) and _number(rest[19]):
                 p["ppid"], p["ticks"] = int(rest[1]), int(rest[19])
-        elif key in ("exe", "cmd", "uid", "there"):
+        elif key in ("exe", "cmd", "uid", "there", "box"):
             p[key] = value.strip()
         had.add(key)
     return out
@@ -182,8 +182,12 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     at = _plain(about.get("at", ""), 40)
     from . import servers
 
+    known = linuxhost.containers(text.get("containers", ""), _plain)
+    for p in procs:
+        p["box"] = _plain(linuxhost.called(p["box"], known), 200)
+
     def who(p):
-        return f"{p['name'] or 'a process without a name'} ({p['pid']}), account {p['uid'] or '?'}" + (f", started {p['started']}" if p["started"] else "")
+        return f"{p['name'] or 'a process without a name'} ({p['pid']}), account {p['uid'] or '?'}" + (f", in the container {p['box']}" if p["box"] else "") + (f", started {p['started']}" if p["started"] else "")
 
     for p in procs:
         servers.add(records, p["started"], f"{p['exe'].removesuffix(' (deleted)')} {p['cmd']}".strip(), f"/proc/{p['pid']}", True)
@@ -248,6 +252,22 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
         for m, where, other in [(m, "/proc/modules", "/sys/module") for m in sorted(first - second)] + [(m, "/sys/module", "/proc/modules") for m in sorted(second - first)]:
             leads.append(item("lists disagree", "", "lead", "", f"The kernel module {_plain(m, 80)} is in {where} and not in {other}", [f"{_plain(m, 80)} [{where}]"], "A module that is loaded or removed at that moment is in one of them only.", ["the same two lists once more"]))
         facts.append(f"{len(first)} kernel module(s), read from two lists.")
+    leads += linuxhost.rights(known)
+    boxes = sorted({p["box"] for p in procs if p["box"]})
+    if boxes:
+        facts.append(f"Containers with a running program: {', '.join(boxes[:30])}{f' and {len(boxes) - 30} more' if len(boxes) > 30 else ''}.")
+    from .linux import _wtmp
+    here, more = linuxhost.sessions(given, _plain, lambda data, notes: _wtmp(data, "/run/utmp", False, notes)) if "sessions" in given else ([], [])          # an older collection has none
+    notes += more
+    here = [{**x, "since": _epoch(x["since"]) if isinstance(x["since"], int) else x["since"]} for x in here]
+    if here:
+        facts.append("Logged in at that moment: " + "; ".join(f"{x['user']}{' on ' + x['where'] if x['where'] else ''}{' from ' + x['from'] if x['from'] else ''}{' since ' + x['since'] if x['since'] else ''}" for x in here[:30]) + (f" and {len(here) - 30} more" if len(here) > 30 else "") + ".")
+        for x in here:
+            servers.add(records, x["since"] or at, f"{x['user']} was logged in on {x['where'] or 'a place not named'} from {x['from'] or 'this host'}", "/run/utmp or systemd's sessions")
+    elif "sessions" in given and not more:
+        facts.append("No login session was recorded at that moment.")
+    held = linuxhost.packages(*(given["packages"][:2] if "packages" in given else ("", "")), text.get("packages", ""), show, _plain)
+    leads, facts, notes = [*leads, *held[0]], [*facts, *held[1]], [*notes, *held[2]]
     memory = linuxmem.read(*(given["memory"][:2] if "memory" in given else ("", "")), text.get("memory", ""), procs, own, show, _plain)
     leads += memory["leads"]
     facts += memory["facts"]
@@ -265,8 +285,8 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
         notes.append("This host keeps its journal in memory only, so it begins at the last start of the machine.")
     if "find" in about:
         notes.append("This host has no program called find. The script went through the folders itself" + (", and took the login logs whatever their age." if "ages" not in about["find"] else "."))
-    if "logins" in about:
-        notes.append("This host writes its logins to /var/log/messages, which is not read. Only the journal, wtmp and btmp say who logged in here.")
+    if about.get("logins") == "messages":           # from collector 1.2 and older
+        notes.append("This host writes its logins to /var/log/messages, which that version of the collector did not bring. Only the journal, wtmp and btmp say who logged in here.")
     if odd := sum(int(x.removeprefix("//odd ")) for k in ("odd", "suid") for x in _rows(text.get(k, "")) if _number(x.removeprefix("//odd "))):
         notes.append(f"{odd} file(s) with a line break in their name were not read. Nobody names a file like that by accident.")
     if more := [x for x in _rows(text.get("more", "")) if x]:
@@ -277,8 +297,8 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     suid = [x for x in _rows(text.get("suid", "")) if _ODD.search(x)]
     for x in suid[:20]:
         leads.append(item("runs as its owner", "", "lead", "", f"{show(x)} runs with its owner's rights, whoever starts it", [f"{show(x)} [SUID]"], "Few programs need that, and none in such a folder.", ["who set it, and when"]))
-    return {"records": records, "points": points, "at": at, "memory": memory["asked"], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],
-            "connections": links[:SHOWN], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "started": p["started"], "program": show(p["exe"].removesuffix(" (deleted)")), "command": show(p["cmd"])} for p in procs[:SHOWN * 4]]}
+    return {"records": records, "points": points, "at": at, "memory": memory["asked"], "sessions": here, "containers": [{"id": n[:12], **c} for n, c in known.items()][:SHOWN], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],
+            "connections": links[:SHOWN], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "box": p["box"], "started": p["started"], "program": show(p["exe"].removesuffix(" (deleted)")), "command": show(p["cmd"])} for p in procs[:SHOWN * 4]]}
 
 
 def lines(v: dict) -> list[str]:

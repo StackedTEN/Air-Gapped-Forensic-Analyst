@@ -6,7 +6,10 @@
 #   sudo sh afa-collect-linux.sh 30 268435456 maps > web-01.afa       also what each program has mapped as code
 #   sudo sh afa-collect-linux.sh 30 268435456 code > web-01.afa       the same, and code that was changed is read
 #
-# The second number is the most bytes of one log. The memory checks are off unless one of the two words is there.
+#   sudo sh afa-collect-linux.sh 30 268435456 none packages > web-01.afa       also: were the programs of packages changed?
+#
+# The second number is the most bytes of one log. The memory checks are off unless one of the two words is there. So is the
+# last one, because it reads every program on the host, and that can wipe the times at which they were last used.
 #
 # It only reads. Everything goes to standard output as one stream, so nothing is written on the host,
 # unless you send the output to a file there. It installs nothing, starts no service, changes no setting,
@@ -28,13 +31,15 @@
 #
 # No here-documents: an older shell writes each of them to a file in /tmp.
 
-VERSION=1.2.0
+VERSION=1.3.0
 DAYS=${1:-30}
 MOST=${2:-268435456}
 MEMORY=${3:-none}
+PACKAGES=${4:-none}
 SECONDS_FOR_MEMORY=300
 case "$DAYS$MOST" in *[!0-9]*) echo "usage: sh afa-collect-linux.sh [days] > host.afa" >&2; exit 2 ;; esac
 case "$MEMORY" in none|maps|code) ;; *) echo "the memory checks are called maps or code" >&2; exit 2 ;; esac
+case "$PACKAGES" in none|packages) ;; *) echo "the last word can only be packages" >&2; exit 2 ;; esac
 while case "$DAYS" in 0?*) true ;; *) false ;; esac; do DAYS=${DAYS#0}; done      # 08 would be an octal number
 if [ -t 1 ]; then echo "Send the output to a file: sudo sh afa-collect-linux.sh > host.afa" >&2; exit 2; fi
 unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT
@@ -87,6 +92,28 @@ one_file() {
   else through coded whole "$1"; said=; fi
   if [ -n "$bad" ]; then finish partial 'it could not be read to its end'; elif [ -n "$said" ]; then finish partial "$said"; else finish read "$size bytes"; fi
 }
+# only the lines that are read later, each behind its number: messages and the audit log also hold what other programs say
+picks() {
+  case "$2" in *.gz) gzip -dc < "$2" ;; *.xz) xz -dc < "$2" ;; *.bz2) bzip2 -dc < "$2" ;; *) cat < "$2" ;; esac | case "$1" in
+    audit) awk '
+      /^(node=[^ ]+ )?type=SYSCALL / { held = NR ":" $0; next }
+      /^(node=[^ ]+ )?type=(EXECVE|KERN_MODULE) / { if (held != "") print held; held = ""; print NR ":" $0; next }
+      /^(node=[^ ]+ )?type=(USER_LOGIN|USER_CMD|USER_CHAUTHTOK|ADD_USER|DEL_USER|USER_MGMT|GRP_MGMT|ADD_GROUP|DEL_GROUP|CONFIG_CHANGE|DAEMON_START|DAEMON_END|DAEMON_ABORT|MAC_STATUS) / { print NR ":" $0 }
+      NR == 1 { print "1:" when($0) } { last = $0 } END { if (NR > 1) print NR ":" when(last) }
+      function when(l) { sub(/\): .*/, "):", l); return l }' ;;
+    *) awk '/ (sshd|sshd-session|sshd-auth|sudo|su|useradd|adduser|usermod|userdel|passwd|chpasswd|gpasswd|groupadd)(\[[0-9]+\])?: / { print NR ":" $0 }' ;;
+  esac | tail -c "$MOST"
+}
+picked() {
+  while IFS= read -r f; do
+    case "$f" in '//odd '*) one_file "$f"; continue ;; esac
+    if [ -L "$f" ] || [ ! -f "$f" ]; then continue; fi
+    begin text "picked:$f"
+    case "$f" in *.gz) un=gzip ;; *.xz) un=xz ;; *.bz2) un=bzip2 ;; *.zst|*.lz4) un=none ;; *) un=cat ;; esac
+    if [ ! -r "$f" ]; then finish denied 'it may not be read'; elif ! command -v "$un" > /dev/null; then finish denied 'this host has nothing here that unpacks it'
+    else through lines picks "$1" "$f"; if [ -n "$bad" ]; then finish partial 'it could not be read to its end'; else finish read ''; fi; fi
+  done
+}
 each_file() { while IFS= read -r f; do one_file "$f" "$1"; done; }
 
 # find, with every name on one line: a name with a line break in it could pass for two, so it is counted and left out
@@ -106,13 +133,13 @@ within() (
   done
 )
 walk() {
-  want=all; case "$*" in *'*.service'*) want=unit ;; *'auth.log*'*) want=log ;; esac
+  want=all; case "$*" in *'*.service'*) want=unit ;; *'auth.log*'*) want=log ;; *'messages*'*) want=messages ;; *'audit.log*'*) want=audit ;; esac
   for p in "$@"; do
     case "$p" in /*) ;; *) break ;; esac
-    if [ -L "$p" ] || [ -f "$p" ]; then printf '%s\n' "$p"; elif [ "$want" = log ]; then within "$p" flat; elif [ -d "$p" ]; then within "$p" deep; fi
+    if [ -L "$p" ] || [ -f "$p" ]; then printf '%s\n' "$p"; elif [ "$want" != all ] && [ "$want" != unit ]; then within "$p" flat; elif [ -d "$p" ]; then within "$p" deep; fi
   done | while IFS= read -r f; do
-    if [ "$want" = log ] && older "$f"; then continue; fi
-    case "$want:${f##*/}" in unit:*.service|unit:*.timer|unit:*.conf|log:auth.log*|log:secure*|log:wtmp*|log:btmp*|all:*|*:'odd '*) printf '%s\n' "$f" ;; esac
+    case "$want" in log|messages|audit) if older "$f"; then continue; fi ;; esac
+    case "$want:${f##*/}" in unit:*.service|unit:*.timer|unit:*.conf|log:auth.log*|log:secure*|log:wtmp*|log:btmp*|messages:messages*|audit:audit.log*|all:*|*:'odd '*) printf '%s\n' "$f" ;; esac
   done | sort
 }
 
@@ -134,6 +161,7 @@ running() {
     echo "|P ${d#/proc/}"
     printf '|stat %s\n' "$stat"
     printf '|exe %s\n' "$exe"
+    sed -n -e 's,.*\([0-9a-f]\{64\}\).*,|box \1,p' -e 's,.*/lxc\(\.payload\)\{0\,1\}[./]\([A-Za-z0-9._-]\{1\,64\}\).*,|box \2,p' "$d/cgroup" | head -n 1
     case "$exe" in *' (deleted)') if [ -e "${exe% (deleted)}" ]; then echo '|there yes'; else echo '|there no'; fi ;; esac
     printf '|cmd %s\n' "$(waits 5 head -c 65536 "$d/cmdline" | clean)"
     printf '|uid %s\n' "$(sed -n 's/^Uid:[^0-9]*\([0-9]*\).*/\1/p' "$d/status")"
@@ -290,6 +318,48 @@ memory() {
   done
 }
 
+# who is logged in, from systemd's own notes. Only these fields
+sessions() {
+  for f in /run/systemd/sessions/*; do
+    case "$f" in *.ref) continue ;; esac
+    if [ -f "$f" ] && [ ! -L "$f" ]; then echo "session ${f##*/}"; grep -E '^(USER|ACTIVE|STATE|REMOTE|REMOTE_HOST|REMOTE_USER|TTY|SERVICE|TYPE|CLASS|REALTIME|LEADER)=' "$f" | cut -c 1-300; fi
+  done
+}
+
+# containers by name. Their settings hold passwords, so single fields are taken out here and nothing else is
+field() { sed -n "s,.*\"$1\":\"\($2[^\"\\]*\)\".*,\1,p" "$3" | head -n 1 | clean | cut -c 1-300; }
+containers() {
+  root=$(sed -n 's,.*"data-root"[^"]*"\(/[^"]*\)".*,\1,p' /etc/docker/daemon.json | head -n 1); root=${root:-/var/lib/docker}
+  for d in "$root"/containers/*/; do
+    f=${d}config.v2.json; h=${d}hostconfig.json; id=${d%/}; id=${id##*/}
+    if [ ! -f "$f" ]; then continue; fi
+    echo "box docker $id"
+    printf 'name %s\n' "$(field Name / "$f")"
+    printf 'image %s\n' "$(sed 's,"Image":"sha256:.*,,' "$f" | sed -n 's,.*"Image":"\([^"\\]*\)".*,\1,p' | head -n 1 | clean | cut -c 1-300)"
+    printf 'started %s\n' "$(field StartedAt '' "$f")"
+    if grep -q '"Running":true' "$f"; then echo 'running yes'; fi
+    if grep -q '"Privileged":true' "$h"; then echo 'privileged yes'; fi
+    if grep -q '"PidMode":"host"' "$h"; then echo 'sees every process'; fi
+    if grep -q -E '"(/|/etc|/root|/var/run/docker.sock|/run/docker.sock):/' "$h"; then grep -o -E '"(/|/etc|/root|/var/run/docker.sock|/run/docker.sock):/[^":]*' "$h" | sed 's,^",host ,'; fi
+  done
+  # Kubernetes names its containers in the names of their log files
+  for f in /var/log/containers/*.log; do if [ -e "$f" ] || [ -L "$f" ]; then printf 'pod %s\n' "${f##*/}"; fi; done | head -n 1000
+  # Podman, for root
+  f=/var/lib/containers/storage/overlay-containers/containers.json
+  if [ -f "$f" ]; then tr '{' '\n' < "$f" | sed -n 's,^"id":"\([0-9a-f]\{64\}\)"\,"names":\["\([^"\\]*\)".*,podman \1 \2,p' | clean_lines; fi
+}
+clean_lines() { tr '\000-\011\013-\037\177' ' '; }
+
+# were the programs of installed packages changed? By the package manager's own check, which only reads. rpm writes into its own
+# folder even when it is only asked, except for the kind of database that SUSE has
+packages() {
+  if [ -d /var/lib/dpkg/info ]; then set -- dpkg --verify; else set -- rpm -Va --noscripts --nodeps --nomtime --nouser --nogroup --nomode; fi
+  { waits 900 "$@"; echo "status $?"; } | awk '
+    /^status / { if ($2 < 124) print "|ended"; next }
+    /^missing/ && / \/(usr\/)?s?bin\// { print "|" $0 }
+    /^..5/ && !/^.......... ? ?[cdg] / { print "|" $0 }'
+}
+
 journal() {
   journalctl --no-pager -q -o short-iso --since "$DAYS days ago" -t sshd -t sshd-session -t sshd-auth -t sudo -t su -t useradd -t adduser -t usermod -t userdel -t passwd -t chpasswd -t gpasswd -t groupadd
 }
@@ -339,7 +409,7 @@ main() {
     sed -n 's/^PRETTY_NAME=/release /p' /etc/os-release
     if [ ! -d /var/log/journal ]; then echo 'journal volatile'; fi
     if [ -z "$FIND" ]; then echo "find none${AGES:+ but ages}"; fi
-    if [ ! -e /var/log/auth.log ] && [ ! -e /var/log/secure ] && [ -e /var/log/messages ]; then echo 'logins messages'; fi
+    if [ ! -e /var/log/auth.log ] && [ ! -e /var/log/secure ] && [ -e /var/log/messages ]; then echo 'logins from-messages'; fi
   } | lines
   if [ "$(id -u)" = 0 ]; then finish read ''; else finish partial 'not started as root: other accounts and most of the logs cannot be read'; fi
 
@@ -354,6 +424,13 @@ main() {
   begin text live:sysmodules
   for m in /sys/module/*/initstate; do if [ -r "$m" ]; then printf '%s\n' "$m"; fi; done | sed 's,^/sys/module/,,; s,/initstate$,,' | lines
   finish read ''
+
+  if [ -f /run/utmp ]; then u=/run/utmp; else u=/var/run/utmp; fi
+  if [ -r "$u" ]; then begin "$CODE" live:utmp; through coded whole "$u"; finish read ''; fi
+  begin text live:sessions
+  if [ -d /run/systemd/sessions ]; then sessions | lines; finish read ''; else finish absent ''; fi
+  begin text live:containers
+  containers | lines; finish read ''
 
   begin text live:memory
   if [ "$MEMORY" = none ]; then finish skipped 'it was not asked for'
@@ -371,6 +448,11 @@ main() {
   names /var/log -maxdepth 1 \( -name 'auth.log*' -o -name 'secure*' -o -name 'wtmp*' -o -name 'btmp*' \) -mtime "-$((DAYS + 1))" | each_file
   if [ -z "$FIND" ]; then left=$(within /var/log flat | while IFS= read -r f; do case "${f##*/}" in auth.log*|secure*|wtmp*|btmp*) if older "$f"; then echo; fi ;; esac; done | wc -l)
   else left=$(find /var/log -maxdepth 1 \( -name 'auth.log*' -o -name 'secure*' -o -name 'wtmp*' -o -name 'btmp*' \) ! -mtime "-$((DAYS + 1))" | wc -l); fi
+  # where logins go to the messages log only (SUSE), its lines about them. Then the audit log's
+  if [ ! -e /var/log/auth.log ] && [ ! -e /var/log/secure ]; then names /var/log -maxdepth 1 -name 'messages*' -mtime "-$((DAYS + 1))" | picked auth; fi
+  if [ -d /var/log/audit ]; then
+    if [ -r /var/log/audit ]; then names /var/log/audit -maxdepth 1 -name 'audit.log*' -mtime "-$((DAYS + 1))" | picked audit; else begin text picked:/var/log/audit; finish denied 'it may not be read'; fi
+  fi
   begin text live:journal
   if command -v journalctl > /dev/null; then
     size=$(journal | wc -c)
@@ -397,6 +479,14 @@ main() {
   done | sort | lines
   finish read 'the root file system and the folders where files are usually written; other file systems were not searched'
   fi
+
+  # ---- only when it was asked for ----
+  begin text live:packages
+  if [ "$PACKAGES" = none ]; then finish skipped 'it was not asked for'
+  elif [ -d /var/lib/dpkg/info ]; then if command -v dpkg > /dev/null && [ -n "$WAIT" ]; then packages; finish read dpkg; else finish absent 'this host lacks dpkg or timeout'; fi
+  elif ! command -v rpm > /dev/null || [ -z "$WAIT" ]; then finish absent 'there is no dpkg and no rpm here'
+  elif [ -f /usr/lib/sysimage/rpm/Packages.db ] || [ -f /var/lib/rpm/Packages.db ]; then packages; finish read rpm
+  else finish absent 'the rpm of this system writes into its own folder when it is asked, and AFA writes nothing on a host'; fi
 
   # ---- the homes come last: an ordinary account can fill its own ----
   files_at_home | each_file home

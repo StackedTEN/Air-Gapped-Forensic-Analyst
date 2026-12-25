@@ -65,6 +65,7 @@ def main(lab: str, pictures: str) -> int:
             page.fill("#au-key", str(lab / "key"))
             page.fill("#au-sdays", "3")
             page.select_option("#au-smem", "code")
+            page.check("#au-spack")
             if len(linux) > 1:
                 page.check("#au-onward")
                 page.fill("#au-sscope", "\n".join(addresses))

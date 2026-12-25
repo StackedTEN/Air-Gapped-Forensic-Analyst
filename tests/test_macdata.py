@@ -158,9 +158,9 @@ class TestPermissions:
         ok = access(tmp_path, ("kTCCServiceSystemPolicyAllFiles", "com.apple.Terminal", 0, 2, 3), ("kTCCServiceScreenCapture", "com.example.meet", 0, 2, 2), ("kTCCServiceAccessibility", "/Users/Shared/.x/upd", 1, 0, 2), ("kTCCServiceSystemPolicyAllFiles", "/usr/libexec/sshd-keygen-wrapper", 1, 2, 3))
         h = mac(tmp_path, asked_for("permissions"), (f"file:{T}", "read", "", ok))
         assert h["leads"] == [] and "com.apple.Terminal may read every file" in str(h["live"]["facts"]) and h["live"]["permission_count"] == 4 and {p["answer"] for p in h["live"]["permissions"]} == {"allowed", "refused"}
-        bad = access(tmp_path, ("kTCCServiceAccessibility", "/Users/Shared/.x/upd", 1, 2, 2), ("kTCCServiceSystemPolicyAllFiles", APP, 1, 2, 3))
+        bad = access(tmp_path, ("kTCCServiceAccessibility", "/Users/Shared/.x/upd", 1, 2, 2), ("kTCCServiceMicrophone", "/Users/Shared/.x/upd", 1, 2, 2), ("kTCCServiceSystemPolicyAllFiles", APP, 1, 2, 3))
         h = mac(tmp_path, asked_for("permissions"), (f"file:{T}", "read", "", bad), *running(*ORDINARY, (400, 1, 501, APP, APP)), ("live:signatures", "read", "", f"program {APP}\nSignature=adhoc"), name="b.afa")
-        assert kinds(h) == ["permission"] * 2 and "may steer other programs, and it lies in a folder" in str(h["leads"]) and "a person agreed" in str(h["leads"])
+        assert kinds(h) == ["permission"] * 2 and "may use the microphone, steer other programs, and it lies in a folder" in str(h["leads"]).replace("steer other programs, use the microphone", "use the microphone, steer other programs") and "Accessibility" in str(h["leads"]) and "a person agreed" in str(h["leads"])
 
 
     def test_an_app_is_known_by_its_identifier(self, tmp_path):

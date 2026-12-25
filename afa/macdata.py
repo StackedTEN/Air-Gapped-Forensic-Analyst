@@ -228,11 +228,15 @@ def about_downloads(rows: list[dict], show, facts: list, leads: list, records: l
 
 
 def about_permissions(rows: list[dict], stranger, facts: list, leads: list, records: list) -> None:
-    """`stranger(client)` says why that program stands out, or ''. A client is a path, or the identifier of an app."""
+    """`stranger(client)` says why that program stands out, or ''. A client is a path, or the identifier of an app. One lead for each program: a real Mac has a dozen permissions for one."""
+    odd: dict[str, tuple[str, list]] = {}
     for x in rows:
         servers.add(records, x["ts"], f"{x['client']} was {x['answer']}: {x['may']}" + (f" ({x['because']})" if x["because"] else ""), x["source"])
         if x["answer"].startswith("allowed") and x["service"] in MAY and (why := stranger(x["client"])):
-            leads.append(item("permission", "", "lead", x["ts"], f"{x['client']} may {x['may']}, and it {why}", [f"{x['client']}: {x['service']}, {x['answer']}{', ' + x['because'] if x['because'] else ''} [{x['source']}]"], "Developers and support staff give their own tools such rights.", ["what the program is, and who agreed"]))
+            odd.setdefault(x["client"], (why, []))[1].append(x)
+    for client, (why, same) in odd.items():
+        leads.append(item("permission", "", "lead", min((x["ts"] for x in same if x["ts"]), default=""), f"{client} may {', '.join(dict.fromkeys(x['may'] for x in same))}, and it {why}", [f"{x['ts'] or 'no usable time'} {x['service']}, {x['answer']}{', ' + x['because'] if x['because'] else ''} [{x['source']}]" for x in same[:12]],
+                          "Developers and support staff give their own tools such rights.", ["what the program is, and who agreed"]))
     strong = [x for x in rows if x["answer"].startswith("allowed") and x["service"] in ("kTCCServiceSystemPolicyAllFiles", "kTCCServiceAccessibility", "kTCCServiceScreenCapture", "kTCCServiceListenEvent", "kTCCServicePostEvent")]
     if rows:
         facts.append(f"{len(rows)} permission(s) are on macOS's own lists." + (f" Strong ones: {'; '.join(dict.fromkeys(f'''{x['client']} may {x['may']}''' for x in strong[:30]))}." if strong else ""))

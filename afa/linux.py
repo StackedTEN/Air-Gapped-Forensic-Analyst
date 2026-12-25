@@ -42,7 +42,7 @@ from functools import lru_cache
 from ipaddress import IPv6Address
 from pathlib import Path
 
-from . import linuxaudit, linuxlive, macos, servers, timeutil
+from . import linuxaudit, linuxlive, macdata, macos, servers, timeutil
 from .esxi import _KNOWN as _WORDS, _ip, _safe
 from .findings import item
 from .vpn import _Clock, _year_for, _years, zone_of
@@ -105,11 +105,11 @@ _DOES = [(sign, re.compile(p), what) for sign, p, what in (
     ("keeps access", rf">\s{{0,3}}[\"']?{_BY_ITSELF}|\btee\s{{1,3}}(?:-a\s{{1,3}})?[\"']?{_BY_ITSELF}|\b(?:cp|mv|install|ln)\s[^;&|]{{1,300}}\s[\"']?{_BY_ITSELF}[^\s;&|]{{0,200}}\s{{0,3}}(?:$|[;&|])|\bsed\s{{1,3}}-i[^;&|]{{0,300}}{_BY_ITSELF}|"
                      r"\bchmod\b[^;&|]{0,40}\s(?:[ugoa]{0,4}\+[rwxt]{0,4}s[rwxt]{0,4}|0?[4-7][0-7]{3})\s|\buseradd\b[^;&|]{0,200}(?:\s-\w{0,4}o|\s-\w{0,4}u\s{0,3}0\b)|\b(?:usermod|gpasswd|adduser)\b[^;&|]{0,100}\b(?:sudo|wheel|docker|root)\b|"
                      r"\|\s{0,3}crontab\s{1,3}-|\bcrontab\s{1,3}(?:-u\s{1,3}\S{1,64}\s{1,3})?(?![-\s])[^\s;&|]|\bsysadminctl\b[^;&|]{0,200}\s-addUser\b|\bdscl\b[^;&|]{0,60}\s-(?:append|merge)\s{1,3}/Groups/admin\b|\bdseditgroup\b[^;&|]{0,200}\s-a\s[^;&|]{0,200}\sadmin\b|\bsystemsetup\b[^;&|]{0,40}\s-setremotelogin\s{1,3}on\b", "changes who can come back, or what runs by itself"),
-    ("start entry", rf"\blaunchctl\s{{1,3}}(?:load|bootstrap|submit)\b[^;&|\n]{{0,300}}?\s(?:{_ODD}|[\"']?(?!/System/)[^\s;&|\"']{{0,300}}/com\.apple\.[^/\s;&|]{{1,200}}\.plist\b)", "loads a start entry that calls itself Apple's, or one from a folder everyone can write to"),
+    ("start entry", rf"\blaunchctl\s{{1,3}}(?:load|bootstrap|submit)\b[^;&|\n]{{0,300}}?\s(?:{_ODD}|[\"']?(?!/System/)(?:[^\s;&|\"']{{0,300}}/)?com\.apple\.[^/\s;&|]{{1,200}}\.plist\b)", "loads a start entry that calls itself Apple's, or one from a folder everyone can write to"),
     ("check avoided", rf"\bxattr\s(?=[^;&|\n]{{0,40}}(?<=\s)-\w{{0,5}}(?:c|d\w{{0,5}}\s[^;&|\n]{{0,20}}com\.apple\.quarantine))[^;&|\n]{{0,300}}?\s{_ODD}|\bspctl\s[^;&|\n]{{0,60}}--add\b[^;&|\n]{{0,200}}?\s{_ODD}", "keeps macOS from checking a file in a folder everyone can write to"),
-    ("asks for a password", r"\bdisplay\s{1,3}dialog\b[^\n]{0,1500}\b(?:hidden\s{1,3}answer\b|[Pp]assword\b[^\n]{0,600}\bdefault\s{1,3}answer\b)|\bdscl\b[^;&|\n]{0,60}\s-?authonly\s", "asks for a password in a window of its own, or tries one out"),
-    ("prepares a program", rf"\bchmod\s{{1,3}}(?:[ugoa]{{0,4}}\+[rwst]{{0,4}}x|0?[0-7]?[1357][0-7]{{2}}(?=\s))[^;&|\n]{{0,200}}?[\s\"']/Users/Shared/|"
-                           rf"{_FETCH}(?=[^;&|\n]{{0,600}}\s[\"']?(?:https?://)?(?!10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d{{1,3}}(?:\.\d{{1,3}}){{3}}(?:[:/\s\"']|$))[^;&|\n]{{0,600}}?\s(?:-\w{{0,8}}[oOP]|--output|--output-document|--directory-prefix|>)[\s=]{{0,3}}{_ODD}",
+    ("asks for a password", r"\bdisplay\s{1,3}dialog\b[^\n]{0,1500}\b(?:hidden\s{1,3}answer\b|(?i:password)\b[^\n]{0,600}\bdefault\s{1,3}answer\b)|\bdscl\b[^;&|\n]{0,60}\s-?authonly(?:\s|$)", "asks for a password in a window of its own, or tries one out"),
+    ("prepares a program", rf"\bchmod\s{{1,3}}[ugoa]{{0,4}}\+x\s[^;&|\n]{{0,200}}?(?<=[\s\"'])/Users/Shared/|"
+                           rf"{_FETCH}(?=[^;&|\n]{{0,600}}\s[\"']?(?P<s>https?://)?(?!10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)\d{{1,3}}(?:\.\d{{1,3}}){{3}}(?(s)(?:[:/\s\"']|$)|(?::\d{{1,5}})?/))[^;&|\n]{{0,600}}?\s(?:-\w{{0,8}}[oOP]|--output|--output-document|--directory-prefix|>)[\s=]{{0,3}}(?:{_ODD}|[\"']?/(?:private/)?(?:var/)?tmp/?(?=[\s\"']|$))",
      "puts a file from a bare address, or a new program, into a folder everyone can write to"),
     ("moves data", r"\brclone\s{1,3}(?:copy|sync|move|config)\b|\bmega-?(?:put|login|cmd)\b|\bcurl\b[^;&|]{0,300}\s(?:-T|--upload-file|-F|--form)[\s=]|\b(?:scp|rsync|sftp)\b[^;&|]{0,400}\s(?!-)(?:[^\s@]{1,200}@)?[\w.-]{1,255}:(?!\s)", "copies files to or from another machine"),
     ("stops servers", r"\bvirsh\s{1,3}(?:destroy|undefine)\b|\bqm\s{1,3}stop\b|\bdocker\s{1,3}(?:rm|kill)\b[^;&|]{0,60}\$\(|\b(?:esxcli|vim-cmd)\b", "stops or removes virtual machines or containers, or steers an ESXi host"))]
@@ -564,10 +564,11 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                     yield kind, src, data
                 if only:
                     continue
-                if state == "link":
+                if state == "link" and not (mac and kind in ("downloads", "permissions")):
                     linked.append((src, data.decode("utf-8", "replace").strip()))
                 elif state != "read":
-                    notes.append(f"{src}: {_clean(detail) or state}.")
+                    what = {"downloads": f"{macdata.DOWNLOADS} in ", "permissions": f"{macdata.PERMISSIONS} in "}.get(kind, "") if mac else ""
+                    notes.append(f"{what}{src}: {_clean(detail) or state}.")
     broken = (tarfile.TarError, lzma.LZMAError, zipfile.BadZipFile, OSError, EOFError, zlib.error, RuntimeError, NotImplementedError)
     first: dict[str, bytes] = {}
     unread: set[str] = set()

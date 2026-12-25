@@ -113,7 +113,7 @@ def about_profiles(rows: list[dict], shift, facts: list, leads: list, records: l
 # ---- the two lists ----
 
 def _table(main: bytes, wal: bytes, table: str, columns: list[str], order: str) -> tuple[list[dict], int]:
-    """Rows of one table, the newest first, and how many there are. ValueError says why it cannot be read."""
+    """Rows of one table, the newest first, and how many there are. A row whose time is no number is left out: sorting by a long text would fill the memory. ValueError says why it cannot be read."""
     if main[:16] != b"SQLite format 3\0" or len(main) + len(wal) > MOST_BYTES * 2:
         raise ValueError("it is no such list, or not whole")
     end = time.monotonic() + SECONDS
@@ -137,10 +137,11 @@ def _table(main: bytes, wal: bytes, table: str, columns: list[str], order: str) 
             use = [c for c in columns if c in have]
             if order not in use:
                 raise ValueError(f"its table {table} has other columns than those that are read here")
+            # strftime stands in Apple's own table, as the usual value of a column
             may = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION}
-            db.set_authorizer(lambda what, a, b, base, source: sqlite3.SQLITE_OK if what in may and (what != sqlite3.SQLITE_FUNCTION or b in ("substr", "count")) or what == sqlite3.SQLITE_READ and a == table else sqlite3.SQLITE_DENY)
+            db.set_authorizer(lambda what, a, b, base, source: sqlite3.SQLITE_OK if what in may and (what != sqlite3.SQLITE_FUNCTION or b in ("substr", "count", "typeof", "strftime")) or what == sqlite3.SQLITE_READ and a == table else sqlite3.SQLITE_DENY)
             count = db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-            rows = db.execute(f"SELECT {', '.join(f'substr({c}, 1, {LONGEST})' if c != order else c for c in use)} FROM {table} ORDER BY {order} DESC LIMIT {MOST_ROWS}").fetchall()
+            rows = db.execute(f"SELECT {', '.join(f'substr({c}, 1, {LONGEST})' if c != order else c for c in use)} FROM {table} WHERE typeof({order}) IN ('integer', 'real') ORDER BY {order} DESC LIMIT {MOST_ROWS}").fetchall()
             return [dict(zip(use, r)) for r in rows], count
         except (sqlite3.Error, sqlite3.Warning, OverflowError, MemoryError, TypeError) as exc:
             raise ValueError("it is damaged or was made to stop its reader" if time.monotonic() <= end else "it took too long to read") from exc
@@ -172,10 +173,10 @@ def downloads(lists: dict[str, bytes], owner, epoch, notes: list[str]) -> list[d
         try:
             rows, count = _table(main, wal, "LSQuarantineEvent", ["LSQuarantineTimeStamp", "LSQuarantineAgentName", "LSQuarantineAgentBundleIdentifier", "LSQuarantineDataURLString", "LSQuarantineOriginURLString", "LSQuarantineSenderAddress"], "LSQuarantineTimeStamp")
         except ValueError as exc:
-            notes.append(f"{src}: {exc}. Nothing is said about what was downloaded there.")
+            notes.append(f"{DOWNLOADS} in {src}: {exc}. Nothing is said about what was downloaded there.")
             continue
         if count > len(rows):
-            notes.append(f"{src}: only the newest {len(rows):,} of {count:,} downloads were read.")
+            notes.append(f"{DOWNLOADS} in {src}: {len(rows):,} of {count:,} entries were read, the newest ones that have a time.")
         out += [{"ts": _time(r.get("LSQuarantineTimeStamp"), epoch, SINCE_2001), "user": owner(src), "by": _text(r.get("LSQuarantineAgentName")) or _text(r.get("LSQuarantineAgentBundleIdentifier")), "url": _text(r.get("LSQuarantineDataURLString")),
                  "page": _text(r.get("LSQuarantineOriginURLString")), "sender": _text(r.get("LSQuarantineSenderAddress")), "source": src} for r in rows]
     return sorted(out, key=lambda x: x["ts"], reverse=True)
@@ -188,10 +189,10 @@ def permissions(lists: dict[str, bytes], owner, epoch, notes: list[str]) -> list
         try:
             rows, count = _table(main, wal, "access", ["service", "client", "client_type", "auth_value", "auth_reason", "indirect_object_identifier", "last_modified"], "last_modified")
         except ValueError as exc:
-            notes.append(f"{src}: {exc}. Nothing is said about the permissions in it.")
+            notes.append(f"{PERMISSIONS} in {src}: {exc}. Nothing is said about the permissions in it.")
             continue
         if count > len(rows):
-            notes.append(f"{src}: only the newest {len(rows):,} of {count:,} permissions were read.")
+            notes.append(f"{PERMISSIONS} in {src}: {len(rows):,} of {count:,} entries were read, the newest ones that have a time.")
         number = lambda v: int(v) if isinstance(v, int) or isinstance(v, str) and re.fullmatch(r"[0-9]{1,4}", v) else -1         # noqa: E731
         for r in rows:
             to = _text(r.get("indirect_object_identifier"))
@@ -227,10 +228,10 @@ def about_downloads(rows: list[dict], show, facts: list, leads: list, records: l
 
 
 def about_permissions(rows: list[dict], stranger, facts: list, leads: list, records: list) -> None:
-    """`stranger(path)` says why a program at that path stands out, or ''."""
+    """`stranger(client)` says why that program stands out, or ''. A client is a path, or the identifier of an app."""
     for x in rows:
         servers.add(records, x["ts"], f"{x['client']} was {x['answer']}: {x['may']}" + (f" ({x['because']})" if x["because"] else ""), x["source"])
-        if x["answer"].startswith("allowed") and x["service"] in MAY and x["client"][:1] == "/" and (why := stranger(x["client"])):
+        if x["answer"].startswith("allowed") and x["service"] in MAY and (why := stranger(x["client"])):
             leads.append(item("permission", "", "lead", x["ts"], f"{x['client']} may {x['may']}, and it {why}", [f"{x['client']}: {x['service']}, {x['answer']}{', ' + x['because'] if x['because'] else ''} [{x['source']}]"], "Developers and support staff give their own tools such rights.", ["what the program is, and who agreed"]))
     strong = [x for x in rows if x["answer"].startswith("allowed") and x["service"] in ("kTCCServiceSystemPolicyAllFiles", "kTCCServiceAccessibility", "kTCCServiceScreenCapture", "kTCCServiceListenEvent", "kTCCServicePostEvent")]
     if rows:

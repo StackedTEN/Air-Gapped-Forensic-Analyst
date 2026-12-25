@@ -160,7 +160,7 @@ while (m{<(/?)(dict|array|key|string|true|false|date|integer|real|data)\b[^>]*?(
   $text = $t if $t eq "true" || $t eq "false";
   out($key, $text) if $d == 3 && $key =~ /^Profile(DisplayName|Identifier|InstallDate|Organization|RemovalDisallowed|Type|UUID|VerificationState)$/ || $d == 5 && $items && $key =~ /^Payload(DisplayName|Identifier|Type)$/;
   $key = ""
-} print "done\n"'
+} print "done\n" if m{</plist>}'
 profiles_of() { waits 60 profiles show -type configuration -all -output stdout-xml | perl -e "$PICK"; }
 
 # who signed a program, by the signature that lies in it, and whether that holds: anybody can write any name into a certificate

@@ -20,7 +20,7 @@ T = "/Library/Application Support/com.apple.TCC/TCC.db"
 EVENTS = """CREATE TABLE LSQuarantineEvent (LSQuarantineEventIdentifier TEXT PRIMARY KEY NOT NULL, LSQuarantineTimeStamp REAL, LSQuarantineAgentBundleIdentifier TEXT, LSQuarantineAgentName TEXT, LSQuarantineDataURLString TEXT,
   LSQuarantineSenderName TEXT, LSQuarantineSenderAddress TEXT, LSQuarantineTypeNumber INTEGER, LSQuarantineOriginTitle TEXT, LSQuarantineOriginURLString TEXT, LSQuarantineOriginAlias BLOB)"""
 ACCESS = """CREATE TABLE access (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, auth_value INTEGER NOT NULL, auth_reason INTEGER NOT NULL, auth_version INTEGER NOT NULL, csreq BLOB, policy_id INTEGER,
-  indirect_object_identifier_type INTEGER, indirect_object_identifier TEXT NOT NULL DEFAULT 'UNUSED', indirect_object_code_identity BLOB, flags INTEGER, last_modified INTEGER NOT NULL DEFAULT 0)"""
+  indirect_object_identifier_type INTEGER, indirect_object_identifier TEXT NOT NULL DEFAULT 'UNUSED', indirect_object_code_identity BLOB, flags INTEGER, last_modified INTEGER NOT NULL DEFAULT (CAST(strftime('%s','now') AS INTEGER)))"""
 
 
 def made(tmp_path, *lines, rows=(), into="", wal=False):
@@ -120,6 +120,12 @@ class TestDownloads:
         assert "no account has one" in str(mac(tmp_path, asked_for("downloads"))["notes"])
         assert "macOS keeps it from everybody without full disk access" in str(mac(tmp_path, asked_for("permissions"), name="b.afa")["notes"])
 
+    def test_a_list_that_cannot_be_used_never_reads_as_an_empty_one(self, tmp_path):
+        """The page shows the first note that begins with the list's name, and says that the list is empty only when there is none."""
+        for n, given in enumerate(((f"file:{Q}", "read", "", b"hello"), (f"file:{Q}", "denied", "it is a second name of another file, so it was not read", ""), (f"file:{Q}", "link", "a link, not followed", "/tmp/x"))):
+            notes = mac(tmp_path, asked_for("downloads"), given, name=f"{n}.afa")["notes"]
+            assert any(x.startswith("The list of downloads") for x in notes) and not any("no account has one" in x for x in notes), notes
+
     def test_a_hostile_list(self, tmp_path):
         """An account on the Mac can write its own list. None of these may hang the reader, run anything, or look like an empty list."""
         slow = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x AS LSQuarantineTimeStamp, 'a' AS LSQuarantineAgentName FROM c"
@@ -140,10 +146,11 @@ class TestDownloads:
     def test_a_long_list_and_odd_values(self, tmp_path):
         many, _ = events(tmp_path, *((f"https://example.test/{n}", "") for n in range(macdata.MOST_ROWS + 5)))
         rows = macdata.downloads({Q: many}, lambda s: "ann", linux._epoch, notes := [])
-        assert len(rows) == macdata.MOST_ROWS and "only the newest 5,000 of 5,005" in notes[0]
-        odd = made(tmp_path, EVENTS, rows=[("1", v, u) for v, u in ((1e300, "x"),)] + [("2", "text", "\x1b[2J" + "x" * 9000), ("3", None, b"\xff\xfe")], into="INSERT INTO LSQuarantineEvent (LSQuarantineEventIdentifier, LSQuarantineTimeStamp, LSQuarantineDataURLString) VALUES (?,?,?)")[0]
-        rows = macdata.downloads({Q: odd}, lambda s: "ann", linux._epoch, [])
-        assert len(rows) == 3 and not any(r["ts"] for r in rows) and all(len(r["url"]) <= macdata.LONGEST and "\x1b" not in r["url"] for r in rows)
+        assert len(rows) == macdata.MOST_ROWS and "5,000 of 5,005 entries were read" in notes[0]
+        odd = made(tmp_path, EVENTS, rows=[("1", v, u) for v, u in ((1e300, "x"),)] + [("2", 799_372_800, "\x1b[2J" + "x" * 9000), ("3", None, b"\xff\xfe"), ("4", "t" * 1000, "y")], into="INSERT INTO LSQuarantineEvent (LSQuarantineEventIdentifier, LSQuarantineTimeStamp, LSQuarantineDataURLString) VALUES (?,?,?)")[0]
+        rows = macdata.downloads({Q: odd}, lambda s: "ann", linux._epoch, notes := [])
+        assert sorted((r["ts"], r["url"]) for r in rows) == [("", "x"), ("2026-05-02T00:00:00Z", "?[2J" + "x" * 1996)]
+        assert "2 of 4 entries were read" in notes[0]
 
 
 class TestPermissions:
@@ -154,6 +161,14 @@ class TestPermissions:
         bad = access(tmp_path, ("kTCCServiceAccessibility", "/Users/Shared/.x/upd", 1, 2, 2), ("kTCCServiceSystemPolicyAllFiles", APP, 1, 2, 3))
         h = mac(tmp_path, asked_for("permissions"), (f"file:{T}", "read", "", bad), *running(*ORDINARY, (400, 1, 501, APP, APP)), ("live:signatures", "read", "", f"program {APP}\nSignature=adhoc"), name="b.afa")
         assert kinds(h) == ["permission"] * 2 and "may steer other programs, and it lies in a folder" in str(h["leads"]) and "a person agreed" in str(h["leads"])
+
+
+    def test_an_app_is_known_by_its_identifier(self, tmp_path):
+        given = access(tmp_path, ("kTCCServiceSystemPolicyAllFiles", "com.free.tool", 0, 2, 2), ("kTCCServiceSystemPolicyAllFiles", "com.not.running", 0, 2, 2))
+        for n, (how, want) in enumerate((("Signature=adhoc", ["permission"]), (DEVELOPER, []))):
+            h = mac(tmp_path, asked_for("permissions"), (f"file:{T}", "read", "", given), *running(*ORDINARY, (400, 1, 501, APP, APP)), ("live:signatures", "read", "", f"program {APP}\nIdentifier=com.free.tool\n{how}"), name=f"{n}.afa")
+            assert kinds(h) == want
+        assert "is signed by nobody" not in str(h["leads"])
 
 
 class TestAsking:

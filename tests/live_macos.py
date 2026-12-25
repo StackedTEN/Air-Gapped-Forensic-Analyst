@@ -60,7 +60,7 @@ def drive() -> None:
         file = kit / usbkit.START_MAC
         print(sh(f"ls -lO '{kit}'; xattr -l '{file}'"))
         r = subprocess.run([str(file)], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "AFA_NO_PAUSE": "1"}, timeout=300)
-        check("an excluded Mac is left alone", r.returncode == 3 and f"{me.lower()} is meant by {me}" in r.stdout, (r.returncode, r.stdout, r.stderr))
+        check("an excluded Mac is left alone", r.returncode == 3 and f" is meant by {me}." in r.stdout, (r.returncode, r.stdout, r.stderr))
         subprocess.run(["open", str(file)], check=True)
         time.sleep(25)
         check("also when its file is opened, and nothing was read", not (kit / "collections").exists())
@@ -162,6 +162,7 @@ def main() -> int:
         check("which was marked as downloaded, and from where", "downloaded with Safari at 20" in kinds.get("odd place", "") and "from https://example.test/" in kinds.get("odd place", "") and "key=1" not in str(h["leads"]), kinds.get("odd place"))
         check("the profiles came in a form that is read", not any("configuration profiles" in n for n in h["notes"]), [n for n in h["notes"] if "profiles" in n])
         print("   lists:", h["live"]["download_count"], h["live"]["permission_count"], h["live"]["permissions"][:3], [n for n in h["notes"] if n.startswith("The list of") or "TCC" in n or "Quarantine" in n])
+        check("no list was in a form that is not read", not any(n.startswith("The list of") and " in /" in n and "Nothing is said" in n for n in h["notes"]), [n for n in h["notes"] if n.startswith("The list of")])
         check("the list of permissions was read, or it is said why not", h["live"]["permission_count"] or any("TCC" in n or "full disk access" in n for n in h["notes"]), h["notes"])
         check("a program whose file is gone", "/Users/Shared/.afa-check/gone" in kinds.get("program removed", ""), kinds)
         check("a start entry that calls itself Apple's", any("calls itself Apple's" in x["statement"] and "afa-check" in x["statement"] for x in h["leads"]), kinds)

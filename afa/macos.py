@@ -37,7 +37,7 @@ UNIFIED = "the unified log"
 SESSIONS = "the list of sessions (last)"
 DIRECTORY = "the directory of this Mac (dscl)"
 LIMITS = ["What a program in the kernel, or one with root's rights, hides from Apple's own tools cannot be seen on the running Mac.",
-          "Not read on a Mac: the memory of programs, which Apple protects, the list of downloads, privacy permissions, mail, messages and browsers."]
+          "Not read on a Mac: the memory of programs, which Apple protects, mail, messages and browsers."]
 _MONTHS = {m: i for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(), 1)}
 _DAYS = {d: i for i, d in enumerate("Mon Tue Wed Thu Fri Sat Sun".split())}
 _PS = re.compile(r"\s{0,12}(\d{1,10})\s{1,12}(\d{1,10})\s{1,12}(-?\d{1,10})\s{1,12}([A-Z][a-z]{2})\s{1,3}([A-Z][a-z]{2})\s{1,3}(\d{1,2})\s(\d\d):(\d\d):(\d\d)\s(\d{4})\s{0,8}(.*)$", re.S)
@@ -188,7 +188,7 @@ def _signatures(text: str) -> dict[str, dict]:
         by = f["Authority"][0] if len(f["Authority"]) == 3 else ""
         how = ("gone" if "gone" in f else "nobody" if "code object is not signed" in f else "itself" if "adhoc" in f["Signature"] else "apple" if "holds apple" in f else "developer" if "holds developer" in f and by
                else "broken" if "holds no" in f and (f["Authority"] or f["Identifier"]) else "unchecked")
-        out[b["id"]] = {"by": by, "how": how, "mark": {k: f[k] for k in ("mark", "from") if f[k]}}
+        out[b["id"]] = {"by": by, "how": how, "id": f["Identifier"][0] if f["Identifier"] else "", "mark": {k: f[k] for k in ("mark", "from") if f[k]}}
     return out
 
 
@@ -289,11 +289,21 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
     wanted, lists = _rows(text.get("also", "")), lists or {}
     was = {k: getattr(macdata, k)(lists.get(k) or {}, owner, lambda n: back(_epoch(n)), notes) for k in ("downloads", "permissions")}
     macdata.about_downloads(was["downloads"], show, facts, leads, records, points)
-    macdata.about_permissions(was["permissions"], lambda path: "lies in a folder where that is unusual" if odd(path) else f"is {_by(path)}" if signed.get(path, {}).get("how") in ("itself", "nobody", "broken") else "", facts, leads, records)
+    called = defaultdict(list)
+    for path, s in signed.items():
+        called[s["id"]].append(path)
+
+    def stranger(client):
+        """macOS names an app by its identifier. The program behind it is known when it runs or starts by itself."""
+        for path in [client] if client[:1] == "/" else called.get(client, []) if client else []:
+            if odd(path) or signed.get(path, {}).get("how") in ("itself", "nobody", "broken"):
+                return ("" if path == client else f"is {_plain(path, 300)}, which ") + ("lies in a folder where that is unusual" if odd(path) else f"is {_by(path)}")
+        return ""
+    macdata.about_permissions(was["permissions"], stranger, facts, leads, records)
     for k, w in (("downloads", macdata.DOWNLOADS), ("permissions", macdata.PERMISSIONS)):
         if k not in wanted:
             notes.append(f"{w} was not asked for, so nothing is said about it.")
-        elif not lists.get(k):
+        elif not lists.get(k) and not any(n.startswith(f"{w} in ") for n in r["notes"]):
             notes.append(f"{w} was asked for and did not come. macOS keeps it from everybody without full disk access, or there is none." if k == "permissions" else f"{w} was asked for, and no account has one.")
 
     # ---- connections ----

@@ -110,7 +110,7 @@ class TestOnThisMachine:
                                                           ("tmpfs", "tmpfs", "", "memory"), ("overlay", "overlay", "", "own")])
     def test_what_kind_of_place(self, shell, device, kind, disk, want):
         """`df` and the list under /sys are stand-ins. The folder's path holds a space, as desktops make it."""
-        made = CODE[CODE.index("kind_of() {"):CODE.index("\ncapture() {")].replace("/proc/mounts", '"$T/mounts"')
+        made = CODE[CODE.index("kind_of() {"):CODE.index("\ncapture() {")].replace("/proc/mounts", '"$T/mounts"').replace("/proc/swaps", "/dev/null")
         code = f'''T=$(mktemp -d); printf '%s\\n' '{device} /media/me/My\\040Disk {kind} rw 0 0' '/dev/sda1 / ext4 rw 0 0' > "$T/mounts"
 df() {{ printf 'x\\n%s 16000 8000 8000 1%% /media/me/My Disk\\n' '{device}'; }}
 {made}

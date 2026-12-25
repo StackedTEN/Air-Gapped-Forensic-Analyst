@@ -1238,6 +1238,8 @@ class CaseOfflinePlanner:
             elif c.name in ("case_esxi", "case_linux", "case_vcenter"):
                 from . import esxi, linux, vcenter
                 said = {"case_esxi": esxi, "case_linux": linux, "case_vcenter": vcenter}[c.name].lines
+                if ways := (r.get("steps") or {}).get("items"):
+                    parts.append("Logins between the hosts of this case: " + " ".join(f"{x['text']} [{'; '.join(x['evidence'])}]" for x in ways[:20]) + f" {r['steps']['note']}")
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]

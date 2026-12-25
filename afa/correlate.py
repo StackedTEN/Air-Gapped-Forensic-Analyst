@@ -1016,7 +1016,11 @@ def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = N
     if linux:
         from . import linux as lx
         mine, rows = servers.take(linux, "linux", taken)
-        campaign["linux"] = lx.summary(lx.relate(mine, campaign, vpn))
+        from .bothends import between
+        steps = between(mine, [{"host": h["host"], "ips": h["ips"], "ev": h["_ev"]} for h in hosts])
+        for h in mine:
+            h.pop("trips", None)
+        campaign["linux"] = lx.summary(lx.relate(mine, campaign, vpn), steps)
         looks |= rows
     if vcenter:
         from copy import deepcopy

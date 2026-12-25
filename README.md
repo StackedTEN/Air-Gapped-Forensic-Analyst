@@ -714,6 +714,7 @@ afa/overssh.py    runs our scripts on a Linux or ESXi host over SSH, with your o
 afa/esxilive.py   what our own ESXi script brings: the host's lists, and its logs
 afa/linuxlive.py  what our own Linux script brings: its stream, and the running host in it
 afa/linuxmem.py   the memory checks for Linux: code without a file, and code that differs from its file
+afa/bothends.py   logins with a Linux server at one end, held against what the other end recorded
 afa/linuxaudit.py the Linux audit log: logins, programs that ran, and watching switched off
 afa/linuxhost.py  who is logged in, containers by name, and changed programs of packages
 afa/stacking.py   frequency stacking: what only one or two hosts of a role have
@@ -785,13 +786,14 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Next, in this order:
 
-- **v3.4, the rest for Linux:** a login that both ends recorded, and a memory image by your own tool.
+- **v3.4, the rest for Linux:** a memory image by your own tool, and pages of its own for each server.
 - **v3.5, vCenter** through its own interface, and **v3.6, macOS**.
 
 Built for v3.4 and v3.5, Linux and ESXi servers:
 
 - **A page that collects them over SSH** and goes on by itself to the Linux servers they lead to. Also as fields of Investigate, so that Windows, Linux and ESXi machines are one investigation.
 - **The memory checks for Linux**, off unless you ask: code that runs without a file, and code that was changed after it was loaded.
+- **Logins that both ends recorded.** A login to a Linux server from a host of the case is held against what that host recorded: both ends, only named there, or one end. The same for logons on Windows that came from a Linux server. They stand beside the attack path.
 - **The way from a Windows machine to a Linux server** is read from its SSH commands and connections, and those servers are named under **Hosts to collect**.
 - **A Linux server's clock** is measured when AFA collects it over SSH, and its times are corrected.
 - **More of a Linux server:** the audit log, the messages log, who is logged in, containers by name, and changed programs of packages.

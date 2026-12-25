@@ -945,6 +945,7 @@ def assess(r: dict) -> dict:
                                "Someone who mistypes, or a program with an old password, leaves the same trace." + ("" if other else " In the audit log, so does an ordinary login with several keys."), ["whether the user knows this login", "who holds that address"]))
     users = {e["user"] for s in (*_TELLING, "moves data") if s in by for e in by[s][1] if not e.get("refused")} | {u for u, _ in guessed}
     went = r.pop("went") + [{"user": e["user"], "ts": e["ts"], "text": e["text"], "source": e["source"]} for e in commands if not e["how"].startswith("typed") and not e.get("audit")]
+    r["trips"] = [{"to": to, "ts": x["ts"], "user": x["user"], "source": x["source"]} for x in went[:MAX_TYPED] for to in servers.reaches(x["text"])]
     r["onward"], r["addresses"] = servers.onward(went, r["logins"], users, r["live"]), servers.own_addresses(r["live"])
     order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "runs from memory", "lists disagree", "runs as its owner", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login", "missing in a log"])}
     order |= {"container with the host's rights": 8.5, "changed program of a package": 2.4, "program loaded by hand": 2.5, "changed code": 2.6, "breakpoint in code": 2.7, "library from memory": 2.8, "hidden behind an ended thread": 2.9, "code without a file": 9, "library from an odd place": 9, "code that can be written": 9.5, "library removed": 21}
@@ -967,8 +968,8 @@ def relate(hosts: list[dict], campaign: dict, vpn: dict | None = None) -> list[d
     return hosts
 
 
-def summary(hosts: list[dict]) -> dict:
-    return {"count": sum(len(h["leads"]) for h in hosts), "hosts": hosts, "limits": [*([f"The clock of {', '.join(lost[:10])}{' and others' if len(lost) > 10 else ''} was not measured, so these times can be off by the clock error."] if (lost := [h["host"] for h in hosts if not h["clock"]["measured"]]) else []), *LIMITS]}
+def summary(hosts: list[dict], steps: dict | None = None) -> dict:
+    return {"steps": steps or {"items": [], "count": 0, "note": ""}, "count": sum(len(h["leads"]) for h in hosts), "hosts": hosts, "limits": [*([f"The clock of {', '.join(lost[:10])}{' and others' if len(lost) > 10 else ''} was not measured, so these times can be off by the clock error."] if (lost := [h["host"] for h in hosts if not h["clock"]["measured"]]) else []), *LIMITS]}
 
 
 def lines(h: dict) -> list[str]:

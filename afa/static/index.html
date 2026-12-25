@@ -1612,7 +1612,8 @@ function hostLogs(v,title,none,from){
         ${cmds?`<table><thead><tr><th>Time</th><th>User</th><th>Command (${esc((h.commands||[]).length)} of ${esc(h.command_count)})</th><th>What it does</th><th>Source</th></tr></thead><tbody>${cmds}</tbody></table>`:""}
         ${(h.changes||[]).length||(h.keys||[]).length?`<table><thead><tr><th>Account changes and keys</th><th></th><th>Source</th></tr></thead><tbody>${(h.changes||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.text)}</td><td>${esc(c.source)}</td></tr>`).join("")}${(h.keys||[]).map(c=>`<tr><td>key</td><td>${esc(c.key)} opens ${esc(c.user||"an account not named")}</td><td>${esc(c.source)}</td></tr>`).join("")}</tbody></table>`:""}
         <p class="subnote" style="margin-top:14px">${esc(Object.entries(h.reach||{}).map(([k,x])=>`${title==="ESXi hosts"?k+".log":k} ${x[0]} to ${x[1]}`).join("; "))}. ${esc((h.notes||[]).join(" "))}</p>`;}).join("");
-    return `<header class="vhead"><h1>${title}, ${from}</h1></header>${more}${hosts}<p class="subnote" style="margin-top:14px">${esc((v.limits||[]).join(" "))}</p>`;
+    const steps=(v.steps||{}).items||[], ways=steps.length?`<h2 class="sec">Logins between the hosts of this case</h2><p class="subnote">${esc(v.steps.note)}</p>${steps.map(x=>`<div class="find"><div class="ft"><span class="tag ${x.state==="both ends"?"ext":"susp"}">${esc(x.state)}</span> ${esc(x.from)} \u2192 ${esc(x.to)}</div><div class="fr">${esc(x.text)}</div>${x.evidence.map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")}`:"";
+    return `<header class="vhead"><h1>${title}, ${from}</h1></header>${more}${ways}${hosts}<p class="subnote" style="margin-top:14px">${esc((v.limits||[]).join(" "))}</p>`;
   }
 
 const RENDER={
@@ -1819,7 +1820,8 @@ const RENDER={
         <div>${(s.techniques||[]).map(t=>`<span class="chip">${esc(t)}</span>`).join("")}</div>
       </div></div>`;
     }).join("");
-    return `<header class="vhead"><h1>Attack path</h1><p>walked forward in time from the entry host</p></header>${rows}`;
+    const ways=(((CAMP.linux||{}).steps||{}).items||[]).length;
+    return `<header class="vhead"><h1>Attack path</h1><p>walked forward in time from the entry host</p></header>${rows}${ways?`<p class="subnote">${plural(ways,"login")} between these hosts and Linux servers stand beside the path. <button class="linkbtn" onclick="show('c_linux')">See them</button></p>`:""}`;
   },
   c_hunt(){ return `<header class="vhead"><h1>Hunt without intel</h1><p>what stands out by its timing, its numbers or its command</p></header><div class="acts" style="margin:0 0 16px">${hostPick("hunt-host","Only this host")}</div><div id="hunt">Comparing the hosts\u2026</div>`; },
   c_targets(){ return `<header class="vhead"><h1>Hosts to collect</h1><p>machines the records name that have no package</p></header><div id="targets-own"></div><div id="targets">Reading the records\u2026</div>`; },

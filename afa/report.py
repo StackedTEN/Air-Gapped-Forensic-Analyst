@@ -638,6 +638,10 @@ def _esxi_html(v: dict | None, title: str = "ESXi hosts") -> str:
         out += (f'<p><b>{esc(head)}</b></p><ul class="corr">' + "".join(f"<li>{esc(x)}</li>" for x in rest) + "</ul>"
                 + (f'<details><summary>Commands that change or list something</summary><ul class="corr">{acts}</ul></details>' if acts else "")
                 + '<ul class="corr">' + "".join(f'<li>{esc(f["name"])}: {f["used"]:,} of {f["lines"]:,} lines used <span class="cprov">SHA-256 {esc(f["sha256"])}</span></li>' for f in h["files"]) + "</ul>")
+    steps = v.get("steps") or {"items": []}
+    ways = "".join(f'<li>{esc(x["text"])}<span class="cprov">{esc("; ".join(x["evidence"]))}</span></li>' for x in steps["items"][:60])
+    if ways:
+        out = f'<p><b>Logins between the hosts of this case</b></p><ul class="corr">{ways}</ul><p class="sub">{esc(steps["note"])}</p>' + out
     return f'<h2>{title}</h2><p class="sub">{esc(" ".join(v["limits"]))}</p>{out}'
 
 

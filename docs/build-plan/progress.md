@@ -13,7 +13,7 @@ Newest entry first.
 - **What stands out:** programs from odd folders, programs whose file is gone, start entries that call themselves Apple's, programs that no developer signed, hidden accounts, protection that is switched off, and the commands and logins known from Linux.
 - **Two pages for the customer's staff**, on Macs and on storage systems, and two more questions for the first call.
 - **Two fresh reviews found 25 points, all fixed or stated.** Three mattered most: a file above 786 KB would have made the whole collection unusable, one account could have filled it, and a certificate with Apple's name written into it would have passed for Apple's.
-- **Tests:** 3118, with PowerShell and Chromium. GitHub's Macs (macOS 15 and 26) run the script on every change, clean and with harmless things planted, and start a run from the page with a Mac as the workstation.
+- **Tests:** 3117, with PowerShell and Chromium. GitHub's Macs (macOS 15 and 26) run the script on every change, clean and with harmless things planted, and start a run from the page with a Mac as the workstation.
 
 Known limits:
 

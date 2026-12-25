@@ -760,6 +760,23 @@ def collect_esxi(host: str = typer.Argument(..., help="the host, with the accoun
     _over_ssh("esxi", host, out, 30, port, identity, False)
 
 
+@app.command("collect-vcenter")
+def collect_vcenter(server: str = typer.Argument(..., help="the vCenter Server, with an account if you like: reader@vsphere.local@vc-01"),
+                    out: Path = typer.Option(..., "--out", help="the file to write, ending in .json"),
+                    days: int = typer.Option(30, "--days", help="how many days of events")):
+    """Collect one vCenter Server through its own interface: events with sign-ins, who has which role, the ESXi hosts and the virtual machines. An account that may only read is enough. The password is asked for here in the terminal and goes to that server only. The certificate is shown and asked about the first time. An engagement's list of machines that must not be touched is not read here: check it yourself."""
+    from .vcapi import Refused, collect
+    try:
+        got = collect(server, out, days, say=lambda t: typer.echo(t.replace("\r\n", "\n"), nl=False))
+    except (Refused, OSError) as exc:
+        typer.secho(f"  {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1) from None
+    typer.echo(f"\n  {got['file']}\n  SHA-256 {got['sha256']}")
+    for x in got["trouble"]:
+        typer.secho(f"  {x}", fg=typer.colors.YELLOW)
+    typer.echo(f"  Read it: python -m afa.cli vcenter {got['file']}")
+
+
 def _over_ssh(system: str, host: str, out: Path, days: int, port: int, identity: str, sudo: bool, memory: str = "", packages: bool = False) -> None:
     from .overssh import Refused, collect
     try:

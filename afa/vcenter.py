@@ -13,6 +13,9 @@ Two files are read, from copies the operator gives:
                      https://developer.broadcom.com/xapis/virtual-infrastructure-json-api/latest/data-structures/Event/
                      event types and their texts: https://www.virten.net/vmware/vcenter-events/
 
+  AFA's own file     what afa/vcapi.py brought through vCenter's interface: the events in the form of an export, and beside them who has
+                     which role, the ESXi hosts, the virtual machines, and how far vCenter's clock was off
+
 An event is known by its type only, never by its text, which vCenter translates. Everything here is a lead:
 an administrator stops servers, opens SSH and gives rights on any patch night. A login never becomes a pivot.
 A time without a zone is shown as written and compared with nothing. Rejected logins keep no user name, because
@@ -126,6 +129,43 @@ def _export(rows, name: str, label: str):
         yield _row(f"{name} {label} {n}", got["ts"], got["type"], got["user"], got["ip"], got["text"], got["vm"], got["host"], got["agent"], how=HOW["export"]) if got["type"] and got["ts"] else None
 
 
+def _own(d: dict, name: str) -> tuple[list[str], list[str], int]:
+    """(facts, notes, seconds that its clock was ahead) of a file that afa/vcapi.py made. Each part may be missing or damaged."""
+    def rows(k):
+        v = d.get(k)
+        return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+    def some(names, most=20):
+        names = sorted({_clean(n, 100) for n in names if n})
+        return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+    clock = d.get("clock") if isinstance(d.get("clock"), dict) else {}
+    whole = all(type(clock.get(k)) is int for k in ("offset", "tolerance"))
+    ahead = clock["offset"] if whole and abs(clock["offset"]) > clock["tolerance"] and abs(clock["offset"]) < 10**9 else 0
+    about = d.get("about") if isinstance(d.get("about"), dict) else {}
+    facts, notes = [f"{_clean(about.get('fullName'), 200) or 'vCenter Server'}, read by AFA at {_clean(d.get('collected_at'), 40) or 'a time not recorded'} as {_clean(d.get('account'), 200) or 'an account not named'}. That sign-in is in the events too."], []
+    if admins := [p for p in rows("permissions") if str(p.get("role_id")) == "-1"]:
+        facts.append(f"The role of an administrator: {some(str(p.get('principal') or '') + (' (a group)' if p.get('group') is True else '') for p in admins)}. Check that each of them should have it.")
+    if hosts := rows("hosts"):
+        facts.append(f"{len(hosts)} ESXi host(s): " + some(f"{h.get('name') or h.get('id')}{', ' + str(h['runtime.connectionState']) if h.get('runtime.connectionState') not in ('connected', None, '') else ''}{', started ' + _shifted(h['runtime.bootTime'], ahead) if h.get('runtime.bootTime') else ''}" for h in hosts) + ".")
+    if machines := rows("machines"):
+        off = [m.get("name") for m in machines if m.get("runtime.powerState") == "poweredOff"]
+        facts.append(f"{len(machines)} virtual machine(s), {len(off)} of them switched off" + (f": {some(off)}" if off else "") + ".")
+    for x in rows("not_read"):
+        notes.append(f"{name}: {_clean(x.get('what'), 40)} could not be read ({_clean(x.get('why'))}). Nothing is said about that.")
+    if d.get("cut"):
+        notes.append(f"{name} holds the newest {_clean(d['cut'], 12)} events. Older ones of the days that were asked for were not read.")
+    if d.get("stopped") is True:
+        notes.append(f"{name}: the collection was stopped before its end.")
+    notes.append(f"vCenter's clock was {abs(ahead):,} second(s) {'ahead of' if ahead > 0 else 'behind'} the computer that collected it. All its times here are corrected by that." if ahead else
+                 f"vCenter's clock agreed with the computer that collected it, to within {clock['tolerance']} seconds." if whole else f"{name}: vCenter's clock could not be measured.")
+    return facts, notes, ahead
+
+
+def _shifted(v, ahead: int) -> str:
+    ts = _time(v)[0]
+    return timeutil.shift(ts, -ahead) if ts else "at a time not recorded"
+
+
 def read(path: Path) -> dict:
     """One file: {"rows", "file", "kind", "notes"}; rows only of the types AFA knows. ValueError when it is none of the two."""
     name = _clean(path.name, 200) or "a file without a name"
@@ -139,6 +179,7 @@ def read(path: Path) -> dict:
     skip = head[0].startswith("#TYPE")
     columns = {c.strip(' "\r\n').lower() for c in head[1 if skip and len(head) > 1 else 0].split(",")}
     rows, lines, unread, undated, span, notes = [], 0, 0, 0, ["", ""], []
+    facts, ahead, measured = [], 0, False
     with path.open(encoding=code, errors="replace", newline="") as f:
         listed = head[0].lstrip()[:1] in ("[", "{") or bool({"type", "eventtypeid"} & columns)       # first: an event's text can look like a line of the log
         if not listed and any(_SSO.fullmatch(x) for x in head):
@@ -151,6 +192,10 @@ def read(path: Path) -> dict:
                 data = json.load(f)
             except (ValueError, RecursionError) as exc:
                 raise ValueError(f"{name} could not be read as JSON: {type(exc).__name__}") from exc
+            if isinstance(data, dict) and str(data.get("afa") or "").startswith("afa vcenter "):
+                facts, said, ahead = _own(data, name)
+                notes += said
+                measured = isinstance(data.get("clock"), dict)
             found = _export(data if isinstance(data, list) else data["value"] if isinstance(data, dict) and isinstance(data.get("value"), list) else [data], name, "event")
         elif {"type", "eventtypeid"} & columns:
             kind = "export"
@@ -166,6 +211,8 @@ def read(path: Path) -> dict:
                 if not r:
                     unread += 1
                     continue
+                if ahead and r["ts"]:
+                    r["ts"] = timeutil.shift(r["ts"], -ahead)
                 if t := r["ts"]:
                     span = [t if not span[0] or timeutil.key(t) < timeutil.key(span[0]) else span[0], t if not span[1] or timeutil.key(t) > timeutil.key(span[1]) else span[1]]
                 else:
@@ -184,7 +231,7 @@ def read(path: Path) -> dict:
         notes.append(f"{name}: {undated:,} entries give no usable time with a zone. They are shown as written and compared with nothing.")
     if not lines:
         notes.append(f"{name} holds no entry.")
-    return {"rows": rows, "kind": kind, "known": lines - unread, "span": span, "file": {"name": name, "sha256": h.hexdigest().upper(), "lines": lines, "used": len(rows)}, "notes": notes}
+    return {"rows": rows, "kind": kind, "known": lines - unread, "span": span, "file": {"name": name, "sha256": h.hexdigest().upper(), "lines": lines, "used": len(rows)}, "notes": notes, "facts": facts, "measured": measured}
 
 
 def _cite(e: dict) -> str:
@@ -257,7 +304,7 @@ def load(paths) -> list[dict]:
         units.append(("vCenter", single))
     out = []
     for name, files in units:
-        rows, used, notes, kinds, spans, lost, had = [], [], [], {}, [], False, set()
+        rows, used, notes, kinds, spans, lost, had, facts, measured = [], [], [], {}, [], False, set(), [], []
         for f in files:
             try:
                 r = read(f)
@@ -278,10 +325,12 @@ def load(paths) -> list[dict]:
             kinds[r["kind"]] = kinds.get(r["kind"], 0) + r["known"]
             spans += [t for t in r["span"] if t]
             notes += r["notes"]
+            facts += r["facts"]
+            measured.append(r["measured"])
         if not used:
             notes.append("No file of this vCenter Server could be read, so nothing is known about it. That is not a clean result.")
         spans.sort(key=timeutil.key)
-        out.append(assess(_clean(name, 100), rows, used, notes, kinds, (spans[0], spans[-1]) if spans else ("", ""), lost))
+        out.append({**assess(_clean(name, 100), rows, used, notes, kinds, (spans[0], spans[-1]) if spans else ("", ""), lost), "facts": facts, "clock": {"measured": bool(measured) and all(measured)}})
     return out
 
 
@@ -296,7 +345,7 @@ def relate(hosts: list[dict], campaign: dict, vpn: dict | None = None) -> list[d
 
 
 def summary(hosts: list[dict]) -> dict:
-    return {"count": sum(len(h["leads"]) for h in hosts), "hosts": hosts, "limits": LIMITS}
+    return {"count": sum(len(h["leads"]) for h in hosts), "hosts": hosts, "limits": LIMITS[1:] if hosts and all((h.get("clock") or {}).get("measured") for h in hosts) else LIMITS}
 
 
 def lines(h: dict) -> list[str]:
@@ -304,6 +353,7 @@ def lines(h: dict) -> list[str]:
     out = [x.replace("records.log ", "").replace(" for 0 user(s)", "") for x in said(h) if not x.endswith("command(s) were typed or sent")]
     if not h["leads"]:
         out.append(h["quiet"])
+    out[1:1] = h.get("facts") or []
     if h["command_count"] > KEEP:
         out.append(f"{h['command_count']:,} changes were read. The first {KEEP:,} are listed; the leads count all of them.")
     return out

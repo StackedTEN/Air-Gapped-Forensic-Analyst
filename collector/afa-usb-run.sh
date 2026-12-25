@@ -192,10 +192,11 @@ collect() {
   fi
   if [ ! -r "$KIT/collector/$collector" ]; then failed "$collector is missing on the drive. Write the drive again from the console."; fi
   if [ "$(id -u)" = 0 ]; then set --; elif command -v sudo > /dev/null; then set -- sudo -p "  The password of %u on this computer, for sudo: "; else failed 'This account is not root and there is no sudo here. Log in as root and start this file again.'; fi
-  days=$(setting days); memory=$(setting memory)
+  days=$(setting days); memory=$(setting memory); also=$(setting also)
   case "$days" in ''|*[!0-9]*) failed 'settings.txt does not say how many days. Write the drive again from the console.' ;; esac
   set -- "$@" sh -s "$days"
-  if [ "$SYSTEM" = Linux ]; then case "$memory" in maps|code) set -- "$@" 268435456 "$memory" ;; esac; fi
+  if [ "$SYSTEM" = Linux ]; then case "$memory" in maps|code) set -- "$@" 268435456 "$memory" ;; esac
+  else case "$also" in 'downloads'|'permissions'|'downloads,permissions') set -- "$@" 268435456 "$also" ;; esac; fi
   host=$(printf '%s\n' "$names" | awk '!/^\?/ { sub(/\..*/, ""); print; exit }' | tr -c 'a-z0-9_\n-' '-' | cut -c 1-60)
   name=$host-$(date -u '+%Y%m%dT%H%M%SZ'); part=$out/$name-not-finished.afa; file=$out/$name.afa
   if [ -e "$part" ] || [ -e "$file" ]; then failed "$name.afa is on the drive already."; fi

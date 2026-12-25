@@ -3,6 +3,10 @@
 #
 #   sudo sh afa-collect-macos.sh > mac-01.afa          the last 30 days of the log
 #   sudo sh afa-collect-macos.sh 7 > mac-01.afa        the last 7
+#   sudo sh afa-collect-macos.sh 30 268435456 downloads,permissions > mac-01.afa       also the two lists named below
+#
+# The second number is the most bytes of one log. Two lists are taken only when their word is there, because they hold what a person
+# did: "downloads" is macOS's list of what was downloaded, and "permissions" which programs may read files, watch or steer this Mac.
 #
 # It only reads. Everything goes to standard output as one stream, so nothing is written on the Mac, unless you send the
 # output to a file there. It installs nothing, starts no service, changes no setting, contacts no machine and attaches to no
@@ -12,18 +16,21 @@
 # was refused is written down and never worked around. This script gives itself no right.
 #
 # Never read: the files of the accounts (they hold password hashes), the keychains, private keys, the values of environment
-# variables of running programs, the memory of any program (Apple protects it), browsers, mail and messages.
+# variables of running programs, the memory of any program (Apple protects it), browsers, mail and messages. Of a configuration
+# profile only its name, origin and kinds of settings leave the Mac, because its settings can hold passwords.
 #
 # The stream is the one of afa-collect-linux.sh: "AFA-MACOS 1 <version>", sections "S <encoding> <name>", each line behind
 # a "|", "E <state> <detail>", and "Z <number of sections>" at the end.
 #
 # Every program here is Apple's own. Their manual pages: ps(1), lsof(8), kmutil(8), who(1), last(1), log(1), dscl(1),
-# codesign(1), csrutil(8), spctl(8), sw_vers(1). sfltool and systemextensionsctl say what they do when they are called.
+# codesign(1), csrutil(8), spctl(8), sw_vers(1), profiles(1), xattr(1). sfltool and systemextensionsctl say what they do when they are called.
 
-VERSION=1.0.0
+VERSION=1.1.0
 DAYS=${1:-30}
 MOST=${2:-268435456}
+ALSO=${3:-none}
 case "$DAYS$MOST" in *[!0-9]*) echo "usage: sudo sh afa-collect-macos.sh [days] > mac.afa" >&2; exit 2 ;; esac
+case "$ALSO" in 'none'|'downloads'|'permissions'|'downloads,permissions') ;; *) echo "the last word can only be downloads, permissions or downloads,permissions" >&2; exit 2 ;; esac
 while case "$DAYS" in 0?*) true ;; *) false ;; esac; do DAYS=${DAYS#0}; done      # 08 would be an octal number
 if [ -t 1 ]; then echo "Send the output to a file: sudo sh afa-collect-macos.sh > mac.afa" >&2; exit 2; fi
 unset DYLD_INSERT_LIBRARIES DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH
@@ -76,7 +83,7 @@ one_file() {
   most=$MOST; own=
   if [ "$2" = home ]; then
     own=1; limit=1048576
-    case "${1##*/}" in *history*) limit=33554432 ;; esac
+    case "${1##*/}" in *history*|'com.apple.LaunchServices.QuarantineEventsV2'*|'TCC.db'*) limit=33554432 ;; esac
     if [ "$most" -gt "$limit" ]; then most=$limit; fi
     if [ "$most" -gt $((67108864 - SPENT)) ]; then most=$((67108864 - SPENT)); fi
     if [ "$most" -le 0 ]; then begin text "file:$1"; finish denied 'this home already gave 64 MB, which is the most that is taken of one'; return; fi
@@ -129,6 +136,33 @@ sockets() { waits 60 lsof -nPwi -F pcuftPnT; }
 last_logins() { waits 60 last -y || waits 60 last; }
 extensions() { waits 60 kmutil showloaded --list-only; }
 
+# the mark that a browser or a mail program puts on what it downloaded, and the addresses it came from. The value is not judged here
+marks() {
+  has=$(waits 10 xattr "$1" < /dev/null | head -n 50)
+  case "$has" in *com.apple.quarantine*) printf 'mark=%s\n' "$(waits 10 xattr -p com.apple.quarantine "$1" < /dev/null | head -c 300 | clean)" ;; esac
+  case "$has" in *com.apple.metadata:kMDItemWhereFroms*) printf 'from=%s\n' "$(waits 10 xattr -px com.apple.metadata:kMDItemWhereFroms "$1" < /dev/null | head -c 24000 | tr -cd '0-9A-Fa-f')" ;; esac
+}
+
+# configuration profiles: who gave them, when, and which kinds of settings are in them. Never a setting itself: it can be a password.
+# Angle brackets inside a value are written as &lt; there, so no value can look like a part of the form
+PICK='my ($d, $key, $skip, $items) = (0, "", 0, 0); read(STDIN, $_, 67108864);
+sub out { my ($k, $v) = @_; for ($v) { s/&lt;/</g; s/&gt;/>/g; s/&quot;/"/g; s/&apos;/\x27/g; s/&amp;/&/g; tr/\0-\037\177/ / } print $k, " ", substr($v, 0, 300), "\n" }
+if (!/<plist/) { out("said", $_); exit }
+while (m{<(/?)(dict|array|key|string|true|false|date|integer|real|data)\b[^>]*?(/?)>([^<]*)}g) {
+  my ($close, $t, $self, $text) = ($1, $2, $3, $4);
+  if ($t eq "dict" || $t eq "array") {
+    if ($close) { $d--; $skip = 0 if $d < $skip; $items = 0 if $d < 4 }
+    elsif (!$self) { $d++; if ($skip) { } elsif ($key eq "PayloadContent") { $skip = $d } else { $items = 1 if $d == 4 && $key eq "ProfileItems"; print "profile\n" if $d == 3; print "payload\n" if $d == 5 && $items } }
+    $key = ""; next
+  }
+  next if $skip || $close;
+  if ($t eq "key") { $key = $text; out("level", $text) if $d == 1; next }
+  $text = $t if $t eq "true" || $t eq "false";
+  out($key, $text) if $d == 3 && $key =~ /^Profile(DisplayName|Identifier|InstallDate|Organization|RemovalDisallowed|Type|UUID|VerificationState)$/ || $d == 5 && $items && $key =~ /^Payload(DisplayName|Identifier|Type)$/;
+  $key = ""
+} print "done\n"'
+profiles_of() { waits 60 profiles show -type configuration -all -output stdout-xml | perl -e "$PICK"; }
+
 # who signed a program, by the signature that lies in it, and whether that holds: anybody can write any name into a certificate
 # of his own, so Apple's own seal is asked for by "anchor apple", and a developer's by a chain that ends at Apple. Nobody is
 # asked over the network, and the program is not started
@@ -146,6 +180,8 @@ signed() {
       waits 20 codesign --verify --ignore-resources -R='anchor apple generic' "$f" < /dev/null; how=$?
       case "$how" in 0) echo 'holds developer' ;; 1|3) echo 'holds no' ;; esac
     fi
+    marks "$f"
+    case "$f" in *.app/*) marks "${f%%.app/*}.app" ;; esac           # after its first start only the app's own folder keeps the present mark
   done
 }
 # what a launchd file starts. The file is opened as every other: no link, no pipe, not too large
@@ -199,7 +235,11 @@ home() {
   done
   # Terminal keeps the history of each window apart
   for n in .zsh_sessions .bash_sessions; do if [ -d "$1/$n" ] && [ ! -L "$1/$n" ]; then names "$1/$n" -maxdepth 1 -type f \( -name '*.history' -o -name '*.historynew' \) | first 300 "$1/$n"; fi; done
+  # only when it was asked for
+  if [ ! -L "$1/Library" ]; then for n in $(databases); do case "$n" in 'downloads') a=Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2 ;; *) a='Library/Application Support/com.apple.TCC/TCC.db' ;; esac
+    for e in '' -wal; do if [ -e "$1/$a$e" ] || [ -L "$1/$a$e" ]; then printf '%s\n' "$1/$a$e"; fi; done; done; fi
 }
+databases() { printf '%s\n' "$ALSO" | tr ',' '\n' | grep -v none; }
 homes() {
   echo /private/var/root          # first: an account with a full home must not push it out
   { waits 20 dscl . -list /Users NFSHomeDirectory | awk -v "open=$(waits 20 dscl . -list /Users UserShell | awk '/^_/ && $2 !~ /\/(false|nologin)$/ { printf " %s ", $1 }')" '$1 !~ /^_/ || index(open, " " $1 " ") { sub(/^[^ ]+ +/, ""); print }'; for h in /Users/*; do case "$h" in *"$NL"*) echo '//odd 1' ;; *) printf '%s\n' "$h" ;; esac; done; } | sort -u
@@ -224,6 +264,7 @@ main() {
   ask sockets sockets
   ask kexts extensions
   ask sysext waits 30 systemextensionsctl list
+  if [ -n "$PERL" ]; then ask profiles profiles_of; else begin text live:profiles; finish partial 'this macOS has no perl, which the script reads them with'; fi
   ask who waits 20 who
   ask signatures signatures_of_all
   ask accounts accounts
@@ -255,6 +296,9 @@ main() {
     v=$(word_of "$k" "$f" ''); if [ -n "$v" ]; then printf '%s %s\n' "$k" "$(printf '%s' "$v" | clean)"; fi
   done; done | lines
   if command -v plutil > /dev/null && [ -n "$PERL" ]; then finish read ''; else finish partial 'this macOS has no plutil or no perl'; fi
+
+  begin text live:also; databases | lines; finish read ''
+  case "$ALSO" in *permissions*) for e in '' -wal; do printf '%s\n' "/Library/Application Support/com.apple.TCC/TCC.db$e"; done | each_file ;; esac
 
   # ---- programs that run with their owner's rights ----
   begin text live:suid

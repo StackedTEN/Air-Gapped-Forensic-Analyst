@@ -529,7 +529,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
     p = Path(path)
     r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0, "ran": 0, "live": {}, "records": [], "points": [], "went": [], "uids": {}, "collection": str(p)}
     stream, live, linked = p.is_file() and linuxlive.is_stream(p), {}, []
-    mac, jobs = stream and linuxlive.from_a_mac(p), []
+    mac, jobs, lists = stream and linuxlive.from_a_mac(p), [], {}
     r["system"] = "macOS" if mac else "Linux"
     picked: set[str] = set()                              # files of which our own collector brought only the lines that are read
 
@@ -657,6 +657,9 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         elif kind == "launchd":
             jobs.append((src, data))
             used = total = 1
+        elif kind in ("downloads", "permissions"):
+            lists.setdefault(kind, {})[src] = data
+            used = total = 1
         elif kind == "keys":
             for n, line in _text_lines(data):
                 if not line.strip() or line.strip().startswith("#"):
@@ -684,7 +687,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                 if line.strip() and not line.strip().startswith("#"):
                     used += 1
                     r["facts"].append(("library forced into every program", f"{_show(line)} is loaded into every program that starts", f"{src} line {n}: {_show(line)}"))
-        if any(len(x) > MAX_LINE for x in io.BytesIO(data)) and kind not in ("wtmp", "launchd"):
+        if any(len(x) > MAX_LINE for x in io.BytesIO(data)) and kind not in ("wtmp", "launchd", "downloads", "permissions"):
             r["notes"].append(f"{src} has lines longer than {MAX_LINE:,} characters. Only the start of those was read.")
         r["rows"] += rows
         times = [e["ts"] for e in rows if e["ts"]]
@@ -695,7 +698,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         for got in files(r["notes"], unread):
             one(*got)
         if mac:
-            r["live"] = macos.read(live, _show, ahead, clock.zone, jobs, r)
+            r["live"] = macos.read(live, _show, ahead, clock.zone, jobs, r, lists)
             _corrected(r, ahead)
         elif stream:
             if ahead:                       # what the running host brings next is corrected there

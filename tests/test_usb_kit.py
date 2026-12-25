@@ -61,7 +61,11 @@ class TestWriting:
         assert all((kit / "collector" / n).read_bytes() == (usbkit.COLLECTOR / n).read_bytes() for n in (*usbkit.SCRIPTS, *usbkit.UNIX))
         for n in (usbkit.START_MAC, usbkit.START_LINUX):
             assert b"\r" not in (kit / n).read_bytes() and (sys.platform == "win32" or (kit / n).stat().st_mode & 0o100)
-        assert (kit / "settings.txt").read_bytes() == b"AFA-DRIVE 1\nnumber IR-2026-045\ndays 20\nmemory maps\nexclude med-*\nexclude 10.0.9.0/24\nend 2\n"
+        assert (kit / "settings.txt").read_bytes() == b"AFA-DRIVE 1\nnumber IR-2026-045\ndays 20\nmemory maps\nalso none\nexclude med-*\nexclude 10.0.9.0/24\nend 2\n"
+
+    def test_the_lists_of_a_mac_only_when_they_were_asked_for(self, ir, tmp_path):
+        kit = Path(at(ir).post("/api/kits", json={"folder": str(tmp_path / "usb"), "check": "none", "options": {}, "mac_downloads": True, "mac_permissions": "yes"}).json()["path"])
+        assert "\nalso downloads\n" in (kit / "settings.txt").read_text() and json.loads((kit / "settings.json").read_text())["mac_permissions"] is False
 
     def test_every_script_the_collector_asks_for_is_there(self):
         import re

@@ -27,10 +27,13 @@ ZONE = ("file:/etc/timezone", "read", "from the link /etc/localtime", "Europe/Be
 ORDINARY = [(1, 0, 0, "/sbin/launchd", "/sbin/launchd"), (300, 1, 501, "/Applications/Notes Plus.app/Contents/MacOS/Notes Plus", "/Applications/Notes Plus.app/Contents/MacOS/Notes Plus"), (900, 1, 0, "/bin/sh", "sh afa-collect-macos.sh")]
 
 
+NO_PROFILES = ("live:profiles", "read", "", "said There are no configuration profiles installed ")
+
+
 def mac(tmp_path, *sections, about=HOST, zone=ZONE, whole=True, name="mac-9.afa"):
     """A Mac out of these sections, with an empty answer of every other source."""
     have = {s[0] for s in sections}
-    rest = [(f"live:{k}", "read", "", "") for k in ("programs", "files", "sockets", "kexts", "sysext", "who", "signatures", "accounts", "last", "background", "unified", "kept", "hooks", "suid") if f"live:{k}" not in have] if whole else []
+    rest = [(f"live:{k}", "read", "", "") for k in ("programs", "files", "sockets", "kexts", "sysext", "who", "signatures", "accounts", "last", "background", "unified", "kept", "hooks", "suid", "also") if f"live:{k}" not in have] + [NO_PROFILES] * ("live:profiles" not in have) if whole else []
     p = stream(tmp_path, about, NAME, zone, *sections, *rest, ("live:end", "read", "", "older_logs 0"), name=name)
     p.write_text(p.read_text(encoding="utf-8").replace("AFA-LINUX 1 ", "AFA-MACOS 1 ", 1), encoding="utf-8")
     h, = linux.load(p)
@@ -70,7 +73,7 @@ class TestTheScript:
         ours = set(re.findall(r"^\s*([a-z_]+)\(\) [{(]", CODE, re.M)) | {"waits"}
         words = {"if", "then", "else", "elif", "fi", "for", "do", "done", "while", "case", "esac", "in", "unset", "export", "exec", "exit", "echo", "printf", "read", "command", "return", "continue", "shift", "refused"}
         assert ran - ours - words <= {"awk", "base64", "cat", "codesign", "csrutil", "cut", "date", "dscl", "find", "fold", "grep", "head", "hostname", "id", "kmutil", "last", "log", "ls", "lsof", "perl", "plutil", "ps", "readlink", "scutil", "sed", "sfltool",
-                                      "sort", "spctl", "stat", "sw_vers", "sysctl", "systemextensionsctl", "tail", "tr", "uname", "who"}, ran - ours - words
+                                      "sort", "spctl", "stat", "profiles", "xattr", "sw_vers", "sysctl", "systemextensionsctl", "tail", "tr", "uname", "who"}, ran - ours - words
 
     def test_the_questions_only_ask(self):
         """Many of Apple's programs show and change. Each form that is used is on this list."""
@@ -78,6 +81,7 @@ class TestTheScript:
         assert set(re.findall(r"\bcsrutil (\w+)", BODY)) == {"status"} and set(re.findall(r"\bspctl (\S+)", BODY)) == {"--status"} and set(re.findall(r"\bkmutil (\w+)", BODY)) == {"showloaded"}
         assert set(re.findall(r"\bsfltool (\w+)", BODY)) == {"dumpbtm"} and set(re.findall(r"\bsystemextensionsctl (\w+)", BODY)) == {"list"} and set(re.findall(r"\bplutil (-\w+)", BODY)) == {"-extract"} and BODY.count("xml1 -o - -") == BODY.count("plutil -extract") == 1
         assert set(re.findall(r"\bsysctl (-\w+ \S+)", BODY)) == {"-n kern.boottime"} and set(re.findall(r"\bscutil (--\w+)", BODY)) == {"--get"}
+        assert set(re.findall(r"\bprofiles (?!permissions\b)(\w+ .*?) \|", BODY)) == {"show -type configuration -all -output stdout-xml"} and set(re.findall(r"\bxattr (-\w+ \S+)", BODY)) == {"-p com.apple.quarantine", "-px com.apple.metadata:kMDItemWhereFroms"}
         for word in ("launchctl", "defaults", "ShadowHash", "authentication_authority", "kill", "rm", "curl", "vmmap", "tccutil", "systemsetup"):
             assert not re.search(rf"(?<![\w/\"]){word}", BODY), word
 
@@ -100,6 +104,19 @@ class TestTheScript:
         assert h["system"] == "macOS" and "cut off" not in said and "The unified log was not read to its end" in said and "The accounts: the program that was asked said nothing" in said, said
 
     @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("sh"), reason="needs a shell")
+    @pytest.mark.skipif(not shutil.which("perl"), reason="needs perl")
+    def test_no_setting_of_a_profile_leaves_the_mac(self):
+        one = {"ProfileDisplayName": "Wi-Fi <&>\nlevel fake", "ProfileIdentifier": "com.x.wifi", "ProfileInstallDate": "2026-04-01 10:00:00 +0000", "ProfileOrganization": "Example Corp", "ProfileVerificationState": "verified", "ConsentText": {"default": "x"},
+               "ProfileItems": [{"PayloadType": "com.apple.wifi.managed", "PayloadDisplayName": "W", "PayloadContent": {"Password": "hunter2", "PayloadType": "deep", "Inner": [{"PayloadType": "deeper"}]}, "PayloadIdentifier": "i", "Password": "hunter2"},
+                                {"PayloadType": "com.apple.security.root", "PayloadContent": b"abc"}], "ProfileRemovalDisallowed": "true"}
+        pick = re.search(r"^PICK='(.*?)'$", CODE, re.S | re.M)[1]
+        run = lambda data: subprocess.run(["perl", "-e", pick], input=data, capture_output=True, timeout=60).stdout.decode()          # noqa: E731
+        out = run(plistlib.dumps({"_computerlevel": [one, one], "ann": [{**one, "ProfileDisplayName": "Mine"}]}))
+        assert "hunter2" not in out and "deep" not in out and "\nlevel fake" not in out
+        rows, whole = macos.macdata.profiles(out)
+        assert whole and [(p["level"], p["name"], p["fixed"], p["kinds"]) for p in rows] == [("_computerlevel", "Wi-Fi <&> level fake", True, ["com.apple.wifi.managed", "com.apple.security.root"])] * 2 + [("ann", "Mine", True, ["com.apple.wifi.managed", "com.apple.security.root"])]
+        assert macos.macdata.profiles(run(b"There are no configuration profiles installed\n")) == ([], True) and macos.macdata.profiles(run(b"")) == ([], False) and not macos.macdata.profiles(run(b"profiles: error"))[1]
+
     def test_wrong_words(self):
         assert subprocess.run(["sh", str(SCRIPT), "30; id"], capture_output=True).returncode == 2
 

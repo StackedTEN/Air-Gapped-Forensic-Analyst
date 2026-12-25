@@ -757,9 +757,11 @@ def collect_macos(host: str = typer.Argument(..., help="the Mac, with the accoun
                   days: int = typer.Option(30, "--days", help="how many days of the log"),
                   port: int = typer.Option(0, "--port", help="another port than the usual one"),
                   identity: str = typer.Option("", "--identity", help="a private key file for ssh to use"),
-                  no_sudo: bool = typer.Option(False, "--no-sudo", help="collect as this account only, without root")):
+                  no_sudo: bool = typer.Option(False, "--no-sudo", help="collect as this account only, without root"),
+                  downloads: bool = typer.Option(False, "--downloads", help="also macOS's list of what each account downloaded, with the web addresses. It shows what a person did"),
+                  permissions: bool = typer.Option(False, "--permissions", help="also macOS's lists of which program may read files, watch the screen or steer others. Needs full disk access")):
     """Collect one Mac over SSH with AFA's own script. Remote Login has to be switched on there already; AFA never switches it on. ssh and sudo ask for their passwords here in the terminal; AFA does not see them. AFA writes no file on the Mac; its own login and sudo records show the visit. An engagement's list of machines that must not be touched is not read here: check it yourself."""
-    _over_ssh("macos", host, out, days, port, identity, not no_sudo)
+    _over_ssh("macos", host, out, days, port, identity, not no_sudo, also=",".join(w for w, on in (("downloads", downloads), ("permissions", permissions)) if on))
 
 
 @app.command("collect-esxi")
@@ -788,10 +790,10 @@ def collect_vcenter(server: str = typer.Argument(..., help="the vCenter Server, 
     typer.echo(f"  Read it: python -m afa.cli vcenter {got['file']}")
 
 
-def _over_ssh(system: str, host: str, out: Path, days: int, port: int, identity: str, sudo: bool, memory: str = "", packages: bool = False) -> None:
+def _over_ssh(system: str, host: str, out: Path, days: int, port: int, identity: str, sudo: bool, memory: str = "", packages: bool = False, also: str = "") -> None:
     from .overssh import Refused, collect
     try:
-        got = collect(host, out, days, port, identity, sudo, system=system, memory=memory, packages=packages)
+        got = collect(host, out, days, port, identity, sudo, system=system, memory=memory, packages=packages, also=also)
     except (Refused, OSError) as exc:
         typer.secho(f"  {exc}", fg=typer.colors.RED)
         raise typer.Exit(1) from None

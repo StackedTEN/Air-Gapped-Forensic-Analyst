@@ -112,7 +112,7 @@ def asked(b: dict) -> dict:
     scope = scope_of(b.get("server_scope")) if onward else []
     if onward and not scope:
         raise Refused("Say where the run may go on by itself: names, addresses or networks.")
-    return {"rows": rows, "identity": str(Path(key).expanduser()) if key else "", "days": days, "memory": memory, "packages": b.get("server_packages") is True, "sudo": b.get("sudo") is not False, "onward": onward, "scope": scope, "linux_account": str(b.get("linux_account") or "").strip()}
+    return {"rows": rows, "identity": str(Path(key).expanduser()) if key else "", "days": days, "memory": memory, "packages": b.get("server_packages") is True, "also": ",".join(w for w in ("downloads", "permissions") if b.get(f"server_{w}") is True), "sudo": b.get("sudo") is not False, "onward": onward, "scope": scope, "linux_account": str(b.get("linux_account") or "").strip()}
 
 
 # ---- the fence -----------------------------------------------------------------------
@@ -254,7 +254,7 @@ def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = 
             else:
                 for again in (False, True):
                     try:
-                        got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] != "esxi", system=r["system"], stop=stop, **({"memory": job.get("memory", ""), "packages": job.get("packages") is True} if r["system"] == "linux" else {}))
+                        got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] != "esxi", system=r["system"], stop=stop, **({"memory": job.get("memory", ""), "packages": job.get("packages") is True} if r["system"] == "linux" else {"also": job["also"]} if r["system"] == "macos" and job.get("also") else {}))
                         break
                     except overssh.OtherSystem as e:            # the same machine, which passed the fence a moment ago, with the script that fits it
                         if again or stop():

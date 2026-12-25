@@ -30,6 +30,7 @@ SCRIPTS = ("Invoke-AfaCollect.ps1", "Invoke-AfaUsbRun.ps1", "AfaLiveMemory.ps1",
 UNIX = ("afa-usb-run.sh", "afa-collect-macos.sh", "afa-collect-linux.sh")
 START, START_MAC, START_LINUX = "Collect-this-computer.cmd", "Collect-this-Mac.command", "collect-this-linux-server.sh"
 SYSTEMS = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}
+MAC_LISTS = ("downloads", "permissions")               # what a Mac gives only when somebody asked for it
 UNFINISHED = "-not-finished.afa"
 _CMD = r"""@echo off
 rem Written by the Air-Gapped Forensic Analyst. It collects from the computer it is started on and only reads there.
@@ -97,10 +98,11 @@ def _for_shell(s: dict) -> str:
     if any(not re.fullmatch(r"[\x21-\x7e]+", r) for r in rules):
         raise ValueError("one of the exclusions cannot be written onto the drive")
     memory = "none" if not s["live_memory_seconds"] else "code" if s["process_memory_seconds"] else "maps"
-    return "\n".join(["AFA-DRIVE 1", f"number {s['case_id']}", f"days {s['days']}", f"memory {memory}", *(f"exclude {r}" for r in rules), f"end {len(rules)}"]) + "\n"
+    also = ",".join(w for w in MAC_LISTS if s.get(f"mac_{w}")) or "none"
+    return "\n".join(["AFA-DRIVE 1", f"number {s['case_id']}", f"days {s['days']}", f"memory {memory}", f"also {also}", *(f"exclude {r}" for r in rules), f"end {len(rules)}"]) + "\n"
 
 
-def write(engagement, place, check: str, options: dict | None, by: str) -> Path:
+def write(engagement, place, check: str, options: dict | None, by: str, lists=()) -> Path:
     """The folder on the drive. ValueError says why it is not written."""
     s, where = eng.scope(engagement), _folder(place)
     if not where.is_dir():
@@ -127,7 +129,7 @@ def write(engagement, place, check: str, options: dict | None, by: str) -> Path:
     for n in (*SCRIPTS, *UNIX):
         shutil.copyfile(COLLECTOR / n, half / "collector" / n)
     settings = {"case_id": s["case_id"], **opts, "live_memory_seconds": live and opts["live_memory_seconds"], "process_memory_seconds": process and opts["process_memory_seconds"], "no_lsass_read": no_lsass,
-                "exclude": rules, "written_at": eng.now_utc()}
+                **{f"mac_{w}": w in lists for w in MAC_LISTS}, "exclude": rules, "written_at": eng.now_utc()}
     (half / "settings.json").write_text(json.dumps(settings, indent=1) + "\n", encoding="utf-8")
     (half / "settings.txt").write_text(_for_shell(settings), encoding="ascii", newline="\n")
     (half / START).write_text(_CMD, encoding="ascii", newline="\r\n")

@@ -13,6 +13,8 @@ file holds what is Apple's own:
   log show            the unified log (log(1)): logins over SSH, sudo, screen sharing. macOS itself writes down which program sent
                       a line, so only Apple's own programs count
   last                sessions, on the Mac's own clock. An older macOS gives no year; the weekday settles it
+  profiles, xattr     configuration profiles, and the mark on downloaded programs. Those, and the two lists that are collected only when
+                      they are asked for, are read in macdata.py
   dscl                accounts, when each was made, and who is an administrator (dscl(1))
 
 Everything is a LEAD or a plain fact, and nothing maps to a technique. Whoever has root on a Mac can give a program any name.
@@ -28,7 +30,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from xml.parsers.expat import ExpatError
 
-from . import linuxhost, servers, timeutil
+from . import linuxhost, macdata, servers, timeutil
 from .findings import item
 
 UNIFIED = "the unified log"
@@ -52,6 +54,7 @@ KINDS = [(k, re.compile(p, re.S)) for k, p in (
     ("startup", r"/etc/(?:profile|zshenv|zprofile|zshrc|zlogin|bashrc|rc\.local)|/[^\n]{1,1000}/" + _START_FILES),
     ("history", r"/[^\n]{1,1000}/\.(?:(?:bash|zsh|sh)_)?history|/[^\n]{1,1000}/\.(?:zsh|bash)_sessions/[^/\n]{1,200}\.(?:history|historynew)"),
     ("keys", r"/[^\n]{1,1000}/\.ssh/authorized_keys2?"), ("launchd", r"/(?:[^\n]{1,1000}/)?Library/Launch(?:Daemons|Agents)/[^/\n]{1,250}\.plist"),
+    ("downloads", r"/[^\n]{1,1000}/Library/Preferences/com\.apple\.LaunchServices\.QuarantineEventsV2(?:-wal)?"), ("permissions", r"/(?:[^\n]{1,1000}/)?Library/Application Support/com\.apple\.TCC/TCC\.db(?:-wal)?"),
     ("hostname", r"/etc/hostname"), ("timezone", r"/etc/timezone"))]
 
 
@@ -185,15 +188,15 @@ def _signatures(text: str) -> dict[str, dict]:
         by = f["Authority"][0] if len(f["Authority"]) == 3 else ""
         how = ("gone" if "gone" in f else "nobody" if "code object is not signed" in f else "itself" if "adhoc" in f["Signature"] else "apple" if "holds apple" in f else "developer" if "holds developer" in f and by
                else "broken" if "holds no" in f and (f["Authority"] or f["Identifier"]) else "unchecked")
-        out[b["id"]] = {"by": by, "how": how}
+        out[b["id"]] = {"by": by, "how": how, "mark": {k: f[k] for k in ("mark", "from") if f[k]}}
     return out
 
 
 _SAID = {"apple": "signed by Apple", "itself": "signed by nobody in particular (ad hoc)", "nobody": "not signed", "gone": "no longer there"}
 
 
-def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: dict) -> dict:
-    """The running Mac, in the form of linuxlive.read. `jobs`: the launchd files. Puts logins, accounts and what starts by itself into `r` as linux.read_host does."""
+def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: dict, lists: dict[str, dict[str, bytes]] | None = None) -> dict:
+    """The running Mac, in the form of linuxlive.read. `jobs`: the launchd files. `lists`: the files of "downloads" and "permissions". Puts logins, accounts and what starts by itself into `r` as linux.read_host does."""
     from .linux import _TELLING, _clean, _epoch, signs
     from .linuxlive import _number, _own, _plain, _rows
     text = {k: v[2].decode("utf-8", "replace") for k, v in given.items()}
@@ -231,8 +234,16 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
     if blank := sum(not p["exe"] for p in procs):
         notes.append(f"The program of {blank} process(es) is not known: they ended, belong to the kernel, or did not show their files.")
     signed = _signatures(text.get("signatures", ""))
+    marks = {p: m for p, s in signed.items() if (m := macdata.mark(s["mark"], lambda n: back(_epoch(n))))}
+
+    def came(path):
+        m = marks.get(path)
+        return "" if not m else "downloaded" + (f" with {m['by']}" if m["by"] else "") + (f" at {m['ts']}" if m["ts"] else "") + (f" from {show(m['urls'][0])}" if m["urls"] else "")
 
     def by(path):
+        return ", ".join(x for x in (_by(path), came(path)) if x)
+
+    def _by(path):
         s = signed.get(path)
         name = _plain(s["by"], 120) if s else ""
         return "" if s is None else f"signed by {name}" if s["how"] == "developer" else _SAID.get(s["how"]) or (f"with a signature that names {name or 'nobody'} and does not hold" if s["how"] == "broken" else f"with a signature that names {name or 'nobody'} and could not be checked")
@@ -258,6 +269,32 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         says = (f"{who(p)} runs" if len(same) == 1 else f"{len(same)} processes of account {uid} run") + f" {what}: {_plain(path, 400)}" + (f", {by(path)}" if by(path) and kind != "program removed" else "") + ("" if len(same) == 1 else f". The first is {who(p)}")
         leads.append(item(kind, "", "lead", p["started"], says, [f"{who(q)}: {said(q) or 'no command line'} [process {q['pid']}]" for q in same[:5]], caveat[kind], ["what the program is, and who put it there"]))
     unusual = {p["pid"]: kind for (kind, *_), same in found.items() for p in same if kind != "library from an odd place"}
+
+    # ---- where the programs came from ----
+    for path, m in marks.items():
+        servers.add(records, m["ts"], f"{path} was downloaded with {m['by'] or 'a program not named'}" + (f" from {' and '.join(m['urls'][:2])}" if m["urls"] else ""), "the mark of a download (com.apple.quarantine)", True)
+        if ip := next((ip for u in m["urls"] if (ip := macdata.bare(u))), ""):
+            servers.point(points, ip, "ipv6" if ":" in ip else "ipv4", f"{_plain(path, 200)} was downloaded from it")
+        if signed[path]["how"] in ("itself", "nobody", "broken") and not odd(path):
+            leads.append(item("downloaded and not signed", "", "lead", m["ts"], f"{_plain(path, 400)} runs or starts by itself, was {came(path)}, and is {_by(path)}", [f"{_plain(path, 400)} [com.apple.quarantine]"], "Many free programs are given away without a signature.", ["who downloaded it, and what for"]))
+    if marks:
+        facts.append(f"{len(marks)} of the programs that run or start by themselves were downloaded: " + "; ".join(f"{_plain(p, 300)}, {came(p)}" for p in list(marks)[:20]) + (" and more" if len(marks) > 20 else "") + ".")
+    held, told = macdata.profiles(text.get("profiles", ""))
+    macdata.about_profiles(held, back, facts, leads, records)
+    if "profiles" in given and not told:
+        notes.append("The configuration profiles came in no form that is read here, so nothing is said about them. That is not a clean result.")
+
+    # ---- the two lists that were asked for ----
+    owner = lambda src: "root" if src.startswith(("/private/var/root/", "/var/root/")) else m[1] if (m := re.match(r"/Users/([^/]{1,64})/", src)) else "everybody"         # noqa: E731
+    wanted, lists = _rows(text.get("also", "")), lists or {}
+    was = {k: getattr(macdata, k)(lists.get(k) or {}, owner, lambda n: back(_epoch(n)), notes) for k in ("downloads", "permissions")}
+    macdata.about_downloads(was["downloads"], show, facts, leads, records, points)
+    macdata.about_permissions(was["permissions"], lambda path: "lies in a folder where that is unusual" if odd(path) else f"is {_by(path)}" if signed.get(path, {}).get("how") in ("itself", "nobody", "broken") else "", facts, leads, records)
+    for k, w in (("downloads", macdata.DOWNLOADS), ("permissions", macdata.PERMISSIONS)):
+        if k not in wanted:
+            notes.append(f"{w} was not asked for, so nothing is said about it.")
+        elif not lists.get(k):
+            notes.append(f"{w} was asked for and did not come. macOS keeps it from everybody without full disk access, or there is none." if k == "permissions" else f"{w} was asked for, and no account has one.")
 
     # ---- connections ----
     holder = {p["pid"]: p for p in procs}
@@ -376,7 +413,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
             servers.add(records, at, f"{x['user']} was logged in on {x['where']} from {x['from'] or 'this Mac'}", "who")
 
     # ---- what was not read ----
-    sources = {"programs": "The processes", "files": "The programs of the processes", "sockets": "The connections", "unified": "The unified log", "last": "The sessions", "accounts": "The accounts", "background": "The list of login items", "signatures": "The signatures of programs", "host": "The host", "kexts": "The kernel extensions", "sysext": "The system extensions", "hooks": "The login hooks", "who": "Who was logged in", "suid": "The search for programs with their owner's rights"}
+    sources = {"programs": "The processes", "files": "The programs of the processes", "sockets": "The connections", "unified": "The unified log", "last": "The sessions", "accounts": "The accounts", "background": "The list of login items", "signatures": "The signatures of programs", "host": "The host", "kexts": "The kernel extensions", "sysext": "The system extensions", "hooks": "The login hooks", "who": "Who was logged in", "suid": "The search for programs with their owner's rights", "profiles": "The configuration profiles"}
     for k, w in sources.items():
         state, detail, _ = given.get(k) or ("missing", "", b"")
         if state == "missing":
@@ -401,7 +438,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         notes.append(f"The unified log on this Mac begins about {back(_epoch(int(oldest)))}, later than the {days} days that were asked for. macOS removes the older part by itself.")
     if strange := sum(int(x.removeprefix("//odd ")) for k in ("odd", "suid") for x in _rows(text.get(k, "")) if _number(x.removeprefix("//odd "))):
         notes.append(f"{strange} file(s) with a line break in their name were not read. Nobody names a file like that by accident.")
-    return {"records": records, "points": points, "at": at, "memory": "", "sessions": here, "containers": [], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", ""), 200), "stood_out": sorted({uid for (kind, _, _, uid) in found if kind == "odd place"}), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, *LIMITS],
+    return {"records": records, "points": points, "at": at, "memory": "", "sessions": here, "containers": [], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", ""), 200), "profiles": held, "downloads": was["downloads"][:500], "download_count": len(was["downloads"]), "permissions": was["permissions"][:500], "permission_count": len(was["permissions"]), "stood_out": sorted({uid for (kind, _, _, uid) in found if kind == "odd place"}), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, *LIMITS],
             "connections": links[:500], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "box": "", "started": p["started"], "program": _plain(p["exe"], 400), "command": said(p)} for p in procs[:2000]]}
 
 

@@ -579,7 +579,7 @@ jobs:
         run: |
           mkdir vcsim-tool && cd vcsim-tool
           curl -sSfL -o v.tgz https://github.com/vmware/govmomi/releases/download/v0.54.0/vcsim_Linux_x86_64.tar.gz
-          echo "4c79fd49d94ffdb7a9095350ff71f38e77e90036bd0bc26b50362219ac88fd13  v.tgz" | sha256sum -c -
+          echo "e4e567545de16efdf817a89f56854555ad57915a73a08db993299c9fb78b7c04  v.tgz" | sha256sum -c -
           tar xzf v.tgz vcsim && pwd >> "$GITHUB_PATH"
 
       - name: The script's own tests, on this machine

@@ -858,7 +858,7 @@ def create_app(source: dict | None = None):
     def complete_(request: Request):
         from .complete import judge
         view = _need_case(request)
-        mine = [h.get("collection") for k in ("linux", "esxi") for h in (view.case.campaign.get(k) or {}).get("hosts") or []]
+        mine = [h.get("collection") for k in ("linux", "esxi", "vcenter") for h in (view.case.campaign.get(k) or {}).get("hosts") or []]
         return judge(view.case, inv.record_for(view.case.every_package()), inv.servers_for(mine))
 
     @app.get("/api/collect")

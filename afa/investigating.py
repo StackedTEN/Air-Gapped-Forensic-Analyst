@@ -89,6 +89,7 @@ def _number(given: dict, k: str) -> int:
 
 
 ALONE = "What a vCenter Server says goes beside the hosts of a case and makes none by itself. Name a Linux server or an ESXi host too, or open the engagement it belongs to first."
+ONLY = "Only a vCenter Server could be collected, and that makes no case by itself. Its file is kept. Open the case it belongs to and add it there, under Add evidence: "
 
 
 def _exclusions(b: dict, engaged: dict | None) -> list[str]:
@@ -128,7 +129,7 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
             raise Refused("Name at least one Linux server, ESXi host or vCenter Server.")
         if not engaged and all(r["system"] == "vcenter" for r in there["rows"]):
             raise Refused(ALONE)
-        return {"kind": kind, "start": "servers", "start_with": [], "domain": "", "scope": [], "exclude": _exclusions(b, engaged), "indicators": [], "memory": "none", **_whose(b, engaged), "follow": there["onward"],
+        return {"kind": kind, "start": "servers", "start_with": [], "domain": "", "scope": [], "exclude": _exclusions(b, engaged), "indicators": [], "memory": "none", **_whose(b, engaged), "follow": there["onward"], "engaged": bool(engaged),
                 "targets_only": False, "ask_each_round": False, "ask_account": False, "servers": there, **{k: NUMBERS[k][2] for k in NUMBERS}}
     domain = str(b.get("domain") or "").strip()
     if domain and not _DOMAIN.fullmatch(domain):
@@ -307,6 +308,9 @@ class Investigations:
         if out["kind"] == "servers":
             out["stopped"] = out["servers"]["stopped"] if out["servers"] else ""
         out["can_open"] = state not in OPEN and (out["packages"] > 0 or bool(out["servers"] and out["servers"]["got"]))
+        out["only"] = [] if out["packages"] or not out["servers"] or state in OPEN else self._server_folders(folder).get("vcenter", []) if not any(r["state"] == "done" and r["system"] != "vcenter" for r in out["servers"]["rows"]) else []
+        if out["only"] and job.get("engaged") is not True:
+            out["can_open"], out["detail"] = False, ONLY + ", ".join(out["only"])
         out["can_open_hunt"] = out["hunt_packages"] > 0 and (state not in OPEN or out["now"]["step"] not in ("scope", "hunt"))
         return out
 
@@ -401,7 +405,7 @@ class Investigations:
         folder, s = self._folder(run), self.state(run)
         home, job, spec = folder / s["case_id"], _json(folder / "job.json"), self.spec(run)
         if not any(spec.get(k) for k in opening.BASES):
-            raise ValueError(ALONE)
+            raise ValueError(ONLY + ", ".join(spec.get("vcenter") or ["no file"]))
         by = by or s["operator"]
         if not (home / "scope.json").is_file():
             eng.start(home, s["case_id"])

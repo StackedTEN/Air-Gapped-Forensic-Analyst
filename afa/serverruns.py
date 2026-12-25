@@ -68,7 +68,7 @@ def vcenters(text) -> list[dict]:
         except vcapi.Refused:
             host = ""
         if not host or re.fullmatch(r"[0-9.]+", host) and not eng._net(host):
-            raise Refused(f"The vCenter Servers: {word[:80]!r} cannot be read. Write a name or an address, with the account before it if you like: reader@vsphere.local@vc-01")
+            raise Refused(f"The vCenter Servers: {'an entry with a colon before the @' if ':' in word.rpartition('@')[0] else repr(word[:80])} cannot be read. Write a name or an address, with the account before it if you like: reader@vsphere.local@vc-01")
         if (host.lower(), port) not in seen:
             seen.add((host.lower(), port))
             out.append({"system": "vcenter", "host": host, "account": account, "port": 0 if port == 443 else port})
@@ -250,13 +250,14 @@ def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = 
                 got = ask_vcenter((f"{r['account']}@" if r["account"] else "") + at + (f":{r['port']}" if r["port"] else ""), _file(folder, r), job["days"], say=say, stop=stop)
             else:
                 got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] == "linux", system=r["system"], stop=stop, **({"memory": job.get("memory", ""), "packages": job.get("packages") is True} if r["system"] == "linux" else {}))
-            r.update(state="done" if not got["trouble"] else "part", why=" ".join(got["trouble"]), file=Path(got["file"]).name, sha256=got["sha256"])
+            # what a vCenter Server gave is whole in itself, and each part that it kept back is named in the file
+            r.update(state="done" if not got["trouble"] or r["system"] == "vcenter" else "part", why=" ".join(got["trouble"]), file=Path(got["file"]).name, sha256=got["sha256"])
         except KeyboardInterrupt:
             r.update(state="failed", why="broken off in the window")
         except (Refused, vcapi.Refused, OSError, ValueError, EOFError) as e:
             r.update(state="failed", why=str(e)[:500] or "the window gave no answer")
         r["seconds"] = int(time.monotonic() - began)
-        tell(f"{r['host']}: " + {"done": "collected.", "part": f"not whole. {r['why']}", "failed": f"not collected, {r['why']}."}[r["state"]])
+        tell(f"{r['host']}: " + {"done": f"collected. {r['why']}".strip(), "part": f"not whole. {r['why']}", "failed": f"not collected, {r['why']}."}[r["state"]])
 
     todo = list(rows)
     while todo:

@@ -40,7 +40,7 @@ def stamp(minutes: int) -> str:
 
 
 def event(key: int, kind: str, user: str, text: str, minutes: int, vm: str = "", more: str = "") -> str:
-    return (f'<{{tag}} xsi:type="{kind}"><key>{key}</key><chainId>{key}</chainId><createdTime>{stamp(minutes)}</createdTime><userName>{user}</userName>'
+    return (f'<{{tag}} xsi:type="{kind}"><key>{key}</key><chainId>{key}</chainId><createdTime>{{at:{minutes}}}</createdTime><userName>{user}</userName>'
             + (f"<vm><name>{vm}</name><vm type=\"VirtualMachine\">vm-1</vm></vm>" if vm else "") + f"<fullFormattedMessage>{text}</fullFormattedMessage>{more}</{{tag}}>")
 
 
@@ -52,9 +52,12 @@ OLDER = [event(n, "VmPoweredOffEvent", "CORP\\\\ops", f"srv-{n} is powered off",
 class Made:
     """A server in vCenter's form. `change` replaces answers by name; every call is kept."""
 
-    def __init__(self, folder: Path, name: str = "vc"):
+    def __init__(self, folder: Path, name: str = "vc", over: bool = False):
         self.cert, self.key = folder / f"{name}.pem", folder / f"{name}.key"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(self.key), "-out", str(self.cert), "-days", "2", "-subj", "/CN=vc-01.corp.example"], check=True, capture_output=True)
+        if over:                    # one whose time is over
+            subprocess.run(["openssl", "x509", "-in", str(self.cert), "-signkey", str(self.key), "-days", "-1", "-out", str(self.cert) + ".old"], check=True, capture_output=True)
+            self.cert = Path(str(self.cert) + ".old")
         self.calls, self.change, self.older = [], {}, [OLDER, []]
         me = self
 
@@ -65,7 +68,7 @@ class Made:
                 text = self.rfile.read(int(self.headers["Content-Length"])).decode()
                 call = re.search(r"<soapenv:Body><(\w+)", text)[1]
                 me.calls.append((call, text, self.path, self.headers.get("Cookie") or ""))
-                body = me.answer(call, text)
+                body = re.sub(r"\{at:(\d+)\}", lambda m: stamp(int(m[1])), me.answer(call, text))             # the time of the answer, not of the import
                 data = ('<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body>'
                         + (body if "Fault" in body[:20] else f'<{call}Response xmlns="urn:vim25">{body}</{call}Response>') + "</soapenv:Body></soapenv:Envelope>").encode()
                 self.send_response(200)
@@ -140,6 +143,7 @@ class TestWhatItSends:
     def test_a_whole_collection(self, made, tmp_path):
         got, d, said = go(made, tmp_path)
         sent = [c[0] for c in made.calls]
+        assert "</time><disableFullMessage>false</disableFullMessage>" in next(c[1] for c in made.calls if c[0] == "CreateCollectorForEvents")       # else vCenter leaves the texts away
         assert set(sent) == set(vcapi.CALLS) and sent[-1] == "Logout" and got["trouble"] == [] and all(c[2] == "/sdk" for c in made.calls)
         assert [e["Key"] for e in d["value"]] == ["9", "8", "7", "6", "5", "4", "3", "2"] and [m["name"] for m in d["machines"]] == ["srv-2", "srv-3"] and d["hosts"][0]["name"] == "esx-01"
         assert abs(d["clock"]["offset"] - AHEAD) <= 2 and d["permissions"][0]["role"] == "Administrator" and d["permissions"][2]["role"] == "-2"
@@ -231,12 +235,78 @@ class TestWhatWentWrong:
 
     def test_a_limit_and_a_stop_are_said(self, made, tmp_path, monkeypatch):
         monkeypatch.setattr(vcapi.read, "__defaults__", (None, 4))
-        _, d, _ = go(made, tmp_path)
-        assert d["cut"] == 4
+        made.older = [OLDER, OLDER[:1], []]
+        got, d, _ = go(made, tmp_path)
+        assert d["cut"] == 8 and "more events" in got["trouble"][0]
         made.older = [OLDER, []]
         got, d, _ = go(made, tmp_path, "s/s.json", stop=lambda: True)
         assert d["stopped"] and "stopped" in got["trouble"][0] and made.calls[-1][0] == "Logout"
         assert any("stopped before its end" in n for n in vcenter.load([tmp_path / "s"])[0]["notes"])
+
+    def test_the_password_comes_back_in_no_message(self, made, tmp_path):
+        """A server that repeats what it was sent. Nothing of its words about a sign-in is kept."""
+        made.change["Login"] = made.fault("InvalidRequest", "bad value p&lt;&amp;&quot;w-reader here")
+        with pytest.raises(Refused) as e:
+            go(made, tmp_path)
+        assert "w-reader" not in str(e.value) and "InvalidRequest" in str(e.value)
+
+    def test_a_server_that_never_ends(self, made, tmp_path):
+        """The same events for ever, and a list that always has more: both end and are said."""
+        real = made.answer
+        made.answer = lambda call, text: "".join(e.replace("{tag}", "returnval") for e in OLDER) if call == "ReadPreviousEvents" else "<returnval><token>1</token></returnval>" if call == "ContinueRetrievePropertiesEx" else real(call, text)
+        got, d, _ = go(made, tmp_path)
+        assert len(d["value"]) == 8 and any("same ones again" in t for t in got["trouble"]) and any("rest of the machines" in t for t in got["trouble"])
+
+    def test_an_answer_that_never_comes(self, made, tmp_path, monkeypatch):
+        monkeypatch.setattr(vcapi, "DEADLINE", 1)
+        real = made.answer
+        made.answer = lambda call, text: (time.sleep(4) if call == "RetrieveAllPermissions" else None) or real(call, text)
+        began = time.monotonic()
+        got, d, _ = go(made, tmp_path)
+        assert any(t.startswith("permissions could not") for t in got["trouble"]) and d["value"] and d["machines"] and time.monotonic() - began < 30
+
+    def test_what_came_before_a_break_is_kept(self, made, tmp_path):
+        real, n = made.answer, []
+
+        def answer(call, text):
+            if call == "ReadPreviousEvents":
+                n.append(1)
+                if len(n) > 1:
+                    return made.fault("NotAuthenticated", "The session is not authenticated.")
+            return real(call, text)
+        made.answer = answer
+        got, d, _ = go(made, tmp_path)
+        assert len(d["value"]) == 8 and "after the 8 that came" in got["trouble"][0] and d["machines"]
+
+    def test_what_the_server_kept_back_is_said(self, made, tmp_path):
+        """Not a fault but a list without it: vCenter names it in missingSet."""
+        real = made.answer
+        made.answer = lambda call, text: '<returnval><objects><obj type="EventHistoryCollector">x</obj><missingSet><path>latestPage</path><fault><fault xsi:type="NoPermission"/></fault></missingSet></objects></returnval>' if "latestPage" in text else real(call, text)
+        got, d, _ = go(made, tmp_path)
+        assert "latestPage: NoPermission" in got["trouble"][0] and len(d["value"]) == 6
+        assert any("newest events could not be read" in n for n in vcenter.load([tmp_path / "vc-01"])[0]["notes"])
+
+    @pytest.mark.parametrize("now", ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z", "soon"])
+    def test_a_clock_that_cannot_be(self, made, tmp_path, now):
+        made.change["CurrentTime"] = f"<returnval>{now}</returnval>"
+        _, d, _ = go(made, tmp_path)
+        h = vcenter.load([tmp_path / "vc-01"])[0]
+        assert "clock" not in d and not h["clock"]["measured"] and any("could not be measured" in n for n in h["notes"])
+
+    @pytest.mark.parametrize("kind", ["com.vmware.sso.loginFailure", "vim.event.BadUsernameSessionEvent", "esx.audit.account.loginfailures"])
+    def test_a_typed_name_in_any_spelling(self, made, tmp_path, kind):
+        made.older = [[event(1, "EventEx", TYPED, f"no {TYPED}", 70, more=f"<eventTypeId>{kind}</eventTypeId>")], []]
+        go(made, tmp_path)
+        assert TYPED not in (tmp_path / "vc-01" / "vc-01.json").read_text(encoding="utf-8")
+
+    def test_a_certificate_that_ran_out_is_said_before_the_password(self, tmp_path):
+        m = Made(tmp_path, "old", over=True)
+        try:
+            with pytest.raises(Refused, match="expired"):
+                vcapi.collect(f"r@127.0.0.1:{m.port}", tmp_path / "a.json", ask=lambda q: "yes", secret=lambda q: 1 / 0, say=lambda t: None)
+            assert not m.calls
+        finally:
+            m.srv.shutdown()
 
     @pytest.mark.parametrize("target", ["", "a b", "vc:0", "vc:99999", "-oProxy", "vc/..", "x@"])
     def test_what_is_no_server(self, target, tmp_path):
@@ -260,12 +330,22 @@ class TestReadBack:
         facts = " ".join(h["facts"])
         assert "CORP\\ops" in facts.replace("\\\\", "\\") and "a group" in facts and "reader" not in facts.split("administrator:")[1].split(".")[0] and "srv-2" in facts and TYPED not in json.dumps(h)
 
+    def test_the_same_event_in_two_files_counts_once(self, made, tmp_path):
+        """An export that a person made holds vCenter's own times. AFA's file is corrected, and both hold one event."""
+        go(made, tmp_path)
+        d = json.loads((tmp_path / "vc-01" / "vc-01.json").read_text(encoding="utf-8"))
+        (tmp_path / "vc-01" / "by-hand.json").write_text(json.dumps(d["value"]), encoding="utf-8")
+        h = vcenter.load([tmp_path / "vc-01"])[0]
+        assert h["command_count"] == 6 and any("counted once" in n for n in h["notes"]) and any("by-hand.json: its times are as vCenter wrote them" in n for n in h["notes"]) and not h["clock"]["measured"]
+
     def test_a_damaged_file_never_stops_a_case(self, tmp_path):
         for n, d in enumerate(({"clock": 3, "about": [], "permissions": [1, {"role_id": -1}], "hosts": {}, "machines": [None, {}], "not_read": "x", "value": [1, {}]}, {"clock": {"offset": True, "tolerance": "x"}, "value": 3}, {"clock": {"offset": 10**12, "tolerance": 5}, "value": []})):
+            odd = n == 2
             p = tmp_path / str(n) / "a.json"
             p.parent.mkdir()
             p.write_text(json.dumps({"afa": "afa vcenter 1", **d}), encoding="utf-8")
-            assert vcenter.load([p.parent])[0]["host"] == str(n)
+            h = vcenter.load([p.parent])[0]
+            assert h["host"] == str(n) and not h["clock"]["measured"] and any("so far off" in x for x in h["notes"]) is odd
 
 
 class TestThePage:
@@ -299,6 +379,28 @@ class TestThePage:
         r = serverruns.run({**rows, "exclude": ["vc-04"]}, tmp_path / "servers", fence=fence, real=lambda *a: 1 / 0, ask_vcenter=ask)
         assert met == [("vc-01", 7), ("r@vc-02:8443", 7), ("vc-03", 7)] and [x["state"] for x in r["servers"]] == ["done", "done", "failed", "left"]
         assert Investigations._server_folders(tmp_path) == {"vcenter": [str(tmp_path / "servers" / "vcenter" / n) for n in ("vc-01", "vc-02-8443")]}
+
+    def test_a_password_in_the_entry_is_not_repeated(self):
+        from afa.collecting import Refused as Not
+        with pytest.raises(Not) as e:
+            asked({**WANT, "linux": "web-9", "vcenter": "reader:hunter2@vc-01"})
+        assert "hunter2" not in str(e.value)
+
+    def test_only_the_vcenter_came_back(self, tmp_path):
+        """No case can be made of it. The page says where its file is, and offers no button that fails."""
+        inv = Investigations(tmp_path / "out", start=lambda j, e: None, ready=lambda: "")
+        s = inv.start(asked({**WANT, "linux": "web-9", "vcenter": "vc-01"}), "A")
+        folder = Path(s["folder"])
+        f = folder / "servers" / "vcenter" / "vc-01" / "vc-01.json"
+        f.parent.mkdir(parents=True)
+        f.write_text("{}")
+        rows = [{**r, "state": "done" if r["system"] == "vcenter" else "failed", "why": "x"} for r in json.loads((folder / "job.json").read_text())["servers"]["rows"]]
+        (folder / "servers" / "run.json").write_text(json.dumps({"servers": rows, "finished_at": "2026-01-01"}))
+        (folder / "state.json").write_text(json.dumps({"state": "done", "detail": ""}))
+        s = inv.state(s["id"])
+        assert not s["can_open"] and str(f.parent) in s["detail"] and s["server_count"] == 1
+        with pytest.raises(ValueError, match="Its file is kept"):
+            inv.settle(s["id"], "A")
 
     def test_from_the_run_into_the_case(self, made, tmp_path, monkeypatch):
         """A Linux server and a vCenter Server, collected in one run, open as one case with both."""

@@ -507,7 +507,7 @@ python -m afa.cli collect-vcenter reader@vsphere.local@vc-01 --out vc-01.json
 - **An account that may only read is enough**: the role "Read-only" on the whole vCenter Server. AFA sends a short, fixed list of calls and changes nothing. Its own sign-in stands in vCenter's events.
 - **The certificate is confirmed like an SSH key.** The first time AFA shows its fingerprint and waits for your yes. From then on it takes only that one, and a changed one ends the run before a password is asked for.
 - **The password** is asked for in the window, goes to that server and is written nowhere.
-- **What comes back:** the events of the days you ask for, with sign-ins, who has which role, the ESXi hosts and the virtual machines, and how far vCenter's clock was off, which is taken out of every time. A part that the account may not see is named.
+- **What comes back:** the events of the days you ask for, with sign-ins, who has which role, the ESXi hosts and the virtual machines, and how far vCenter's clock was off, which is taken out of every time. A part that vCenter refuses is named. Global permissions may be missing in the list of roles.
 
 It goes beside a case with Windows, Linux or ESXi hosts, and makes none by itself. It was tested against a simulator of vCenter and has not met a real one. More in the [field guide](docs/field-guides/v3.5-vcenter.md).
 

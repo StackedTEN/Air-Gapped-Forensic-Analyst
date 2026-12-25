@@ -434,8 +434,11 @@ to survive another examiner checking it. These are invariants, each with a test:
 - `CALLS` is all that is ever sent, and `call()` refuses the rest. Each reads, or makes and ends something of this session. A new call needs its page in Broadcom's reference and a thought: the test lists what a name may not hold.
 - **The certificate is confirmed by a person and pinned.** The first look at it sends nothing. The password goes only over a connection that shows that very certificate. A changed one is refused; never add a switch for that.
 - **The password** is typed at the terminal and is in no file, log, page or error text. A terminal that cannot hide it is refused. No proxy is used, and no redirect followed.
+- Nothing of what the server says about a refused sign-in is quoted: it may repeat the password. No other part quotes the login's words either.
+- **The server may be the attacker's.** Every answer has a limit in bytes and in seconds, a list that brings nothing new ends, and an odd answer costs that server only. What came before a break is kept and said.
+- `disableFullMessage` has to be sent as false: a real vCenter leaves the texts away otherwise, and `vcsim` does not show that.
 - The typed names of refused sign-ins are dropped **here**, before the file is written, and session keys never enter it.
-- The clock is measured, and `vcenter.read` takes it out once. A part that was refused, a limit and a stop are said.
+- The clock is measured, and `vcenter.read` takes it out once, of that file only. A part that was refused (`missingSet` too), a limit and a stop are said.
 - Each server has a folder of its own in a run, because `vcenter.load` takes one folder as one server. It makes no case by itself (`ALONE`).
 - **No real vCenter Server was ever collected**: say so until the owner reports a run. `vcsim` in the workflow is a simulator.
 

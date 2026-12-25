@@ -52,7 +52,7 @@ MEANS = {"removed": ("virtual machines were removed", "what was removed, and who
          "ssh": ("SSH or the shell of an ESXi host was switched on", "who asked for it, and the ESXi host's own logs"), "lockdown": ("lockdown mode of an ESXi host was switched off", "the change record"),
          "rights": ("rights or roles were given or changed", "the change record, and who holds them now"), "account": ("an account was created or changed", "the change record for this account"),
          "signin": ("the way people sign in to vCenter was changed", "the change record, and the identity sources as they are now")}
-LIMITS = ["vCenter's clock was not measured, so its times can be off by its clock error.",
+LIMITS = ["vCenter's clock was not measured for every file, and the times of the others can be off by its clock error.",
           "vCenter keeps events for 30 days unless that was changed, and an export holds only the period it was asked for. What is not in it is not shown to be absent.",
           "Snapshots and changed disks show in events only as tasks in vCenter's own language, and are not read here. The ESXi hosts' own logs show removed snapshots.",
           "One sign-in can stand in both files. They are listed apart and not added up."]
@@ -129,8 +129,8 @@ def _export(rows, name: str, label: str):
         yield _row(f"{name} {label} {n}", got["ts"], got["type"], got["user"], got["ip"], got["text"], got["vm"], got["host"], got["agent"], how=HOW["export"]) if got["type"] and got["ts"] else None
 
 
-def _own(d: dict, name: str) -> tuple[list[str], list[str], int]:
-    """(facts, notes, seconds that its clock was ahead) of a file that afa/vcapi.py made. Each part may be missing or damaged."""
+def _own(d: dict, name: str) -> tuple[list[str], list[str], int, bool]:
+    """(facts, notes, seconds that its clock was ahead, whether that was measured) of a file that afa/vcapi.py made. Each part may be missing or damaged."""
     def rows(k):
         v = d.get(k)
         return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
@@ -140,11 +140,13 @@ def _own(d: dict, name: str) -> tuple[list[str], list[str], int]:
         return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
     clock = d.get("clock") if isinstance(d.get("clock"), dict) else {}
     whole = all(type(clock.get(k)) is int for k in ("offset", "tolerance"))
-    ahead = clock["offset"] if whole and abs(clock["offset"]) > clock["tolerance"] and abs(clock["offset"]) < 10**9 else 0
+    odd = whole and not (0 <= clock["tolerance"] <= 3600 and abs(clock["offset"]) < 10**9)
+    whole = whole and not odd
+    ahead = clock["offset"] if whole and abs(clock["offset"]) > clock["tolerance"] else 0
     about = d.get("about") if isinstance(d.get("about"), dict) else {}
     facts, notes = [f"{_clean(about.get('fullName'), 200) or 'vCenter Server'}, read by AFA at {_clean(d.get('collected_at'), 40) or 'a time not recorded'} as {_clean(d.get('account'), 200) or 'an account not named'}. That sign-in is in the events too."], []
     if admins := [p for p in rows("permissions") if str(p.get("role_id")) == "-1"]:
-        facts.append(f"The role of an administrator: {some(str(p.get('principal') or '') + (' (a group)' if p.get('group') is True else '') for p in admins)}. Check that each of them should have it.")
+        facts.append(f"The role of an administrator: {some(str(p.get('principal') or '') + (' (a group)' if p.get('group') is True else '') for p in admins)}. Check that each of them should have it. The list holds what this account may see, and global permissions may be missing in it: look at them in the vSphere Client, under Administration.")
     if hosts := rows("hosts"):
         facts.append(f"{len(hosts)} ESXi host(s): " + some(f"{h.get('name') or h.get('id')}{', ' + str(h['runtime.connectionState']) if h.get('runtime.connectionState') not in ('connected', None, '') else ''}{', started ' + _shifted(h['runtime.bootTime'], ahead) if h.get('runtime.bootTime') else ''}" for h in hosts) + ".")
     if machines := rows("machines"):
@@ -156,9 +158,9 @@ def _own(d: dict, name: str) -> tuple[list[str], list[str], int]:
         notes.append(f"{name} holds the newest {_clean(d['cut'], 12)} events. Older ones of the days that were asked for were not read.")
     if d.get("stopped") is True:
         notes.append(f"{name}: the collection was stopped before its end.")
-    notes.append(f"vCenter's clock was {abs(ahead):,} second(s) {'ahead of' if ahead > 0 else 'behind'} the computer that collected it. All its times here are corrected by that." if ahead else
-                 f"vCenter's clock agreed with the computer that collected it, to within {clock['tolerance']} seconds." if whole else f"{name}: vCenter's clock could not be measured.")
-    return facts, notes, ahead
+    notes.append(f"{name}: vCenter's clock was {abs(ahead):,} second(s) {'ahead of' if ahead > 0 else 'behind'} the computer that collected it. All times from this file are corrected by that." if ahead else
+                 f"{name}: vCenter's clock agreed with the computer that collected it, to within {clock['tolerance']} seconds." if whole else f"{name}: vCenter's clock was so far off that its times are left as they were written." if odd else f"{name}: vCenter's clock could not be measured.")
+    return facts, notes, ahead, whole
 
 
 def _shifted(v, ahead: int) -> str:
@@ -193,9 +195,8 @@ def read(path: Path) -> dict:
             except (ValueError, RecursionError) as exc:
                 raise ValueError(f"{name} could not be read as JSON: {type(exc).__name__}") from exc
             if isinstance(data, dict) and str(data.get("afa") or "").startswith("afa vcenter "):
-                facts, said, ahead = _own(data, name)
+                facts, said, ahead, measured = _own(data, name)
                 notes += said
-                measured = isinstance(data.get("clock"), dict)
             found = _export(data if isinstance(data, list) else data["value"] if isinstance(data, dict) and isinstance(data.get("value"), list) else [data], name, "event")
         elif {"type", "eventtypeid"} & columns:
             kind = "export"
@@ -212,6 +213,7 @@ def read(path: Path) -> dict:
                     unread += 1
                     continue
                 if ahead and r["ts"]:
+                    r["written"] = r["ts"]              # what another export of the same event would say
                     r["ts"] = timeutil.shift(r["ts"], -ahead)
                 if t := r["ts"]:
                     span = [t if not span[0] or timeutil.key(t) < timeutil.key(span[0]) else span[0], t if not span[1] or timeutil.key(t) > timeutil.key(span[1]) else span[1]]
@@ -305,15 +307,16 @@ def load(paths) -> list[dict]:
     out = []
     for name, files, at in units:
         rows, used, notes, kinds, spans, lost, had, facts, measured = [], [], [], {}, [], False, set(), [], []
+        got = []
         for f in files:
             try:
-                r = read(f)
+                got.append(read(f))
             except (ValueError, OSError) as exc:
                 notes.append(f"{_clean(exc)}. It was not used.")
                 lost = True
-                continue
+        for r in sorted(got, key=lambda r: not r["measured"]):         # of the same event in two files, the one with a measured clock counts
             if r["kind"] == "export":          # the same event in two exports is one event
-                key = [(e["ts"] or e["stated"], e["type"], e["user"], e["ip"], e["vm"], e["text"]) for e in r["rows"]]
+                key = [(e.pop("written", "") or e["ts"] or e["stated"], e["type"], e["user"], e["ip"], e["vm"], e["text"]) for e in r["rows"]]
                 fresh = [e for e, k in zip(r["rows"], key) if k not in had]
                 if len(fresh) < len(key):
                     r["notes"].append(f"{r['file']['name']}: {len(key) - len(fresh):,} of its events are in another export too and are counted once.")
@@ -326,6 +329,8 @@ def load(paths) -> list[dict]:
             spans += [t for t in r["span"] if t]
             notes += r["notes"]
             facts += r["facts"]
+            if not r["measured"] and any(x["measured"] for x in got):
+                notes.append(f"{r['file']['name']}: its times are as vCenter wrote them. Its clock was measured for the file that AFA collected, and only that one is corrected.")
             measured.append(r["measured"])
         if not used:
             notes.append("No file of this vCenter Server could be read, so nothing is known about it. That is not a clean result.")

@@ -24,18 +24,23 @@ import os
 import re
 import socket
 import ssl
+import threading
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from .vcenter import TYPES
+
 FORM = "afa vcenter 1"
 CALLS = ("RetrieveServiceContent", "CurrentTime", "Login", "CreateCollectorForEvents", "SetCollectorPageSize", "ResetCollector", "ReadPreviousEvents", "DestroyCollector",
          "RetrieveAllPermissions", "CreateContainerView", "RetrievePropertiesEx", "ContinueRetrievePropertiesEx", "DestroyView", "Logout")
-MOST_EVENTS, PAGE, MOST_BYTES = 200_000, 1000, 128 << 20
+MOST_EVENTS, PAGE, MOST_BYTES = 200_000, 1000, 32 << 20         # events and objects of one collection; in one answer; bytes of one answer
+MOST_TEXT = 200 << 20                                            # bytes of all events: afa/vcenter.py reads files up to 256 MB
+DEADLINE, TIRED = 300, 3                                         # seconds for one answer, however slowly it comes; answers in a row that bring nothing new
 CLOCK_TOLERANCE = 5
-REFUSED = {"BadUsernameSessionEvent", "NoAccessUserEvent", "com.vmware.sso.LoginFailure"}         # whose user names may be passwords
+LOCKED = {"esx.audit.account.locked", "esx.audit.account.loginfailures"}         # beside what vcenter.py calls rejected: they name an account after wrong passwords
 _XSI = "{http://www.w3.org/2001/XMLSchema-instance}type"
 _TARGET = re.compile(r"(?:(?P<account>[^\s:/]{1,200})@)?(?:\[(?P<six>[0-9A-Fa-f:]{2,45})\]|(?P<host>[A-Za-z0-9][A-Za-z0-9.-]{0,252}))(?::(?P<port>\d{1,5}))?")
 
@@ -102,11 +107,34 @@ class Connection:
         kind, ref = this
         text = ('<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
                 f'<soapenv:Body><{name} xmlns="urn:vim25"><_this type="{escape(kind)}">{escape(ref)}</_this>{body}</{name}></soapenv:Body></soapenv:Envelope>')
+        self.open()
+        late = threading.Timer(DEADLINE, self._cut)
+        late.daemon = True
+        late.start()
+        try:
+            return self._answer(name, text)
+        except (OSError, http.client.HTTPException):
+            self._http.close()                                            # the next part may begin again on a fresh connection
+            raise
+        finally:
+            late.cancel()
+
+    def open(self) -> None:
+        """Connects, and lets nothing pass before the certificate was seen to be the confirmed one."""
         if self._http.sock is None:
-            self._http.connect()
+            try:
+                self._http.connect()
+            except ssl.SSLCertVerificationError as exc:
+                raise Refused(f"the certificate is the one that was confirmed, and it is not valid: {_plain(exc.verify_message)}. Look at its dates, and at this computer's clock. AFA does not go on with a certificate that is not valid") from None
             if hashlib.sha256(self._http.sock.getpeercert(True) or b"").hexdigest() != self._print:
                 self._http.close()
                 raise Refused("the server showed another certificate than the one that was confirmed")
+
+    def _cut(self) -> None:
+        with contextlib.suppress(OSError, AttributeError, ValueError):
+            self._http.sock.shutdown(socket.SHUT_RDWR)
+
+    def _answer(self, name: str, text: str) -> list:
         self._http.request("POST", "/sdk", text.encode("utf-8"), {"Content-Type": "text/xml; charset=utf-8", "SOAPAction": "urn:vim25/6.5", "User-Agent": "AFA", **({"Cookie": self._cookie} if self._cookie else {})})
         r = self._http.getresponse()
         data = r.read(MOST_BYTES + 1)
@@ -115,18 +143,23 @@ class Connection:
         for c in r.headers.get_all("Set-Cookie") or []:
             if c.startswith("vmware_soap_session="):
                 self._cookie = c.split(";")[0]
-        if b"<!DOCTYPE" in data[:4096] or b"<!ENTITY" in data:
+        said = data.decode("utf-8", "replace")
+        if "\0" in said or "<!DOCTYPE" in said or "<!ENTITY" in said:               # another encoding would hide the other two
             raise Refused("the server's answer is in no form that is read here")
+        said = re.sub(r"[\x01-\x08\x0b\x0c\x0e-\x1f]", " ", said)                   # XML has no room for them, and one in a name would cost the whole answer
         try:
-            answer = _kid(ET.fromstring(data), "Body")
-        except ET.ParseError:
+            answer = _kid(ET.fromstring(said), "Body")
+        except (ET.ParseError, LookupError, ValueError):
             raise Refused(f"the server did not answer as vCenter does (HTTP {r.status})") from None
         if answer is None or not len(answer):
             raise Refused(f"the server did not answer as vCenter does (HTTP {r.status})")
         if _tag(answer[0]) == "Fault":
             what = _kid(answer[0], "detail")
             kind = _tag(what[0]).removesuffix("Fault") if what is not None and len(what) else ""
-            raise Refused("the server did not take this account and password" if kind == "InvalidLogin" else f"{name}: {_text(answer[0], 'faultstring') or 'refused'}{f' ({kind})' if kind else ''}")
+            kind = kind if re.fullmatch(r"[A-Za-z]{1,60}", kind) else ""
+            if name == "Login":                                           # the server's own words may repeat what was sent
+                raise Refused("the server did not take this account and password" if kind == "InvalidLogin" else f"the sign-in was refused{f' ({kind})' if kind else ''}")
+            raise Refused(f"{name}: {_text(answer[0], 'faultstring') or 'refused'}{f' ({kind})' if kind else ''}")
         return list(answer[0])
 
     def one(self, name: str, this: tuple[str, str], body: str = ""):
@@ -176,33 +209,48 @@ def _event(e) -> dict:
     """One event as the export of PowerCLI names its fields."""
     kind = (e.get(_XSI) or "").rpartition(":")[2] or "Event"
     known = _text(e, "eventTypeId") or kind
-    hidden = kind in REFUSED or known in REFUSED
+    hidden = any(TYPES.get(k) == "rejected" or k in LOCKED for k in (x.lower().removeprefix("vmware.vim.").removeprefix("vim.event.") for x in (kind, known)))
     out = {"Key": _text(e, "key"), "CreatedTime": _text(e, "createdTime"), "EventTypeId": known, "UserName": "" if hidden else _text(e, "userName"), "Vm": _text(e, "vm", "name"), "Host": _text(e, "host", "name"),
            "Datacenter": _text(e, "datacenter", "name"), "IpAddress": _text(e, "ipAddress"), "UserAgent": _text(e, "userAgent"), "FullFormattedMessage": "" if hidden else _text(e, "fullFormattedMessage")}
     return {k: v for k, v in out.items() if v}
 
 
-def _objects(c: Connection, content, kind: str, paths: list[str]) -> list[dict]:
+def _withheld(answers, what: str, out: dict) -> None:
+    """What the server says it left out, each kind once: a list without it would look whole."""
+    for got in answers:
+        for m in (x for x in got.iter() if _tag(x) == "missingSet"):
+            fault = _kid(m, "fault", "fault")
+            why = f"{_text(m, 'path')}: {((fault.get(_XSI) or '') if fault is not None else '').rpartition(':')[2] or 'not given'}"
+            if (row := {"what": f"part of the {what}", "why": why}) not in out["not_read"] and len(out["not_read"]) < 50:
+                out["not_read"].append(row)
+
+
+def _objects(c: Connection, content, kind: str, paths: list[str], what: str, out: dict, stop) -> None:
     """The properties of every object of one kind, through a view that belongs to this session."""
+    rows, tired = out.setdefault(what, []), 0
     view = c.one("CreateContainerView", ("ViewManager", _text(content, "viewManager")), f'<container type="Folder">{escape(_text(content, "rootFolder"))}</container><type>{kind}</type><recursive>true</recursive>')
     ref = _plain(view.text)
     spec = (f'<specSet><propSet><type>{kind}</type>{"".join(f"<pathSet>{p}</pathSet>" for p in paths)}</propSet><objectSet><obj type="ContainerView">{escape(ref)}</obj><skip>true</skip>'
             '<selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet></specSet><options><maxObjects>500</maxObjects></options>')
-    collector, out = ("PropertyCollector", _text(content, "propertyCollector")), []
+    collector = ("PropertyCollector", _text(content, "propertyCollector"))
     got = c.call("RetrievePropertiesEx", collector, spec)
     while got:
+        before = len(rows)
+        _withheld(got, what, out)
         for o in (x for x in got[0] if _tag(x) == "objects"):
             row = {"id": _text(o, "obj")}
             for p in (x for x in o if _tag(x) == "propSet"):
                 row[_text(p, "name")] = _text(p, "val")
-            out.append(row)
-        token = _text(got[0], "token")
-        if not token or len(out) >= MOST_EVENTS:
+            rows.append(row)
+        token, tired = _text(got[0], "token"), 0 if len(rows) > before else tired + 1
+        if not token:
+            break
+        if len(rows) >= MOST_EVENTS or tired >= TIRED or stop and stop():
+            out["not_read"].append({"what": f"the rest of the {what}", "why": f"{len(rows):,} were read, and there are more"})
             break
         got = c.call("ContinueRetrievePropertiesEx", collector, f"<token>{escape(token)}</token>")
     with contextlib.suppress(Refused, OSError, http.client.HTTPException):
         c.call("DestroyView", ("ContainerView", ref))
-    return out
 
 
 def read(c: Connection, account: str, password: str, days: int, say, stop=None, most: int = MOST_EVENTS) -> dict:
@@ -211,7 +259,7 @@ def read(c: Connection, account: str, password: str, days: int, say, stop=None, 
     about = _kid(content, "about")
     if about is None or _text(about, "apiType") != "VirtualCenter":
         raise Refused("this is no vCenter Server. An ESXi host is collected over SSH" if about is not None and _text(about, "apiType") == "HostAgent" else "this does not answer as vCenter Server does")
-    out = {"afa": FORM, "about": {k: _text(about, k) for k in ("fullName", "version", "build", "instanceUuid")}, "days": days, "not_read": [], "stopped": False}
+    out: dict = {"afa": FORM, "about": {k: _text(about, k) for k in ("fullName", "version", "build", "instanceUuid")}, "days": days, "not_read": [], "stopped": False, "value": []}
     manager = ("SessionManager", _text(content, "sessionManager"))
     c.call("Login", manager, f"<userName>{escape(account)}</userName><password>{escape(password)}</password>")
     try:
@@ -221,40 +269,48 @@ def read(c: Connection, account: str, password: str, days: int, say, stop=None, 
         if now:
             out["clock"] = {"offset": round(now.timestamp() - (here + after) / 2), "tolerance": CLOCK_TOLERANCE, "at": datetime.fromtimestamp(here, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
         since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
-        parts = (("events", lambda: _events(c, content, since, say, stop, most, out)), ("permissions", lambda: _permissions(c, content)),
-                 ("hosts", lambda: _objects(c, content, "HostSystem", ["name", "summary.config.product.fullName", "runtime.bootTime", "runtime.connectionState"])),
-                 ("machines", lambda: _objects(c, content, "VirtualMachine", ["name", "runtime.powerState", "runtime.host"])))
+        parts = (("events", lambda: _events(c, content, since, say, stop, most, out)), ("permissions", lambda: _permissions(c, content, out)),
+                 ("hosts", lambda: _objects(c, content, "HostSystem", ["name", "summary.config.product.fullName", "runtime.bootTime", "runtime.connectionState"], "hosts", out, stop)),
+                 ("machines", lambda: _objects(c, content, "VirtualMachine", ["name", "runtime.powerState", "runtime.host"], "machines", out, stop)))
         for name, get in parts:
             if stop and stop():
                 out["stopped"] = True
                 break
             say(f"Reading: {name}.\r\n")
             try:
-                out["value" if name == "events" else name] = get()
-            except Refused as exc:
-                out["not_read"].append({"what": name, "why": _plain(exc, 300)})
+                get()
+            except (Refused, OSError, http.client.HTTPException) as exc:            # what came before it is kept, and the other parts are still asked for
+                had = len(out.get("value" if name == "events" else name) or [])
+                if not had:
+                    out.pop(name, None)
+                out["not_read"].append({"what": f"the rest of the {name}, after the {had:,} that came," if had else name, "why": _plain(exc, 300) or type(exc).__name__})
     finally:
         with contextlib.suppress(Refused, OSError, http.client.HTTPException):
             c.call("Logout", manager)
-    out.setdefault("value", [])
     return out
 
 
 def _when(text: str) -> datetime | None:
     from . import timeutil
-    return timeutil.parse(text) if text else None
+    try:
+        d = timeutil.parse(text) if text else None
+    except (ValueError, OverflowError):
+        return None
+    return d if d and 2000 <= d.year <= 2100 else None
 
 
-def _events(c: Connection, content, since: datetime, say, stop, most: int, out: dict) -> list[dict]:
+def _events(c: Connection, content, since: datetime, say, stop, most: int, out: dict) -> None:
     """The newest first, so that a limit costs the oldest."""
-    made = c.one("CreateCollectorForEvents", ("EventManager", _text(content, "eventManager")), f"<filter><time><beginTime>{since.strftime('%Y-%m-%dT%H:%M:%SZ')}</beginTime></time></filter>")
+    made = c.one("CreateCollectorForEvents", ("EventManager", _text(content, "eventManager")), f"<filter><time><beginTime>{since.strftime('%Y-%m-%dT%H:%M:%SZ')}</beginTime></time><disableFullMessage>false</disableFullMessage></filter>")          # without the last one vCenter leaves the texts away
     ref = ("EventHistoryCollector", _plain(made.text))
-    rows, seen = [], set()
+    rows, seen, size, tired = out["value"], set(), 0, 0
 
     def keep(got) -> int:
+        nonlocal size
         fresh = 0
         for e in got:
             row = _event(e)
+            size += len(json.dumps(row, ensure_ascii=False).encode("utf-8", "replace"))
             if row.get("Key", "") not in seen or not row.get("Key"):
                 seen.add(row.get("Key", ""))
                 rows.append(row)
@@ -266,38 +322,43 @@ def _events(c: Connection, content, since: datetime, say, stop, most: int, out: 
         # the page that the collector stands on is no part of what is behind it
         spec = '<specSet><propSet><type>EventHistoryCollector</type><pathSet>latestPage</pathSet></propSet><objectSet><obj type="EventHistoryCollector">' + escape(ref[1]) + "</obj></objectSet></specSet><options/>"
         for got in c.call("RetrievePropertiesEx", ("PropertyCollector", _text(content, "propertyCollector")), spec):
+            _withheld([got], "newest events", out)
             for o in got.iter():
                 if _tag(o) == "val":
                     keep(list(o))
-        while len(rows) < most:
+        while True:
             if stop and stop():
                 out["stopped"] = True
                 break
             got = c.call("ReadPreviousEvents", ref, f"<maxCount>{PAGE}</maxCount>")
             if not got:
                 break
-            keep(got)
+            if len(rows) >= most or size >= MOST_TEXT:
+                out["cut"] = len(rows)
+                break
+            tired = 0 if keep(got) else tired + 1
+            if tired >= TIRED:
+                out["not_read"].append({"what": "older events", "why": f"the server gave the same ones again, after {len(rows):,}"})
+                break
             say(f"\r{len(rows):,} events")
-        else:
-            out["cut"] = most
         say("\r\n")
     finally:
         with contextlib.suppress(Refused, OSError, http.client.HTTPException):
             c.call("DestroyCollector", ref)
-    return rows
 
 
-def _permissions(c: Connection, content) -> list[dict]:
+def _permissions(c: Connection, content, out: dict) -> None:
     """Who has which role where. The names of the roles are asked too."""
     manager = ("AuthorizationManager", _text(content, "authorizationManager"))
     spec = f'<specSet><propSet><type>AuthorizationManager</type><pathSet>roleList</pathSet></propSet><objectSet><obj type="AuthorizationManager">{escape(manager[1])}</obj></objectSet></specSet><options/>'
     roles = {}
     for got in c.call("RetrievePropertiesEx", ("PropertyCollector", _text(content, "propertyCollector")), spec):
+        _withheld([got], "roles", out)
         for r in got.iter():
             if _tag(r) == "AuthorizationRole":
                 roles[_text(r, "roleId")] = _text(r, "info", "label") or _text(r, "name")
-    return [{"principal": _text(p, "principal"), "group": _text(p, "group") == "true", "role": roles.get(_text(p, "roleId"), _text(p, "roleId")), "role_id": _text(p, "roleId"), "on": _text(p, "entity"), "below": _text(p, "propagate") == "true"}
-            for p in c.call("RetrieveAllPermissions", manager)]
+    out["permissions"] = [{"principal": _text(p, "principal"), "group": _text(p, "group") == "true", "role": roles.get(_text(p, "roleId"), _text(p, "roleId")), "role_id": _text(p, "roleId"), "on": _text(p, "entity"), "below": _text(p, "propagate") == "true"}
+                          for p in c.call("RetrieveAllPermissions", manager)]
 
 
 def _secret(prompt: str) -> str:
@@ -326,17 +387,27 @@ def collect(target: str, out: Path, days: int = 30, ask=input, secret=None, say=
     account = account or ask(f"Account on {host} (one that may only read is enough): ").strip()
     if not account:
         raise Refused("no account was given")
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise Refused(f"{out.parent} cannot be made: {_plain(exc.strerror)}") from None
+    if not os.access(out.parent, os.W_OK):
+        raise Refused(f"nothing can be written into {out.parent}")
     c = Connection(host, port, pem)
     try:
+        c.open()                                                          # a certificate that is not valid is said before the password is asked for
         got = read(c, account, (secret or _secret)(f"Password of {account} on {host}: "), days, say, stop)
     except (OSError, http.client.HTTPException) as exc:
         raise Refused(f"the connection to {host} ended: {_plain(exc) or type(exc).__name__}") from None
+    except (LookupError, ArithmeticError, TypeError, AttributeError, ValueError, RecursionError) as exc:       # a server's odd answer must not cost the servers after it
+        raise Refused(f"{host} answered in a way that AFA does not understand ({type(exc).__name__})") from None
     finally:
         c.close()
     got = {"afa": got.pop("afa"), "server": host, "account": account, "collected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "certificate_sha256": hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest().upper(), **got}
-    out.parent.mkdir(parents=True, exist_ok=True)
-    data = (json.dumps(got, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
+    events = got.pop("value")
+    text = json.dumps({**got, "value": []}, indent=1, ensure_ascii=False).removesuffix("[]\n}") + "[\n" + ",\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n]\n}\n"
+    data = text.encode("utf-8", "replace")
     with os.fdopen(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
         f.write(data)
-    trouble = [f"{x['what']} could not be read: {x['why']}." for x in got["not_read"]] + (["It was stopped before the end."] if got["stopped"] else [])
+    trouble = [f"{x['what']} could not be read: {x['why']}." for x in got["not_read"]] + ([f"There are more events than the newest {got['cut']:,}. The older ones were not read."] if got.get("cut") else []) + (["It was stopped before the end."] if got["stopped"] else [])
     return {"file": str(out), "sha256": hashlib.sha256(data).hexdigest().upper(), "trouble": trouble}

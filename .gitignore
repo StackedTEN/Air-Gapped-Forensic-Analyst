@@ -13,5 +13,5 @@ afa-lab-out*/
 afa-lab-activity*.json
 afa-collections/
 # a run of tests/live_servers.py, and its containers
-out-servers/
-lab/
+/out-servers/
+/lab/

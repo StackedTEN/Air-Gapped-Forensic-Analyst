@@ -554,6 +554,7 @@ AFA reads logins and rejected logins (`auth.log` or `secure`, `wtmp`, `btmp`), s
 
 ```bash
 python -m afa.cli collect-macos admin@mac-01 --out mac-01.afa   # over SSH, where Remote Login is already switched on
+python -m afa.cli collect-macos admin@mac-01 --downloads --permissions --out mac-01.afa   # also the two lists that hold what a person did
 sudo sh afa-collect-macos.sh 30 > /Volumes/USB/mac-01.afa       # or on the Mac itself
 
 python -m afa.cli linux mac-01.afa
@@ -758,6 +759,7 @@ afa/serverruns.py the page "Linux, Macs and VMware": what may be contacted, one 
 afa/overssh.py    runs our scripts on a Linux host, a Mac or an ESXi host over SSH, with your own ssh
 afa/esxilive.py   what our own ESXi script brings: the host's lists, and its logs
 afa/linuxlive.py  what our own Linux script brings: its stream, and the running host in it
+afa/macdata.py    where a Mac's programs came from: profiles, marks of downloads, and the lists of downloads and permissions
 afa/macos.py      what our own macOS script brings: the running Mac, launchd, the unified log
 afa/linuxmem.py   the memory checks for Linux: code without a file, and code that differs from its file
 afa/bothends.py   logins with a Linux server at one end, held against what the other end recorded
@@ -830,12 +832,15 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 ## Roadmap
 
-Next, v3.7, Macs all the way:
+Next, v3.8: **the hunt on Macs and Linux servers**, each compared with its own kind.
 
-- **A trail goes on to a Mac.** Today AFA goes on by itself to Linux servers only, and says so when it meets a Mac.
-- **More of a Mac:** installed profiles, where a program was downloaded from, and, only when you ask, the list of downloads and the privacy permissions.
+Built for v3.7, Macs all the way ([field guide](docs/field-guides/v3.7.md)):
 
-Then v3.8: **the hunt on Macs and Linux servers**, each compared with its own kind.
+- **The USB drive collects from Macs and Linux servers too**, with the same check of what must never be touched. Remote Login is off on most Macs, so the drive is often the only way.
+- **A trail goes on to a Mac.** A Mac among the Linux servers is recognized and collected as one, in the same run.
+- **Where a Mac's programs came from:** the mark of a download with its time, program and site, and the configuration profiles that are installed. Of a profile only its name, origin and kinds of settings leave the Mac.
+- **Two lists only when you ask for them**, because they hold what a person did: downloads, and which program may read files, watch the screen or steer others.
+- **Commands that matter on a Mac:** start entries under Apple's name, files kept from Apple's check, windows that ask for a password.
 
 Built for v3.6, macOS, and what comes from devices:
 

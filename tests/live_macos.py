@@ -44,8 +44,8 @@ def show(h: dict) -> None:
 
 
 def main() -> int:
-    # the print service makes its own certificate anew every few minutes, in /etc/cups/certs
-    files = "ls -lR /Library/LaunchDaemons /Library/LaunchAgents /private/etc /private/var/at /Users/Shared 2>/dev/null | grep -v ' certs$'"
+    # the print service starts and ends when it likes, and makes its own certificate in /etc/cups/certs each time. Every line holds its whole path
+    files = "find /Library/LaunchDaemons /Library/LaunchAgents /private/etc /private/var/at /Users/Shared -path /private/etc/cups/certs -prune -o -ls 2>/dev/null"
     before, began = sh("sudo " + files), time.monotonic()
     sh(f"sudo sh {HERE.parent}/collector/afa-collect-macos.sh 3 > clean.afa")
     print(f"{int(time.monotonic() - began)} seconds, {Path('clean.afa').stat().st_size:,} bytes")

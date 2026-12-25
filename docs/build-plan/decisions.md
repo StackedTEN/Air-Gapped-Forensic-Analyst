@@ -2,6 +2,12 @@
 
 Newest entry first.
 
+## 2026-12-25: what comes after the plan's last release (v3.7 and v3.8)
+
+- **The USB drive comes first.** A collector that needs SSH does not reach a Mac whose owner never switched Remote Login on, and that is most of them. AFA does not switch it on, so the drive is the way.
+- **Downloads and privacy permissions come in after all, behind a tick each.** v3.6 left them out because they hold what a person did and because an attacker could prepare the files. The first is answered by asking the operator, the second by reading them as a hostile file on his computer. How a program came onto a Mac is the first question of such a case.
+- **The hunt for Macs and Linux servers is a release of its own.** The tests were made for what Windows records. Each one has to be thought through again for what these systems keep, and a test without data has to say so.
+
 ## 2026-12-25: macOS, and what comes from devices (v3.6)
 
 - **A Mac is one more host among the Linux ones, not a kind of evidence of its own.** Logins over SSH, sudo, histories, cron and keys have the same form on both. So the case, the sweep, the timeline and the reports took Macs without a change.

@@ -236,7 +236,7 @@ class View:
             return every
         from .engagement import scope           # read again each time: what must not be touched can change
         r, first = results.targets_of(self.case, scope(folder), domains)
-        return {**every, "items": r["items"], "count": r["count"], "servers": r["servers"], "left_out": r.get("left_out", []), "first": first}
+        return {**every, "items": r["items"], "count": r["count"], "servers": r["servers"], "servers_far": r["servers_far"], "left_out": r.get("left_out", []), "first": first}
 
     def findings(self) -> dict:
         # read again each time: a review can be added while the console is open

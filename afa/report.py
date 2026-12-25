@@ -147,7 +147,10 @@ def render_targets_section(r: dict | None) -> str:
     bad = f'<p class="sub">Written names that are no valid machine name, left out: {esc(", ".join(u["written"] for u in r["unusable"][:20]))}{" and more" if len(r["unusable"]) > 20 else ""}</p>' if r["unusable"] else ""
     ssh = "".join(f'<div class="tc"><span class="tn">{esc(t["target"])}</span><span class="ta">{esc(t["why"][0].upper() + t["why"][1:])}. {esc(t["records"][0]["text"])}<br>{"<br>".join(esc(x["evidence"]) for x in t["records"][:3])}</span></div>' for t in (r.get("servers") or [])[:60])
     rows += f'</div><p class="sub">Servers that were reached over SSH only:</p><div class="prov">{ssh}' if ssh else ""
-    return (f'<section class="attack-wrap"><div class="attack-head"><h2>Hosts to collect next</h2><span class="attack-meta">{r["count"]} named in the records, without a package</span></div>'
+    if far := r.get("servers_far"):
+        rows += f'</div><p class="sub">Reached over SSH, and perhaps outside the network: {esc(", ".join(t["target"] for t in far[:40]))}</p><div class="prov">'
+    also = f' and {len(r["servers"])} server(s) reached over SSH' if r.get("servers") else ""
+    return (f'<section class="attack-wrap"><div class="attack-head"><h2>Hosts to collect next</h2><span class="attack-meta">{r["count"]} named in the records{also}, without a package</span></div>'
             f'<div class="prov">{rows}</div>{more}<p class="sub">{esc(r["quiet"])} {esc(r["note"])}</p>{away}{bad}<p class="sub">What this cannot show: {esc(" ".join(r["limits"]))}</p></section>')
 
 
@@ -166,6 +169,8 @@ def render_targets_terminal(r: dict, top: int = 25) -> str:
         for t in r["servers"][:top]:
             out += [f"  {t['target']}  ·  {t['count']} record(s), named by {', '.join(t['named_by'])}. {t['why'][0].upper() + t['why'][1:]}", *(f"       {x['text']}  {x['evidence']}" for x in t["records"][:2])]
         out += [f"  and {len(r['servers']) - top} more"] if len(r["servers"]) > top else []
+    if r.get("servers_far"):
+        out += ["", "REACHED OVER SSH, AND PERHAPS OUTSIDE THE NETWORK (in no list: whoever collects there types a password)", "  " + ", ".join(t["target"] for t in r["servers_far"][:top])]
     if r["count"] > top:
         out.append(f"  {r['count'] - top} more, later in the order (--top, or --out for all of them)")
     if r["outside"]:

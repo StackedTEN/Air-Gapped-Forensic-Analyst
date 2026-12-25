@@ -675,6 +675,9 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         for got in files(r["notes"], unread):
             one(*got)
         if stream:
+            if ahead:                       # what the running host brings next is corrected there
+                _twins(r)
+                _corrected(r, ahead)
             r["live"] = linuxlive.read(live, _show, ahead)
             r["notes"] += r["live"].pop("notes")
             r["records"] += r["live"].pop("records")
@@ -711,8 +714,6 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
     if picked:
         r["notes"].append(f"Of {', '.join(sorted(picked)[:6])}{' and others' if len(picked) > 6 else ''} only the lines about logins, accounts and programs that ran were collected. Their SHA-256 is that of those lines.")
     _twins(r)
-    if ahead:
-        _corrected(r, ahead)
     if r["clock"]["measured"]:
         r["notes"].append(f"The clock of this host was {abs(ahead):,} second(s) {'ahead of' if ahead > 0 else 'behind'} the computer that collected it. All times here are corrected by that. A line in a log on the host still shows the host's own time." if ahead
                           else f"The clock of this host agreed with the computer that collected it, to within {r['clock']['tolerance']} seconds.")
@@ -878,6 +879,8 @@ def _twins(r: dict) -> None:
         r["notes"].append(f"{len(alone)} sudo command(s) or account change(s) of the audit log may stand in the text log as well. Its lines have no usable time, so that cannot be told, and they may count twice.")
     elif alone and any(re.match(r"/var/log/(?:auth|secure|messages)", f["name"]) for f in r["files"]) or alone and any(e["source"].startswith(JOURNAL) for e in r["rows"]):
         r["notes"].append(f"{len(alone)} sudo command(s) or account change(s) are in the audit log and not in the text log or the journal. Logs that begin later or were emptied leave that.")
+    for e in alone:
+        e["twin"] = False                    # settled
     keep = {id(e) for e in alone}
     r["rows"] = [e for e in r["rows"] if not e.get("twin") or id(e) in keep]
 

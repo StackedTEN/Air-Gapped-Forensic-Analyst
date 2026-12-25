@@ -390,7 +390,7 @@ def targets(packages: str = _CASE_PKGS, linux: list[Path] = _LINUX, esxi: list[P
             iocs: Path = typer.Option(None, "--iocs", exists=True, dir_okay=False, help="an intel list file (one IOC per line) to add to indicators.txt"),
             ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to add to indicators.txt (repeatable)"),
             top: int = typer.Option(25, help="how many targets to print"),
-            out: Path = typer.Option(None, help="a folder for targets.txt, targets.json and indicators.txt")):
+            out: Path = typer.Option(None, help="a folder for targets.txt, servers.txt (reached over SSH only), targets.json and indicators.txt")):
     """Which hosts to collect next: every machine the case's records name that has no package, each with
     the record that names it. Contacts nothing. With --out, also writes the list for the collector's
     -ComputerName and the case's indicators for the sweep."""
@@ -407,7 +407,7 @@ def targets(packages: str = _CASE_PKGS, linux: list[Path] = _LINUX, esxi: list[P
         seed = seed_indicators(case, given, True, pivot=True)
         from .further import again
         left = write_files(out, {**result, "further": again(case)}, seed)
-        typer.echo(f"  wrote targets.txt, targets.json and indicators.txt ({len(seed) - len(left)} indicators) -> {out}")
+        typer.echo(f"  wrote targets.txt, servers.txt, targets.json and indicators.txt ({len(seed) - len(left)} indicators) -> {out}")
         if left:
             typer.echo(f"  {len(left)} indicator(s) do not fit on one line of a list and are only in targets.json")
 

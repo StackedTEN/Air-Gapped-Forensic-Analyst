@@ -102,16 +102,16 @@ def targets_of(case, s: dict | None, domains=()) -> tuple[dict, str]:
         return r, ""
     rules = (s["answers"].get("exclude") or {}).get("value", eng.UNKNOWN)
     if rules == eng.UNKNOWN:
-        return {**r, "servers": []}, "Nobody has asked the customer yet what must never be touched. Ask, and write it into the scope. 'none' is an answer too."
+        return {**r, "servers": [], "servers_far": []}, "Nobody has asked the customer yet what must never be touched. Ask, and write it into the scope. 'none' is an answer too."
     keep, out = [], []
     for t in r["items"]:
         said = eng.off_limits(t["target"], t["addresses"], rules)
         (out if said else keep).append((t, "excluded" if said == "yes" else "cannot be told from an excluded one here"))
-    servers = []
-    for t in r["servers"]:
+    servers, far = [], []
+    for t in (*r["servers"], *r["servers_far"]):
         said = eng.off_limits(t["target"], t["addresses"], rules)
-        out.append((t, "excluded" if said == "yes" else "cannot be told from an excluded one here")) if said else servers.append(t)
-    return {**r, "items": [t for t, _ in keep], "count": len(keep), "servers": servers, "left_out": [{"target": t["target"], "why": why} for t, why in out]}, ""
+        out.append((t, "excluded" if said == "yes" else "cannot be told from an excluded one here")) if said else (far if t in r["servers_far"] else servers).append(t)
+    return {**r, "items": [t for t, _ in keep], "count": len(keep), "servers": servers, "servers_far": far, "left_out": [{"target": t["target"], "why": why} for t, why in out]}, ""
 
 
 def make(kind: str, d: Desk, out: Path) -> None:

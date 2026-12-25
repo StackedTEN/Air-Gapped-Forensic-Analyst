@@ -278,11 +278,15 @@ def targets(folder: Path = _FOLDER):
         _safely(_raise, f"{first} afa engage scope <folder> --set exclude=...")
     for t in r["items"]:
         typer.echo(clean(f"  {t['target']}: {t['why']}"))
+    for t in r["servers"]:
+        typer.echo(clean(f"  {t['target']}, over SSH only: {t['why']}"))
+    for t in r["servers_far"]:
+        typer.echo(clean(f"  {t['target']}, over SSH only, and it may lie outside the network. It is in no list."))
     for t in r["left_out"]:
         typer.secho(clean(f"  left out: {t['target']} ({t['why']})"), fg=typer.colors.YELLOW)
     from .results import Desk, make
     _safely(make, "targets", Desk(case=case, engagement=folder), folder)
-    typer.echo(f"\n  {r['count']} machine(s) -> {folder / 'next' / 'targets.txt'}. Read the list before you collect from it: names in it come from log records.\n")
+    typer.echo(f"\n  {r['count']} machine(s) -> {folder / 'next' / 'targets.txt'}, and {len(r['servers'])} server(s) -> servers.txt. Read the list before you collect from it: names in it come from log records.\n")
 
 
 @app.command()

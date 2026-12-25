@@ -196,6 +196,8 @@ def read(given: dict[str, tuple[str, str, bytes]], show, ahead: int = 0) -> dict
     from . import servers
 
     known = linuxhost.containers(text.get("containers", ""), _plain)
+    for c in known.values():
+        c["started"] = timeutil.shift(c["started"], -ahead)
     for p in procs:
         p["box"] = _plain(linuxhost.called(p["box"], known), 200)
 

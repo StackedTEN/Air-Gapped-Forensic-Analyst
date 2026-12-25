@@ -24,6 +24,8 @@ vm-support -w /vmfs/volumes/<datastore>/
 7. Write down the host's time and your own time at the same moment.
 8. Hand the files over as the runbook "How to hand files to us" says, one folder for each host.
 
+Instead of steps 2 and 3 we can read the host over SSH. That needs SSH for an hour: see "ESXi: open SSH for one hour, and close it again".
+
 ## If a host was already restarted
 
 Say when. Do the steps all the same: part of the logs may be on disk, and the copy on the syslog server is not affected.

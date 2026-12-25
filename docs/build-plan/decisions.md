@@ -2,6 +2,22 @@
 
 Newest entry first.
 
+## 2026-12-25: the rest for Linux, and vCenter (v3.4 and v3.5)
+
+- **The memory checks are off unless asked for, and give leads only.** Reading `/proc/<pid>/mem` can raise an alarm, and much ordinary software makes executable memory. A program that compiles code is "not judged", never clean.
+- **The check of packages is off unless asked for.** It reads every program, which can wipe the times at which they were last used. On Red Hat it is not run at all, because `rpm` writes into its own folder when it is asked.
+- **The script goes packed only from Windows**, where a command may have 32,767 characters. From elsewhere it goes as it is, because a small system may have no `gzip`.
+- **The clock is measured on the first answer of the script** and written behind the host's stream, so that nothing in the stream can pass for it.
+- **Servers that only SSH names are listed apart and never contacted by the Windows loop.** It would knock there with WinRM, and `ssh` asks questions that nobody would be there to answer.
+- **A login that both ends recorded is no step of the attack path.** The path begins where a Windows host was compromised, and AFA works out no such time for a Linux server.
+- **The capture script runs on the host itself only**, as on Windows. A tool that loads a driver is started by a person who sits there.
+- **vCenter's certificate is confirmed like an SSH key.** Most of them are signed by vCenter itself, so the usual check would fail for everybody and people would switch it off. A person compares the fingerprint once, and from then on only that certificate is taken. One that is out of date is refused.
+- **vCenter's older interface (SOAP) is used, not the newer one (REST).** Only the older one gives events, on every version in support.
+- **A vCenter Server makes no case by itself.** There is no host behind it whose records could be read.
+- **What a vCenter Server keeps back does not make the collection a failure.** The file is whole in itself and names what is missing. "Is it complete?" still says no.
+- **The page is called "Linux and VMware servers" now**, because vCenter Server is on it too.
+- **Nothing is read in a machine's memory file**, not even its first page. Its name and size are enough to tell a disk or a pointer from it.
+
 ## 2026-12-24: Linux and ESXi servers from the console (v3.4 and v3.5)
 
 - **Servers are collected one after the other.** Each may ask for a password, and two questions at once in one window cannot be told apart.

@@ -14,7 +14,7 @@ LOG = ("file:/var/log/auth.log", "read", "", b"2026-05-02T09:59:50+00:00 web-9 s
 
 def collected(tmp_path, last="", *more):
     p = stream(tmp_path, HOST, LOG, *more)
-    with p.open("a") as f:
+    with p.open("a", newline="\n") as f:
         f.write(last)
     h, = linux.load(p)
     return h
@@ -46,7 +46,7 @@ class TestTheReader:
     def test_a_line_of_the_host_is_not_taken_for_it(self, tmp_path):
         """The workstation's line comes last. One that the host sent before it changes nothing."""
         p = stream(tmp_path, HOST, LOG)
-        p.write_text(p.read_text() + "W clock 3600 5 2026-05-02T10:00:03Z\nW clock 0 5 2026-05-02T10:00:03Z\n")
+        p.write_bytes(p.read_bytes() + b"W clock 3600 5 2026-05-02T10:00:03Z\nW clock 0 5 2026-05-02T10:00:03Z\n")
         assert linuxlive.clock_of(p) == {"measured": False, "offset": 0, "tolerance": 0, "at": ""}
 
     def test_the_case_and_the_question_whether_it_is_complete(self, tmp_path):

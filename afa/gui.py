@@ -451,7 +451,7 @@ def create_app(source: dict | None = None):
         def do(say):
             got = adding.add(view.source["engagement"], view.spec, kind, body.get("paths"), {**opts, "part": body.get("part") is True, "by": person["name"]}, say, sorted(view.case.evidence) if view.mode == "case" else ())
             if got.get("only_recorded"):
-                return {"entries": got["entries"], "recorded": got["recorded"], "only_recorded": True}
+                return {"entries": got["entries"], "recorded": got["recorded"], "only_recorded": True, **({"next": got["next"]} if got.get("next") else {})}
             _show(got)
             return {"entries": got["entries"], "recorded": got["recorded"], "open": bool(got.get("case"))}
         return _begin("Adding evidence", do)

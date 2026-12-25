@@ -1,6 +1,6 @@
 # Owner actions
 
-- **Let the scheduled runs reach the public demo.** Until then the demo shows the console from before 2026-12-24's changes. A run cannot add a repository to itself. Cost: none. Five minutes. Deadline: none; nothing else waits on it.
+- **Let the scheduled runs reach the public demo.** Until then the demo shows the console from before 2026-12-24's changes. The run of 2026-12-25 could not reach it either. A run cannot add a repository to itself. Cost: none. Five minutes. Deadline: none; nothing else waits on it.
   1. Open a new chat with Claude Code at claude.ai and ask it to add both repositories: `StackedTEN/Air-Gapped-Forensic-Analyst` and `StackedTEN/Air-Gapped-Forensic-Analyst-Demo`.
   2. Ask it, in that chat, to replace this scheduled task with a new one that has the same instructions. Then delete the old one.
   3. The words of the refusal on 2026-12-24: "GitHub access to this repository is not enabled for this session. [...] This is a run of a scheduled task, and a run cannot add repositories, so do not retry this request. [...] The user can fix that in a new chat on claude.ai, by asking Claude there to add every repository that the task needs, not only the missing one, and then to replace this scheduled task with a new one created in that chat."
@@ -24,10 +24,10 @@
   2. The capture tool: only if you want to use one. Take a tool you trust to a lab machine with nothing on it, and use the second command in the [field guide](../field-guides/v2.17.md) with its hash. A wrong driver can crash the machine. Never put the image in this repository.
 - **Optional: try the new readers on files of your own.** The readers for Velociraptor, Volatility 3, VPN and ESXi logs, vCenter Server and UAC collections of Linux hosts have only seen made-up data. The DHCP reader has never seen a real lease. If you have a lab with any of these, run `afa journal`, `afa memory`, `afa vpn`, `afa esxi`, `afa vcenter`, `afa linux` or `afa targets` on its export and report only what was misread, in your own words. Never put the files in this public repository. Cost: none. Deadline: none.
 - **Decide whether AFA gets its own memory image reader.** You chose on 2026-12-22 that AFA captures memory (plan, v2.17). Without a reader, another tool such as Volatility reads the image, and AFA reads that tool's output. Nothing waits on it.
-- **One run each on a real Linux server and a real ESXi host of your own (ready now).** ESXi has only met a stand-in, and Linux only containers and GitHub's machines. Cost: none if you have a lab. About 20 minutes. Deadline: before you use either with a customer.
-  1. Double-click `Start-AFA.cmd` and open the page "Linux and ESXi servers".
-  2. Write one server into each field, for example `admin@web-01` and `esx-01`. For ESXi, switch SSH on first in the host client: right-click Host > Services > Enable Secure Shell (SSH).
+- **One run each on a real Linux server, a real ESXi host and a real vCenter Server of your own (ready now).** ESXi has only met a stand-in, vCenter only a simulator, and Linux only containers and GitHub's machines. Cost: none if you have a lab. About 20 minutes. Deadline: before you use either with a customer.
+  1. Double-click `Start-AFA.cmd` and open the page "Linux and VMware servers".
+  2. Write one server into each field, for example `admin@web-01`, `esx-01` and `reader@vsphere.local@vc-01`. For vCenter an account with the role "Read-only" on the whole server is enough. For ESXi, switch SSH on first in the host client: right-click Host > Services > Enable Secure Shell (SSH).
   3. Tick "Nothing is left out", give your name, and press "Collect them". Type the passwords in the window that opens, never in the browser.
-  4. Look at the case that opens. For ESXi, compare the programs, virtual machines and packages with the host client.
+  4. Look at the case that opens. For ESXi, compare the programs, virtual machines and packages with the host client. For vCenter, look whether the events have their texts, and compare the administrators with Administration > Global Permissions in the vSphere Client.
   5. Switch SSH off again on the ESXi host.
   6. Say what was wrong, missing or odd. Never put the collected files into this public repository.

@@ -11,6 +11,7 @@ Some traces exist only while a machine runs: programs without a file, code that 
 3. **Hyper-V:** take a **standard** checkpoint. A production checkpoint does not hold the memory.
 4. **Cloud machines:** a disk snapshot does not hold the memory. Tell us, and we do it another way.
 5. Tell us which files were made (`.vmem` and `.vmsn`, or `.VMRS`). Do not send them yet, they are large.
+6. **When we ask for them (VMware):** open the machine's folder in the datastore browser, mark the `.vmem` and the `.vmsn` file **together** and press Download. On vSAN and vVol a single file comes down as a small pointer of a few kilobytes and is of no use. Both together come as one `.zip` with the real content (Broadcom, article 388931). The `.vmem` file has to be as large as the machine's memory.
 
 ## Take care
 

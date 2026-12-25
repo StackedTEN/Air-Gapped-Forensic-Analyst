@@ -215,6 +215,24 @@ class TestWhatIsOnlyRecorded:
         assert eng.requests(desk.folder)["items"][0]["state"] == "received" and desk.get("/api/mode").json()["opened"] == opened
         assert "other" not in json.loads((desk.folder / "sources.json").read_text())
 
+    def test_a_machines_memory_is_recorded_and_not_read(self, desk, tmp_path):
+        """Plan v3.5, item 4: path, size and hash, marked as sensitive, and which tool reads it. The case stays as it is."""
+        snap = tmp_path / "snap"
+        snap.mkdir()
+        with (snap / "db-02-Snapshot1.vmem").open("wb") as f:
+            f.truncate(adding.POINTER)
+        w = add(desk, "image", snap)
+        assert w["result"]["only_recorded"] and any("needs the .vmsn" in x for x in w["result"]["next"]) and any("Volatility 3" in x for x in w["result"]["next"]) and "passwords" in w["result"]["next"][0]
+        e = entries(desk)[0]
+        assert e["size"] == adding.POINTER and len(e["sha256"]) == 64 and "SENSITIVE" in e["note"] and "image" not in json.loads((desk.folder / "sources.json").read_text())
+        (snap / "db-02-Snapshot1.vmsn").write_bytes(b"x")
+        assert not any("ask for it" in x for x in adding.next_for(list(snap.iterdir())))
+
+    @pytest.mark.parametrize("name,why", [("a.vmdk", "is a disk"), ("a.zip", "Unpack"), ("a.vmem", "pointer"), ("report.docx", "not named like")])
+    def test_what_is_no_memory(self, desk, tmp_path, name, why):
+        (tmp_path / name).write_bytes(b"x" * 100)
+        assert why in add(desk, "image", tmp_path / name)["detail"] and not entries(desk)
+
     def test_what_was_open_before_the_register_can_go_into_it(self, desk):
         assert desk.get("/api/evidence").json()["unrecorded"]
         assert finish(desk, desk.post("/api/evidence/record", json={}))["result"]["recorded"] > 10

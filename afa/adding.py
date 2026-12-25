@@ -27,8 +27,13 @@ KINDS = [
     ("velociraptor", "Velociraptor collection", "Its .zip or folder. It goes beside the host it names."),
     ("volatility", "Volatility 3 output", "JSON files of one host's memory image. Say which host it was."),
     ("checks", "Light checks", "The folder checks that a sweep made."),
+    ("image", "Memory of a machine", "The files of a snapshot with memory, or a memory image. AFA records where they lie, their size and their hash, and reads nothing in them."),
     ("other", "Anything else", "DHCP, DNS or proxy logs, cloud exports, notes: AFA records them and does not read them."),
 ]
+ONLY_RECORDED = ("image", "other")
+MEMORY = (".vmem", ".vmsn", ".vmss", ".vmrs", ".raw", ".mem", ".lime", ".dmp", ".img", ".bin", ".elf", ".core")
+SECRET = "SENSITIVE: a machine's memory. It holds passwords and keys"
+POINTER = 16 << 20          # bytes: no machine has less memory, and a .vmem below it is the pointer that vSAN gives (Broadcom, article 388931)
 _NAMES = {k: n for k, n, _ in KINDS}
 
 
@@ -77,7 +82,32 @@ def look(folder, spec: dict, kind: str, paths) -> dict:
         from .correlate import resolve_packages
         if not resolve_packages([str(p) for p in ps]):
             raise ValueError("there is no collection package in what you chose")
+    if kind == "image":
+        _image(files)
     return {"paths": [str(p) for p in ps], "files": len(files), "bytes": sum(f.stat().st_size for f in files if f.exists())}
+
+
+def _image(files: list[Path]) -> None:
+    """Whether these can be a machine's memory, by their names and sizes only. ValueError says what is wrong."""
+    if odd := [f.name for f in files if f.suffix.lower() not in MEMORY]:
+        disk = [n for n in odd if n.lower().endswith((".vmdk", ".vhd", ".vhdx", ".avhdx", ".qcow2", ".vdi"))]
+        raise ValueError(f"{disk[0]} is a disk and holds no memory. Choose only the memory files of the snapshot" if disk else f"{odd[0]} is not named like a memory file ({', '.join(MEMORY)}). Unpack a .zip first, and choose the memory files only")
+    if small := [f.name for f in files if f.suffix.lower() == ".vmem" and f.stat().st_size < POINTER]:
+        raise ValueError(f"{small[0]} is too small for a machine's memory. On vSAN and vVol a single download gives only a pointer: mark the .vmem and the .vmsn file together in the datastore browser and download both as one .zip")
+
+
+def next_for(files: list[Path]) -> list[str]:
+    """What the analyst does with a machine's memory. AFA does not read it."""
+    ends = {f.suffix.lower() for f in files}
+    out = ["These files hold passwords and keys. Keep them on an encrypted disk that only the people of this case can open, and delete them when the case allows it."]
+    if ".vmem" in ends and not ends & {".vmsn", ".vmss"}:
+        out.append("A .vmem file needs the .vmsn or .vmss file of the same snapshot beside it. It is not here: ask for it.")
+    if ends & {".vmsn", ".vmss"} and ".vmem" not in ends:
+        out.append("There is no .vmem file beside it. Some machines keep the memory inside the .vmsn file, and then that is enough. Otherwise ask for it.")
+    if ".vmrs" in ends:
+        out.append("A .VMRS file of Hyper-V has to be converted before most tools can read it.")
+    out.append("Read it with Volatility 3 on a computer of your own, and write its results as JSON. Then add them here as Volatility 3 output, and AFA holds them against the host's records.")
+    return out
 
 
 def _plain(spec: dict) -> dict:
@@ -197,7 +227,7 @@ def add(folder, spec: dict, kind: str, paths, opts: dict, say=lambda text="": No
     if rid and not any(r["id"] == rid for r in eng.requests(folder)["items"]):
         raise ValueError(f"no such request: {rid}")
     say(f"Hashing {seen['files']:,} file(s) into the evidence register")
-    note = " ".join(x for x in (f"{rid}:" if rid else "", str(opts.get("note") or "").strip(), f"({_NAMES[kind]})") if x)
+    note = " ".join(x for x in (f"{rid}:" if rid else "", str(opts.get("note") or "").strip(), f"({_NAMES[kind]})", f"{SECRET}." if kind == "image" else "") if x)
     rows = intake(chosen, reg, s["case_id"], str(opts.get("from") or "").strip(), str(opts.get("via") or "").strip(), note, by, say)
     entries = f"#{rows[0]['seq']}" + (f" to #{rows[-1]['seq']}" if len(rows) > 1 else "")
     from .work import Stopped
@@ -205,7 +235,7 @@ def add(folder, spec: dict, kind: str, paths, opts: dict, say=lambda text="": No
     try:
         say(f"Reading what was added ({_NAMES[kind]})")
         why = _alone(kind, chosen, opts)
-        new = _merged(spec, kind, chosen, opts) if kind != "other" else {}
+        new = _merged(spec, kind, chosen, opts) if kind not in ONLY_RECORDED else {}
         got = {}
         if not why and any(new.get(k) for k in BASES):
             got = read_case(new, say)
@@ -219,8 +249,8 @@ def add(folder, spec: dict, kind: str, paths, opts: dict, say=lambda text="": No
         eng.set_request(folder, rid, "part" if why or opts.get("part") else "received", by, note=f"It came and could not be used: {why}" if why else "", entries=[r["seq"] for r in rows])
     if why:
         raise ValueError(f"{why.rstrip('.')}.{kept}")
-    if kind == "other":
-        return {"only_recorded": True, "entries": entries, "recorded": len(rows)}
+    if kind in ONLY_RECORDED:
+        return {"only_recorded": True, "entries": entries, "recorded": len(rows), "next": next_for(_files([Path(p) for p in chosen])) if kind == "image" else []}
     write_sources(folder, new)
     return {**got, "engagement": Path(folder), "spec": new, "kind": "engagement", "case_id": s["case_id"], "entries": entries, "recorded": len(rows)}
 

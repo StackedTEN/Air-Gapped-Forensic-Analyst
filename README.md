@@ -811,12 +811,13 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 Next, in this order:
 
 - **v3.4, the rest for Linux:** pages of its own for each server, and more of the audit log.
-- **v3.5, the rest:** a virtual machine's memory from a snapshot that the customer makes, and the page for switching SSH on and off again.
 - **v3.6, macOS.**
 
 Built for v3.4 and v3.5, Linux and VMware servers:
 
 - **vCenter Server through its own interface**, with an account that may only read and a certificate that is confirmed once.
+- **A virtual machine's memory** from a snapshot that the customer makes: recorded by path, size and hash under Add evidence, marked as sensitive, never read by AFA. A `.vmem` file that is only vSAN's pointer is refused.
+- **A page for the customer on SSH for ESXi**: open it for an hour, and close it again.
 - **A page that collects them over SSH** and goes on by itself to the Linux servers they lead to. Also as fields of Investigate, so that Windows, Linux and ESXi machines are one investigation.
 - **The memory checks for Linux**, off unless you ask: code that runs without a file, and code that was changed after it was loaded.
 - **A memory image of a Linux server** by a tool that you bring, such as AVML, checked by its hash.

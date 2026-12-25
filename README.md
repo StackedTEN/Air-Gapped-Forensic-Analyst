@@ -523,7 +523,7 @@ A whole **memory image** needs a tool that you bring, such as [AVML](https://git
 sudo sh afa-capture-linux.sh /mnt/usb/avml <its SHA-256> /mnt/usb/web-01.lime > /mnt/usb/web-01.afa
 ```
 
-AFA checks the tool's hash and starts exactly that file, refuses a disk of the server unless you add `on-host-disk`, writes down the image's place, size and hash, and then collects the server. It brings no tool, builds no kernel module and does not read the image. This was tested with a harmless stand-in only.
+AFA checks the tool's hash before and after, refuses a disk of the server unless you add `on-host-disk`, writes down the image's place, size and hash, and then collects the server. It brings no tool, builds no kernel module and does not read the image. This was tested with a harmless stand-in only.
 
 Java, .NET, Node, browsers and others make such code every day. AFA names them as not judged, never as clean. Everything else is a lead, because debuggers and monitoring tools change code too.
 

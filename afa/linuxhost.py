@@ -116,19 +116,21 @@ def capture(text: str, show, plain) -> tuple[list[str], list[str]]:
         elif key:
             f.setdefault(key, value.strip())
     state = f.get("state", "")
+    locked = [f"The kernel of this host was locked down ({plain(f['lockdown'], 60)}) and that was left as it is. It can keep a capture tool from the memory."] if f.get("lockdown") and "[none]" not in f["lockdown"] else []
     tool = f"the tool {show(f.get('tool', '')) or 'not named'} (SHA-256 {plain(f.get('sha256', ''), 64) or 'not taken'})"
     if state not in ("captured", "incomplete"):
-        return [], [f"No memory image was captured: {plain(f.get('detail', '')) or 'the capture did not end'}. It was asked for, with {tool}."] if text.strip() else []
+        if not text.strip():
+            return [], []
+        said = plain(f.get("said", ""), 300)
+        return [], [f"No memory image was captured: {plain(f.get('detail', '')) or 'the capture did not end'}. It was asked for, with {tool}." + (f" The tool ended with the code {plain(f['exit_code'], 10)}." if f.get("exit_code") else "") + (f" It said: {said}." if said else ""), *locked]
     size = int(f["size"]) if re.fullmatch(r"\d{1,18}", f.get("size", "")) else 0
     facts = [f"Memory was captured before anything else was collected: {show(f.get('image', ''))}, {size:,} bytes, SHA-256 {plain(f.get('image_sha256', ''), 64)}, by {tool}. The image holds passwords and keys. AFA does not read it: another tool, such as Volatility 3, does."]
     if f.get("place_kind") == "own":
         facts.append("The image was written to a disk of this host. Whoever collected accepted that this can overwrite deleted evidence there.")
     if left:
         facts.append(f"New kernel modules after the capture: {', '.join(left[:10])}. The tool most likely left them behind.")
-    notes = [f"The capture tool ended with the code {plain(f.get('exit_code', '?'), 10)}, so the memory image is most likely not whole."] if state == "incomplete" else ["The capture tool said that it was done. Whether the image is whole is not known."]
-    if f.get("lockdown") and "[none]" not in f["lockdown"]:
-        notes.append(f"The kernel of this host was locked down ({plain(f['lockdown'], 60)}) and that was left as it is. It can keep a capture tool from parts of the memory.")
-    return facts, notes
+    notes = [f"The memory image is most likely not whole, or not what it should be: {plain(f.get('detail', '')) or 'the tool ended with an error'}."] if state == "incomplete" else ["The capture tool said that it was done. Whether the image is whole is not known."]
+    return facts, notes + locked
 
 
 def packages(state: str, how: str, text: str, show, plain) -> tuple[list[dict], list[str], list[str]]:

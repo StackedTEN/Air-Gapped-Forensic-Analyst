@@ -27,7 +27,7 @@ def windows(*events, host="H1", ips=("10.0.0.1",), **kw):
 class TestFromWindowsToLinux:
     def test_both_ends_recorded_it(self, tmp_path):
         x, = between([one(tmp_path)], [windows(WAY)])["items"]
-        assert (x["from"], x["to"], x["state"], x["ts"]) == ("H1", "web-9", "both ends", "2026-05-02T09:41:00Z") and "recorded the way out 20 second(s) apart" in x["text"]
+        assert (x["from"], x["to"], x["state"], x["ts"]) == ("H1", "web-9", "both ends", "2026-05-02T09:41:00Z") and "recorded the way out 20 seconds apart" in x["text"]
         assert "/var/log/auth.log line 1" in x["evidence"][0] and x["evidence"][1] == "2026-05-02T09:40:40Z H1 [event 4688]: ssh was started for web-9"
 
     @pytest.mark.parametrize("event, state", [({**WAY, "ts": "2026-05-02T08:00:00Z"}, "named"), ({**WAY, "ts": "2026-05-02T09:41:30Z"}, "named"), ({**WAY, "cmdline": "ssh root@db-7"}, "one end"), ({**WAY, "cmdline": "ssh root@web-91"}, "one end")])
@@ -42,8 +42,43 @@ class TestFromWindowsToLinux:
 
     def test_an_address_of_two_hosts_or_of_nobody_says_nothing(self, tmp_path):
         r = between([one(tmp_path)], [windows(WAY), windows(host="H2")])
-        assert not r["items"] and "1 address(es) belonged to more than one host" in r["note"]
+        assert not r["items"] and "1 address belonged to more than one host" in r["note"]
         assert between([one(tmp_path, ip="10.0.0.77")], [windows(WAY)]) == {"items": [], "count": 0, "note": ""}
+
+    @pytest.mark.parametrize("line, state", [("ssh alice@web-9", "named"), ("ssh -l alice web-9", "named"), ("ssh root@web-9.corp.example", "both ends"), ("ssh root@web-9.other.example", "one end"), ("ssh web-9", "both ends")])
+    def test_the_account_and_the_domain_have_to_fit(self, tmp_path, line, state):
+        x, = between([{**one(tmp_path), "names": ["web-9.corp.example"]}], [windows({**WAY, "cmdline": line})])["items"]
+        assert x["state"] == state
+
+    def test_one_way_out_is_one_login(self, tmp_path):
+        h = one(tmp_path)
+        h["logins"].append({**h["logins"][0], "user": "deploy"})
+        assert sorted(x["state"] for x in between([h], [windows({**WAY, "cmdline": "ssh web-9"})])["items"]) == ["both ends", "named"]
+
+    def test_logins_are_counted_once_and_added_up(self, tmp_path):
+        h = one(tmp_path)
+        a = h["logins"][0]
+        h["logins"] = [{**a, "count": 3}, {**a, "count": 2, "ip": "10.0.0.2", "how": "SSH, publickey"}, {**a, "count": 4, "how": "a session", "source": "/var/log/wtmp record 1"}]
+        x, = between([h], [windows(WAY, ips=("10.0.0.1", "10.0.0.2"))])["items"]
+        assert x["count"] == 5 and "SSH, password, 5 times" in x["text"]
+
+    def test_an_address_counts_only_as_long_as_the_host_had_it(self, tmp_path):
+        old = {**windows(WAY), "ips_until": {"10.0.0.1": "2026-04-01T00:00:00Z"}}
+        assert not between([one(tmp_path)], [old])["items"]
+        x, = between([one(tmp_path)], [old, windows(host="H2")])["items"]
+        assert x["from"] == "H2"
+
+    def test_one_address_written_in_two_ways(self, tmp_path):
+        x, = between([one(tmp_path, ip="fd00::1")], [windows(WAY, ips=("fd00:0:0:0:0:0:0:1",))])["items"]
+        assert x["state"] == "both ends"
+
+    def test_many_commands_and_accounts_are_quick(self, tmp_path):
+        import time
+        h = one(tmp_path)
+        h["logins"] = [{**h["logins"][0], "user": f"u{n}"} for n in range(300)]
+        ways = [{**WAY, "cmdline": f"ssh u{n % 300}@web-9"} for n in range(20000)]
+        w, began = windows(*ways), time.monotonic()
+        assert between([h], [w])["count"] == 300 and time.monotonic() - began < 15
 
     def test_no_password_of_the_command_is_shown(self, tmp_path):
         r = between([one(tmp_path)], [windows({**WAY, "cmdline": "plink.exe -pw hunter2 root@web-9"})])
@@ -65,7 +100,7 @@ class TestTheOtherWays:
     def test_from_linux_to_windows(self, tmp_path):
         logons = [{"event_id": 4624, "ts": f"2026-05-02T09:5{n}:00Z", "user": u, "src_ip": "10.0.0.9", "logon_type": 3} for n, u in enumerate(("CORP\\svc", "CORP\\svc", "CORP\\X$"))]
         x, = between([one(tmp_path, ip="203.0.113.7", addresses=["10.0.0.9"])], [windows(*logons)])["items"]
-        assert (x["from"], x["to"], x["user"], x["count"], x["state"]) == ("web-9", "H1", "svc", 2, "one end") and "Windows logon type 3, 2 time(s), first at 2026-05-02T09:50:00Z" in x["text"]
+        assert (x["from"], x["to"], x["user"], x["count"], x["state"]) == ("web-9", "H1", "svc", 2, "one end") and "Windows logon type 3, 2 times, first at 2026-05-02T09:50:00Z" in x["text"]
 
 
 class TestInACase:

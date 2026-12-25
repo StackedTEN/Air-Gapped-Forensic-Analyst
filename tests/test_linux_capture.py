@@ -24,7 +24,7 @@ class TestTheScript:
         body = without_quoted("\n".join(re.sub(r"\s#\s.*", "", x) for x in CODE.splitlines() if not x.lstrip().startswith("#")))
         for word in ("curl", "wget", "insmod", "modprobe", "kexec", "mokutil", "setenforce", "sysctl", "rm", "mv", "cp", "chmod", "mount", "dd", "ssh", "eval"):
             assert not re.search(rf"(?:^|[|;&(]|\$\(|\bthen|\bdo|\belse)\s*{word}\s", body, re.M), word
-        assert "> /sys" not in body and "> /proc" not in body and body.count("/proc/self/fd/5") == 2          # hashed, and started: the same open file
+        assert "> /sys" not in body and "> /proc" not in body and body.count("/proc/self/fd/5") == 3          # hashed, started and hashed again: the same open file
 
     @pytest.mark.parametrize("shell", SHELLS or [pytest.param("", marks=pytest.mark.skip)])
     def test_every_shell_reads_it(self, shell):
@@ -82,9 +82,51 @@ class TestOnThisMachine:
         _, out = self.run(SHELLS[0], tool, "/dev/shm/afa-check.lime", "on-host-disk")
         assert "lies in memory itself" in out.read_text() and not Path("/dev/shm/afa-check.lime").exists()
 
+    def test_nobody_else_may_read_the_image(self, tool, tmp_path):
+        self.run(SHELLS[0], tool, tmp_path / "a.lime", "on-host-disk")
+        assert (tmp_path / "a.lime").stat().st_mode & 0o77 == 0
+
+    def test_a_tool_that_was_changed_while_it_ran_is_said(self, tool, tmp_path):
+        tool.write_text(f'#!/bin/sh\nhead -c 1000 /dev/zero > "$1"\necho "# more" >> {tool}\n')
+        h, = linux.load(self.run(SHELLS[0], tool, tmp_path / "a.lime", "on-host-disk")[1])
+        assert any("was changed while it ran" in n for n in h["notes"])
+
+    def test_why_it_could_not_start(self, tool, tmp_path):
+        tool.chmod(0o644)
+        h, = linux.load(self.run(SHELLS[0], tool, tmp_path / "a.lime", "on-host-disk")[1])
+        assert any("noexec" in n and "ended with the code 126" in n and "ermission denied" in n for n in h["notes"])
+
+    @pytest.mark.parametrize("shell", SHELLS)
+    def test_a_collector_that_fails_costs_no_record_of_the_image(self, tool, tmp_path, shell, monkeypatch):
+        real = Path.write_text
+        monkeypatch.setattr(Path, "write_text", lambda p, t, *a, **k: real(p, "exit 3\n" if p.name == "afa-collect-linux.sh" else t, *a, **k))
+        done, out = self.run(shell, tool, tmp_path / "a.lime", "on-host-disk")
+        monkeypatch.undo()
+        h, = linux.load(out)
+        assert done.returncode == 1 and b"did not end well (code 3)" in done.stderr and any("Memory was captured" in f for f in h["live"]["facts"]) and any("cut off" in n for n in h["notes"])
+
+    @pytest.mark.parametrize("shell", SHELLS)
+    @pytest.mark.parametrize("device, kind, disk, want", [("/dev/sdb1", "ext4", "usb1", "external"), ("/dev/sda1", "ext4", "ata1", "own"), ("/dev/sdb1", "btrfs", "usb1", "own"), ("/dev/mapper/x", "xfs", "virtual", "own"), ("127.0.0.1:/srv", "nfs4", "", "own"), ("nobody-knows.invalid:/srv", "nfs4", "", "own"),
+                                                          ("tmpfs", "tmpfs", "", "memory"), ("overlay", "overlay", "", "own")])
+    def test_what_kind_of_place(self, shell, device, kind, disk, want):
+        """`df` and the list under /sys are stand-ins. The folder's path holds a space, as desktops make it."""
+        made = CODE[CODE.index("kind_of() {"):CODE.index("\ncapture() {")].replace("/proc/mounts", '"$T/mounts"')
+        code = f'''T=$(mktemp -d); printf '%s\\n' '{device} /media/me/My\\040Disk {kind} rw 0 0' '/dev/sda1 / ext4 rw 0 0' > "$T/mounts"
+df() {{ printf 'x\\n%s 16000 8000 8000 1%% /media/me/My Disk\\n' '{device}'; }}
+{made}
+disk_of() {{ case "$1" in /dev/sda1) echo /sys/devices/ata1/block/sda ;; *) echo "/sys/devices/{disk}/1-1/block/sdb" ;; esac; }}
+kind_of "/media/me/My Disk"; rm -r "$T"'''
+        assert subprocess.run([shell, *(["sh"] if shell == "busybox" else []), "-c", code], capture_output=True, text=True).stdout.strip() == want
+
+    @pytest.mark.parametrize("path", ["/media/plain", "/media/me/My Passport", "/media/50% off/x"])
+    def test_the_room_is_read_right(self, path):
+        line = next(x for x in CODE.splitlines() if "room=$(df" in x)
+        code = f"df() {{ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/sdb1 16000 8001 7999 50%% %s\\n' '{path.replace('%', '%%')}'; }}; {line.strip()}; echo \"$room\""
+        assert subprocess.run([SHELLS[0], "-c", code], capture_output=True, text=True).stdout.strip() == "7999"
+
     def test_a_tool_that_fails_is_said(self, tool, tmp_path):
         _, out = self.run(SHELLS[0], tool, tmp_path / "a.lime", "on-host-disk", AFA_CODE="3")
-        assert any("ended with the code 3" in n for n in linux.load(out)[0]["notes"])
+        assert any("most likely not whole" in n and "code 3" in n for n in linux.load(out)[0]["notes"])
         Path(str(tool) + ".fails").touch()
         assert "state captured" not in re.findall(r"^\|(state .*)$", out.read_text(), re.M)
 

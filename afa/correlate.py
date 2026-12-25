@@ -1017,7 +1017,7 @@ def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = N
         from . import linux as lx
         mine, rows = servers.take(linux, "linux", taken)
         from .bothends import between
-        steps = between(mine, [{"host": h["host"], "ips": h["ips"], "ev": h["_ev"]} for h in hosts])
+        steps = between(mine, [{"host": h["host"], "ips": h["ips"], "ips_until": h["ips_until"], "ev": h["_ev"]} for h in hosts])
         for h in mine:
             h.pop("trips", None)
         campaign["linux"] = lx.summary(lx.relate(mine, campaign, vpn), steps)

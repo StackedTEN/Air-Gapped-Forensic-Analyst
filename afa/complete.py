@@ -130,7 +130,7 @@ def _answered(case, run: dict, servers: list[dict] = ()) -> tuple:
         said, because, nxt = _answered(case, run) if run else ("no", [], [])
         return "no", lost[:SHOWN] + ([f"And {len(lost) - SHOWN} more servers."] if len(lost) > SHOWN else []) + (because if said == "no" else []), [*(nxt if said == "no" else []), "A server that did not answer is not clean. Find out whether SSH works there with this account, and collect it again."]
     if not run and rows:
-        return "unsure", [f"Every Linux and ESXi server that was named was collected ({len(rows)}). Nobody looked at the rest of the network."], ["Run Investigate with a scope."]
+        return "unsure", [f"Every server that was named was collected ({len(rows)}). Nobody looked at the rest of the network."], ["Run Investigate with a scope."]
     if not run:
         return "unsure", ["No investigation has looked beyond the hosts of this case."], ["Run Investigate with a scope."]
     silent = [(str(r.get("host") or "?"), _plain(r.get("reason"))) for k in ("not_answering", "could_not_collect") for r in _rows(run.get(k))

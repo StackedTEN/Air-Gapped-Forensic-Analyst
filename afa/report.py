@@ -165,7 +165,7 @@ def render_targets_terminal(r: dict, top: int = 25) -> str:
         out.append(f"  {n}. {t['target']}" + (f" ({', '.join(t['addresses'])})" if t["addresses"] and not t["is_address"] else "") + f"  ·  {t['count']} record(s), named by {', '.join(t['named_by'])}")
         out += [f"       {x['text']}  {x['evidence']}" for x in t["records"][:2]]
     if r.get("servers"):
-        out += ["", "SERVERS REACHED OVER SSH ONLY (collect them with collect-linux, or on the page Linux and ESXi servers)"]
+        out += ["", "SERVERS REACHED OVER SSH ONLY (collect them with collect-linux, or on the page Linux and VMware servers)"]
         for t in r["servers"][:top]:
             out += [f"  {t['target']}  ·  {t['count']} record(s), named by {', '.join(t['named_by'])}. {t['why'][0].upper() + t['why'][1:]}", *(f"       {x['text']}  {x['evidence']}" for x in t["records"][:2])]
         out += [f"  and {len(r['servers']) - top} more"] if len(r["servers"]) > top else []

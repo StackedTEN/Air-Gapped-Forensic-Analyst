@@ -590,7 +590,7 @@ jobs:
       - name: The memory checks, beside everyday programs that compile code as they run
         run: python tests/live_linux_memory.py
 
-  # The page "Linux and ESXi servers", pressed for real: five distributions and a stand-in for ESXi's shell, each with an SSH server.
+  # The page "Linux and VMware servers", pressed for real: five distributions and a stand-in for ESXi's shell, each with an SSH server.
   # Each one's history leads to the next, and AFA has to follow it through all of them.
   servers:
     runs-on: ubuntu-24.04

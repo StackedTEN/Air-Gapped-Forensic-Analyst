@@ -233,7 +233,7 @@ class TestInTheConsole:
         fits = lambda: max(page.evaluate("[document.documentElement.scrollWidth, innerWidth]")) <= width      # noqa: E731
         try:
             page = _open(browser, url, width, 900, phone=width < 500)
-            page.click("text=Collect Linux and ESXi servers")
+            page.click("text=Collect Linux and VMware servers")
             page.wait_for_selector("#au-go")
             picture("servers-form")
             page.click("#au-go")
@@ -281,6 +281,7 @@ class TestInTheConsole:
             page.check("[name=au-first][value=servers]")                          # it opens the fields by itself
             page.fill("#au-linux", "admin@web-9")
             page.fill("#au-esxi", "esx-1")
+            page.fill("#au-vcenter", "reader@vsphere.local@vc-1")
             page.fill("#au-domain", "corp.example")
             page.fill("#au-exclude", "hmi-*")
             page.fill("#au-by", "A")
@@ -288,8 +289,8 @@ class TestInTheConsole:
                 page.screenshot(path=f"{shots}/servers-investigate.png", full_page=True)
             page.click("#au-go")
             page.wait_for_selector("#au-run [data-servers]")
-            assert jobs[0]["start"] == "servers" and [(r["system"], r["account"], r["host"]) for r in jobs[0]["servers"]["rows"]] == [("linux", "admin", "web-9"), ("esxi", "root", "esx-1")] and jobs[0]["domain"] == "corp.example"
-            assert "waiting" in page.inner_text("#au-run").lower() and not page.errors
+            assert jobs[0]["start"] == "servers" and [(r["system"], r["account"], r["host"]) for r in jobs[0]["servers"]["rows"]] == [("linux", "admin", "web-9"), ("esxi", "root", "esx-1"), ("vcenter", "reader@vsphere.local", "vc-1")] and jobs[0]["domain"] == "corp.example"
+            assert "waiting" in page.inner_text("#au-run").lower() and "vCenter Server, as reader" in page.inner_text("#au-run") and not page.errors
         finally:
             srv.should_exit = True
 

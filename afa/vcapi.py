@@ -89,6 +89,7 @@ class Connection:
     def __init__(self, host: str, port: int, pem: str, timeout: int = 60):
         context = ssl.create_default_context(cadata=pem)
         context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN            # this very certificate is the root of all trust here
+        context.verify_flags &= ~ssl.VERIFY_X509_STRICT                  # Python 3.13 asks for fields that many vCenter certificates leave out
         context.check_hostname = False                                   # and it is this one, whatever name it was reached by
         self._print = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
         self._http = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)            # knows no proxy
@@ -127,6 +128,13 @@ class Connection:
             kind = _tag(what[0]).removesuffix("Fault") if what is not None and len(what) else ""
             raise Refused("the server did not take this account and password" if kind == "InvalidLogin" else f"{name}: {_text(answer[0], 'faultstring') or 'refused'}{f' ({kind})' if kind else ''}")
         return list(answer[0])
+
+    def one(self, name: str, this: tuple[str, str], body: str = ""):
+        """The same for a call that always answers with something."""
+        got = self.call(name, this, body)
+        if not got:
+            raise Refused(f"{name}: the server gave no answer in it")
+        return got[0]
 
     def close(self) -> None:
         self._http.close()
@@ -176,7 +184,7 @@ def _event(e) -> dict:
 
 def _objects(c: Connection, content, kind: str, paths: list[str]) -> list[dict]:
     """The properties of every object of one kind, through a view that belongs to this session."""
-    view = c.call("CreateContainerView", ("ViewManager", _text(content, "viewManager")), f'<container type="Folder">{escape(_text(content, "rootFolder"))}</container><type>{kind}</type><recursive>true</recursive>')[0]
+    view = c.one("CreateContainerView", ("ViewManager", _text(content, "viewManager")), f'<container type="Folder">{escape(_text(content, "rootFolder"))}</container><type>{kind}</type><recursive>true</recursive>')
     ref = _plain(view.text)
     spec = (f'<specSet><propSet><type>{kind}</type>{"".join(f"<pathSet>{p}</pathSet>" for p in paths)}</propSet><objectSet><obj type="ContainerView">{escape(ref)}</obj><skip>true</skip>'
             '<selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet></specSet><options><maxObjects>500</maxObjects></options>')
@@ -199,7 +207,7 @@ def _objects(c: Connection, content, kind: str, paths: list[str]) -> list[dict]:
 
 def read(c: Connection, account: str, password: str, days: int, say, stop=None, most: int = MOST_EVENTS) -> dict:
     """Signs in, reads, signs out. A part that the account may not see is said and costs nothing else."""
-    content = c.call("RetrieveServiceContent", ("ServiceInstance", "ServiceInstance"))[0]
+    content = c.one("RetrieveServiceContent", ("ServiceInstance", "ServiceInstance"))
     about = _kid(content, "about")
     if about is None or _text(about, "apiType") != "VirtualCenter":
         raise Refused("this is no vCenter Server. An ESXi host is collected over SSH" if about is not None and _text(about, "apiType") == "HostAgent" else "this does not answer as vCenter Server does")
@@ -208,7 +216,7 @@ def read(c: Connection, account: str, password: str, days: int, say, stop=None, 
     c.call("Login", manager, f"<userName>{escape(account)}</userName><password>{escape(password)}</password>")
     try:
         here = time.time()
-        now = _when(_plain(c.call("CurrentTime", ("ServiceInstance", "ServiceInstance"))[0].text))
+        now = _when(_plain(c.one("CurrentTime", ("ServiceInstance", "ServiceInstance")).text))
         after = time.time()
         if now:
             out["clock"] = {"offset": round(now.timestamp() - (here + after) / 2), "tolerance": CLOCK_TOLERANCE, "at": datetime.fromtimestamp(here, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -239,7 +247,7 @@ def _when(text: str) -> datetime | None:
 
 def _events(c: Connection, content, since: datetime, say, stop, most: int, out: dict) -> list[dict]:
     """The newest first, so that a limit costs the oldest."""
-    made = c.call("CreateCollectorForEvents", ("EventManager", _text(content, "eventManager")), f"<filter><time><beginTime>{since.strftime('%Y-%m-%dT%H:%M:%SZ')}</beginTime></time></filter>")[0]
+    made = c.one("CreateCollectorForEvents", ("EventManager", _text(content, "eventManager")), f"<filter><time><beginTime>{since.strftime('%Y-%m-%dT%H:%M:%SZ')}</beginTime></time></filter>")
     ref = ("EventHistoryCollector", _plain(made.text))
     rows, seen = [], set()
 
@@ -292,9 +300,20 @@ def _permissions(c: Connection, content) -> list[dict]:
             for p in c.call("RetrieveAllPermissions", manager)]
 
 
+def _secret(prompt: str) -> str:
+    """Asked at the terminal without showing it. Where the terminal cannot be made silent, nothing is typed at all."""
+    import getpass
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(prompt)
+        except getpass.GetPassWarning:
+            raise Refused("this window cannot hide what is typed, so no password is asked for") from None
+
+
 def collect(target: str, out: Path, days: int = 30, ask=input, secret=None, say=print, stop=None) -> dict:
     """Collects one vCenter Server: {file, sha256, trouble}. `ask` and `secret` ask the person at the terminal."""
-    from getpass import getpass
     account, host, port = target_of(target)
     if not 1 <= days <= 3650:
         raise Refused("the days go from 1 to 3650")
@@ -309,7 +328,7 @@ def collect(target: str, out: Path, days: int = 30, ask=input, secret=None, say=
         raise Refused("no account was given")
     c = Connection(host, port, pem)
     try:
-        got = read(c, account, (secret or getpass)(f"Password of {account} on {host}: "), days, say, stop)
+        got = read(c, account, (secret or _secret)(f"Password of {account} on {host}: "), days, say, stop)
     except (OSError, http.client.HTTPException) as exc:
         raise Refused(f"the connection to {host} ended: {_plain(exc) or type(exc).__name__}") from None
     finally:

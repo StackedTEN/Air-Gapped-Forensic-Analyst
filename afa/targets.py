@@ -483,7 +483,7 @@ def find_targets(case, names=()) -> dict:
 
 
 def write_files(folder, result: dict, indicators: list[dict]) -> list[str]:
-    """servers.txt (reached over SSH only, for the page "Linux and ESXi servers"), targets.txt (one host per line, as -ComputerName takes it), targets.json (each with its reason), indicators.txt (as afa sweep --iocs takes it)."""
+    """servers.txt (reached over SSH only, for the page "Linux and VMware servers"), targets.txt (one host per line, as -ComputerName takes it), targets.json (each with its reason), indicators.txt (as afa sweep --iocs takes it)."""
     import json
     from pathlib import Path
     from .intel import parse_intel

@@ -1,4 +1,4 @@
-"""Linux and ESXi servers at the press of a button: collected over SSH in a window of its own, one after the other (plan, v3.4 and v3.5).
+"""Linux, ESXi and vCenter servers at the press of a button: the first two collected over SSH, vCenter through its own interface (vcapi.py), in a window of its own, one after the other (plan, v3.4 and v3.5).
 
 The page writes down what was asked for, and this module does it in a window where ssh and sudo can ask their questions. What
 keeps it inside its fence:
@@ -7,7 +7,8 @@ keeps it inside its fence:
                           the ones inside the scope that was given for it.
   what must not be        the engagement's exclusions, or the page's own. Each server is held against them by its name and by every
   touched                 address it has, right before it is contacted. Where that cannot be told, it is left alone, and that is said.
-  no password             ssh and sudo ask in the window. Neither the page nor a file nor this program sees a password.
+  no password             ssh and sudo ask in the window. Neither the page nor a file nor this program sees a password. For vCenter this program asks
+                          in the window itself, sends the password to that server and keeps it nowhere.
   nothing changed         AFA switches SSH on nowhere, and a host key is asked about as always.
 """
 
@@ -27,10 +28,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import engagement as eng
-from . import overssh, servers
+from . import overssh, vcapi
 from .overssh import Refused
 
-SYSTEMS = ("linux", "esxi")
+SYSTEMS = ("linux", "esxi", "vcenter")          # each a folder of the run, and a kind of evidence of a case
+CALLED = {"linux": "Linux", "esxi": "ESXi", "vcenter": "vCenter Server"}
 MOST, MOST_FOLLOWED = 500, 200                  # servers in one run, and servers it goes on to by itself
 USUAL = {"linux": "", "esxi": "root"}           # the account when none is given: on ESXi it is root
 _ACCOUNT = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
@@ -57,6 +59,22 @@ def entries(text, system: str, account: str = "") -> list[dict]:
     return out
 
 
+def vcenters(text) -> list[dict]:
+    """vCenter Servers as a person writes them. An account of vCenter often holds an @ of its own: reader@vsphere.local@vc-01."""
+    out, seen = [], set()
+    for word in [w for line in str(text or "").splitlines() for w in re.split(r"[,;\s]+", line.split("#")[0]) if w]:
+        try:
+            account, host, port = vcapi.target_of(word)
+        except vcapi.Refused:
+            host = ""
+        if not host or re.fullmatch(r"[0-9.]+", host) and not eng._net(host):
+            raise Refused(f"The vCenter Servers: {word[:80]!r} cannot be read. Write a name or an address, with the account before it if you like: reader@vsphere.local@vc-01")
+        if (host.lower(), port) not in seen:
+            seen.add((host.lower(), port))
+            out.append({"system": "vcenter", "host": host, "account": account, "port": 0 if port == 443 else port})
+    return out
+
+
 def scope_of(text) -> list[str]:
     """Where the run may go on by itself: names (with *), addresses and networks. What cannot be read stops the run, because it would fence nothing."""
     words = [w for line in str(text or "").splitlines() for w in re.split(r"[,;\s]+", line.split("#")[0]) if w]
@@ -68,11 +86,15 @@ def scope_of(text) -> list[str]:
 def asked(b: dict) -> dict:
     """The part of a request that is about servers, checked. {} when it names none. The exclusions, the person and the case number are checked by the caller."""
     rows = entries(b.get("linux"), "linux", str(b.get("linux_account") or "").strip()) + entries(b.get("esxi"), "esxi", str(b.get("esxi_account") or "").strip())
+    known = {r["host"].lower() for r in rows}
+    rows += (theirs := vcenters(b.get("vcenter")))
     if not rows:
         return {}
     twice = {(r["host"].lower(), r["port"]) for r in rows if r["system"] == "linux"} & {(r["host"].lower(), r["port"]) for r in rows if r["system"] == "esxi"}
     if twice:
         raise Refused(f"{sorted(twice)[0][0]} is in both lists. A server is either Linux or ESXi.")
+    if both := next((r["host"] for r in theirs if r["host"].lower() in known), ""):
+        raise Refused(f"{both} is in two lists. A server is either Linux, ESXi or vCenter.")
     if len(rows) > MOST:
         raise Refused(f"{len(rows):,} servers. {MOST:,} is the most of one run.")
     key = str(b.get("identity") or "").strip().strip('"')
@@ -167,6 +189,12 @@ def _write(path: Path, what: dict) -> None:
 
 def _file(folder: Path, r: dict) -> Path:
     name = re.sub(r"[^A-Za-z0-9._-]", "-", r["host"])[:100] + (f"-{r['port']}" if r["port"] else "")
+    if r["system"] == "vcenter":            # a folder for each: that is how vcenter.py tells two servers apart
+        n, p = 1, folder / "vcenter" / name
+        while os.path.lexists(p):
+            n += 1
+            p = folder / "vcenter" / f"{name}-{n}"
+        return p / f"{name}.json"
     n, p = 1, folder / r["system"] / f"{name}.afa"
     while os.path.lexists(p) or os.path.lexists(p.with_name(p.stem + "-not-finished.afa")):
         n += 1
@@ -187,8 +215,8 @@ def leads_to(folder: Path) -> list[dict]:
     return out
 
 
-def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = None, real=None, say=None, stop=None, tell=None, mine=_mine) -> dict:
-    """Collects the servers of a job into <folder>/linux and <folder>/esxi, and writes down each step in <folder>/run.json."""
+def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = None, real=None, say=None, stop=None, tell=None, mine=_mine, ask_vcenter=vcapi.collect) -> dict:
+    """Collects the servers of a job into <folder>/linux, <folder>/esxi and <folder>/vcenter, and writes down each step in <folder>/run.json."""
     say = say or (lambda text: None)
     stop, tell = stop or (lambda: False), tell or (lambda text: None)
     ssh = shutil.which("ssh") or "ssh"
@@ -207,22 +235,26 @@ def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = 
     met |= {m for a in list(met) if eng._net(a) and (m := mine(a))}
     def one(r: dict) -> None:
         target, began = f"{r['account']}@{r['host']}" if r["account"] else r["host"], time.monotonic()
-        if why := fence.why_not(r["host"], real(target, r["port"])):
+        if why := fence.why_not(r["host"], "" if r["system"] == "vcenter" else real(target, r["port"])):
             r.update(state="left", why=why)
             tell(f"{r['host']}: left alone, {why}.")
             return
         r["state"] = "running"
         write()
         done = sum(x["state"] not in ("waiting", "running") for x in rows)
-        say(f"\r\n==== {r['host']} ({servers.SYSTEMS[r['system']][0]}), {done + 1} of {len(rows)} ====\r\n")
+        say(f"\r\n==== {r['host']} ({CALLED[r['system']]}), {done + 1} of {len(rows)} ====\r\n")
         tell(f"{r['host']}: collecting.")
         try:
-            got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] == "linux", system=r["system"], stop=stop, **({"memory": job.get("memory", ""), "packages": job.get("packages") is True} if r["system"] == "linux" else {}))
+            if r["system"] == "vcenter":
+                at = f"[{r['host']}]" if ":" in r["host"] else r["host"]
+                got = ask_vcenter((f"{r['account']}@" if r["account"] else "") + at + (f":{r['port']}" if r["port"] else ""), _file(folder, r), job["days"], say=say, stop=stop)
+            else:
+                got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] == "linux", system=r["system"], stop=stop, **({"memory": job.get("memory", ""), "packages": job.get("packages") is True} if r["system"] == "linux" else {}))
             r.update(state="done" if not got["trouble"] else "part", why=" ".join(got["trouble"]), file=Path(got["file"]).name, sha256=got["sha256"])
         except KeyboardInterrupt:
             r.update(state="failed", why="broken off in the window")
-        except (Refused, OSError, ValueError) as e:
-            r.update(state="failed", why=str(e)[:500])
+        except (Refused, vcapi.Refused, OSError, ValueError, EOFError) as e:
+            r.update(state="failed", why=str(e)[:500] or "the window gave no answer")
         r["seconds"] = int(time.monotonic() - began)
         tell(f"{r['host']}: " + {"done": "collected.", "part": f"not whole. {r['why']}", "failed": f"not collected, {r['why']}."}[r["state"]])
 
@@ -318,8 +350,9 @@ def main(path: str, alone: bool = True, run_=run) -> int:
             import ctypes
             ctypes.windll.kernel32.SetConsoleTitleW(f"AFA: servers {job.get('case_id') or ''}")
     state("running")
-    overssh._aloud("AFA collects from Linux and ESXi servers over SSH. It only reads there.\r\n"
-                   "ssh asks here for passwords, for a key's passphrase, and whether you know a new server. AFA does not see what you type.\r\n")
+    overssh._aloud("AFA collects from servers: Linux and ESXi over SSH, vCenter through its own interface. It only reads there.\r\n"
+                   "ssh asks here for passwords, for a key's passphrase, and whether you know a new server. AFA does not see what you type.\r\n"
+                   "For vCenter AFA asks for the password itself, sends it to that server only, and keeps it nowhere.\r\n")
     try:
         got = run_(job["servers"] | {"exclude": job.get("exclude") or []}, folder / "servers", say=overssh._aloud, stop=lambda: (folder / "stop").exists(), tell=tell)
     except Exception as e:                          # the page has to hear of anything that ends it

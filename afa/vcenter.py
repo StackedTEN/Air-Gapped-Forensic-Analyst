@@ -291,19 +291,19 @@ def assess(name: str, rows: list[dict], files: list[dict], notes: list[str], kin
 
 def load(paths) -> list[dict]:
     """A folder is one vCenter Server; single files given together are one as well."""
-    units: list[tuple[str, list[Path]]] = []
+    units: list[tuple[str, list[Path], str]] = []
     single = []
     for p in map(Path, paths):
         if p.is_dir():
-            units.append((p.name or "vCenter", sorted(f for f in p.rglob("*") if f.is_file() and not f.is_symlink())))
+            units.append((p.name or "vCenter", sorted(f for f in p.rglob("*") if f.is_file() and not f.is_symlink()), str(p)))
         elif p.is_file():
             single.append(p)
         else:
             raise FileNotFoundError(f"not found: {p}")
     if single:
-        units.append(("vCenter", single))
+        units.append(("vCenter", single, str(single[0])))
     out = []
-    for name, files in units:
+    for name, files, at in units:
         rows, used, notes, kinds, spans, lost, had, facts, measured = [], [], [], {}, [], False, set(), [], []
         for f in files:
             try:
@@ -330,7 +330,7 @@ def load(paths) -> list[dict]:
         if not used:
             notes.append("No file of this vCenter Server could be read, so nothing is known about it. That is not a clean result.")
         spans.sort(key=timeutil.key)
-        out.append({**assess(_clean(name, 100), rows, used, notes, kinds, (spans[0], spans[-1]) if spans else ("", ""), lost), "facts": facts, "clock": {"measured": bool(measured) and all(measured)}})
+        out.append({**assess(_clean(name, 100), rows, used, notes, kinds, (spans[0], spans[-1]) if spans else ("", ""), lost), "facts": facts, "clock": {"measured": bool(measured) and all(measured)}, "collection": at})
     return out
 
 

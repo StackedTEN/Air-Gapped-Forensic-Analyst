@@ -799,7 +799,7 @@ def create_app(source: dict | None = None):
                                        [x for t in view.targets()["items"] for x in (t["target"], *t["addresses"])] if view.mode == "case" and body.get("list_is_scope") is True else ())
             if want["start"] == "case" and not want["case_id"]:
                 want["case_id"] = str(view.case.campaign["case_id"] or "")
-            return inv.start(want, person["name"], sorted(view.case.every_package()) if want["start"] == "case" else [], {k: list(view.spec.get(k) or []) for k in ("linux", "esxi")} if want["start"] == "case" else None)
+            return inv.start(want, person["name"], sorted(view.case.every_package()) if want["start"] == "case" else [], {k: list(view.spec.get(k) or []) for k in ("linux", "esxi", "vcenter")} if want["start"] == "case" else None)
         except collecting.Refused as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
 

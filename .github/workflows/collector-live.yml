@@ -643,10 +643,13 @@ jobs:
         shell: pwsh
         run: |
           $lab = (Resolve-Path lab).Path
+          $env:WSL_UTF8 = '1'
+          New-Item -ItemType Directory -Force C:\wsl | Out-Null
           wsl --import ubuntu C:\wsl\ubuntu "$lab\ubuntu.tar.gz" --version 1
           wsl --import esx-07 C:\wsl\esx-07 "$lab\esx-07.tar.gz" --version 1
           Start-Process wsl -ArgumentList '-d','ubuntu','-u','root','--','sh','-c','"mkdir -p /run/sshd; /tmp/.cache-x/upd -c ''while :; do sleep 1000; done'' & exec /usr/sbin/sshd -D -e -p 2201"' -WindowStyle Hidden
           Start-Process wsl -ArgumentList '-d','esx-07','-u','root','--','/usr/sbin/sshd','-D','-e','-p','2207' -WindowStyle Hidden
+          wsl --list --verbose
           Set-Content -Path "$lab\servers.txt" -Value "ubuntu linux 127.0.0.1:2201`nesx-07 esxi 127.0.0.1:2207"
           # Windows' ssh takes no key that others may read
           icacls "$lab\key" /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null

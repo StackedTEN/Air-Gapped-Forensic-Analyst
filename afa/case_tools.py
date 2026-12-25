@@ -117,6 +117,7 @@ def case_overview(case: Case) -> dict:
                    "clock": h.get("clock_text", "")} for h in c["hosts"]],
         "clocks_corrected": (c.get("clock") or {}).get("corrected", []),
         "rejected": c["rejected"],
+        **({"servers": [{k: s[k] for k in ("host", "system", "findings", "leads", "first", "indicators")} for s in c["servers"]]} if c.get("servers") else {}),
     }
 
 

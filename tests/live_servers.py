@@ -70,7 +70,11 @@ def main(lab: str, pictures: str) -> int:
             page.fill("#au-by", "CI")
             page.fill("#au-case", "CI-SRV")
             page.click("#au-go")
-            page.wait_for_selector("#au-run [data-servers]", timeout=60000)
+            try:
+                page.wait_for_selector("#au-run [data-servers]", timeout=60000)
+            except Exception:
+                check("the run starts", False, page.inner_text("#auto")[-1500:])
+                return 1
             time.sleep(1.5)
             page.screenshot(path=str(shots / "servers-running.png"), full_page=True)
             page.wait_for_selector("#complete .find", timeout=900000)               # it opened the case by itself

@@ -38,7 +38,7 @@ NEEDS = ("Invoke-AfaSweep.ps1", "AfaSweepCheck.ps1", *collecting.NEEDS)
 NUMBERS = {"days": (1, 365, 30), "max_events": (100, 1000000, 20000), "max_hosts": (1, 10000, 100), "max_rounds": (1, 100, 100), "max_hunt_hosts": (5, 10000, 200), "host_minutes": (1, 10080, 120)}
 MOST_ENTRIES, MOST_INDICATORS, ROWS = 2000, 2000, 200
 REPORTS = ("report", "readout", "blocklist", "campaign", "targets", "findings", "sweep", "stack", "hunt", "attack-map", "checks")
-STEPS = {"scope": "Reading the scope", "hunt": "Collecting lightly from every machine", "compare": "Comparing the machines with each other", "first": "Collecting the machines you named",
+STEPS = {"scope": "Reading the scope", "servers": "Collecting the Linux and ESXi servers. ssh asks its questions in the window of the run", "hunt": "Collecting lightly from every machine", "compare": "Comparing the machines with each other", "first": "Collecting the machines you named",
          "analyze": "Analyzing everything collected so far", "check": "Looking for the indicators on the machines in scope", "collect": "Collecting the machines that came up", "again": "Collecting once more, further back in time", "finish": "Putting the answer together", "done": "Done"}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}\.?")
 _PATTERN = re.compile(r"[A-Za-z0-9_*?][A-Za-z0-9_.*?-]{0,252}")
@@ -297,6 +297,8 @@ class Investigations:
                "limits": {k: job.get(k) for k in ("max_hosts", "max_rounds", "max_hunt_hosts", "days")}, "stopping": state in OPEN and (folder / "stop").exists(), "lines": lines, **self._told(folder, record, state in OPEN)}
         out["servers"] = self._servers(folder, job)
         out["server_count"] = (out["servers"] or {}).get("got", 0)
+        if out["kind"] == "investigate" and state == "running" and out["servers"] and not out["servers"]["over"]:
+            out["now"] = {**out["now"], "step": "servers", "text": STEPS["servers"], "hosts": [r["host"] for r in out["servers"]["rows"] if r["state"] == "running"]}
         if out["kind"] == "servers":
             out["stopped"] = out["servers"]["stopped"] if out["servers"] else ""
         out["can_open"] = state not in OPEN and (out["packages"] > 0 or bool(out["servers"] and out["servers"]["got"]))

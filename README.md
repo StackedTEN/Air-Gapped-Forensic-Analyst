@@ -487,6 +487,9 @@ The page **Linux and ESXi servers** takes a list, such as `admin@web-01` or `roo
 - **Passwords stay with you.** `ssh` and `sudo` ask in a window of their own. AFA never sees them. A key file works too. An unknown server's key is shown and asked about, and a changed one ends the connection.
 - **It follows the trail.** With **Go on by itself to the Linux servers they lead to**, AFA looks at accounts that did something telling, or whose password was guessed. It collects the servers they went to by SSH and the machines they came from, until nothing new comes. Only inside the names and networks you allow. The rest is named with its reason.
 - **What must never be touched** is checked by name and by address, right before each server is contacted. What cannot be told apart is left alone.
+
+![One name was typed: the trail led from web-9 to db-7 and app-5, an excluded machine was left alone, and one outside the scope is named](examples/gui_servers.png)
+
 - **It opens as a case**, with a timeline, a register and the reports. Every indicator is looked for in everything the servers recorded.
 
 **Inside an investigation**, the same servers are fields on the page Investigate. They are collected first, while you are there to type. What stands out on them is then looked for on every Windows machine in scope, and what is found there is looked for on them, in every round. An investigation can also begin with the servers.

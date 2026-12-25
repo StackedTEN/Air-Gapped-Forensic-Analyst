@@ -270,7 +270,10 @@ def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = 
 # ---- its window ----------------------------------------------------------------------
 
 def command(job: Path) -> list[str]:
-    return [sys.executable, "-m", "afa.serverruns", str(job)]
+    program = Path(sys.executable)
+    if program.name.lower() == "pythonw.exe":               # it has no window to ask in
+        program = program.with_name("python.exe")
+    return [str(program), "-m", "afa.serverruns", str(job)]
 
 
 _TERMINALS = (("gnome-terminal", ["--wait", "--"]), ("konsole", ["-e"]), ("xfce4-terminal", ["--disable-server", "-x"]), ("x-terminal-emulator", ["-e"]), ("xterm", ["-e"]))

@@ -12,6 +12,7 @@ from afa.case_tools import case_find_indicator, case_ioc_sweep, case_timeline, g
 from afa.cli import app
 from afa.correlate import open_case
 from afa.gui import create_app
+from afa.providers import CaseOfflinePlanner
 
 CASE = "examples/sample-case"
 ESX = "examples/sample-esxi"
@@ -103,6 +104,12 @@ class TestServersAlone:
         assert run("case", "--esxi", ESX).exit_code == 0 and run("case").exit_code != 0
         for command in ("targets", "sweep", "complete"):
             assert run(command, "--linux", str(folder), *(["--from-analysis"] if command == "sweep" else [])).exit_code == 0, command
+
+    def test_a_question_is_answered_from_them(self, folder):
+        ask = lambda q: CaseOfflinePlanner().investigate(q, opening.open_path(folder)["case"])          # noqa: E731
+        a = ask("What happened?")
+        assert a.grounded and "web-9 (Linux): 0 finding(s) and 1 lead(s)" in a.text and "db-7 (Linux): nothing stood out" in a.text and "verified host" not in a.text
+        assert "1 of 2 host(s): web-9" in ask(f"Is {C2} anywhere?").text
 
     def test_into_an_engagement(self, folder, tmp_path):
         from afa import engagement as eng

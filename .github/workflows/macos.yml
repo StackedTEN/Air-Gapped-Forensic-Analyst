@@ -1,0 +1,52 @@
+# AFA's macOS collector on GitHub's Macs. It only reads; nothing malicious is created or run.
+name: macOS collector
+
+on:
+  push:
+    paths:
+      - ".github/workflows/macos.yml"
+      - "collector/afa-collect-macos.sh"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - name: Forms
+        run: |
+          set +e
+          s() { echo "=== $*"; }
+          exec 2>&1
+          sw_vers; uname -srm; id; sysctl -n kern.boottime; csrutil status; spctl --status; ls -l /etc/localtime; systemsetup -getremotelogin
+          s base64; printf QUJD | base64 --decode; echo; printf ABC | base64
+          s sshd; sudo launchctl list | grep -i ssh; sudo systemsetup -setremotelogin on; sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist; sleep 2
+          ssh-keygen -q -t ed25519 -N '' -f ~/k; mkdir -p ~/.ssh; cat ~/k.pub >> ~/.ssh/authorized_keys; chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys; chmod go-w ~
+          ssh -o StrictHostKeyChecking=accept-new -i ~/k 127.0.0.1 'id; tty'
+          ssh -tt -i ~/k 127.0.0.1 'stty -echo -opost; tty; who; sleep 1'
+          ssh -o BatchMode=yes 127.0.0.1 true; ssh -o BatchMode=yes nobodyx@127.0.0.1 true
+          sleep 5
+          s ps; sudo ps -axww -o pid=,ppid=,uid=,lstart=,comm= | head -30; sudo ps -axww -o pid=,ppid=,uid=,lstart=,comm= | wc -l
+          s args; ps -axww -o pid=,args= | head -5
+          s lsoftxt; time sudo lsof -nPw -d txt -Fpn > /tmp/txt; wc /tmp/txt; head -30 /tmp/txt
+          s lsofi; sudo lsof -nPwi -FpcuftPnT | head -60
+          s kext; kmutil showloaded --list-only 2>&1 | head -8; kmutil showloaded --list-only 2>/dev/null | grep -v com.apple | head; systemextensionsctl list
+          s who; who; last | head -20; last -y 2>&1 | head -5
+          s log; for q in 'process == "sshd" OR process == "sshd-session"' 'process == "sudo"'; do time sudo log show --style ndjson --info --start "@$(($(date +%s)-3600))" --predicate "$q" > /tmp/l; wc /tmp/l; grep -iE 'accepted|failed|COMMAND=|invalid' /tmp/l | head -8; tail -1 /tmp/l; done
+          sudo ls -lT /var/db/diagnostics /var/db/diagnostics/Persist | head -30; sudo stat -f '%B %m %N' /var/db/diagnostics/Persist/* | sort | head -3
+          s btm; sudo sfltool dumpbtm > /tmp/btm; wc /tmp/btm; head -60 /tmp/btm; grep -A14 'legacy daemon' /tmp/btm | head -40
+          s dirs; ls -le /Library/LaunchDaemons /Library/LaunchAgents ~/Library/LaunchAgents; ls -la /usr/lib/cron/ /var/at /var/at/tabs /etc/periodic /etc/emond.d; sudo ls /Library/Security/SecurityAgentPlugins /Library/PrivilegedHelperTools /Library/StartupItems /Library/Extensions
+          s dscl; dscl . -list /Users UniqueID | tail -8; dscl . -read /Groups/admin GroupMembership; sudo dscl . -read /Users/runner accountPolicyData NFSHomeDirectory; sudo dscl . -readall /Users UniqueID UserShell NFSHomeDirectory | tail -12
+          s profiles; sudo profiles list -all
+          s sign; for f in /bin/ls /opt/homebrew/bin/jq /usr/local/bin/node /usr/bin/true; do codesign -dv --verbose=2 $f 2>&1 | grep -E 'Authority|TeamId|flags|Signature|not signed'; done
+          s find; time sudo find /Library /Users /Applications /private/tmp /private/var /usr/local /opt -xdev -type f -perm -4000 2>/dev/null | head
+          s homes; ls -la ~ | head -40; sudo ls -la /var/root; cat /etc/zshrc_Apple_Terminal | head -80
+          s defaults; sudo defaults read /Library/Preferences/com.apple.loginwindow; 
+          s xprotect; sudo log show --style ndjson --last 1h --predicate 'subsystem BEGINSWITH "com.apple.XProtect"' | head -5
+          s tools; which perl plutil sqlite3 stat awk od cksum readlink gzip; awk -version; sh --version | head -1

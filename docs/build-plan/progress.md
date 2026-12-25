@@ -17,7 +17,6 @@ Known limits:
 - In a container the kernel's modules and other accounts' programs are not shown. A full Red Hat, SUSE or Amazon server has not been tried.
 - A server's clock is not measured, and a login that both ends recorded is not joined yet.
 - From a Mac the page has not been tried.
-- Stop ends the run after the server at hand.
 
 ## 2026-12-24: our own collector for Linux (v3.4, item 1)
 

@@ -30,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from . import esxilive, linuxlive
@@ -163,8 +164,9 @@ def _trouble(part: Path, system: str) -> list[str]:
     return trouble
 
 
-def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, say=None, extra: list[str] | None = None, system: str = "linux", script: bytes | None = None) -> dict:
-    """Collects one Linux or ESXi host: {file, sha256, trouble}. `trouble` is empty when the stream is whole. An unfinished one is kept under a name that says so. `extra` is for tests."""
+def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, say=None, extra: list[str] | None = None, system: str = "linux", script: bytes | None = None, stop=None) -> dict:
+    """Collects one Linux or ESXi host: {file, sha256, trouble}. `trouble` is empty when the stream is whole. An unfinished one is kept under a name that says so.
+    `stop` is asked while it runs, and a yes ends the connection. `extra` is for tests."""
     say, mark = say or _aloud, "AFA-" + secrets.token_hex(16)
     line = command(target, days, port, identity, sudo, script, mark, system)
     ssh = shutil.which("ssh")
@@ -182,7 +184,7 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
     if extra:
         line[1:1] = extra                   # ssh takes the first value it is given
     f = os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb")
-    digest, p, done = "", None, False
+    digest, p, done, stopped = "", None, False, threading.Event()
     say("ssh asks its questions here. " + ("Ctrl+C breaks it off.\r\n" if system == "esxi" else "To break off, press Enter and then ~ and . (Ctrl+C goes to the host).\r\n"))
     try:
         with f:
@@ -196,9 +198,20 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
                         say(_shown(data))
             other = threading.Thread(target=words, daemon=True)
             other.start()
+            if stop:
+                def watch():
+                    while p.poll() is None:
+                        if stop():
+                            stopped.set()
+                            p.terminate()           # the host's shell ends with its connection
+                            return
+                        time.sleep(0.5)
+                threading.Thread(target=watch, daemon=True).start()
             digest = take(p.stdout, f, say, mark)
             done = True
     except Refused as exc:
+        if stopped.is_set():
+            raise Refused("it was stopped while it ran") from None
         raise Refused(f"{exc}. What came is in {part}" if part.stat().st_size else str(exc)) from None
     finally:
         if p:
@@ -210,6 +223,8 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
         if not part.stat().st_size:
             part.unlink()
     trouble = _trouble(part, system)
+    if trouble and stopped.is_set():
+        trouble = ["It was stopped while it ran.", *trouble]
     if not trouble:
         _keep(part, out)
     return {"file": str(part if trouble else out), "sha256": digest, "trouble": trouble}

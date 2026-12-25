@@ -221,7 +221,7 @@ def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = 
         say(f"\r\n==== {r['host']} ({servers.SYSTEMS[r['system']][0]}), {done + 1} of {len(rows)} ====\r\n")
         tell(f"{r['host']}: collecting.")
         try:
-            got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] == "linux", system=r["system"])
+            got = collect(target, _file(folder, r), job["days"], r["port"], job["identity"], job["sudo"] and r["system"] == "linux", system=r["system"], stop=stop)
             r.update(state="done" if not got["trouble"] else "part", why=" ".join(got["trouble"]), file=Path(got["file"]).name, sha256=got["sha256"])
         except KeyboardInterrupt:
             r.update(state="failed", why="broken off in the window")

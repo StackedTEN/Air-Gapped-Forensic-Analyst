@@ -47,7 +47,7 @@ def job(**more):
 
 def collector(said: dict, asked_for: list):
     """A stand-in for the connection: `said` is each server's shell history, or an error."""
-    def collect(target, out, days, port, identity, sudo, system="linux"):
+    def collect(target, out, days, port, identity, sudo, system="linux", stop=None):
         name = target.rpartition("@")[2]
         asked_for.append((target, port, system, sudo))
         if isinstance(said.get(name), Exception) or name not in said:
@@ -301,6 +301,22 @@ class TestOverARealConnection:
         assert s["state"] == "done" and s["server_count"] == 1, s
         h, = opening.read_case(inv.spec(s["id"]))["case"].campaign["linux"]["hosts"]
         assert h["live"]["processes"] > 1 and any("web-9: collected." in x for x in s["lines"])
+
+    def test_stop_ends_the_connection(self, server, tmp_path, monkeypatch):
+        """A server that hangs must not hold the run: Stop cuts the connection, and nothing goes on over there."""
+        d, port = server
+        monkeypatch.setenv("PATH", ssh_to_here(tmp_path / "bin", d, port) + os.pathsep + os.environ["PATH"])
+        monkeypatch.setattr(overssh, "SCRIPT", tmp_path / "slow.sh")
+        (tmp_path / "slow.sh").write_text(f"echo AFA-LINUX 1 1.0.0\necho $$ > {tmp_path}/pid\nsleep 300\n")
+        began = time.monotonic()
+        got = run({**job(linux=f"{getpass.getuser()}@web-9", sudo=False), "exclude": []}, tmp_path / "servers", stop=lambda: (tmp_path / "pid").exists() and time.monotonic() - began > 2)
+        assert time.monotonic() - began < 30 and got["servers"][0]["state"] == "part" and "stopped while it ran" in got["servers"][0]["why"]
+        for _ in range(100):
+            if not Path(f"/proc/{(tmp_path / 'pid').read_text().strip()}").exists():
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("the script still runs on the server")
 
     @needs_pwsh
     def test_an_investigation_that_begins_with_a_linux_server(self, server, tmp_path, monkeypatch):

@@ -522,7 +522,7 @@ function serverOverview(c){
   const v=c.servers||[], sum=k=>v.reduce((a,s)=>a+s[k],0);
   return `<header class="vhead"><h1>Case overview</h1><p>${plural(v.length,"server")}, and no Windows host</p></header>
     ${tileRow([["Servers",String(v.length),[...new Set(v.map(s=>s.system))].join(" and ")],["Findings",String(sum("findings")),"acts that add up"],["Leads",String(sum("leads")),"places to look, not verdicts"],["On the timeline",String(c.timeline.length),"dated records"]])}
-    <div class="callout lead"><span class="lab">What this case can say</span><p>${esc(c.root_cause)}</p>
+    <div class="callout"><span class="lab">What this case can say</span><p>${esc(c.root_cause)}</p>
       <div class="acts"><button class="btn" onclick="show('c_timeline')">Read the timeline</button><button class="btn quiet" onclick="show('c_targets')">See where it leads</button><button class="btn quiet" onclick="show('s_inv')">Look for it on the Windows machines</button></div></div>
     ${(c.notes||[]).length?`<h2 class="sec">What to know</h2><ul class="list">${c.notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:""}
     <h2 class="sec">Servers</h2><div class="hgrid">${serverCards(c)}</div>`;
@@ -1253,7 +1253,7 @@ function serverView(r){
   const inside=CAMP&&["linux","esxi"].some(k=>((CAMP[k]||{}).hosts||[]).some(h=>(h.collection||"").includes(r.id)));
   const now=r.state==="starting"?"Starting in a window of its own":going?(at?`Collecting ${at.host}`:"Collecting servers"):`${AUTOWORD.servers[0]} ${r.state==="failed"?"ended early":"is done"}`;
   return `<section class="panel" id="au-run"><div class="runbox${r.state==="failed"?" bad":""}" style="margin:0 0 16px"><b>${going?`<i class="spin"></i>`:""}${esc(now)} <span class="t">${r.seconds?clockOf(r.seconds):""}</span></b><p>${going?"ssh and sudo ask for passwords in the window of the run. If you do not see it, it is behind this one. AFA does not see what you type.":esc(r.detail||"")}</p>
-      ${going?`<div class="acts"><button class="btn quiet" data-stopauto="${esc(r.id)}"${r.stopping?" disabled":""}>${r.stopping?"Stopping":"Stop"}</button><span class="subnote" style="margin:0">${r.stopping?"The server at hand is finished first. Ctrl+C in the window breaks off an ESXi host at once; for a Linux server press Enter, then ~ and . there.":""}</span></div>`:""}
+      ${going?`<div class="acts"><button class="btn quiet" data-stopauto="${esc(r.id)}"${r.stopping?" disabled":""}>${r.stopping?"Stopping":"Stop"}</button><span class="subnote" style="margin:0">${r.stopping?"The connection is cut and no further server is contacted. What came of the server at hand is kept under a name that says it is not whole.":""}</span></div>`:""}
       ${!going&&r.can_open?`<div class="acts">${inside?`<button class="btn quiet" onclick="show('c_overview')">They are in the open case</button>`:`<button class="btn" data-openauto="${esc(r.id)}">${ENGCASE&&r.case_id===ENGCASE?"Put them into the case":"Open the case with its report"}</button>`}</div>`:""}<div data-autosay></div></div>
     ${tileRow([["Servers collected",String(n(["done"])),`of ${v.rows.length}`],["Not collected",String(n(["failed","part"])),"never counted as clean"],["Not contacted",String(n(["left"])),"each with its reason below"]])}
     ${serverRows(v)}

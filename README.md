@@ -517,6 +517,14 @@ From the running host AFA lists what stands out: a program that runs from memory
 - `maps` reads the kernel's list of what each program has loaded as code. It shows code without a file, code from memory or a temporary folder, and files whose code was changed after it was loaded. No memory is read.
 - `code` also compares changed code with its file and says where it differs: a jump to somewhere else, a breakpoint, or other code. And it says when a piece of memory without a file begins like a program. Nothing is stopped or changed, a program's data is not read, and only places, sizes and one word about each come back.
 
+A whole **memory image** needs a tool that you bring, such as [AVML](https://github.com/microsoft/avml), and is taken on the server itself:
+
+```bash
+sudo sh afa-capture-linux.sh /mnt/usb/avml <its SHA-256> /mnt/usb/web-01.lime > /mnt/usb/web-01.afa
+```
+
+AFA checks the tool's hash and starts exactly that file, refuses a disk of the server unless you add `on-host-disk`, writes down the image's place, size and hash, and then collects the server. It brings no tool, builds no kernel module and does not read the image. This was tested with a harmless stand-in only.
+
 Java, .NET, Node, browsers and others make such code every day. AFA names them as not judged, never as clean. Everything else is a lead, because debuggers and monitoring tools change code too.
 
 **Also read:** the audit log (logins, programs that ran, auditing or SELinux switched off), the login lines of `/var/log/messages` where a system writes them there, who is logged in, and containers by name, with those that were given the host's own rights. With a tick on the page or `--packages`, AFA also checks whether the programs of installed packages were changed. That is off by default, because it reads every program and can wipe the times at which they were last used.
@@ -786,13 +794,14 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Next, in this order:
 
-- **v3.4, the rest for Linux:** a memory image by your own tool, and pages of its own for each server.
+- **v3.4, the rest for Linux:** pages of its own for each server, and more of the audit log.
 - **v3.5, vCenter** through its own interface, and **v3.6, macOS**.
 
 Built for v3.4 and v3.5, Linux and ESXi servers:
 
 - **A page that collects them over SSH** and goes on by itself to the Linux servers they lead to. Also as fields of Investigate, so that Windows, Linux and ESXi machines are one investigation.
 - **The memory checks for Linux**, off unless you ask: code that runs without a file, and code that was changed after it was loaded.
+- **A memory image of a Linux server** by a tool that you bring, such as AVML, checked by its hash.
 - **Logins that both ends recorded.** A login to a Linux server from a host of the case is held against what that host recorded: both ends, only named there, or one end. The same for logons on Windows that came from a Linux server. They stand beside the attack path.
 - **The way from a Windows machine to a Linux server** is read from its SSH commands and connections, and those servers are named under **Hosts to collect**.
 - **A Linux server's clock** is measured when AFA collects it over SSH, and its times are corrected.

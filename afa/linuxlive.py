@@ -283,6 +283,9 @@ def read(given: dict[str, tuple[str, str, bytes]], show, ahead: int = 0) -> dict
             servers.add(records, x["since"] or at, f"{x['user']} was logged in on {x['where'] or 'a place not named'} from {x['from'] or 'this host'}", "/run/utmp or systemd's sessions")
     elif "sessions" in given and not more:
         facts.append("No login session was recorded at that moment.")
+    if "capture" in given:
+        taken = linuxhost.capture(text["capture"], show, _plain)
+        facts, notes = [*taken[0], *facts], [*taken[1], *notes]
     held = linuxhost.packages(*(given["packages"][:2] if "packages" in given else ("", "")), text.get("packages", ""), show, _plain)
     leads, facts, notes = [*leads, *held[0]], [*facts, *held[1]], [*notes, *held[2]]
     memory = linuxmem.read(*(given["memory"][:2] if "memory" in given else ("", "")), text.get("memory", ""), procs, own, show, _plain)

@@ -58,10 +58,10 @@ class TestTheScript:
         body = "\n".join(re.sub(r"\s#\s.*", "", x) for x in CODE.splitlines() if not x.lstrip().startswith("#"))
         body = re.sub(r"\$\(\([^)]*\)\)", "0", re.sub(r"'[^']*'|\"[^\"$]*\"", "''", body))
         ran = set(re.findall(r"(?:^|[|;&({]|\$\(|\bthen|\bdo|\belse|\bif|\{)\s*([a-z][a-z0-9_]*)\b(?!=|\))", body, re.M))
-        ours = {"begin", "finish", "lines", "clean", "coded", "one_file", "each_file", "within", "walk"}
+        ours = {"begin", "finish", "lines", "clean", "coded", "one_file", "each_file", "within", "walk", "older", "same_zone"}
         words = {"if", "then", "else", "elif", "fi", "for", "do", "done", "while", "case", "esac", "in", "unset", "export", "exec", "exit", "echo", "printf", "read", "command", "return", "continue", "sh"}
         words |= {"stat", "exe", "cmd", "uid", "env", "sockets", "s", "there", "other", "n", "print", "whole", "main", "running", "journal", "newest", "newest_journal", "home", "homes", "names", "through", "files_at_home", "older_logs", "next", "found", "limit", "more", "d", "f"}         # what a line of the stream begins with
-        assert ran - ours - words <= {"awk", "base64", "cut", "date", "find", "getconf", "id", "journalctl", "ls", "od", "head", "readlink", "sed", "sort", "tail", "tr", "uname", "wc", "cat", "grep"}, ran - ours - words
+        assert ran - ours - words <= {"awk", "base64", "cksum", "cut", "date", "find", "getconf", "id", "journalctl", "ls", "od", "head", "readlink", "sed", "sort", "tail", "tr", "uname", "wc", "cat", "grep"}, ran - ours - words
 
     @pytest.mark.parametrize("shell", SHELLS or [pytest.param("", marks=pytest.mark.skip)])
     def test_every_shell_reads_it(self, shell):
@@ -283,6 +283,17 @@ class TestTheReader:
             h, = linux.load(p, year=year)
             assert sum(x["count"] for x in h["rejected"]) == 6 and sorted((x["ip"], x["count"]) for x in h["logins"]) == [("203.0.113.77", 1), ("203.0.113.9", 1)], year
             assert "guessed login" not in {i["kind"] for i in h["leads"]} and all(x["times"] for x in h["logins"]) and len(h["changes"]) == 1 and h["command_count"] == 1
+
+    @pytest.mark.parametrize("days,lines,want", [
+        (30, ["Apr 30 09:00:00", "May  2 09:41:00"], ["2026-04-30T09:00:00Z", "2026-05-02T09:41:00Z"]), (30, ["Dec 30 09:00:00", "Jan  3 09:00:00", "Apr 29 09:00:00"], ["2025-12-30T09:00:00Z", "2026-01-03T09:00:00Z", "2026-04-29T09:00:00Z"]),
+        (30, ["Dec 30 09:00:00"], []), (400, ["May  2 09:41:00"], [])])           # a log that ends in December was not written in these 30 days; 400 days hold two of each date
+    def test_the_year_of_a_log_that_gives_none(self, tmp_path, days, lines, want):
+        """Red Hat writes /var/log/secure without a year. The day of our own collection settles it, and nothing else does."""
+        about = (*HOST[:3], HOST[3].replace("days 30", f"days {days}"))
+        log = "\n".join(f"{t} web-9 sshd[812]: Accepted password for deploy from 192.0.2.50 port {40000 + n} ssh2" for n, t in enumerate(lines))
+        h, = linux.load(stream(tmp_path, about, ("file:/etc/timezone", "read", "", "Etc/UTC"), ("file:/var/log/secure", "read", "", log)))
+        assert [t for x in h["logins"] for t in ([x["first"]] if len(lines) == 1 else [x["first"], x["last"]]) if t.endswith("Z")] == [w for w in (want if len(want) < 3 else [want[0], want[-1]])]
+        assert any("gives no year" in n for n in h["notes"]) == bool(want) and any("--linux-year" in n for n in h["notes"]) != bool(want)
 
     def test_a_login_that_somebody_took_out_of_the_text_log(self, tmp_path):
         line = "2026-05-{} web-9 sshd[7]: Accepted password for root from 203.0.113.9 port 40 ssh2"

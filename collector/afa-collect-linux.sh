@@ -30,6 +30,7 @@ NL='
 '
 if command -v base64 >/dev/null 2>&1; then CODE=base64; else CODE=hex; fi
 FIND=$(command -v find 2>/dev/null)
+AGES=$(date -r /etc/passwd +%s 2>/dev/null)          # can date tell a file's last change? Only asked when there is no find
 
 begin() { printf 'S %s %s\n' "$1" "$2"; }
 finish() { printf 'E %s %s\n' "$1" "$2"; }
@@ -79,7 +80,8 @@ names() {
   find "$@" -path "*$NL*" -exec sh -c 'echo "//odd $#"' sh {} +
 }
 
-# the same without find, which a small system may not have: the shell goes through the folders itself, and takes a log of any age
+# the same without find, which a small system may not have: the shell goes through the folders itself
+older() { [ -n "$AGES" ] && [ $(($(date +%s) - $(date -r "$1" +%s))) -gt $(((DAYS + 1) * 86400)) ]; }
 within() (
   for f in "$1"/* "$1"/.[!.]*; do
     case "$f" in *"$NL"*) echo '//odd 1'; continue ;; esac
@@ -93,8 +95,17 @@ walk() {
     case "$p" in /*) ;; *) break ;; esac
     if [ -L "$p" ] || [ -f "$p" ]; then printf '%s\n' "$p"; elif [ "$want" = log ]; then within "$p" flat; elif [ -d "$p" ]; then within "$p" deep; fi
   done | while IFS= read -r f; do
+    if [ "$want" = log ] && older "$f"; then continue; fi
     case "$want:${f##*/}" in unit:*.service|unit:*.timer|unit:*.conf|log:auth.log*|log:secure*|log:wtmp*|log:btmp*|all:*|*:'odd '*) printf '%s\n' "$f" ;; esac
   done | sort
+}
+
+# /etc/localtime as a copy names no zone. The first zone with the same content does
+same_zone() {
+  here=$(cksum < /etc/localtime)
+  for z in UTC $(awk '!/^#/ { print $3 }' /usr/share/zoneinfo/zone1970.tab /usr/share/zoneinfo/zone.tab); do
+    if [ -f "/usr/share/zoneinfo/$z" ] && [ "$(cksum < "/usr/share/zoneinfo/$z")" = "$here" ]; then echo "$z"; return; fi
+  done
 }
 
 # ---- what is gone after a restart, in the order in which it goes ----
@@ -164,7 +175,7 @@ main() {
     echo "uptime $(cat /proc/uptime)"
     sed -n 's/^PRETTY_NAME=/release /p' /etc/os-release
     if [ ! -d /var/log/journal ]; then echo 'journal volatile'; fi
-    if [ -z "$FIND" ]; then echo 'find none'; fi
+    if [ -z "$FIND" ]; then echo "find none${AGES:+ but ages}"; fi
     if [ ! -e /var/log/auth.log ] && [ ! -e /var/log/secure ] && [ -e /var/log/messages ]; then echo 'logins messages'; fi
   } | lines
   if [ "$(id -u)" = 0 ]; then finish read ''; else finish partial 'not started as root: other accounts and most of the logs cannot be read'; fi
@@ -184,11 +195,13 @@ main() {
   # ---- the logs ----
   begin text file:/etc/timezone
   if [ -r /etc/timezone ]; then clean < /etc/timezone | lines; finish read ''
+  elif [ ! -e /etc/localtime ] && [ ! -L /etc/localtime ]; then echo '|UTC'; finish read 'no zone is set on this host, which means UTC'
+  elif [ ! -L /etc/localtime ]; then same_zone | lines; finish read 'the zone whose rules are the same as in /etc/localtime'
   else readlink /etc/localtime | sed -n 's,.*zoneinfo//*,,p' | clean | lines; finish read 'from the link /etc/localtime'; fi
   one_file /etc/hostname
   names /var/log -maxdepth 1 \( -name 'auth.log*' -o -name 'secure*' -o -name 'wtmp*' -o -name 'btmp*' \) -mtime "-$((DAYS + 1))" | each_file
-  left=0
-  if [ -n "$FIND" ]; then left=$(find /var/log -maxdepth 1 \( -name 'auth.log*' -o -name 'secure*' -o -name 'wtmp*' -o -name 'btmp*' \) ! -mtime "-$((DAYS + 1))" | wc -l); fi
+  if [ -z "$FIND" ]; then left=$(within /var/log flat | while IFS= read -r f; do case "${f##*/}" in auth.log*|secure*|wtmp*|btmp*) if older "$f"; then echo; fi ;; esac; done | wc -l)
+  else left=$(find /var/log -maxdepth 1 \( -name 'auth.log*' -o -name 'secure*' -o -name 'wtmp*' -o -name 'btmp*' \) ! -mtime "-$((DAYS + 1))" | wc -l); fi
   begin text live:journal
   if command -v journalctl > /dev/null; then
     size=$(journal | wc -c)

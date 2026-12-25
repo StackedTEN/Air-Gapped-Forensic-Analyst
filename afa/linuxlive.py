@@ -259,7 +259,7 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     if given.get("journal", ("",))[0] in ("read", "partial") and "journal" in about:
         notes.append("This host keeps its journal in memory only, so it begins at the last start of the machine.")
     if "find" in about:
-        notes.append("This host has no program called find. The script went through the folders itself, and took the login logs whatever their age.")
+        notes.append("This host has no program called find. The script went through the folders itself" + (", and took the login logs whatever their age." if "ages" not in about["find"] else "."))
     if "logins" in about:
         notes.append("This host writes its logins to /var/log/messages, which is not read. Only the journal, wtmp and btmp say who logged in here.")
     if odd := sum(int(x.removeprefix("//odd ")) for k in ("odd", "suid") for x in _rows(text.get(k, "")) if _number(x.removeprefix("//odd "))):

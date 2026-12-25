@@ -523,6 +523,7 @@ Pipeline: **COLLECT → PACKAGE → ANALYZE**.
 
 ```
 collector/Invoke-AfaCollect.ps1   read-only live triage collector (Windows, PowerShell)
+collector/afa-collect-linux.sh, collector/afa-collect-esxi.sh   the same for Linux and ESXi, sent over SSH
 collector/Invoke-AfaConsoleRun.ps1 runs it for the console's button, in a window of its own
                                   → writes a collection package (artifacts + manifest)
 collector/AfaLiveMemory.ps1       the live memory tier: queries only, off unless asked for
@@ -581,6 +582,9 @@ afa/esxi.py       ESXi host logs: logins, commands (secrets left out), servers s
 afa/vcenter.py    vCenter Server: sign-in log and event export; leads only
 afa/linux.py      Linux hosts from our own script or UAC: logins, commands, cron, units, keys, accounts; leads only
 afa/overssh.py    the `ssh` run of our own script: the fixed options, the one command, what comes back
+afa/servers.py    Linux and ESXi hosts in a case: searched, dated, what they lead to
+afa/serverruns.py servers over SSH for the console: the fence, one after the other, on to the next
+afa/esxilive.py   our own ESXi script's stream read back: the host's lists, and its logs as one archive; leads only
 afa/linuxlive.py  our own script's stream read back: processes, connections, modules, SUID programs; leads only
 afa/further.py    which hosts to collect once more, because their logs were read only from after the attack there
 afa/targets.py    which hosts to collect next, from the case's own records; places to look, never pivots
@@ -622,7 +626,7 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_linux_collector.py: our own Linux script and its reader; test_overssh.py: the same over a real SSH server; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs; test_capture.py: capturing memory; test_vcenter.py: vCenter Server; test_start_page.py: starting without a command, who may press; test_runs_and_answerer.py: what runs, stopping it, who answers; test_collecting_more.py: several hosts, every choice, a memory image, Stop; test_add_evidence.py: evidence into an open case; test_engage_pages.py: the engagement and the reports from the pages, a whole case with the mouse; test_usb_kit.py: the USB drive; test_joined.py: several collections of one host; test_further.py: which hosts are collected once more; test_engagement.py: scope, plan, requests, runbooks, documents; test_casebook.py: findings, reviews, advice, block list, report)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_linux_collector.py: our own Linux script and its reader; test_overssh.py: the same over a real SSH server; test_servers.py: servers in a case, alone and beside Windows; test_serverruns.py: the page for servers, its fence and its trail; test_esxi_collector.py: our own ESXi script; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs; test_capture.py: capturing memory; test_vcenter.py: vCenter Server; test_start_page.py: starting without a command, who may press; test_runs_and_answerer.py: what runs, stopping it, who answers; test_collecting_more.py: several hosts, every choice, a memory image, Stop; test_add_evidence.py: evidence into an open case; test_engage_pages.py: the engagement and the reports from the pages, a whole case with the mouse; test_usb_kit.py: the USB drive; test_joined.py: several collections of one host; test_further.py: which hosts are collected once more; test_engagement.py: scope, plan, requests, runbooks, documents; test_casebook.py: findings, reviews, advice, block list, report)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -695,7 +699,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **2592 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
+Current status: **2696 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

@@ -35,7 +35,7 @@ import tarfile
 import zipfile
 import zlib
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from ipaddress import IPv6Address
 from pathlib import Path
@@ -473,6 +473,31 @@ def _key_line(line: str) -> tuple[str, list[str], str]:
     return f"{m[1]} SHA256:{base64.b64encode(digest).decode().rstrip('=')}", options, command
 
 
+def _collected(live: dict) -> tuple[datetime | None, int]:
+    """(when our own script ran, how many days back a log it took was still written). A None when that cannot settle a year."""
+    about = dict(x.partition(" ")[::2] for x in (live.get("host") or ("", "", b""))[2].decode("utf-8", "replace").splitlines())
+    at, days = timeutil.parse(about.get("at", "").strip()), about.get("days", "").strip()
+    known = at and re.fullmatch(r"\d{1,3}", days) and int(days) <= 330 and about.get("find", "none but ages") == "none but ages"          # without find, it takes logs of any age
+    return (at, int(days)) if known else (None, 0)
+
+
+def _own_year(rows: list[dict], at: datetime, days: int) -> int | None:
+    """The year of a log's first line. The log was still written in the days before the collection, so the year of its last line is
+    known, and going back from there each new year's eve is one less. None when the last line does not lie in those days."""
+    parts = [(int(m[1]), int(m[2])) for e in rows if not e["ts"] and (m := re.match(r"(\d\d)-(\d\d) \d\d:", e["stated"]))]
+    if not parts:
+        return None
+    eves = sum(b[0] * 31 + b[1] - a[0] * 31 - a[1] < -2 for a, b in zip(parts, parts[1:]))
+    for y in (at.year + 1, at.year, at.year - 1):
+        try:
+            last = datetime(y, *parts[-1], tzinfo=timezone.utc)
+        except ValueError:                      # the 29th of February
+            continue
+        if timedelta(days=-days - 3) <= last - at <= timedelta(days=2):
+            return y - eves
+    return None
+
+
 def _twice(rows: list[dict], clock: _Clock) -> int:
     """Lines whose local time lies in the hour that a change of clocks skips or repeats."""
     n = 0
@@ -549,10 +574,18 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         rows: list[dict] = []
         have.add("btmp" if "/btmp" in src else kind)
         if kind == "auth":
-            clock.year = _year_for(src.lstrip("/"), year)
+            clock.year, (at, days) = _year_for(src.lstrip("/"), year), _collected(live) if stream else (None, 0)
+            own_year = not clock.year and at
+            clock.year = clock.year or own_year and at.year
             rows, total, used = _auth(data, src, clock, r["notes"])
             names.update(e["named"] for e in rows)
-            if clock.year and any(not e["ts"] for e in rows) and (text := _years(rows, clock.year, clock)):
+            if own_year and any(not e["ts"] for e in rows):
+                clock.year = _own_year(rows, at, days)
+                if clock.year and _years(rows, clock.year, clock):
+                    r["notes"].append(f"{src} gives no year. It was still written in the {days} days before the collection, and that settles the year of its last line and of those before it.")
+                elif not clock.year:
+                    clock.missing["year"] += 1
+            elif clock.year and any(not e["ts"] for e in rows) and (text := _years(rows, clock.year, clock)):
                 r["notes"].append(f"{src}: {text}")
             twice += _twice(rows, clock)
             if total and not used:

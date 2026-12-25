@@ -41,10 +41,12 @@ def commands(ev) -> list[dict]:
             return
         decoded, was = _decode_command(text)
         full = f"{text}\n{decoded}" if was else text
-        out.append({"low": full.lower(), "how": how, "ts": ts or "", "user": bare(user).lower(), "script": False,
+        out.append({"text": full, "where": where, "low": full.lower(), "how": how, "ts": ts or "", "user": bare(user).lower(), "script": False,
                     "cite": f"{ts or ''} {ev.host} [{where}]: {text[:200]}".strip()})
 
     for e in ev.events:
+        if not isinstance(e, dict):
+            continue
         eid, cmd = e.get("event_id"), str(e.get("cmdline") or "")
         where = e.get("source") or f"event {eid}"
         if eid == 4688:
@@ -61,6 +63,8 @@ def commands(ev) -> list[dict]:
             for r in out[before:]:
                 r["script"] = len(text) > LONG_SCRIPT
     for p in ev.processes:
+        if not isinstance(p, dict):
+            continue
         add(str(p.get("cmdline") or ""), "was running at collection", p.get("created"), p.get("user"), "processes.json" + (f", collected {p['collection']}" if p.get("collection") else ""))
     return out
 

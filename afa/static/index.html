@@ -1300,6 +1300,7 @@ async function wireAuto(kind){
   const first=()=>{ const v=(form.querySelector("[name=au-first]:checked")||{}).value; form.querySelectorAll(".under").forEach(u=>{ u.hidden=u.dataset.tick?!$("#"+u.dataset.tick).checked:u.dataset.for!==v; }); if(v==="servers"&&$("#au-servers")) $("#au-servers").open=true; }; form.addEventListener("change",first); first();
   const list=$("#au-host"), told=$("#au-list-say"), typed=$("#au-listscope"), foreign=()=>{ const l=typed&&typed.closest("label"); if(l){ typed.checked=false; l.remove(); } };
   const put=(names,from)=>{ const have=list.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean), low=new Set(have.map(x=>x.toLowerCase())), fresh=names.filter(x=>!low.has(x.toLowerCase())); list.value=[...have,...fresh].join("\n"); told.innerHTML=`<p class="subnote">${plural(fresh.length,"machine")} added from ${esc(from)}.</p>`; };
+  if(SERVERS&&$("#au-linux")){ $("#au-linux").value=SERVERS; SERVERS=""; const fold=$("#au-again"); if(fold){ fold.open=true; fold.scrollIntoView(); } }
   if(CHOSEN){ CHOSEN=""; const fold=$("#au-again"); if(fold){ fold.open=true; fold.scrollIntoView(); } }
   const named=$("#au-named-in"); if(named) named.addEventListener("click",async()=>{ named.disabled=true; try{ const t=await apiJson("/api/targets"); foreign(); put(t.items.map(x=>x.target),"the evidence"); }catch(x){ wrong(told,x.message,"The list could not be read."); } named.disabled=false; });
   const file=$("#au-file"); if(file) file.addEventListener("change",async()=>{ const f=file.files[0]; if(!f) return; if(f.size>1e6){ wrong(told,"That file is larger than a list of machines would be.","It was not read."); return; }
@@ -1401,11 +1402,14 @@ async function wireTargets(own){
     <div class="fr">${esc(t.why[0].toUpperCase()+t.why.slice(1))}. ${t.count} record(s), named by ${esc(t.named_by.join(", "))}.</div>${t.records.slice(0,4).map(rec).join("")}</div>`;
   box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>Machines the records name that have no package. Places to look, not compromised hosts. ${s.notes.map(esc).join("<br>")}</p></div>${s.first?`<div class="clocknote">${esc(s.first)} <button class="linkbtn" onclick="show('e_scope')">Answer it</button></div>`:""}
     ${s.items.slice(0,300).map(item).join("")||`<div class="dnone">${esc(s.quiet)}</div>`}${s.items.length>300?`<p>${s.items.length-300} more. Reports and files writes them all.</p>`:""}${(s.left_out||[]).length?`<h2 class="sec">Left out: the customer excluded them</h2><ul class="list">${s.left_out.map(x=>`<li>${esc(x.target)}: ${esc(x.why)}</li>`).join("")}</ul>`:""}
+    ${(s.servers||[]).length?`<h2 class="sec">Servers reached over SSH only</h2><p class="subnote">OpenSSH, PuTTY, WinSCP or a connection to port 22 named them. They are Linux or ESXi servers most of the time, and they are collected on a page of their own.</p>${s.servers.slice(0,100).map(item).join("")}${s.first?"":`<div class="acts"><button class="btn" id="tg-servers">Collect these ${s.servers.length} server(s)</button></div>`}`:""}
     ${s.outside.length?`<h2 class="sec">Outside the network, so not targets</h2><ul class="list">${s.outside.slice(0,100).map(o=>`<li>${esc(o.address)}${o.names.length?` (called itself ${esc(o.names.join(", "))})`:""}: ${o.count} record(s)</li>`).join("")}</ul>${s.outside.length>100?`<p>${s.outside.length-100} more are not shown.</p>`:""}`:""}
     ${s.unusable.length?`<h2 class="sec">Written names that are no valid machine name, left out</h2><ul class="list">${s.unusable.slice(0,100).map(u=>`<li>${esc(u.written)}: ${u.count} record(s)</li>`).join("")}</ul>`:""}
     <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
   if(s.items.length){ const b=document.createElement("div"); b.className="acts"; b.style.margin="0 0 16px"; b.innerHTML=`<button class="btn" id="tg-collect">Collect these ${s.items.length} machine(s)</button>`; box.firstElementChild.after(b); $("#tg-collect").addEventListener("click",()=>{ CHOSEN=s.items.map(t=>t.target).join("\n"); show("s_coll"); }); }
+  if($("#tg-servers")) $("#tg-servers").addEventListener("click",()=>{ SERVERS=s.servers.map(t=>t.target).join("\n"); show("s_srv"); });
 }
+let SERVERS="";                          // names on their way from Hosts to collect to the page for servers
 async function wireFindings(){
   const box=$("#findings"); let s;
   try{ const a=await fetch("/api/findings"); if(!a.ok) throw 0; s=await a.json(); }

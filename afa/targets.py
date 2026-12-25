@@ -7,6 +7,8 @@ fixed order with a reason for each place, never a score:
   2. machines that reached a compromised host
   3. every other machine the records name
 
+A machine that is named only by SSH (OpenSSH, PuTTY, WinSCP, port 22) is a server that no WinRM reaches. Those stand in a list of their own.
+
 A target is a place to look, never a pivot and never a compromised host: nothing here changes the attack path.
 Names and addresses in logon records are partly typed by whoever connects, so one that is not a valid machine
 name is kept out of the list a program will read, and shown apart. This module reads; it contacts nothing.
@@ -38,6 +40,46 @@ LIMITS = [
     "The workstation you collected from can be here too: it signed in on these hosts.",
     "Machines that only a full log dropped, a log that was not recorded, or a proxy's or firewall's own log would name are not here.",
 ]
+
+
+_PUTTY = {"-p", "-l", "-pw", "-pwfile", "-i", "-m", "-hostkey", "-load", "-d", "-r", "-nc", "-proxycmd", "-sercfg", "-log", "-sshlog", "-sshrawlog", "-loghost", "-cert"}         # options of PuTTY's programs with a value behind them (its manual, 3.11 and 7.2)
+_URL = re.compile(r"\b(?:sftp|scp|ssh)://(?:[^\s/@\"']{1,200}@)?(\[[0-9a-f:]{2,45}\]|[\w.-]{1,253})", re.I)
+SSH = {22: ("SSH", [])}
+
+
+def ssh_to(command: str) -> list[tuple[str, str]]:
+    """(program, machine) for what a command line of Windows reaches over SSH. Only the machine's name is taken: a password can stand anywhere else in it."""
+    from .blocklist import _shared
+    from .findings import tokens
+    out = []
+    for part in re.split(r"[;&|\n]", command[:20_000])[:200]:
+        part = re.sub(r"^\s*(?:\S{0,200}cmd(?:\.exe)?[\"']?\s+/[ck]\s+)[\"']?", "", part, flags=re.I)
+        words = tokens(part.strip())
+        if not words:
+            continue
+        name = re.split(r"[\\/]", words[0])[-1].lower().removesuffix(".exe").removesuffix(".com")
+        rest = [re.sub(r"\s", "_", w) for w in words[1:]]
+        found = []
+        if name in ("ssh", "scp", "sftp"):
+            if any(w.startswith(("git-upload-pack", "git-receive-pack")) for w in rest):
+                continue
+            found = [h for h in servers.reaches(" ".join([name, *rest])) if not re.fullmatch(r"[a-z]", h, re.I)]            # C: is a drive
+        elif name in ("plink", "putty", "psftp", "pscp", "kitty", "klink"):
+            free, skip = [], False
+            for w in rest:
+                if skip:
+                    skip = False
+                elif w.startswith("-") and len(w) > 1:
+                    skip = w.lower() in _PUTTY and w != "-D" or w == "-P"
+                else:
+                    free.append(w)
+            if name == "pscp":
+                free = [w.rpartition(":")[0] for w in free if re.match(r"(?:[^\s@:]{1,64}@)?[\w.-]{2,253}:", w)]
+            found = [w.rpartition("@")[2] for w in free[:None if name == "pscp" else 1]]
+        elif name.startswith("winscp"):
+            found = _URL.findall(part)
+        out += [(name, h) for h in dict.fromkeys(x.strip("[]\"'") for x in found) if h and not _shared(h)]
+    return out
 
 
 def _address(v) -> str:
@@ -108,7 +150,7 @@ def _mentions(ev, accounts: set[str]) -> list[dict]:
     `to` is True when the other machine was reached, False when it came here. `says` marks a record that gives
     a name and an address for one machine. `via` is the host the way started from, when that is not this one."""
     from .correlate import _account_name
-    from .findings import cite
+    from .findings import cite, commands
     out = []
 
     def add(to, name, address, e, what, account="", says=False, via="", use=False, acct=False, given=""):
@@ -146,6 +188,11 @@ def _mentions(ev, accounts: set[str]) -> list[dict]:
                 add(True, service[:-1], "", e, f"{who} asked for a ticket to it (a managed service account's name looks the same)", who, via=_address(e.get("src_ip")) or ("" if e.get("src_ip") else ev.host))
             if who in accounts:
                 add(False, "", e.get("src_ip"), e, f"{who} asked for a ticket from it", who, use=True, acct=True)
+    for c in commands(ev):
+        for name, host in ssh_to(c["text"]) if not c["script"] and re.search(r"ssh|scp|sftp|plink|putty|kitty|klink", c["low"]) else ():
+            add(True, host, "", {"ts": c["ts"], "event_id": c["where"], "detail": f"{name} was started for {host}"}, f"{ev.host} went there by SSH", c["user"])
+            if out and out[-1]["name"] in (host, "") and "by SSH" in out[-1]["what"]:
+                out[-1]["ssh"] = True
     lists = [(p.label, p.volatile.get("smb_sessions")) for p in ev.parts or [ev] if isinstance(p.volatile, dict)]
     for label, r in [(at, r) for at, rows in lists if isinstance(rows, list) for r in rows]:
         if isinstance(r, dict):
@@ -155,11 +202,18 @@ def _mentions(ev, accounts: set[str]) -> list[dict]:
         if not isinstance(n, dict):
             continue
         (_, lport), (rip, rport) = split_endpoint(str(n.get("local") or "")), split_endpoint(str(n.get("remote") or ""))
+        if rport in SSH and _address(rip) and str(n.get("state") or "").lower() not in ("listen", "bound"):
+            out.append({"to": True, "name": "", "address": _address(rip), "raw": "", "ts": "", "account": "", "says": False, "via": "", "use": False, "acct": False, "given": "", "ssh": True, "what": "SSH session to it",
+                        "ref": f"{ev.host} network.json: {n.get('local', '')} -> {n.get('remote', '')} {n.get('state', '')} ({n.get('process') or '?'}); open at collection, not timestamped"})
+            continue
         port = rport if rport in ADMIN_PORTS else lport if lport in ADMIN_PORTS else None
         if port and _address(rip) and str(n.get("state") or "").lower() not in ("listen", "bound"):
             out.append({"to": port == rport, "name": "", "address": _address(rip), "raw": "", "ts": "", "account": "", "says": False, "via": "", "use": False, "acct": False, "given": "", "what": f"{ADMIN_PORTS[port][0]} session {'to it' if port == rport else 'from it'}, open at collection",
                         "ref": f"{ev.host} network.json: {n.get('local', '')} -> {n.get('remote', '')} {n.get('state', '')} ({n.get('process') or '?'}); open at collection, not timestamped"})
     for r in ev.sysmon:
+        if isinstance(r, dict) and r.get("event_id") == 3 and str(r.get("dest_port") or "") == "22" and str(r.get("initiated") or "true").lower() != "false" and _address(r.get("dest_ip")):
+            add(True, "", r.get("dest_ip"), {"ts": r.get("ts"), "event_id": "3 (Sysmon)", "detail": f"{r.get('image') or '?'} {r.get('source_ip') or ''} -> {r.get('dest_ip') or ''}:22", "source": r.get("source")}, "SSH connection to it", r.get("user"))
+            out[-1]["ssh"] = True
         if isinstance(r, dict) and r.get("event_id") == 3 and re.fullmatch(r"[0-9]{1,5}", str(r.get("dest_port") or "")) and int(r["dest_port"]) in ADMIN_PORTS:
             here = str(r.get("initiated") or "true").lower() != "false"
             add(here, "", r.get("dest_ip") if here else r.get("source_ip"), {"ts": r.get("ts"), "event_id": "3 (Sysmon)", "detail": f"{r.get('image') or '?'} {r.get('source_ip') or ''} -> {r.get('dest_ip') or ''}:{r['dest_port']}", "source": r.get("source")},
@@ -317,7 +371,8 @@ def find_targets(case, names=()) -> dict:
         start, end = m["via"] and (addresses.get(m["via"]) or m["via"]) or h, h
         after = start in since and (not since[start] or not m["ts"] or (timeutil.seconds_between(m["ts"], since[start]) or 0) >= 0)
         tier = REACHED if m["to"] and (after or m["account"] and m["account"] in accounts) or m["acct"] and m["account"] in accounts else ASKED if m.get("dns") else CAME if not m["to"] and not m["use"] and end in since else NAMED
-        t = targets.setdefault(key, {"target": key if name else address, "is_address": not name, "addresses": set(), "tier": tier, "records": []})
+        t = targets.setdefault(key, {"target": key if name else address, "is_address": not name, "addresses": set(), "tier": tier, "records": [], "ssh": True})
+        t["ssh"] = t["ssh"] and bool(m.get("ssh"))
         t["addresses"] |= {address} - {""}
         t["tier"] = min(t["tier"], tier)
         t["records"].append({**record, "tier": tier})
@@ -327,9 +382,11 @@ def find_targets(case, names=()) -> dict:
             continue
         rows = sorted(t["records"], key=lambda r: (r["tier"], not r["ts"], timeutil.key(r["ts"]), r["host"], r["evidence"]))
         dated = [r["ts"] for r in rows if timeutil.parse(r["ts"])]
-        items.append({"target": t["target"], "is_address": t["is_address"], "addresses": sorted(t["addresses"]), "tier": t["tier"], "why": WHY[t["tier"]], "count": len(rows), "first": min(dated, key=timeutil.key, default=""),
+        items.append({"ssh": t["ssh"], "target": t["target"], "is_address": t["is_address"], "addresses": sorted(t["addresses"]), "tier": t["tier"], "why": WHY[t["tier"]], "count": len(rows), "first": min(dated, key=timeutil.key, default=""),
                       "last": max(dated, key=timeutil.key, default=""), "named_by": sorted({r["host"] for r in rows}), "records": [{k: v for k, v in r.items() if k != "tier"} for r in rows[:SHOWN]]})
     items.sort(key=lambda t: (t["tier"], not t["first"], timeutil.key(t["first"]), t["target"]))
+    linux = [{k: v for k, v in t.items() if k != "ssh"} for t in items if t["ssh"]]
+    items = [{k: v for k, v in t.items() if k != "ssh"} for t in items if not t["ssh"]]
     away = [{"address": a, "names": sorted(o["names"]), "count": len(o["records"]), "c2": a in c2, "records": sorted(o["records"], key=lambda r: (timeutil.key(r["ts"]), r["host"]))[:3]} for a, o in sorted(outside.items(), key=lambda x: (-len(x[1]["records"]), x[0]))]
     bad = [{"written": k, "count": len(v), "records": v[:3]} for k, v in sorted(unusable.items())]
     notes = []
@@ -355,14 +412,14 @@ def find_targets(case, names=()) -> dict:
         notes.append(f"The package {r['package']} was not used ({r['reason']}), so its host counts as one without a package.")
     if any(t["is_address"] for t in items):
         notes.append("No record gives a name for the targets shown as an address. PowerShell remoting to an address needs more setup than to a name, so look the name up first.")
-    quiet = "" if items or not evidence else f"The records of {', '.join(sorted(evidence))} name no machine inside the network that has no package. Read were logons, file shares, logons with other credentials, Remote Desktop, tickets, and sessions open at collection."
-    return {"count": len(items), "items": items, "outside": away, "unusable": bad, "quiet": quiet, "notes": notes, "note": " ".join(notes), "limits": LIMITS, "hosts": sorted(evidence),
+    quiet = "" if items or linux or not evidence else f"The records of {', '.join(sorted(evidence))} name no machine inside the network that has no package. Read were logons, file shares, logons with other credentials, Remote Desktop, tickets, and sessions open at collection."
+    return {"count": len(items), "items": items, "servers": linux, "outside": away, "unusable": bad, "quiet": quiet, "notes": notes, "note": " ".join(notes), "limits": LIMITS, "hosts": sorted(evidence),
             "collected": [{"host": h, "collections": max(1, len(ev.collections)), "domain": str((ev.host_meta or {}).get("domain") or ""), "ips": [a for a in (ev.host_meta or {}).get("ips") or [] if isinstance(a, str)] if isinstance((ev.host_meta or {}).get("ips"), list) else [],
                            "target": str((ev.collection or {}).get("target") or "")} for h, ev in sorted(evidence.items())]}
 
 
 def write_files(folder, result: dict, indicators: list[dict]) -> list[str]:
-    """targets.txt (one host per line, as -ComputerName takes it), targets.json (each with its reason), indicators.txt (as afa sweep --iocs takes it)."""
+    """servers.txt (reached over SSH only, for the page "Linux and ESXi servers"), targets.txt (one host per line, as -ComputerName takes it), targets.json (each with its reason), indicators.txt (as afa sweep --iocs takes it)."""
     import json
     from pathlib import Path
     from .intel import parse_intel
@@ -374,7 +431,7 @@ def write_files(folder, result: dict, indicators: list[dict]) -> list[str]:
         line = f"{i['value']}  # {origin}"
         back = parse_intel([line]) if len(line.splitlines()) == 1 else []
         lines.append(line) if len(back) == 1 and back[0]["value"] == i["value"] else left.append(i["value"])
-    for name, text in (("targets.txt", "".join(t["target"] + "\n" for t in result["items"])), ("targets.json", json.dumps({**result, "indicators_not_written": left}, indent=1, default=str) + "\n"),
+    for name, text in (*([("servers.txt", "".join(t["target"] + "\n" for t in result["servers"]))] if result.get("servers") else []), ("targets.txt", "".join(t["target"] + "\n" for t in result["items"])), ("targets.json", json.dumps({**result, "indicators_not_written": left}, indent=1, default=str) + "\n"),
                        ("indicators.txt", "".join(x + "\n" for x in lines))):
         (folder / name).write_text(text, encoding="utf-8", newline="\n")
     return left

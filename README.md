@@ -568,7 +568,7 @@ Or let it run by itself, from the page [Investigate](#investigate-one-machine-in
 
 Each round asks the hosts of the scope whether the case's indicators show on them (a light, read-only check that brings back only matching rows), collects the hosts that hit and the hosts the evidence names, and starts again. It stops when a round adds no host. No host outside the scope is contacted, and a host that did not answer is never called clean.
 
-`next/targets.txt` goes straight into the collector's `-ComputerName`. A target is a place to look, never a compromised host by itself. Read the list first: a machine that connects chooses the name it gives, so names that no machine can have are left out, and addresses outside the network are listed apart. The [field guide](docs/field-guides/v2.16.md) has the sources and their limits.
+`next/targets.txt` goes straight into the collector's `-ComputerName`. Servers that a Windows machine reached over SSH (OpenSSH, PuTTY, WinSCP or port 22) stand in a list of their own, and one press takes them to the page **Linux and ESXi servers**. A target is a place to look, never a compromised host by itself. Read the list first: a machine that connects chooses the name it gives, so names that no machine can have are left out, and addresses outside the network are listed apart. The [field guide](docs/field-guides/v2.16.md) has the sources and their limits.
 
 ### Hunt without intel: timing, amounts and one-off commands
 
@@ -792,6 +792,7 @@ Built for v3.4 and v3.5, Linux and ESXi servers:
 
 - **A page that collects them over SSH** and goes on by itself to the Linux servers they lead to. Also as fields of Investigate, so that Windows, Linux and ESXi machines are one investigation.
 - **The memory checks for Linux**, off unless you ask: code that runs without a file, and code that was changed after it was loaded.
+- **The way from a Windows machine to a Linux server** is read from its SSH commands and connections, and those servers are named under **Hosts to collect**.
 - **A Linux server's clock** is measured when AFA collects it over SSH, and its times are corrected.
 - **More of a Linux server:** the audit log, the messages log, who is logged in, containers by name, and changed programs of packages.
 - **Our own collectors** for both systems. They only read, need nothing installed and leave no file on the host.

@@ -110,8 +110,9 @@ def _reach(case, run: dict) -> tuple:
 def _named(case, run: dict) -> tuple:
     why = {str(r.get("host") or "").lower(): _plain(r.get("reason")) for k in ("left", "out_of_scope", "could_not_collect") for r in _rows(run.get(k))}
     t = find_targets(case)
-    open_ = [x for x in t["items"] if x["tier"] in (REACHED, CAME)]
-    rest = [x for x in t["items"] if x["tier"] not in (REACHED, CAME)]
+    every = [*t["items"], *t["servers"]]
+    open_ = [x for x in every if x["tier"] in (REACHED, CAME)]
+    rest = [x for x in every if x["tier"] not in (REACHED, CAME)]
     more = [f"{len(rest)} more machine(s) are named without a sign that the attacker was there: {_some(x['target'] for x in rest)}."] if rest else []
     if not open_:
         return "yes", ["Every machine that the attacker reached, or came from, as far as the records name it, is in this case."] + more, []

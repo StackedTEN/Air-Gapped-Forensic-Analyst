@@ -90,6 +90,15 @@ def main() -> int:
         check("the login over SSH is read from the unified log", any(x["ip"] == "127.0.0.1" and x["how"].startswith("SSH, ") and x["times"] for x in h["logins"]), h["logins"])
         check("and sudo's own record", any("collect" in str(x) or "sh -s" in str(x) for x in h["live"]["running"]) or h["command_count"] > 2, h["command_count"])
         check("its clock was measured and agrees", h["clock"]["measured"] and abs(h["clock"]["offset"]) <= h["clock"]["tolerance"], h["clock"])
+        # the page's own way: a Mac as the workstation, whose Terminal opens for the run
+        from afa.investigating import Investigations, asked
+        inv = Investigations(Path("out-page").resolve())
+        check("the page may start it from a Mac", inv.why_not("servers") == "", inv.why_not("servers"))
+        s = inv.start(asked({"kind": "servers", "macos": f"{os.environ['USER']}@127.0.0.1", "identity": str(Path.home() / "k"), "server_days": 1, "nothing_excluded": True, "by": "CI", "case_id": "CI-MAC"}), "CI")
+        until = time.monotonic() + 900
+        while (s := inv.state(s["id"]))["state"] in ("starting", "running") and time.monotonic() < until:
+            time.sleep(1)
+        check("a run in a Terminal window of its own", [r["state"] for r in s["servers"]["rows"]] == ["done"], (s["state"], s["detail"], s["servers"]["rows"], s["lines"][-5:]))
         r = subprocess.run([sys.executable, "-m", "afa.cli", "case", "--linux", str(HERE.parent / "over-ssh.afa"), "--out", "mac.html"], capture_output=True, text=True, cwd=HERE.parent)
         check("a case of this one Mac opens and has its report", r.returncode == 0 and (HERE.parent / "mac.html").exists(), r.stdout[-800:] + r.stderr[-800:])
     finally:

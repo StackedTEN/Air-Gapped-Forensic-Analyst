@@ -336,7 +336,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         state, detail, _ = given.get(k) or ("missing", "", b"")
         if state == "missing":
             notes.append(f"{w}: not in the collection. Nothing is said about what they would show.")
-        elif state == "read" and k in ("programs", "files", "accounts") and not text[k].strip():
+        elif state == "read" and k in ("programs", "files", "accounts") and not text[k].removeprefix("admins ").strip():
             notes.append(f"{w}: the program that was asked said nothing. That is not a clean result.")
         elif state != "read" and not (k == "host"):
             notes.append(f"{w}: read only in part{', ' + _plain(detail) if detail else ''}. Nothing found there is not a clean result.")

@@ -51,6 +51,7 @@ QUESTIONS = [
     ("vcenter", "Do you run a vCenter Server?", "Its events are kept for 30 days unless that was changed.", "yesno"),
     ("vpn", "Which VPN or firewall product do people log in through?", "Many break-ins begin there. Answer 'none' if there is none.", "text"),
     ("vpn_mfa", "Does every VPN user need a second factor?", "A stolen password alone would then not be enough.", "yesno"),
+    ("storage", "Which storage systems or NAS devices hold your files and backups?", "Attackers delete the snapshots there first. Answer 'none' if there is none.", "text"),
     ("linux", "Are there Linux servers?", "They are collected in another way.", "yesno"),
     ("macs", "Are there Macs that are hit, or that administrators work on?", "They are collected in another way, and they hold keys to servers.", "yesno"),
     ("dhcp_dns", "Are DHCP and DNS run on Windows servers?", "They say which machine had which address, and who asked for the attacker's site.", "yesno"),
@@ -306,6 +307,9 @@ def make_plan(s: dict, today: date | None = None) -> dict:
         add("vpn", "Export the VPN and firewall logs", "customer", "within hours or days, on devices that keep their logs in memory",
             "The way in is often a VPN login, and only this device knows the outside address behind it." + (" Not every user needs a second factor, so a stolen password may have been enough." if get("vpn_mfa") == "no" else ""),
             ["vpn", "vpn_mfa"], runbook="vpn-firewall", request="VPN logins, logouts and rejected logins, and traffic logs, for the last 30 days or as far back as they go")
+    if str(get("storage")).lower() not in ("none", "no"):
+        add("storage", "Keep the snapshots on the storage, and export its logs", "customer", "as old snapshots and logs are deleted by their schedule, often after days",
+            "Attackers delete snapshots so that nothing can be restored, and the storage writes down who did it.", ["storage"], runbook="storage", request="The audit and event logs of each storage system or NAS device, and a list of the snapshots that are missing")
     quoted = lambda xs: ",".join(f"'{x}'" for x in xs)      # _host and _exclusion let no quote through
     names = quoted(first)
     how = [f"-CaseId {case}", f"-Days {days}"]

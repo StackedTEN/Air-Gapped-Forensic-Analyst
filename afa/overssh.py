@@ -55,14 +55,17 @@ class Refused(Exception):
     """The run was not started, or brought nothing."""
 
 
-def remote(script: bytes, days: int, sudo: bool = True, mark: str = "", memory: str = "", packages: bool = False) -> str:
-    """The one command the host runs. The script is in it, so nothing is copied there. sudo gets it as its input and asks at the terminal."""
-    text = base64.b64encode(gzip.compress(script, 9, mtime=0)).decode()            # packed: Windows allows 32,767 characters for the whole command
+def remote(script: bytes, days: int, sudo: bool = True, mark: str = "", memory: str = "", packages: bool = False, packed: bool | None = None) -> str:
+    """The one command the host runs. The script is in it, so nothing is copied there. sudo gets it as its input and asks at the terminal.
+    `packed`: from Windows it goes with gzip, because Windows allows 32,767 characters for a whole command. Elsewhere it does not: a small system may have no gzip."""
+    packed = sys.platform == "win32" if packed is None else packed
+    text = base64.b64encode(gzip.compress(script, 9, mtime=0) if packed else script).decode()
+    needs = ("command -v base64 >/dev/null && command -v gzip >/dev/null", " | gzip -dc", "no base64 or no gzip") if packed else ("command -v base64 >/dev/null", "", "no base64")
     given = f"{days} {MOST_OF_A_LOG} {memory or 'none'}{' packages' if packages else ''}" if memory or packages else f"{days}"
     ask = f'elif command -v sudo >/dev/null; then set -- sudo -p "{ASKS}" sh -s {given}; ' if sudo else ""
     inner = (f'PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; stty -echo -opost || {{ echo "AFA: this terminal cannot be made silent, so nothing was collected."; exit 1; }}; set -- sh -s {given}; '
              f'if [ "$(id -u)" = 0 ]; then :; {ask}else echo "AFA: collecting without root. Much of this host cannot be read that way."; fi; '
-             f'if command -v base64 >/dev/null && command -v gzip >/dev/null; then {{ echo "echo; echo {mark}"; printf %s {text} | base64 -d | gzip -dc; }} | "$@" | cat; else echo "AFA: this host has no base64 or no gzip. Copy the script there and run it."; fi')
+             f'if {needs[0]}; then {{ echo "echo; echo {mark}"; printf %s {text} | base64 -d{needs[1]}; }} | "$@" | cat; else echo "AFA: this host has {needs[2]}. Copy the script there and run it."; fi')
     return f"/bin/sh -c {shlex.quote(inner)}"
 
 

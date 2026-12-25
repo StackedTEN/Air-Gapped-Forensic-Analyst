@@ -26,7 +26,7 @@ def stream(tmp_path, *given, end=None, name="web-9.afa"):
     out = ["AFA-LINUX 1 1.0.0"]
     for n, state, detail, body in given:
         raw = isinstance(body, bytes)
-        out += [f"S {'base64' if raw else 'text'} {n}", *["|" + x for x in (base64.encodebytes(body).decode().splitlines() if raw else body.splitlines())], f"E {state} {detail}"]
+        out += [f"S {'base64' if raw else 'text'} {n}", *["|" + x for x in (base64.encodebytes(body).decode() if raw else body).removesuffix("\n").split("\n")], f"E {state} {detail}"]
     p = tmp_path / name
     p.write_text("\n".join([*out, f"Z {len(given) if end is None else end}", ""]), encoding="utf-8")
     return p
@@ -87,11 +87,11 @@ class TestTheScript:
         body = without_quoted("\n".join(re.sub(r"\s#\s.*", "", x) for x in CODE.splitlines() if not x.lstrip().startswith("#")))
         body = re.sub(r"\$\(\([^)]*\)\)", "0", body)
         ran = set(re.findall(r"(?:^|[|;&({]|\$\(|\bthen|\bdo|\belse|\bif|\{)\s*([a-z][a-z0-9_]*)\b(?!=|\))", body, re.M))
-        ours = {"begin", "finish", "lines", "clean", "coded", "one_file", "each_file", "within", "walk", "older", "same_zone", "mapped", "late", "still", "marked", "changed", "compared", "memory", "waits", "picks", "picked", "sessions", "containers", "field", "clean_lines", "packages"}
+        ours = {"begin", "finish", "lines", "clean", "coded", "one_file", "each_file", "within", "walk", "older", "same_zone", "mapped", "late", "still", "marked", "changed", "compared", "memory", "waits", "picks", "picked", "sessions", "containers", "field", "clean_lines", "packages", "newest_picks", "linked"}
         words = {"if", "then", "else", "elif", "fi", "for", "do", "done", "while", "case", "esac", "in", "unset", "export", "exec", "exit", "echo", "printf", "read", "command", "return", "continue", "sh"}
         words |= {"stat", "exe", "cmd", "uid", "env", "sockets", "s", "there", "other", "n", "print", "whole", "main", "running", "journal", "newest", "newest_journal", "home", "homes", "names", "through", "files_at_home", "older_logs", "next", "found", "limit", "more", "d", "f", "unit", "arm64", "wtmp", "btmp", "secure", "log", "all", "shift", "break", "maps", "code", "none", "end", "messages", "audit", "auth", "un", "gzip", "xz", "bzip2", "set", "cd", "root", "user", "cker"}         # what a line of the stream begins with
         assert ran - ours - words <= {"awk", "base64", "cksum", "cut", "date", "find", "getconf", "id", "journalctl", "ls", "od", "head", "readlink", "sed", "sort", "tail", "tr", "uname", "wc", "cat", "grep", "timeout"}, ran - ours - words
-        assert {x.split()[0] for x in re.findall(r"\bwaits\s+\d+\s+(\w.*)", body)} == {"cat", "dd", "head", "tr"} and body.count("timeout") == 3
+        assert {x.split()[0] for x in re.findall(r"\bwaits\s+\d+\s+(\w.*)", body)} == {"cat", "dd", "head", "tr", "rpm"} and body.count("timeout") == 3
 
     @pytest.mark.parametrize("shell", SHELLS or [pytest.param("", marks=pytest.mark.skip)])
     def test_every_shell_reads_it(self, shell):

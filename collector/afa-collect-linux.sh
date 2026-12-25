@@ -42,8 +42,8 @@ case "$MEMORY" in none|maps|code) ;; *) echo "the memory checks are called maps 
 case "$PACKAGES" in none|packages) ;; *) echo "the last word can only be packages" >&2; exit 2 ;; esac
 while case "$DAYS" in 0?*) true ;; *) false ;; esac; do DAYS=${DAYS#0}; done      # 08 would be an octal number
 if [ -t 1 ]; then echo "Send the output to a file: sudo sh afa-collect-linux.sh > host.afa" >&2; exit 2; fi
-unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT
-LC_ALL=C; PATH=/usr/sbin:/usr/bin:/sbin:/bin; export LC_ALL PATH
+unset LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT XDG_CONFIG_HOME RPM_CONFIGDIR DPKG_ROOT DPKG_ADMINDIR
+LC_ALL=C; PATH=/usr/sbin:/usr/bin:/sbin:/bin; HOME=/nonexistent; export LC_ALL PATH HOME      # no home: rpm would obey settings in it, and they can run commands
 NL='
 '
 if command -v base64 >/dev/null 2>&1; then CODE=base64; else CODE=hex; fi
@@ -94,24 +94,28 @@ one_file() {
 }
 # only the lines that are read later, each behind its number: messages and the audit log also hold what other programs say
 picks() {
-  case "$2" in *.gz) gzip -dc < "$2" ;; *.xz) xz -dc < "$2" ;; *.bz2) bzip2 -dc < "$2" ;; *) cat < "$2" ;; esac | case "$1" in
+  { case "$2" in *.gz) gzip -dc < "$2" ;; *.xz) xz -dc < "$2" ;; *.bz2) bzip2 -dc < "$2" ;; *) cat < "$2" ;; esac || echo 1 >&3; } | case "$1" in
     audit) awk '
-      /^(node=[^ ]+ )?type=SYSCALL / { held = NR ":" $0; next }
-      /^(node=[^ ]+ )?type=(EXECVE|KERN_MODULE) / { if (held != "") print held; held = ""; print NR ":" $0; next }
+      function id() { return match($0, /audit\([0-9.:]+\)/) ? substr($0, RSTART, RLENGTH) : "" }
+      /^(node=[^ ]+ )?type=SYSCALL / { if (++n > 500) { split("", held); n = 0 }; held[id()] = NR ":" $0; next }
+      /^(node=[^ ]+ )?type=(EXECVE|KERN_MODULE) / { i = id(); if (i in held) { print held[i]; delete held[i] }; print NR ":" $0; next }
       /^(node=[^ ]+ )?type=(USER_LOGIN|USER_CMD|USER_CHAUTHTOK|ADD_USER|DEL_USER|USER_MGMT|GRP_MGMT|ADD_GROUP|DEL_GROUP|CONFIG_CHANGE|DAEMON_START|DAEMON_END|DAEMON_ABORT|MAC_STATUS) / { print NR ":" $0 }
       NR == 1 { print "1:" when($0) } { last = $0 } END { if (NR > 1) print NR ":" when(last) }
-      function when(l) { sub(/\): .*/, "):", l); return l }' ;;
-    *) awk '/ (sshd|sshd-session|sshd-auth|sudo|su|useradd|adduser|usermod|userdel|passwd|chpasswd|gpasswd|groupadd)(\[[0-9]+\])?: / { print NR ":" $0 }' ;;
-  esac | tail -c "$MOST"
+      function when(l) { sub(/\): .*/, "):", l); sub(/type=[A-Z_0-9]+/, "type=REACH", l); return l }' ;;
+    *) awk '/^(<[0-9]+>)?([0-9][0-9][0-9][0-9]-[0-9T:.Z+-]+|[A-Z][a-z][a-z]  ?[0-9]+ [0-9:]+) [^ ]+ (sshd|sshd-session|sshd-auth|sudo|su|useradd|adduser|usermod|userdel|passwd|chpasswd|gpasswd|groupadd)(\[[0-9]+\])?: / { print NR ":" $0 }' ;;
+  esac
 }
+newest_picks() { picks "$1" "$2" | tail -c "$MOST"; }
+linked() { begin text "picked:$1"; readlink "$1" | clean | lines; finish link 'a link, not followed'; }
 picked() {
   while IFS= read -r f; do
     case "$f" in '//odd '*) one_file "$f"; continue ;; esac
-    if [ -L "$f" ] || [ ! -f "$f" ]; then continue; fi
+    if [ -L "$f" ]; then linked "$f"; continue; elif [ ! -f "$f" ]; then continue; fi
     begin text "picked:$f"
     case "$f" in *.gz) un=gzip ;; *.xz) un=xz ;; *.bz2) un=bzip2 ;; *.zst|*.lz4) un=none ;; *) un=cat ;; esac
     if [ ! -r "$f" ]; then finish denied 'it may not be read'; elif ! command -v "$un" > /dev/null; then finish denied 'this host has nothing here that unpacks it'
-    else through lines picks "$1" "$f"; if [ -n "$bad" ]; then finish partial 'it could not be read to its end'; else finish read ''; fi; fi
+    else size=$(picks "$1" "$f" 3> /dev/null | wc -c); through lines newest_picks "$1" "$f"
+      if [ "${size:-0}" -gt "$MOST" ]; then finish partial "the newest $MOST of $size bytes of the lines that are read"; elif [ -n "$bad" ]; then finish partial 'it could not be read to its end'; else finish read ''; fi; fi
   done
 }
 each_file() { while IFS= read -r f; do one_file "$f" "$1"; done; }
@@ -161,7 +165,8 @@ running() {
     echo "|P ${d#/proc/}"
     printf '|stat %s\n' "$stat"
     printf '|exe %s\n' "$exe"
-    sed -n -e 's,.*\([0-9a-f]\{64\}\).*,|box \1,p' -e 's,.*/lxc\(\.payload\)\{0\,1\}[./]\([A-Za-z0-9._-]\{1\,64\}\).*,|box \2,p' "$d/cgroup" | head -n 1
+    # only the forms that the container programs give. An account can make folders below user.slice and call them what it likes
+    sed -n -E -e '/user\.slice/d' -e 's,.*(docker-|/docker/|libpod-|cri-containerd-|crio-|/kubepods[^:]*/)([0-9a-f]{64}).*,|box \2,p' -e 's,.*/(lxc\.payload\.|lxc/)([A-Za-z0-9._-]{1\,64}).*,|box \2,p' "$d/cgroup" | head -n 1
     case "$exe" in *' (deleted)') if [ -e "${exe% (deleted)}" ]; then echo '|there yes'; else echo '|there no'; fi ;; esac
     printf '|cmd %s\n' "$(waits 5 head -c 65536 "$d/cmdline" | clean)"
     printf '|uid %s\n' "$(sed -n 's/^Uid:[^0-9]*\([0-9]*\).*/\1/p' "$d/status")"
@@ -335,12 +340,13 @@ containers() {
     if [ ! -f "$f" ]; then continue; fi
     echo "box docker $id"
     printf 'name %s\n' "$(field Name / "$f")"
-    printf 'image %s\n' "$(sed 's,"Image":"sha256:.*,,' "$f" | sed -n 's,.*"Image":"\([^"\\]*\)".*,\1,p' | head -n 1 | clean | cut -c 1-300)"
+    printf 'image %s\n' "$(awk '{ s = substr($0, index($0, "\"Config\":{")); i = index(s, "\"Image\":\""); if (i) { s = substr(s, i + 9); print substr(s, 1, index(s, "\"") - 1) } }' "$f" | head -n 1 | clean | cut -c 1-300)"
     printf 'started %s\n' "$(field StartedAt '' "$f")"
     if grep -q '"Running":true' "$f"; then echo 'running yes'; fi
     if grep -q '"Privileged":true' "$h"; then echo 'privileged yes'; fi
     if grep -q '"PidMode":"host"' "$h"; then echo 'sees every process'; fi
-    if grep -q -E '"(/|/etc|/root|/var/run/docker.sock|/run/docker.sock):/' "$h"; then grep -o -E '"(/|/etc|/root|/var/run/docker.sock|/run/docker.sock):/[^":]*' "$h" | sed 's,^",host ,'; fi
+    sed -n 's,.*"CapAdd":\[\([^]]*\)\].*,\1,p' "$h" | tr -d '"' | tr '\054' '\n' | sed -n -E 's/^(CAP_)?(ALL|SYS_ADMIN|SYS_MODULE|SYS_PTRACE|SYS_RAWIO|DAC_READ_SEARCH)$/may \2/p'
+    tr '{' '\n' < "$f" | sed -n -E 's,^"Source":"(/|/(boot|dev|etc|home|proc|root|run|usr|var|var/lib|var/run|var/lib/docker|var/lib/kubelet|(var/)?run/(docker|containerd/containerd|podman/podman)\.sock))/*"\,"Destination":"[^"]*"\,"RW":(true|false).*,host \5 \1,p'
   done
   # Kubernetes names its containers in the names of their log files
   for f in /var/log/containers/*.log; do if [ -e "$f" ] || [ -L "$f" ]; then printf 'pod %s\n' "${f##*/}"; fi; done | head -n 1000
@@ -354,10 +360,12 @@ clean_lines() { tr '\000-\011\013-\037\177' ' '; }
 # folder even when it is only asked, except for the kind of database that SUSE has
 packages() {
   if [ -d /var/lib/dpkg/info ]; then set -- dpkg --verify; else set -- rpm -Va --noscripts --nodeps --nomtime --nouser --nogroup --nomode; fi
-  { waits 900 "$@"; echo "status $?"; } | awk '
-    /^status / { if ($2 < 124) print "|ended"; next }
+  { if [ "$1" = rpm ]; then echo "packages $(waits 60 rpm -qa | wc -l)" | tr -s " "; fi; waits 900 "$@" 2>&1; echo "status $?"; } | awk '
+    /^status / { if (!wrong && ($2 < 2 || rpm && $2 < 124)) print "|ended"; next }
+    /^(dpkg: )?(unrecoverable fatal )?error/ { wrong = 1; print "|error " substr($0, 1, 300); next }
+    /^packages [0-9]+$/ { if ($2 == 0) { wrong = 1; print "|error rpm knows no package here" }; next }
     /^missing/ && / \/(usr\/)?s?bin\// { print "|" $0 }
-    /^..5/ && !/^.......... ? ?[cdg] / { print "|" $0 }'
+    /^..5/ && !/^.......... ? ?[cdg] / { print "|" $0 }' "rpm=${1%dpkg}"  -
 }
 
 journal() {
@@ -426,7 +434,7 @@ main() {
   finish read ''
 
   if [ -f /run/utmp ]; then u=/run/utmp; else u=/var/run/utmp; fi
-  if [ -r "$u" ]; then begin "$CODE" live:utmp; through coded whole "$u"; finish read ''; fi
+  if [ -r "$u" ]; then begin "$CODE" live:utmp; through coded newest 1536000 "$u"; finish read ''; fi          # 4,000 records
   begin text live:sessions
   if [ -d /run/systemd/sessions ]; then sessions | lines; finish read ''; else finish absent ''; fi
   begin text live:containers
@@ -446,11 +454,11 @@ main() {
   else readlink /etc/localtime | sed -n 's,.*zoneinfo//*,,p' | clean | lines; finish read 'from the link /etc/localtime'; fi
   one_file /etc/hostname
   names /var/log -maxdepth 1 \( -name 'auth.log*' -o -name 'secure*' -o -name 'wtmp*' -o -name 'btmp*' \) -mtime "-$((DAYS + 1))" | each_file
-  if [ -z "$FIND" ]; then left=$(within /var/log flat | while IFS= read -r f; do case "${f##*/}" in auth.log*|secure*|wtmp*|btmp*) if older "$f"; then echo; fi ;; esac; done | wc -l)
-  else left=$(find /var/log -maxdepth 1 \( -name 'auth.log*' -o -name 'secure*' -o -name 'wtmp*' -o -name 'btmp*' \) ! -mtime "-$((DAYS + 1))" | wc -l); fi
+  if [ -z "$FIND" ]; then left=$(within /var/log flat | while IFS= read -r f; do case "${f##*/}" in auth.log*|secure*|wtmp*|btmp*|messages*) if older "$f"; then echo; fi ;; esac; done | wc -l)
+  else left=$(find /var/log /var/log/audit -maxdepth 1 \( -name 'auth.log*' -o -name 'secure*' -o -name 'wtmp*' -o -name 'btmp*' -o -name 'messages*' -o -name 'audit.log*' \) ! -mtime "-$((DAYS + 1))" | wc -l); fi
   # where logins go to the messages log only (SUSE), its lines about them. Then the audit log's
   if [ ! -e /var/log/auth.log ] && [ ! -e /var/log/secure ]; then names /var/log -maxdepth 1 -name 'messages*' -mtime "-$((DAYS + 1))" | picked auth; fi
-  if [ -d /var/log/audit ]; then
+  if [ -L /var/log/audit ]; then linked /var/log/audit; elif [ -d /var/log/audit ]; then
     if [ -r /var/log/audit ]; then names /var/log/audit -maxdepth 1 -name 'audit.log*' -mtime "-$((DAYS + 1))" | picked audit; else begin text picked:/var/log/audit; finish denied 'it may not be read'; fi
   fi
   begin text live:journal

@@ -603,12 +603,11 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
             if total and not used and "/messages" not in src:             # that one also holds everything else
                 r["notes"].append(f"None of the {total} lines of {src} is in a form that is read here.")
         elif kind == "audit":
-            rows, total, used, off, ran = linuxaudit.read(((n, x) for n, x in _text_lines(data)), src, src in picked, _clean, _epoch, _ip)
-            for ts, text, at in ran:
+            rows, total, used, off, ran = linuxaudit.read(((n, x) for n, x in _text_lines(data)), src, src in picked, _clean, _epoch, _ip, signs)
+            for ts, text, at, who in ran:
                 servers.add(r["records"], ts, text, at, True)
                 if len(r["went"]) < MAX_TYPED and servers.reaches(text):
-                    r["went"].append({"user": next((e["user"] for e in rows if e["source"] == at), ""), "ts": ts, "text": text, "source": at})
-            rows = [e for e in rows if not e.get("audit") or signs(e["text"])]
+                    r["went"].append({"user": who, "ts": ts, "text": text, "source": at})
             r["ran"] += len(ran)
             r["facts"] += off
             if len(rows) > MAX_ROWS:
@@ -710,8 +709,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         r["notes"].append(f"Not in the collection: {', '.join(lacking)}. Nothing is said about what they would show.")
     if picked:
         r["notes"].append(f"Of {', '.join(sorted(picked)[:6])}{' and others' if len(picked) > 6 else ''} only the lines about logins, accounts and programs that ran were collected. Their SHA-256 is that of those lines.")
-    if "auth" in have:                         # sudo and the account tools write to both: once is enough
-        r["rows"] = [e for e in r["rows"] if not e.get("twin")]
+    _twins(r)
     r["entries"] = sum(f["lines"] for f in r["files"] if _kind(f["name"])[0] in ("cron", "unit"))
     return assess(r)
 
@@ -743,7 +741,7 @@ def load(paths, zone: str = "", year: str = "") -> list[dict]:
 # --------------------------------------------------------------------------
 def _cite(e: dict) -> str:
     return (f"{e['ts'] or (e['stated'] + ' (as written)' if e['stated'] and 'no time' not in e['stated'] else 'no time')} {e['user']}{': ' if e['user'] else ''}{_show(e['text']) if e['what'] == 'command' else e['text']}"
-            + (" (sudo refused it)" if e.get("refused") else "") + f" [{e['source']}]")
+            + (" (it did not start)" if e.get("refused") and e.get("audit") else " (sudo refused it)" if e.get("refused") else "") + f" [{e['source']}]")
 
 
 def _lead(kind: str, ts: str, statement: str, evidence: list[str], caveat: str, needs: list[str]) -> dict:
@@ -847,12 +845,32 @@ def _once(rows: list[dict], notes: list[str]) -> tuple[list[dict], list[dict]]:
     return [e if id(e) not in both else {**e, "n": left[id(e)]} for e in rows if id(e) not in both or left[id(e)] or not e["source"].startswith(JOURNAL)], lone
 
 
+def _twins(r: dict) -> None:
+    """sudo and the account tools write to the text log or the journal and to the audit log. One that both have counts once. One that only the audit log has stays: whoever empties auth.log must not empty that too."""
+    texts: dict[str, set[int]] = {}
+    undated = False
+    for e in r["rows"]:
+        if e["what"] in ("command", "account") and not e.get("twin") and not e.get("audit") and not e["how"].startswith("typed"):
+            if t := timeutil.parse(e["ts"]) if e["ts"] else None:
+                texts.setdefault(e["what"], set()).update(int(t.timestamp()) + n for n in range(-3, 4))
+            else:
+                undated = True
+    twins = [e for e in r["rows"] if e.get("twin")]
+    alone = [e for e in twins if not e["ts"] or int(timeutil.parse(e["ts"]).timestamp()) not in texts.get(e["what"], ())]
+    if undated and alone:
+        r["notes"].append(f"{len(alone)} sudo command(s) or account change(s) of the audit log may stand in the text log as well. Its lines have no usable time, so that cannot be told, and they may count twice.")
+    elif alone and any(re.match(r"/var/log/(?:auth|secure|messages)", f["name"]) for f in r["files"]) or alone and any(e["source"].startswith(JOURNAL) for e in r["rows"]):
+        r["notes"].append(f"{len(alone)} sudo command(s) or account change(s) are in the audit log and not in the text log or the journal. Logs that begin later or were emptied leave that.")
+    keep = {id(e) for e in alone}
+    r["rows"] = [e for e in r["rows"] if not e.get("twin") or id(e) in keep]
+
+
 def assess(r: dict) -> dict:
     r["rows"], lone = _once(r["rows"], r["notes"])
     rows, leads, by, shown = r.pop("rows"), list(r["live"].pop("leads", [])), {}, []
     commands = [e for e in rows if e["what"] == "command"]
     for e in commands:
-        found = signs(e["text"])
+        found = signs(e.get("judged") or e["text"])
         if not e["how"].startswith("typed") and not e.get("audit"):            # those have put their own in already
             servers.add(r["records"], e["ts"], e["text"], e["source"], True)
         for s, w in found:
@@ -866,8 +884,9 @@ def assess(r: dict) -> dict:
         if s in by:
             w, es = by[s]
             es.sort(key=lambda e: (not e["ts"], timeutil.key(e["ts"])))
-            refused = sum(bool(e.get("refused")) for e in es)
-            leads.append(_lead(s, es[0]["ts"], f"{len(es)} command(s) on {r['host']}: {w}" + (f". sudo refused {'it' if len(es) == 1 else f'{refused} of them'}" if refused else ""), [_cite(e) for e in es[:5]],
+            refused = sum(bool(e.get("refused")) and not e.get("audit") for e in es)
+            idle = sum(bool(e.get("refused")) and bool(e.get("audit")) for e in es)
+            leads.append(_lead(s, es[0]["ts"], f"{len(es)} command(s) on {r['host']}: {w}" + (f". sudo refused {'it' if len(es) == 1 else f'{refused} of them'}" if refused else "") + (f". {'It' if len(es) == 1 else f'{idle} of them'} did not start" if idle else ""), [_cite(e) for e in es[:5]],
                                "Administrators and installers do this too.", ["who used the account at that time", _NEEDS.get(s, "the file or address the command names")]))
     for x in r["starts"][:KEEP]:
         leads.append(_lead("runs by itself", "", f"{x['path']} on {r['host']} {'; '.join(x['words'])}", [f"{x['text']} [{x['source']}]"], "", ["when the file was written, and by which account"]))
@@ -892,15 +911,18 @@ def assess(r: dict) -> dict:
         if e["what"] == "failed" and e["ip"] and e["ts"]:
             tries.setdefault(e["ip"], {}).setdefault("audit" if "/audit/" in e["source"] else "btmp" if "/btmp" in e["source"] else "text", []).append((timeutil.key(e["ts"]), e["n"]))
     guessed = set()
+    other = any(e["what"] in ("login", "failed") and not e["source"].startswith("/var/log/audit/") and "wtmp" not in e["source"] for e in rows)
     for x in sorted((x for x in r["logins"] if x["times"] and x["ip"] in tries), key=lambda x: timeutil.key(x["times"][0])):
         begun = timeutil.key(x["times"][0])
-        before = max(sum(n for t, n in side if t < begun) for side in tries[x["ip"]].values())
+        # sshd also writes a refused login to the audit log for each key that it does not take, so that count speaks only where there is no other
+        sides = {k: v for k, v in tries[x["ip"]].items() if k != "audit" or not other}
+        before = max((sum(n for t, n in side if t < begun) for side in sides.values()), default=0)
         if before >= MANY and (x["user"], x["ip"]) not in guessed:
             guessed.add((x["user"], x["ip"]))
             if servers.outside(x["ip"]):
                 servers.point(r["points"], x["ip"], "ipv4" if ":" not in x["ip"] else "ipv6", f"it logged in as {x['user']} after {before} rejected logins")
             leads.append(_lead("guessed login", x["times"][0], f"{x['user']} logged in to {r['host']} from {x['ip']} after {before} rejected logins from that address", [f"{x['times'][0]} {x['how']} [{x['source']}]"],
-                               "Someone who mistypes, or a program with an old password, leaves the same trace.", ["whether the user knows this login", "who holds that address"]))
+                               "Someone who mistypes, or a program with an old password, leaves the same trace." + ("" if other else " In the audit log, so does an ordinary login with several keys."), ["whether the user knows this login", "who holds that address"]))
     users = {e["user"] for s in (*_TELLING, "moves data") if s in by for e in by[s][1] if not e.get("refused")} | {u for u, _ in guessed}
     went = r.pop("went") + [{"user": e["user"], "ts": e["ts"], "text": e["text"], "source": e["source"]} for e in commands if not e["how"].startswith("typed") and not e.get("audit")]
     r["onward"], r["addresses"] = servers.onward(went, r["logins"], users, r["live"]), servers.own_addresses(r["live"])

@@ -65,7 +65,8 @@ class TestTheCommand:
         said = CliRunner().invoke(app, ["collect-linux", "--help"]).output.lower()
         assert "--password" not in said and "passwords here in the terminal" in re.sub(r"[\s│]+", " ", said)
 
-    def test_it_fits_a_windows_command_line(self):
+    def test_it_fits_a_windows_command_line(self, monkeypatch):
+        monkeypatch.setattr(overssh.sys, "platform", "win32")
         assert sum(map(len, overssh.command("admin@" + "a" * 200, 3650))) < 30_000
 
     def test_wrong_numbers_and_files(self, tmp_path):

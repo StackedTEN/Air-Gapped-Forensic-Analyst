@@ -52,20 +52,44 @@ def _who(f: dict[str, str]) -> str:
     return _value(f.get("AUID", "")) if f.get("AUID", "\"unset\"").strip("\"") not in ("unset", "") else f"uid {n}"
 
 
-def command(f: dict[str, str]) -> str:
-    """The words of an EXECVE record. A long one is cut in pieces: a1[0]=, a1[1]=."""
+_SHELL = re.compile(r"(?:.*/)?(?:(?:ba|z|da|k|a)?sh|su|runuser)$")
+
+
+def command(f: dict[str, str]) -> tuple[str, str]:
+    """(the command, the same for the rules). The kernel says where a word ends. So a | in a word that no shell gets, such as a pattern for grep, is no pipe, and the rules get it without.
+    The words of an EXECVE record. A long one is cut in pieces: a1[0]=, a1[1]=."""
     words: dict[int, str] = {}
     for k, v in f.items():
         if (m := re.fullmatch(r"a(\d{1,6})(?:\[(\d{1,6})\])?", k)) and int(m[1]) < MANY_ARGS:
             words[int(m[1])] = words.get(int(m[1]), "") + _value(v, True)
-    return " ".join(w for _, w in sorted(words.items()))          # without quotes: `sh -c a | b` is what the rules for typed commands read
+    row = [w for _, w in sorted(words.items())]
+    given = {n for n in range(2, len(row)) if re.fullmatch(r"-\w{0,5}c", row[n - 1]) and any(_SHELL.match(w) for w in row[:n - 1])}
+    return " ".join(row), " ".join(w if n in given else re.sub(r"[|;&<>`$()\n]", "?", w) for n, w in enumerate(row))
 
 
-def read(lines, src: str, numbered: bool, clean, epoch, ip_of):
-    """(rows, how many records, how many of them are read here, what was switched off [(kind, text, evidence, time)], every program run [(time, text, source)]).
-    `lines` are (number, text). Our own collector writes a line's own number before it."""
-    rows, off, ran, tries, total, used, seen, call = [], [], [], {}, 0, 0, set(), ("", {})
+def read(lines, src: str, numbered: bool, clean, epoch, ip_of, stands_out):
+    """(rows, how many records, how many of them are read here, what was switched off [(kind, text, evidence, time)], every program run [(time, text, source, account)]).
+    `lines` are (number, text). Of the programs that ran, only those that `stands_out` says yes to become rows: there can be a million. Our own collector writes a line's own number before it."""
+    rows, off, ran, tries, total, used, seen, calls, open_ = [], [], [], {}, 0, 0, set(), {}, None
+
+    def close():
+        """One command can stand in several EXECVE records with one number."""
+        nonlocal open_
+        if not open_:
+            return
+        e, serial, f = open_
+        open_ = None
+        own = calls.pop(serial, None)
+        text, judged = map(clean, command(f))
+        if not text:
+            return
+        who = "an account not known" if own is None else clean(_who(own)) or "a service"
+        ran.append((e["ts"], text, e["source"], who))
+        failed = own is not None and own.get("success") == "no"
+        if stands_out(judged):
+            rows.append({**e, "what": "command", "user": who, "text": text, "judged": judged, "how": "run, in the audit log", "refused": failed, "audit": True})
     for n, line in lines:
+        line = line.replace("\\x1d", "\x1d")          # it was made printable on the way in
         if numbered:
             m = re.match(r"(\d{1,12}):(.*)$", line, re.S)
             if not m:
@@ -80,28 +104,30 @@ def read(lines, src: str, numbered: bool, clean, epoch, ip_of):
         if numbered:
             seen.add((n, kind))
         total += 1
+        if open_ and (kind, serial) != ("EXECVE", open_[1]):
+            close()
         ts, f = epoch(int(m[2])), _fields(m[4] or "")
         at = f"{src} line {n}"
         e = {"ts": ts, "stated": "", "source": at, "named": "", "user": "", "ip": "", "how": "", "text": "", "what": "reach", "n": 1}
         if kind == "SYSCALL":
-            call = (serial, f)
+            if len(calls) > 1000:
+                calls.clear()
+            calls[serial] = f
             continue
         good = _value(f.get("res", "")) in ("success", "1", "yes")
         if kind == "EXECVE":
-            text = clean(command(f))
-            own = call[1] if call[0] == serial else {}
-            if not text:
-                continue
-            used += 1
-            who = _who(own)
-            failed = own.get("success") == "no"
-            ran.append((ts, text, at))
-            e.update(what="command", user=clean(who or "a service"), text=text, how="run, in the audit log" + (", and it did not start" if failed else ""), refused=False, audit=True)
+            if open_:
+                for k, v in f.items():
+                    open_[2].setdefault(k, v)
+            else:
+                used += 1
+                open_ = (e, serial, f)
+            continue
         elif kind == "USER_LOGIN":
             used += 1
             ip = ip_of(_value(f.get("addr", ""))) or ip_of(_value(f.get("hostname", "")))
             if good:
-                e.update(what="login", user=clean(_value(f.get("acct", "")) or (f"uid {f['id']}" if f.get("id", "") not in UNSET else _who(f))), ip=ip, how=f"a session, {clean(_value(f.get('exe', '')).rpartition('/')[2]) or 'program not named'}, in the audit log")
+                e.update(what="login", user=clean(_value(f.get("acct", "")) or _value(f.get("ID", "")) or (f"uid {f['id']}" if f.get("id", "") not in UNSET else _who(f))), ip=ip, how=f"a session, {clean(_value(f.get('exe', '')).rpartition('/')[2]) or 'program not named'}, in the audit log")
             else:
                 k = (ip, int(m[2]) // 60)
                 if k in tries:
@@ -131,4 +157,5 @@ def read(lines, src: str, numbered: bool, clean, epoch, ip_of):
             used += 1
             off.append(("watchers off", "The audit service ended by an error", f"{ts} DAEMON_ABORT [{at}]", ts))
         rows.append(e)
+    close()
     return rows, total, used, off, ran

@@ -17,7 +17,7 @@ from .findings import item
 SHOWN = 200
 LOGIN_PARTS = re.compile(r"/(?:sshd|sudo|su|login|passwd|pam_\w{1,40}\.so[\d.]*|libpam\w{0,20}\.so[\d.]*|ls|ps|ss|netstat|lsof|top|find|systemctl|libsystemd[\w.-]*|libc\.so[\d.]*|bash|dash|sh|cron|crond)$")
 CHECKED = re.compile(r"([S.?][M.?][5.?][D.?][L.?][U.?][G.?][T.?][P.?]?) {1,4}([acdglmr] )? {0,4}(/.{1,4000})$")
-PROGRAM = re.compile(r"/(?:usr/)?(?:local/)?(?:s?bin|libexec)/|\.so(?:\.[\d.]{1,40})?$|/(?:usr/)?lib/systemd/[^/]{1,100}$")
+PROGRAM = re.compile(r"/(?:usr/)?(?:local/)?(?:s?bin|libexec)/|\.(?:so(?:\.[\d.]{1,40})?|ko(?:\.\w{1,4})?|py)$|/(?:usr/)?lib/systemd/[^/]{1,100}$")
 
 
 def _blocks(text: str, first: str) -> list[dict]:
@@ -40,11 +40,13 @@ def sessions(given: dict, plain, rows_of_utmp) -> tuple[list[dict], list[str]]:
             out.append({"user": f["USER"], "where": f.get("TTY") or f.get("SERVICE") or f.get("TYPE", ""), "from": f.get("REMOTE_HOST", ""), "since": int(f["REALTIME"]) // 1_000_000 if re.fullmatch(r"\d{10,17}", f.get("REALTIME", "")) else 0})
     if "utmp" in given:
         found = rows_of_utmp(given["utmp"][2], notes)
+        told, loose = {(x["user"], x["where"]) for x in out}, {(x["user"], x["from"]) for x in out if not x["where"].startswith(("pts", "tty"))}
         if found is None:
             notes.append("/run/utmp is not in the layout that is read here.")
         for e in found or []:
             where = plain(re.sub(r"^a session on |, host name .*$", "", e["how"]), 60)
-            if not any(x["user"] == e["user"] and (x["where"] == where or x["from"] == e["ip"] and not x["where"].startswith(("pts", "tty"))) for x in out):
+            if (e["user"], where) not in told and (e["user"], e["ip"]) not in loose:
+                told.add((e["user"], where))
                 out.append({"user": e["user"], "where": where, "from": e["ip"], "since": e["ts"]})
     if "utmp" not in given and given.get("sessions", ("absent",))[0] != "read":
         notes.append("Who was logged in at that moment is not known: this host has neither /run/utmp nor systemd's list of sessions.")
@@ -56,7 +58,7 @@ def containers(text: str, plain) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for b in _blocks(text, "box"):
         kind, _, number = b["id"].partition(" ")
-        c = {"kind": "Docker", "name": "", "image": "", "running": "running yes" in b["more"], "started": "", "rights": []}
+        c = {"kind": "Docker", "name": "", "image": "", "running": "running yes" in b["more"], "started": "", "rights": [], "sees": []}
         for x in b["more"]:
             key, _, v = x.partition(" ")
             if key in ("name", "image", "started"):
@@ -64,17 +66,29 @@ def containers(text: str, plain) -> dict[str, dict]:
             elif key == "privileged":
                 c["rights"].append("it may do everything (privileged)")
             elif key == "sees":
-                c["rights"].append("it sees the host's processes")
-            elif key == "host" and ":" in v:
-                c["rights"].append(f"the host's {plain(v.partition(':')[0], 60)} is in it")
+                c["sees"].append("the host's processes")
+            elif key == "may":
+                (c["sees"] if v in ("SYS_PTRACE", "DAC_READ_SEARCH") else c["rights"]).append(f"it has the kernel right {plain(v, 40)}")
+            elif key == "host" and (m := re.fullmatch(r"(true|false) (/.{0,100})", v)):
+                path = plain(m[2], 60)
+                # a socket is as good read-only: what counts is who listens. /home and /proc give no rights by themselves
+                (c["rights"] if (m[1] == "true" and path not in ("/home", "/proc", "/var") or path.endswith(".sock") or path in ("/run", "/var/run")) else c["sees"]).append(f"the host's {path} is in it" + ("" if m[1] == "true" else ", to be read"))
         if re.fullmatch(r"[0-9a-f]{64}", number):
             out[number] = c
     for line in text.split("\n"):
         if m := re.fullmatch(r"podman ([0-9a-f]{64}) (.{1,200})", line):
-            out[m[1]] = {"kind": "Podman", "name": plain(m[2], 200), "image": "", "running": False, "started": "", "rights": []}
+            out[m[1]] = {"kind": "Podman", "name": plain(m[2], 200), "image": "", "running": False, "started": "", "rights": [], "sees": []}
         elif m := re.fullmatch(r"pod ([a-z0-9.-]{1,253})_([a-z0-9-]{1,63})_([a-z0-9.-]{1,253})-([0-9a-f]{64})\.log", line):
-            out[m[4]] = {"kind": "Kubernetes", "name": f"{m[3]} in {m[2]}/{m[1]}", "image": "", "running": False, "started": "", "rights": []}
+            out[m[4]] = {"kind": "Kubernetes", "name": f"{m[3]} in {m[2]}/{m[1]}", "image": "", "running": False, "started": "", "rights": [], "sees": []}
     return out
+
+
+def seen(known: dict[str, dict]) -> tuple[list[str], list[str]]:
+    """(facts, notes): what is no lead by itself, and what was not looked at."""
+    more = [f"{c['name'] or n[:12]} ({', '.join(c['sees'])})" for n, c in sorted(known.items()) if c["sees"] and not c["rights"]]
+    dark = [c["name"] or n[:12] for n, c in sorted(known.items()) if c["kind"] != "Docker"]
+    return ([f"Containers that see more of the host than usual, as monitoring tools do: {'; '.join(more[:20])}{f' and {len(more) - 20} more' if len(more) > 20 else ''}."] if more else [],
+            [f"Whether these containers of Podman or Kubernetes were given the host's rights was not read: {', '.join(dark[:20])}{f' and {len(dark) - 20} more' if len(dark) > 20 else ''}."] if dark else [])
 
 
 def called(box: str, known: dict[str, dict]) -> str:
@@ -97,10 +111,12 @@ def packages(state: str, how: str, text: str, show, plain) -> tuple[list[dict], 
         return [], [], []
     if state != "read":
         return [], [], [f"The programs of installed packages were not checked: {plain(how) or state}. That is not a clean result."]
-    changed, gone, unread, others, ended = [], 0, 0, 0, False
+    changed, gone, unread, others, ended, wrong = [], 0, 0, 0, False, ""
     for line in text.split("\n"):
         if line == "ended":
             ended = True
+        elif line.startswith("error "):
+            wrong = wrong or plain(line[6:])
         elif line.startswith("missing"):
             gone += 1
         elif m := CHECKED.match(line):
@@ -117,9 +133,10 @@ def packages(state: str, how: str, text: str, show, plain) -> tuple[list[dict], 
         if some:
             leads.append(item("changed program of a package", "", "lead", "", f"{len(some)} {what}: the content is not that of the package any more: {', '.join(show(x) for x in some[:5])}{f' and {len(some) - 5} more' if len(some) > 5 else ''}",
                               [f"{show(x)} [{'dpkg --verify' if how == 'dpkg' else 'rpm -Va'}]" for x in some[:20]], "An administrator, a vendor's installer or a local rebuild replaces programs too.", ["the file's hash beside that of the package", "who replaced it, and when"]))
-    facts.append(f"The programs of installed packages were checked by {'dpkg' if how == 'dpkg' else 'rpm'}: {len(changed)} differ from their package" + (f", and so do {others} other files" if others else "") + (f". {gone} programs are missing" if gone else "") + ". Whoever is root can change what the check goes by.")
+    if ended or changed:
+        facts.append(f"The programs of installed packages were checked by {'dpkg' if how == 'dpkg' else 'rpm'}: {len(changed)} differ from their package" + (f", and so do {others} other files" if others else "") + (f". {gone} programs are missing" if gone else "") + ". Whoever is root can change what the check goes by.")
     if not ended:
-        notes.append("The check of installed packages did not get to its end. What it did not reach is not a clean result.")
+        notes.append(f"The check of installed packages did not get to its end{': ' + wrong if wrong else ''}. What it did not reach is not a clean result.")
     if unread:
         notes.append(f"{unread} line(s) of the check of installed packages could not be read.")
     return leads, facts, notes

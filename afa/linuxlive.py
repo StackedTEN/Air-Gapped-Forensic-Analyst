@@ -253,6 +253,8 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
             leads.append(item("lists disagree", "", "lead", "", f"The kernel module {_plain(m, 80)} is in {where} and not in {other}", [f"{_plain(m, 80)} [{where}]"], "A module that is loaded or removed at that moment is in one of them only.", ["the same two lists once more"]))
         facts.append(f"{len(first)} kernel module(s), read from two lists.")
     leads += linuxhost.rights(known)
+    facts += linuxhost.seen(known)[0]
+    notes += linuxhost.seen(known)[1]
     boxes = sorted({p["box"] for p in procs if p["box"]})
     if boxes:
         facts.append(f"Containers with a running program: {', '.join(boxes[:30])}{f' and {len(boxes) - 30} more' if len(boxes) > 30 else ''}.")

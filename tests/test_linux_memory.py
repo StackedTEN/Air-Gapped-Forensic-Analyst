@@ -1,5 +1,7 @@
 """The memory checks for Linux (plan, v3.4 item 5): what the script reads and what it never reads, the plants of tests/lab/linux_memory.py on this very machine, and the reader with an everyday twin beside each lead."""
 
+import base64
+import gzip
 import os
 import re
 import shutil
@@ -54,7 +56,13 @@ class TestWhatItReads:
 
     def test_the_whole_command_fits_on_windows(self):
         line = overssh.command("a@web-9", days=3650, memory="code", mark="AFA-" + "0" * 32)
-        assert sum(len(x) + 3 for x in line) < 32_000 and "sh -s 3650 268435456 code" in line[-1]
+        there = overssh.remote(overssh.SCRIPT.read_bytes(), 3650, True, "AFA-" + "0" * 32, "code", True, packed=True)
+        assert sum(len(x) + 3 for x in line[:-1]) + len(there) < 28_000 and "gzip -dc" in there and "sh -s 3650 268435456 code packages" in there
+        if sys.platform != "win32":
+            assert "gzip" not in line[-1] and len(line[-1]) < 131_000              # the most that Linux takes for one argument
+            for one in (line[-1], there):                  # both bring the very script
+                sent = re.search(r"printf %s (\S+) \|", one)[1]
+                assert base64.b64decode(sent) == overssh.SCRIPT.read_bytes() or gzip.decompress(base64.b64decode(sent)) == overssh.SCRIPT.read_bytes()
         with pytest.raises(overssh.Refused):
             overssh.command("root@esx-1", system="esxi", memory="maps")
 

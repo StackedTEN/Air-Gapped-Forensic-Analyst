@@ -33,7 +33,7 @@ def check(what, ok, more="") -> None:
 
 
 def sh(line: str) -> str:
-    return subprocess.run(["/bin/sh", "-c", line], capture_output=True, text=True).stdout
+    return subprocess.run(["/bin/sh", "-c", line], capture_output=True, text=True, errors="replace").stdout
 
 
 def show(h: dict) -> None:
@@ -143,7 +143,7 @@ def main() -> int:
     (LAB / "gone").unlink()
     # the marks of a download, put there by hand after it started: nothing was downloaded
     sh(f"xattr -w com.apple.quarantine '0083;{int(time.time()):x};Safari;E56EFC36-29AB-4F77-89E6-F4264336060F' {LAB}/upd; xattr -wx com.apple.metadata:kMDItemWhereFroms {plistlib.dumps(['https://example.test/upd?key=1'], fmt=plistlib.FMT_BINARY).hex()} {LAB}/upd")
-    print("profiles:", sh("sudo profiles show -type configuration -all -output stdout-xml 2>&1 | head -c 600"), sh(f"xattr -l {LAB}/upd"))
+    print("profiles:", sh("sudo profiles show -type configuration -all -output stdout-xml 2>&1 | head -c 600"), sh(f"xattr -p com.apple.quarantine {LAB}/upd"))
     entry = '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>com.apple.afa-check</string><key>ProgramArguments</key><array><string>/Users/Shared/.afa-check/upd</string><string>-q</string></array><key>Disabled</key><true/></dict></plist>'
     Path("entry.plist").write_text(entry)
     try:

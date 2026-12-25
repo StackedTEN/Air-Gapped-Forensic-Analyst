@@ -47,9 +47,9 @@ def job(**more):
 
 def collector(said: dict, asked_for: list):
     """A stand-in for the connection: `said` is each server's shell history, or an error."""
-    def collect(target, out, days, port, identity, sudo, system="linux", stop=None):
+    def collect(target, out, days, port, identity, sudo, system="linux", stop=None, memory="", packages=False):
         name = target.rpartition("@")[2]
-        asked_for.append((target, port, system, sudo))
+        asked_for.append((target, port, system, sudo) + ((memory,) if memory else ()))
         if isinstance(said.get(name), Exception) or name not in said:
             raise said.get(name) or overssh.Refused("nothing was collected: the connection ended before the script began")
         if system == "esxi":
@@ -58,6 +58,19 @@ def collector(said: dict, asked_for: list):
             shutil.move(server(Path(out).parents[2] / "made", name, said[name], LOG.replace("web-9", name) if C2 in said[name] else ""), out)
         return {"file": str(out), "sha256": "AB", "trouble": []}
     return collect
+
+
+class TestTheMemoryChecks:
+    def test_the_choice_reaches_linux_servers_and_never_esxi(self, tmp_path):
+        seen = []
+        got = run({**job(linux="admin@web-9", esxi="esx-1", server_memory="code")}, tmp_path / "servers", collect=collector({"web-9": "ls", "esx-1": ""}, seen), fence=fence(), real=lambda t, p: "")
+        assert [r["state"] for r in got["servers"]] == ["done", "done"] and [x[4:] for x in seen] == [("code",), ()]
+        assert job()["memory"] == "" and job(server_memory="maps")["memory"] == "maps"
+
+    @pytest.mark.parametrize("word", ["all", "code maps", 3, ["code"], True])
+    def test_nothing_else_is_taken(self, word):
+        with pytest.raises(Exception, match="The memory checks: none, maps or code"):
+            job(server_memory=word)
 
 
 class TestWhatWasTyped:

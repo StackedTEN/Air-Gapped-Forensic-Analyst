@@ -26,7 +26,7 @@ def stream(tmp_path, *given, end=None, name="web-9.afa"):
     out = ["AFA-LINUX 1 1.0.0"]
     for n, state, detail, body in given:
         raw = isinstance(body, bytes)
-        out += [f"S {'base64' if raw else 'text'} {n}", *["|" + x for x in (base64.encodebytes(body).decode().splitlines() if raw else body.splitlines())], f"E {state} {detail}"]
+        out += [f"S {'base64' if raw else 'text'} {n}", *["|" + x for x in (base64.encodebytes(body).decode() if raw else body).removesuffix("\n").split("\n")], f"E {state} {detail}"]
     p = tmp_path / name
     p.write_text("\n".join([*out, f"Z {len(given) if end is None else end}", ""]), encoding="utf-8")
     return p
@@ -44,24 +44,54 @@ def host(tmp_path, *sections, **how):
     return h
 
 
+def without_quoted(code: str) -> str:
+    """The script without what stands in quotes and in ${ }, read as a shell reads it. A command inside "$( )" stays: that is one that runs."""
+    out, inside, n = [], [], 0
+    while n < len(code):
+        c, two, runs = code[n], code[n:n + 2], not inside or inside[-1] == ")"
+        n += 1
+        if c == "\\":
+            n += 1
+        elif c == "'" and runs:
+            n = code.index("'", n) + 1
+            out.append("''")
+        elif two in ("$(", "${"):
+            inside.append({"(": ")", "{": "}"}[two[1]])
+            out.append("$(" if two[1] == "(" else "''" if runs else "")
+            n += 1
+        elif inside and c == inside[-1]:
+            if inside.pop() == ")":
+                out.append(c)
+        elif c == '"':
+            inside.append('"')
+            out.append("''")
+        elif runs:
+            if c == "(" and inside:
+                inside.append(")")
+            out.append(c)
+    assert not inside
+    return "".join(out)
+
+
 class TestTheScript:
     def test_it_writes_nothing_and_starts_nothing(self):
-        body = "\n".join(x for x in CODE.splitlines() if not x.lstrip().startswith("#"))
+        body = "\n".join(re.sub(r"\s#\s.*", "", x) for x in CODE.splitlines() if not x.lstrip().startswith("#"))
         # every place a redirection leads to
-        assert set(re.findall(r"(?<![<\d&-])\d?>>?\s*(&?[^\s;|)&]+)", re.sub(r"'[^']*'|\"[^\"]*\"", "''", body))) <= {"/dev/null", "&2", "&1", "&3", "&4"}         # 3 and 4 are its own output, too
-        for word in ("rm", "mv", "cp", "touch", "mkdir", "chmod", "chown", "tee", "dd", "kill", "service", "curl", "wget", "nc", "ssh", "scp", "insmod", "modprobe", "gdb", "strace", "ptrace", "mount", "apt", "yum", "dnf", "eval", "source", "mktemp", "setenforce"):
+        assert set(re.findall(r"(?<![<\d&-])\d?>>?\s*(&?[^\s;|)&]+)", without_quoted(body))) <= {"/dev/null", "&2", "&1", "&3", "&4"}         # 3 and 4 are its own output, too
+        for word in ("rm", "mv", "cp", "touch", "mkdir", "chmod", "chown", "tee", "kill", "service", "curl", "wget", "nc", "ssh", "scp", "insmod", "modprobe", "gdb", "strace", "ptrace", "mount", "apt", "yum", "dnf", "eval", "source", "mktemp", "setenforce"):
             assert not re.search(rf"(?:^|[|;&(]|\$\(|\bthen|\bdo|\belse)\s*{word}\s", body, re.M), word
-        assert "/etc/shadow" not in body.replace("/etc/shadow*|", "") and "id_" not in body.replace("-id_", "") and "systemctl" not in body
+        assert "/etc/shadow" not in body.replace("/etc/shadow*|", "") and "id_" not in body.replace("-id_", "") and "systemctl" not in body and "of=" not in body             # dd only reads: its output is the pipe
 
     def test_every_command_it_can_run(self):
         """A command that is not on this list has to be thought about first."""
-        body = "\n".join(re.sub(r"\s#\s.*", "", x) for x in CODE.splitlines() if not x.lstrip().startswith("#"))
-        body = re.sub(r"\$\(\([^)]*\)\)", "0", re.sub(r"'[^']*'|\"[^\"$]*\"", "''", body))
+        body = without_quoted("\n".join(re.sub(r"\s#\s.*", "", x) for x in CODE.splitlines() if not x.lstrip().startswith("#")))
+        body = re.sub(r"\$\(\([^)]*\)\)", "0", body)
         ran = set(re.findall(r"(?:^|[|;&({]|\$\(|\bthen|\bdo|\belse|\bif|\{)\s*([a-z][a-z0-9_]*)\b(?!=|\))", body, re.M))
-        ours = {"begin", "finish", "lines", "clean", "coded", "one_file", "each_file", "within", "walk", "older", "same_zone"}
+        ours = {"begin", "finish", "lines", "clean", "coded", "one_file", "each_file", "within", "walk", "older", "same_zone", "mapped", "late", "still", "marked", "changed", "compared", "memory", "waits", "picks", "picked", "sessions", "containers", "field", "clean_lines", "packages", "newest_picks", "linked"}
         words = {"if", "then", "else", "elif", "fi", "for", "do", "done", "while", "case", "esac", "in", "unset", "export", "exec", "exit", "echo", "printf", "read", "command", "return", "continue", "sh"}
-        words |= {"stat", "exe", "cmd", "uid", "env", "sockets", "s", "there", "other", "n", "print", "whole", "main", "running", "journal", "newest", "newest_journal", "home", "homes", "names", "through", "files_at_home", "older_logs", "next", "found", "limit", "more", "d", "f"}         # what a line of the stream begins with
-        assert ran - ours - words <= {"awk", "base64", "cksum", "cut", "date", "find", "getconf", "id", "journalctl", "ls", "od", "head", "readlink", "sed", "sort", "tail", "tr", "uname", "wc", "cat", "grep"}, ran - ours - words
+        words |= {"stat", "exe", "cmd", "uid", "env", "sockets", "s", "there", "other", "n", "print", "whole", "main", "running", "journal", "newest", "newest_journal", "home", "homes", "names", "through", "files_at_home", "older_logs", "next", "found", "limit", "more", "d", "f", "unit", "arm64", "wtmp", "btmp", "secure", "log", "all", "shift", "break", "maps", "code", "none", "end", "messages", "audit", "auth", "un", "gzip", "xz", "bzip2", "set", "cd", "root", "user", "cker"}         # what a line of the stream begins with
+        assert ran - ours - words <= {"awk", "base64", "cksum", "cut", "date", "find", "getconf", "id", "journalctl", "ls", "od", "head", "readlink", "sed", "sort", "tail", "tr", "uname", "wc", "cat", "grep", "timeout"}, ran - ours - words
+        assert {x.split()[0] for x in re.findall(r"\bwaits\s+\d+\s+(\w.*)", body)} == {"cat", "dd", "head", "tr", "rpm"} and body.count("timeout") == 3
 
     @pytest.mark.parametrize("shell", SHELLS or [pytest.param("", marks=pytest.mark.skip)])
     def test_every_shell_reads_it(self, shell):

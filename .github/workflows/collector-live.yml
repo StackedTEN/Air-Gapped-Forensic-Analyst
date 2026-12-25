@@ -25,6 +25,13 @@ on:
       - "tests/live_joined.py"
       - "afa/linux.py"
       - "afa/linuxlive.py"
+      - "afa/linuxmem.py"
+      - "afa/linuxaudit.py"
+      - "afa/linuxhost.py"
+      - "tests/test_linux_sources.py"
+      - "tests/test_linux_memory.py"
+      - "tests/live_linux_memory.py"
+      - "tests/lab/linux_memory.py"
       - "afa/overssh.py"
       - "afa/serverruns.py"
       - "afa/servers.py"
@@ -561,11 +568,11 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q busybox dash openssh-server
 
       - name: The script's own tests, on this machine
-        run: python -m pytest -q -rs tests/test_linux_collector.py tests/test_linux.py tests/test_overssh.py tests/test_servers.py tests/test_serverruns.py tests/test_esxi_collector.py tests/test_esxi.py
+        run: python -m pytest -q -rs tests/test_linux_collector.py tests/test_linux_memory.py tests/test_linux_sources.py tests/test_linux.py tests/test_overssh.py tests/test_servers.py tests/test_serverruns.py tests/test_esxi_collector.py tests/test_esxi.py
 
       - name: As root, on a machine nobody attacked
         run: |
-          sudo sh collector/afa-collect-linux.sh 3 > host.afa
+          sudo sh collector/afa-collect-linux.sh 3 268435456 none packages > host.afa
           tail -n 1 host.afa | grep -q '^Z '
           python -m afa.cli linux host.afa
           python - <<'EOF'
@@ -575,6 +582,9 @@ jobs:
           assert h["live"]["processes"] > 50 and h["live"]["connections"] and h["logins"] is not None
           print(len(h["leads"]), "lead(s) on a clean machine:", *[i["statement"] for i in h["leads"]], sep="\n")
           EOF
+
+      - name: The memory checks, beside everyday programs that compile code as they run
+        run: python tests/live_linux_memory.py
 
   # The page "Linux and ESXi servers", pressed for real: five distributions and a stand-in for ESXi's shell, each with an SSH server.
   # Each one's history leads to the next, and AFA has to follow it through all of them.

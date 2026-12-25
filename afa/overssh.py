@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import gzip
 import hashlib
 import os
 import re
@@ -37,6 +38,8 @@ from . import esxilive, linuxlive
 
 ESXI = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-esxi.sh"
 SCRIPT = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-linux.sh"
+MEMORY = ("", "maps", "code")                   # the memory checks of the Linux script: none, what is mapped as code, and changed code beside its file
+MOST_OF_A_LOG = 1 << 28                         # the script's own usual limit
 MOST = 4 << 30                                  # bytes that are taken from a host
 NEWER = ("KnownHostsCommand=none", "SessionType=default", "StdinNull=no", "ForkAfterAuthentication=no")      # an ssh that does not know one of them cannot be led astray by it either
 BEFORE = 1 << 20                                # characters that a host may say before the stream
@@ -52,13 +55,17 @@ class Refused(Exception):
     """The run was not started, or brought nothing."""
 
 
-def remote(script: bytes, days: int, sudo: bool = True, mark: str = "") -> str:
-    """The one command the host runs. The script is in it, so nothing is copied there. sudo gets it as its input and asks at the terminal."""
-    text = base64.b64encode(script).decode()
-    ask = f'elif command -v sudo >/dev/null; then set -- sudo -p "{ASKS}" sh -s {days}; ' if sudo else ""
-    inner = (f'PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; stty -echo -opost || {{ echo "AFA: this terminal cannot be made silent, so nothing was collected."; exit 1; }}; set -- sh -s {days}; '
+def remote(script: bytes, days: int, sudo: bool = True, mark: str = "", memory: str = "", packages: bool = False, packed: bool | None = None) -> str:
+    """The one command the host runs. The script is in it, so nothing is copied there. sudo gets it as its input and asks at the terminal.
+    `packed`: from Windows it goes with gzip, because Windows allows 32,767 characters for a whole command. Elsewhere it does not: a small system may have no gzip."""
+    packed = sys.platform == "win32" if packed is None else packed
+    text = base64.b64encode(gzip.compress(script, 9, mtime=0) if packed else script).decode()
+    needs = ("command -v base64 >/dev/null && command -v gzip >/dev/null", " | gzip -dc", "no base64 or no gzip") if packed else ("command -v base64 >/dev/null", "", "no base64")
+    given = f"{days} {MOST_OF_A_LOG} {memory or 'none'}{' packages' if packages else ''}" if memory or packages else f"{days}"
+    ask = f'elif command -v sudo >/dev/null; then set -- sudo -p "{ASKS}" sh -s {given}; ' if sudo else ""
+    inner = (f'PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH; stty -echo -opost || {{ echo "AFA: this terminal cannot be made silent, so nothing was collected."; exit 1; }}; set -- sh -s {given}; '
              f'if [ "$(id -u)" = 0 ]; then :; {ask}else echo "AFA: collecting without root. Much of this host cannot be read that way."; fi; '
-             f'if command -v base64 >/dev/null; then {{ echo "echo; echo {mark}"; printf %s {text} | base64 -d; }} | "$@" | cat; else echo "AFA: this host has no base64. Copy the script there and run it."; fi')
+             f'if {needs[0]}; then {{ echo "echo; echo {mark}"; printf %s {text} | base64 -d{needs[1]}; }} | "$@" | cat; else echo "AFA: this host has {needs[2]}. Copy the script there and run it."; fi')
     return f"/bin/sh -c {shlex.quote(inner)}"
 
 
@@ -68,16 +75,18 @@ def remote_esxi(script: bytes, mark: str = "") -> str:
     return f"/bin/sh -c {shlex.quote(f'# AFA collects evidence. It only reads.{chr(10)}echo; echo {mark}{chr(10)}{text}')}"
 
 
-def command(target: str, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, script: bytes | None = None, mark: str = "", system: str = "linux") -> list[str]:
+def command(target: str, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, script: bytes | None = None, mark: str = "", system: str = "linux", memory: str = "", packages: bool = False) -> list[str]:
     if not _TARGET.fullmatch(target or ""):
         raise Refused("the host has to be a name or an address, with an account before it if it needs one: admin@web-01")
     if not 1 <= days <= 3650 or not 0 <= port <= 65535:
         raise Refused("the days go from 1 to 3650, and the port from 1 to 65535")
+    if memory not in MEMORY or (memory or packages) and system == "esxi":
+        raise Refused("the memory checks are called maps or code, and ESXi has neither them nor the check of packages")
     if identity and not Path(identity).is_file():
         raise Refused(f"there is no key file {identity}")
     esxi = system == "esxi"
     return ["ssh", *(["-T", *FIXED[3:]] if esxi else FIXED), *(["-p", str(port)] if port else []), *(["-i", str(Path(identity).resolve()), "-o", "IdentitiesOnly=yes"] if identity else []), "--", target,
-            remote_esxi(script if script is not None else ESXI.read_bytes(), mark) if esxi else remote(script if script is not None else SCRIPT.read_bytes(), days, sudo, mark)]
+            remote_esxi(script if script is not None else ESXI.read_bytes(), mark) if esxi else remote(script if script is not None else SCRIPT.read_bytes(), days, sudo, mark, memory, packages)]
 
 
 def newer(ssh: str) -> list[str]:
@@ -164,11 +173,11 @@ def _trouble(part: Path, system: str) -> list[str]:
     return trouble
 
 
-def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, say=None, extra: list[str] | None = None, system: str = "linux", script: bytes | None = None, stop=None) -> dict:
+def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, say=None, extra: list[str] | None = None, system: str = "linux", script: bytes | None = None, stop=None, memory: str = "", packages: bool = False) -> dict:
     """Collects one Linux or ESXi host: {file, sha256, trouble}. `trouble` is empty when the stream is whole. An unfinished one is kept under a name that says so.
     `stop` is asked while it runs, and a yes ends the connection. `extra` is for tests."""
     say, mark = say or _aloud, "AFA-" + secrets.token_hex(16)
-    line = command(target, days, port, identity, sudo, script, mark, system)
+    line = command(target, days, port, identity, sudo, script, mark, system, memory, packages)
     ssh = shutil.which("ssh")
     if not ssh or Path(ssh).resolve().parent == Path.cwd().resolve():             # Windows also looks in the folder one stands in
         raise Refused("this computer has no ssh. On Windows it is an optional feature called OpenSSH Client")

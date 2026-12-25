@@ -744,9 +744,11 @@ def collect_linux(host: str = typer.Argument(..., help="the host, with the accou
                   days: int = typer.Option(30, "--days", help="how many days of logs"),
                   port: int = typer.Option(0, "--port", help="another port than the usual one"),
                   identity: str = typer.Option("", "--identity", help="a private key file for ssh to use"),
-                  no_sudo: bool = typer.Option(False, "--no-sudo", help="collect as this account only, without root")):
+                  no_sudo: bool = typer.Option(False, "--no-sudo", help="collect as this account only, without root"),
+                  memory: str = typer.Option("", "--memory", help="maps: also what each program has mapped as code. code: the same, and changed code is read and compared with its file"),
+                  packages: bool = typer.Option(False, "--packages", help="also check the programs of installed packages against the package manager's own list. It reads every program on the host, which can wipe the times at which they were last used")):
     """Collect one Linux host over SSH with AFA's own script. ssh and sudo ask for their passwords here in the terminal; AFA does not see them. AFA writes no file on the host; its own login and sudo records show the visit. An engagement's list of machines that must not be touched is not read here: check it yourself."""
-    _over_ssh("linux", host, out, days, port, identity, not no_sudo)
+    _over_ssh("linux", host, out, days, port, identity, not no_sudo, memory, packages)
 
 
 @app.command("collect-esxi")
@@ -758,10 +760,10 @@ def collect_esxi(host: str = typer.Argument(..., help="the host, with the accoun
     _over_ssh("esxi", host, out, 30, port, identity, False)
 
 
-def _over_ssh(system: str, host: str, out: Path, days: int, port: int, identity: str, sudo: bool) -> None:
+def _over_ssh(system: str, host: str, out: Path, days: int, port: int, identity: str, sudo: bool, memory: str = "", packages: bool = False) -> None:
     from .overssh import Refused, collect
     try:
-        got = collect(host, out, days, port, identity, sudo, system=system)
+        got = collect(host, out, days, port, identity, sudo, system=system, memory=memory, packages=packages)
     except (Refused, OSError) as exc:
         typer.secho(f"  {exc}", fg=typer.colors.RED)
         raise typer.Exit(1) from None

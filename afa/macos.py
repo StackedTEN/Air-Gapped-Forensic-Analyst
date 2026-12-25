@@ -309,14 +309,18 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
     # ---- connections ----
     holder = {p["pid"]: p for p in procs}
     links, pid, name, f = [], 0, "", {}
+    ports: dict = {}
 
     def end():
         if f.get("P") in ("TCP", "UDP") and "n" in f and pid not in own:
             local, _, remote = f["n"].partition("->")
             local, remote = (x.replace("[", "").replace("]", "") for x in (local, remote))
             state = {"ESTABLISHED": "open", "LISTEN": "listening", "SYN_SENT": "being opened"}.get(f.get("S", ""), "")
+            p, ip = holder.get(pid), remote.rpartition(":")[0].split("%")[0]
+            if state == "listening" or f["P"] == "UDP" and not remote and not local.endswith("*"):
+                at_, _, port = local.rpartition(":")
+                ports.setdefault((p["name"] if p else _plain(name, 64), f["P"].lower(), port, at_ in ("127.0.0.1", "::1")), _plain(p["exe"], 400) if p else "")
             if f["P"] == "TCP" and state or f["P"] == "UDP" and remote:
-                p, ip = holder.get(pid), remote.rpartition(":")[0].split("%")[0]
                 links.append({"kind": f["P"].lower(), "local": _plain(local, 100), "remote": _plain(remote, 100), "state": state or "open", "process": p["name"] if p else _plain(name, 64), "pid": pid, "uid": p["uid"] if p else "",
                               "outside": servers.outside(ip), "program": _plain(p["exe"], 400) if p else ""})
     for line in _rows(text.get("sockets", "")):
@@ -344,12 +348,14 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
     # ---- what starts by itself ----
     lone: dict[str, list[str]] = {}
     theirs: list[str] = []
+    r["lists"]["start"] = ("" if about.get("uid", "0") == "0" else "it was collected without root", starts_ := [])
     for path, data in jobs:
         j = job(data)
         if j is None:
             notes.append(f"{path} is no launchd file that can be read, so what it starts is not known.")
             continue
         servers.add(records, "", j["command"], path, True)
+        starts_.append((path, j["command"], path))
         named = _plain(j["program"], 400) if j["program"] in signed and signed[j["program"]]["how"] != "gone" else show(j["program"])          # a file that is there is no secret; a whole command written into that field may hold one
         shown = f"{named} {show(' '.join(j['words'][1:]))}".strip()
         start = lambda words, line=shown: r["starts"].append({"path": path, "source": path, "text": line, "words": words})         # noqa: E731
@@ -448,6 +454,14 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
         notes.append(f"The unified log on this Mac begins about {back(_epoch(int(oldest)))}, later than the {days} days that were asked for. macOS removes the older part by itself.")
     if strange := sum(int(x.removeprefix("//odd ")) for k in ("odd", "suid") for x in _rows(text.get(k, "")) if _number(x.removeprefix("//odd "))):
         notes.append(f"{strange} file(s) with a line break in their name were not read. Nobody names a file like that by accident.")
+    root = about.get("uid", "0") == "0"
+    state = lambda *k: next((given[x][1] or given[x][0] if x in given else "that collection does not hold it" for x in k if x not in given or given[x][0] != "read"), "" if root else "it was collected without root")          # noqa: E731
+    r["lists"] |= {"program": (state("programs", "files"), sorted({(p["exe"], "", f"process {p['pid']}") for p in procs if p["exe"]})),
+                   "port": (state("sockets"), [(f"{n or 'a process not known'} on {k} {port}", "for this machine only" if own_ else "open to other machines", exe) for (n, k, port, own_), exe in ports.items()]),
+                   "signer": (state("signatures"), sorted({(_plain(s["by"], 150), "", path) for path, s in signed.items() if s["how"] == "developer"})),
+                   "profile": (state("profiles") or ("" if told else "it came in no form that is read"), [(p["id"] or p["name"], ", ".join(sorted(p["kinds"])), "profiles show") for p in held]),
+                   "package": (state("receipts"), [(x, "", "pkgutil --pkgs") for x in sorted(set(_rows(text.get("receipts", "")))) if x]),
+                   "account": (state("accounts"), r["lists"].get("account", ("", []))[1]), "administrator": (state("accounts"), r["lists"].get("administrator", ("", []))[1])}
     return {"records": records, "points": points, "at": at, "memory": "", "sessions": here, "containers": [], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", ""), 200), "profiles": held, "downloads": was["downloads"][:500], "download_count": len(was["downloads"]), "permissions": was["permissions"][:500], "permission_count": len(was["permissions"]), "stood_out": sorted({uid for (kind, _, _, uid) in found if kind == "odd place"}), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, *LIMITS],
             "connections": links[:500], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "box": "", "started": p["started"], "program": _plain(p["exe"], 400), "command": said(p)} for p in procs[:2000]]}
 
@@ -494,5 +508,7 @@ def _accounts(text: str, about: dict, r: dict, facts: list, leads: list, plain, 
             r["facts"].append(("full rights", f"The account {p['name']} has UID 0, the same rights as root", f"{where} [{DIRECTORY}]"))
         elif p["name"] not in ("root", "daemon", "nobody") and not re.search(r"/(?:false|nologin)$", p.get("shell", "")) and (p.get("hidden", "") in ("1", "YES", "true") or p["name"][:1] == "_" or (number(uid) or 500) < 500):
             leads.append(item("hidden account", "", "lead", back(epoch(made)) if made is not None else "", f"The account {p['name']} can log in and is not shown in the login window", [f"{where} [{DIRECTORY}]"], "Companies hide the account of their own support this way.", ["who made it, and when"]))
+    able = [p["name"] for p in people if not re.search(r"/(?:false|nologin)$", p.get("shell", "")) and (p["name"], p.get("uid", "")) not in _SERVICE]
+    r["lists"] |= {"account": ("", [(n, "", DIRECTORY) for n in able]), "administrator": ("", [(n, "", DIRECTORY) for n in admins.split()])}
     if people:
         facts.append(f"{len(people)} account(s) of people and of root: {', '.join(p['name'] for p in people[:30])}." + (f" Administrators: {admins}." if admins else ""))

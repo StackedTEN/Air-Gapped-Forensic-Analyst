@@ -679,7 +679,7 @@ function wireHostFilter(){
 let SWEEPFOR="";
 function lookFor(b){ SWEEPFOR=b.dataset.look; HOSTVIEW?campaignHome("c_sweep"):show("c_sweep"); }
 const huntSteps=open=>`<details class="panel" style="max-width:none" id="how-to-hunt"${open?" open":""}><summary><b>How to hunt with this page</b></summary><ol class="list" style="margin-top:12px">
-    <li><b>Bring enough to compare.</b> Five or more machines of one kind, servers with servers. Bring some that look clean: they show what is normal.</li>
+    <li><b>Bring enough to compare.</b> Five or more machines of one kind: Windows servers with Windows servers, Macs with Macs, Linux servers with those of their own family. Bring some that look clean: they show what is normal.</li>
     <li><b>Go back further.</b> On a machine's Memory page, open "More choices". Tick "Leave memory out", set "Days back" to 30 and "Events kept in full for each event number" to 20000, then collect.</li>
     <li><b>There is nothing to start.</b> AFA compares the machines each time the case opens, and the leads stand here.</li>
     <li><b>Work from the top.</b> The leads with a second sign come first, such as a program in a folder where anybody can write. Updaters and backups come last.</li>
@@ -696,7 +696,20 @@ function testsHtml(s){
     ${(s.numbers||[]).map(g=>`<details class="byhand"><summary>The numbers of each ${esc(g.role)} beside its peers</summary><div style="overflow-x:auto"><table><thead><tr><th>Number</th>${g.hosts.map(h=>`<th>${esc(h)}</th>`).join("")}<th>Usual (median)</th><th>Spread (median deviation)</th></tr></thead><tbody>${g.rows.map(r=>`<tr><td><b>${esc(r.name)}</b></td>${g.hosts.map(h=>`<td>${r.far.includes(h)?`<span class="tag ext">${num(r.values[h])}</span>`:num(r.values[h])}</td>`).join("")}<td>${r.usual===null?"too few hosts":num(r.usual)}</td><td>${r.spread===null?"":num(r.spread)}</td></tr>`).join("")}</tbody></table></div><p class="subnote">Marked: far above the peers. One number alone is ordinary; three at once are a lead.</p></details>`).join("")}
     <p class="subnote">The methods are those of model-assisted threat hunting (M-ATH in Splunk's PEAK framework) that need no training. Everything is computed from this case's own records.</p>`;
 }
+// Macs and Linux servers, each kind of machine by itself (serverhunt.py)
+function serverHunt(v,tests=true){
+  if(!v||!v.present) return "";
+  const word=t=>t.on==="nothing"?`<span class="tag susp">Not possible here</span><br><small>${esc(t.needs)}.</small>`:TESTWORD[t.state](t);
+  const item=i=>`<div class="find"><div class="ft"><span class="tag ext">lead</span> ${esc(i.statement)}</div><span class="chip fam">${esc(i.family)}: ${esc(i.kind)}</span><span class="chip">${esc(i.group)}</span>
+    ${i.evidence.slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}<div class="fr">${esc(i.caveat)} To settle it: ${esc(i.needs.join("; "))}.</div></div>`;
+  return `<h2 class="sec" id="on-servers">Macs and Linux servers</h2><p class="subnote">Each is compared with its own kind only: ${esc(v.groups.map(g=>`${g.group} (${g.hosts.length}${g.too_small?", too few to compare":""})`).join("; "))}.</p>
+    ${v.items.map(item).join("")||`<div class="dnone">${esc(v.quiet)}</div>`}
+    ${tests?v.groups.map(g=>{ const T=v.tests.filter(t=>t.group===g.group); return `<details class="byhand" data-tests="${esc(g.group)}"${v.items.length?"":" open"}><summary>Every test for ${esc(g.group)} (${T.length}, ${T.filter(t=>t.state==="thin").length} with too little to go on)</summary><table><thead><tr><th>Method</th><th>Test</th><th>What it computes</th><th>On</th><th>Result</th></tr></thead><tbody>${T.map(t=>`<tr><td>${esc(t.family)}</td><td><b>${esc(t.name)}</b></td><td class="long">${esc(t.what)}</td><td class="long">${esc(t.on==="nothing"?"":t.on)}</td><td>${word(t)}</td></tr>`).join("")}</tbody></table></details>`; }).join(""):""}
+    ${v.notes.length?`<h3 class="sec">What could not be compared, and why</h3><ul class="list">${v.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
+    <ul class="list">${v.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
+}
 function huntHtml(s){
+  if(!s.reach.length&&(s.servers||{}).present) return huntSteps(!s.servers.items.length)+serverHunt(s.servers);
   const item=i=>{ const l=MODE==="case"?i.look_for||[]:[]; return `<div class="find"><div class="ft"><span class="tag ext">lead</span> ${i.host?`<b>${esc(i.host)}</b> `:""}${esc(i.statement)}</div>
     ${i.family?`<span class="chip fam">${esc(i.family)}: ${esc(i.kind)}</span>`:""}${[["Value",i.value],["This host",i.own],["Its peers",i.peers],["Nearest command",i.nearest]].filter(x=>x[1]).map(x=>`<span class="chip">${x[0]}: ${esc(x[1])}</span>`).join("")}
     ${i.evidence.slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}<div class="fr">${esc(i.caveat)} To settle it: ${esc(i.needs.join("; "))}.</div>${l.length?`<div class="acts"><button class="btn quiet" data-look="${esc(l.join("\n"))}" onclick="lookFor(this)">Look for it on every machine</button></div>`:""}</div>`; };
@@ -709,7 +722,7 @@ function huntHtml(s){
     ${s.items.length?`<h2 class="sec">The leads, the most telling first</h2>`:""}${s.items.map(item).join("")}
     ${s.notes.length?`<h2 class="sec">What could not be judged, and why</h2><ul class="list">${s.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
     <h2 class="sec">What each host could show</h2><ul class="list">${s.reach.map(r=>`<li>${esc(r.text)}</li>`).join("")}</ul>
-    <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
+    <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>${serverHunt(s.servers)}`;
 }
 async function wireHunt(){
   const box=$("#hunt"), draw=async()=>{ const host=only("hunt-host"); box.textContent="Comparing the hosts\u2026"; let s=null; try{ s=await apiJson("/api/hunt?host="+encodeURIComponent(host)); }catch(e){}
@@ -718,7 +731,7 @@ async function wireHunt(){
   $("#hunt-host").addEventListener("change",draw); draw();
 }
 const only=id=>($("#"+id)||{}).value||"";
-const hostPick=(id,t)=>`<label class="field" style="margin:0"><select id="${id}" aria-label="${t}"><option value="">Every host</option>${CAMP.hosts.map(h=>`<option>${esc(h.host)}</option>`).join("")}</select></label>`;
+const hostPick=(id,t)=>`<label class="field" style="margin:0"><select id="${id}" aria-label="${t}"><option value="">Every host</option>${CAMP.hosts.map(h=>`<option>${esc(h.host)}</option>`).join("")}${(CAMP.servers||[]).filter(x=>x.system!=="ESXi").map(x=>`<option>${esc(x.host)}</option>`).join("")}</select></label>`;
 // ---- the Memory page's box: tick what to check, press the button. The console starts the collector,
 //      Windows asks for the account in its own window, and the result opens here. ----
 let RUN=null, RUNTIMER=null;            // the collection that is running, or the last one that ended
@@ -1481,10 +1494,11 @@ async function wireRare(again){
   const item=r=>`<div class="find"><div class="ft"><span class="tag ext">lead</span> ${esc(r.statement)}</div>
     ${r.evidence.map(e=>`<div class="fp">${esc(e.host)} ${esc(e.file)}: ${esc(e.runs)}</div>`+e.records.map(x=>`<div class="fp">${esc(x)}</div>`).join("")).join("")}
     <div class="fr">${r.same_file.length?`The same file is also a rare ${esc(r.same_file.join(" and "))} here. `:""}To settle it: ${esc(r.needs.join("; "))}.</div></div>`;
+  if(!s.host_count&&(s.servers||{}).present){ box.innerHTML=serverHunt(s.servers,false); return; }
   box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>${s.notes.map(esc).join("<br>")}</p></div><div>${scope}</div>
     <h2 class="sec">Rare</h2>${s.items.map(item).join("")||`<div class="dnone">${esc(s.quiet)}</div>`}
     ${s.apart.length?`<h2 class="sec">Not compared, listed apart</h2><p class="subnote">Only on hosts outside every count, or only at an older collection of a host. Check them by hand.</p>${s.apart.map(r=>`<div class="find"><div class="ft"><b>${esc(r.kind)} ${esc(r.name)}</b></div><div class="fr">${esc(r.why)}</div><div class="fp">${esc(r.runs)}</div></div>`).join("")}`:""}
-    <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
+    <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>${serverHunt(s.servers,false)}`;
 }
 // ---- interactive campaign network graph (hosts + indicators, every edge grounded) ----
 const SVGNS="http://www.w3.org/2000/svg";

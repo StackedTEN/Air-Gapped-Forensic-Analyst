@@ -23,7 +23,7 @@
 # a "|", "E <state> <detail>", and "Z <number of sections>" at the end.
 #
 # Every program here is Apple's own. Their manual pages: ps(1), lsof(8), kmutil(8), who(1), last(1), log(1), dscl(1),
-# codesign(1), csrutil(8), spctl(8), sw_vers(1), profiles(1), xattr(1). sfltool and systemextensionsctl say what they do when they are called.
+# codesign(1), csrutil(8), spctl(8), sw_vers(1), profiles(1), xattr(1), pkgutil(1). sfltool and systemextensionsctl say what they do when they are called.
 
 VERSION=1.1.0
 DAYS=${1:-30}
@@ -297,6 +297,7 @@ main() {
   done; done | lines
   if command -v plutil > /dev/null && [ -n "$PERL" ]; then finish read ''; else finish partial 'this macOS has no plutil or no perl'; fi
 
+  ask receipts waits 60 pkgutil --pkgs
   begin text live:also; databases | lines; finish read ''
   case "$ALSO" in *permissions*) for e in '' -wal; do printf '%s\n' "/Library/Application Support/com.apple.TCC/TCC.db$e"; done | each_file ;; esac
 

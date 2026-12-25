@@ -243,7 +243,7 @@ def read(given: dict[str, tuple[str, str, bytes]], show, ahead: int = 0) -> dict
         facts.append(f"{replaced} program(s) run from a file that was replaced since they started, as after an update without a restart.")
     # connections, with the process that holds them
     holder = {s: p for p in procs for s in p["sockets"]}
-    links, bad = [], 0
+    links, bad, ports = [], 0, {}
     for t in ("tcp", "tcp6", "udp", "udp6"):
         for line in _rows(text.get(t, ""))[1:]:
             if not (f := line.split()):
@@ -255,6 +255,8 @@ def read(given: dict[str, tuple[str, str, bytes]], show, ahead: int = 0) -> dict
                 bad += 1
                 continue
             p = holder.get(inode)
+            if state == "0A" and t.startswith("tcp") or t.startswith("udp") and not bp:
+                ports.setdefault((p["name"] if p else "", t[:3], ap, a in ("127.0.0.1", "::1") or a.startswith("127.")), show(p["exe"].removesuffix(" (deleted)")) if p else "")
             if t.startswith("udp") and not bp or state not in _STATES and t.startswith("tcp"):
                 continue
             links.append({"kind": t[:3], "local": f"{a}:{ap}", "remote": f"{b}:{bp}" if bp else "", "state": _STATES.get(state, "open"), "process": p["name"] if p else "", "pid": p["pid"] if p else 0, "uid": f[7],
@@ -326,7 +328,13 @@ def read(given: dict[str, tuple[str, str, bytes]], show, ahead: int = 0) -> dict
     suid = [x for x in _rows(text.get("suid", "")) if _ODD.search(x)]
     for x in suid[:20]:
         leads.append(item("runs as its owner", "", "lead", "", f"{show(x)} runs with its owner's rights, whoever starts it", [f"{show(x)} [SUID]"], "Few programs need that, and none in such a folder.", ["who set it, and when"]))
-    return {"records": records, "points": points, "at": at, "memory": memory["asked"], "sessions": here, "containers": [{"id": n[:12], **c} for n, c in known.items()][:SHOWN], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "stood_out": sorted({p["uid"] for (kind, *_), same in found.items() if kind in ("odd place", "runs from memory") for p, *_ in same if p["uid"] and not p["box"]}), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],
+    outside = [p for p in procs if not p["box"] and p["exe"]]          # what runs in a container belongs to that container
+    root = about.get("uid", "0") == "0"
+    state = lambda *k: next((f"{given[x][1] or given[x][0]}" if x in given else "that collection does not hold it" for x in k if x not in given or given[x][0] != "read"), "" if root else "it was collected without root")          # noqa: E731
+    lists = {"program": (state("processes"), sorted({(p["exe"].removesuffix(" (deleted)"), "", f"/proc/{p['pid']}") for p in outside})),
+             "port": (state("processes", "tcp", "udp"), [(f"{n or 'a process not known'} on {k} {port}", "for this machine only" if own_ else "open to other machines", exe) for (n, k, port, own_), exe in ports.items()]),
+             "package": (state("installed"), [(x, "", "the list of packages") for x in sorted(set(_rows(text.get("installed", "")))) if x])}
+    return {"lists": lists, "records": records, "points": points, "at": at, "memory": memory["asked"], "sessions": here, "containers": [{"id": n[:12], **c} for n, c in known.items()][:SHOWN], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "stood_out": sorted({p["uid"] for (kind, *_), same in found.items() if kind in ("odd place", "runs from memory") for p, *_ in same if p["uid"] and not p["box"]}), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],
             "connections": links[:SHOWN], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "box": p["box"], "started": p["started"], "program": show(p["exe"].removesuffix(" (deleted)")), "command": show(p["cmd"])} for p in procs[:SHOWN * 4]]}
 
 

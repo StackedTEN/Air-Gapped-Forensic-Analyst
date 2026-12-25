@@ -14,7 +14,7 @@ PROSE = re.sub(r"```.*?```", "", README, flags=re.S)
 
 
 def test_every_part_is_named():
-    parts = [p.name for d, kind in (("afa", "*.py"), ("collector", "*.ps1")) for p in (ROOT / d).glob(kind) if p.name != "__init__.py"]
+    parts = [p.name for d, kind in (("afa", "*.py"), ("collector", "*.ps1"), ("collector", "*.sh")) for p in (ROOT / d).glob(kind) if p.name != "__init__.py"]
     assert len(parts) > 60 and not [p for p in parts if p not in README]
 
 

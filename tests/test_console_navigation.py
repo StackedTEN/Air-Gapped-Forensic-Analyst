@@ -211,6 +211,22 @@ class TestInABrowser:
         finally:
             server.should_exit = True
 
+    @pytest.mark.parametrize("width", [1440, 390])
+    def test_a_long_path_stays_in_the_card_of_a_mac(self, browser, tmp_path, width):
+        """What a Mac's card says first is often a start entry with its whole path, which has no space to break at."""
+        from test_macos import job, mac
+        from test_report_layout import MEASURE
+        path = "/Users/ann/Library/LaunchAgents/com.apple.softwareupdate.check.plist"
+        given = mac(tmp_path, ("file:" + path, "read", "", job("com.apple.softwareupdate.check", ("/Users/Shared/.cache/updated",)).decode()))
+        server, url = _serve({"packages": CASE, "linux": [given]})
+        try:
+            page = _open(browser, url, width, phone=width < 500)
+            page.wait_for_selector(".hc-how")
+            assert path in page.inner_text("#main")
+            assert not [x for x in page.evaluate(MEASURE, width) if "LaunchAgents" in x] and page.evaluate("document.documentElement.scrollWidth") <= width
+        finally:
+            server.should_exit = True
+
     def test_what_is_known_of_accounts_on_an_esxi_host(self, browser, tmp_path):
         import shutil
         shutil.copytree("examples/sample-esxi/esx-01", tmp_path / "in" / "e/1".replace("/", "%"))

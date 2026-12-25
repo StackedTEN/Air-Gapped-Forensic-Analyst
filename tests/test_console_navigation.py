@@ -2,6 +2,7 @@
 and pages that fit a phone. The first class reads the page as it is served. The second drives a real browser and runs only
 where Playwright and its Chromium are installed: a machine without them skips it."""
 
+import os
 import re
 import socket
 import threading
@@ -10,7 +11,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from afa import engagement, esxi
+from afa import engagement, esxi, linux
 from afa.gui import create_app
 
 CASE, PKG = "examples/sample-case", "examples/sample-collection"
@@ -162,6 +163,47 @@ class TestInABrowser:
                 assert page.inner_text("#where") and page.locator("#nav button.active").count() == 1 and len(page.inner_text("#main")) > 15, v
                 page.click("#homebtn")
                 assert page.evaluate("document.querySelector('#nav button.active').dataset.v === firstPage()"), v
+            assert not page.errors
+        finally:
+            server.should_exit = True
+
+    @pytest.mark.parametrize("width", [1280, 390])
+    def test_a_server_has_pages_of_its_own(self, browser, tmp_path, width):
+        """Like a Windows host: from the case to one server, through its pages, to the next server on the same page, and back."""
+        from test_servers import server as made
+        for name, history in (("web-9", None), ("db-7", "ls\n")):
+            made(tmp_path / "in", name, **({"history": history} if history else {}))
+        server, url = _serve({"linux": linux.load([tmp_path / "in"]), "esxi": esxi.load("examples/sample-esxi")})
+        try:
+            page = _open(browser, url, width, phone=width < 500)
+            page.click(".hgrid button[data-server='web-9']")
+            _at(page, "server/web-9/v_over")
+            assert page.inner_text("#where") == "web-9 \u203a What stands out" and page.locator("#main .find").count()
+            wide = lambda: page.evaluate("document.documentElement.scrollWidth") > width          # noqa: E731
+            shots = os.environ.get("AFA_PICTURES")
+            for v in page.evaluate("Object.keys(RENDER).filter(x => x.startsWith('v_'))"):
+                assert page.evaluate("v => canShow(v)", v) and page.locator(f"#nav button[data-v={v}]").count() == 1
+                page.evaluate("v => show(v)", v)
+                _at(page, f"server/web-9/{v}")
+                assert not wide() and len(page.inner_text("#main")) > 30, v
+                if shots:
+                    page.screenshot(path=f"{shots}/server-{v}-{width}.png", full_page=True)
+            page.evaluate("show('v_cmds')")
+            assert "curl" in page.inner_text("#main") or "wget" in page.inner_text("#main")
+            page.evaluate("openServer('db-7', document.querySelector('#nav button.active').dataset.v)")
+            _at(page, "server/db-7/v_cmds")
+            page.go_back()
+            _at(page, "server/web-9/v_cmds")
+            page.reload()
+            page.wait_for_selector("#main .view")
+            _at(page, "server/web-9/v_cmds")
+            page.evaluate("show('c_linux')")                              # a page of the case leads back to the case
+            _at(page, "c_linux")
+            assert page.locator("#nav button[data-v=c_overview]").count() == 1 and page.evaluate("SERVERVIEW") == ""
+            page.click("#main button[data-server='db-7']")
+            _at(page, "server/db-7/v_over")
+            page.click("#homebtn")
+            _at(page, "c_overview")
             assert not page.errors
         finally:
             server.should_exit = True

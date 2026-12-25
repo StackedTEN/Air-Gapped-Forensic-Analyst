@@ -1,6 +1,6 @@
 # Progress
 
-Newest entry first. **Next for a scheduled run: v3.4, the last part of item 8** (a menu of its own for each Linux server, as Windows hosts have), then **v3.6, macOS**. The Linux memory checks, the capture, the clock, logins seen from both ends, vCenter's own interface and the machine's memory under Add evidence are built: do not build them again. v3.3 and everything before it is built. What needs the owner is in `owner-actions.md`.
+Newest entry first. **Next for a scheduled run: v3.6, macOS** (item 1; item 2 is done by Add evidence and the pages for the customer, so check it and say so). v3.5 and everything before it is built: do not build it again. What needs the owner is in `owner-actions.md`.
 
 ## 2026-12-25: the rest for Linux, and vCenter (v3.4 and v3.5)
 
@@ -11,6 +11,7 @@ Newest entry first. **Next for a scheduled run: v3.4, the last part of item 8** 
 - **Logins that both ends recorded** are held against each other: both ends, named, or one end. They stand beside the attack path.
 - **From a Windows machine to a Linux server:** `ssh`, PuTTY, WinSCP and port 22 name servers for a list of their own, which goes to the page for servers with one press.
 - **vCenter Server through its own interface:** a fixed list of reading calls, a certificate that a person confirms once, a password that is typed in the window and kept nowhere. On the page, in Investigate, and as `afa collect-vcenter`.
+- **Each Linux server and ESXi host has a menu of its own**, with seven pages, like a Windows host.
 - **A machine's memory** from a snapshot is recorded by path, size and hash, marked as sensitive, and never read. vSAN's pointer files are refused.
 - **A page for the customer:** open SSH on an ESXi host for one hour, and close it again.
 - **Fresh reviews before each merge found 91 points.** Three would have mattered most: a file name on a host could forge a login in the stream, a vCenter server's error text could have carried the password into a log, and a real vCenter would have sent its events without their texts, which the simulator does not show.

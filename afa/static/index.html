@@ -423,7 +423,7 @@ const PRIVATE = /^(10\.|192\.168\.|127\.|169\.254\.|0\.0\.0\.0|::1?$|fe80|172\.(
 const remoteHost = r => (r||"").split(":").length===2 ? (r||"").split(":")[0] : (r||"");
 const isExternal = r => { const h=remoteHost(r).trim(); return h && !PRIVATE.test(h); };
 
-let CASE=null, CAMP=null, MODE="host", HOSTVIEW="", OPENED="", ENGAGED=false;
+let CASE=null, CAMP=null, MODE="host", HOSTVIEW="", SERVERVIEW="", OPENED="", ENGAGED=false;
 // every question says which case this page shows. The console gives no answer about another one, and the page says so.
 const plainFetch=window.fetch.bind(window);
 window.fetch=async(u,o={})=>{ const r=await plainFetch(u,{...o,headers:{...(o.headers||{}),...(OPENED?{"X-AFA-Opened":OPENED}:{})}});
@@ -444,10 +444,12 @@ const CAMP_NAV=[
   ["Other systems",[["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_vcenter","vCenter Server"]]],
   ["Evidence",[["c_coverage","Collection coverage"],["c_clocks","Host clocks"],["c_custody","Chain of custody"]]]
 ];
+// the pages of one Linux server or ESXi host. All of them show what the case holds of it already
+const SERVER_NAV=[["This server",[["v_over","What stands out"],["v_time","Timeline"],["v_logins","Logins"],["v_cmds","Commands"],["v_run","Running at collection"],["v_access","Accounts and keys"],["v_read","What was read"]]]];
 const AUTO_NAV=["Automatic",[["s_inv","Investigate"],["s_wide","Hunt the enterprise"],["s_coll","Collect machines"],["s_srv","Linux and VMware servers"]]];
 const ENGAGE_NAV=["Engagement",[["e_home","Where it stands"],["e_scope","Questions"],["e_plan","First plan"],["e_requests","Requests"],["e_pages","Pages for the customer"],["e_usb","Collect with a USB drive"],["s_add","Add evidence"],["s_results","Reports and files"]]], CONSOLE_NAV=["Console",[["s_runs","What runs"],["s_start","Open another case"]]], HOST_NAV=["Console",[["s_results","Reports and files"],["s_runs","What runs"],["s_start","Open another case"]]];
 // which pages there are, by what is open
-const canShow=id=>!!RENDER[id]&&(id==="s_start"||id==="s_runs"||id==="s_inv"||id==="s_wide"||id==="s_coll"||id==="s_srv"||id==="s_add"&&MODE!=="start"&&MODE!=="host"||id==="s_results"&&MODE!=="start"||!id.startsWith("s_")&&((id.startsWith("e_")?ENGAGED:id.startsWith("c_")?MODE==="case":MODE==="host"||!!HOSTVIEW)));
+const canShow=id=>!!RENDER[id]&&(id==="s_start"||id==="s_runs"||id==="s_inv"||id==="s_wide"||id==="s_coll"||id==="s_srv"||id==="s_add"&&MODE!=="start"&&MODE!=="host"||id==="s_results"&&MODE!=="start"||!id.startsWith("s_")&&(id.startsWith("v_")?!!SERVERVIEW:(id.startsWith("e_")?ENGAGED:id.startsWith("c_")?MODE==="case":MODE==="host"||!!HOSTVIEW)));
 const firstPage=()=>MODE==="start"?"s_start":MODE==="engagement"?"e_home":MODE==="case"?"c_overview":"overview";
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
   "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds","journal"];
@@ -496,7 +498,9 @@ async function openAddress(){
     if(!CAMP) return;
     const m=hash.match(/^host\/([^/]+)(?:\/(\w+))?$/);
     if(m&&await openHost(m[1], m[2])) return;
-    HOSTVIEW=""; campaignHome(canShow(hash)?hash:"c_overview"); return;
+    const n=hash.match(/^server\/([^/]+)(?:\/(\w+))?$/);
+    if(n&&openServer(n[1], n[2])) return;
+    HOSTVIEW=""; SERVERVIEW=""; campaignHome(canShow(hash)?hash:"c_overview"); return;
   }
   if(MODE==="host"){ if(CASE) show(canShow(hash)?hash:"overview"); return; }
   $("#meta").innerHTML=""; renderPlainNav(); show(canShow(hash)?hash:firstPage());
@@ -512,12 +516,12 @@ function attackOrder(){
   CAMP.hosts.forEach(h=>add(h.host));
   return order.map(n=>CAMP.hosts.find(h=>h.host===n)).filter(Boolean);
 }
-function campaignHome(view){ HOSTVIEW=""; CASE=null; renderCampaignMeta(); renderCampaignNav(); show(view||"c_overview"); }
+function campaignHome(view){ HOSTVIEW=""; SERVERVIEW=""; CASE=null; renderCampaignMeta(); renderCampaignNav(); show(view||"c_overview"); }
 // the Linux and ESXi hosts of the case: what stands out on each, and what of the case is on it too
 const serverCards=c=>(c.servers||[]).map(s=>`<div class="hcard"><div class="hc-top"><span class="hc-name">${esc(s.host)}</span><span class="htag ${s.findings?"compromised":s.reached?"reached":""}">${s.findings?plural(s.findings,"finding"):s.reached?"part of it":s.leads?plural(s.leads,"lead"):"nothing stood out"}</span></div>
     <div class="hc-ip">${esc(s.system)}</div><div class="hc-how">${s.first?esc(s.first):"No act that AFA looks for is in what was read. That is no proof that nothing happened."}</div>
     ${s.indicators.length?`<div class="hc-rc">Also on it: ${s.indicators.slice(0,4).map(i=>`<b>${esc(i.value)}</b>`).join(", ")}${s.indicators.length>4?` and ${s.indicators.length-4} more`:""}</div>`:""}
-    <button class="hc-open" data-server="${esc(s.host)}" onclick="openServer(this.dataset.server,'${s.page}')">Open ${esc(s.host)} \u2192</button></div>`).join("");
+    <button class="hc-open" data-server="${esc(s.host)}" onclick="openServer(this.dataset.server)">Open ${esc(s.host)} \u2192</button></div>`).join("");
 function serverOverview(c){
   const v=c.servers||[], sum=k=>v.reduce((a,s)=>a+s[k],0);
   return `<header class="vhead"><h1>Case overview</h1><p>${plural(v.length,"server")}, and no Windows host</p></header>
@@ -527,14 +531,24 @@ function serverOverview(c){
     ${(c.notes||[]).length?`<h2 class="sec">What to know</h2><ul class="list">${c.notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:""}
     <h2 class="sec">Servers</h2><div class="hgrid">${serverCards(c)}</div>`;
 }
-// a server has no pages of its own: its part of the page of all of them
-function openServer(name,page){ show(page); const at=[...document.querySelectorAll("#main h2[data-server]")].find(x=>x.dataset.server===name); if(at){ at.tabIndex=-1; at.focus({preventScroll:true}); at.scrollIntoView(); } }
+const serverOf=name=>[["esxi","ESXi hosts"],["linux","Linux hosts"]].flatMap(([k,title])=>((CAMP&&CAMP[k]||{}).hosts||[]).filter(h=>(h.as||h.host)===name).map(h=>({h,title,limits:CAMP[k].limits||[],steps:((CAMP[k].steps||{}).items||[]).filter(x=>x.from===name||x.to===name)})))[0];
+function openServer(name,view){
+  if(!serverOf(name)) return false;
+  HOSTVIEW=""; CASE=null; SERVERVIEW=name; renderServerNav();
+  show(SERVER_NAV[0][1].some(x=>x[0]===view)?view:"v_over");
+  return true;
+}
+function renderServerNav(){
+  const s=(CAMP.servers||[]).find(x=>x.host===SERVERVIEW)||{}, others=(CAMP.servers||[]).filter(x=>x.host!==SERVERVIEW), open=$("#nav-others")?$("#nav-others").open:others.length<6;
+  $("#meta").innerHTML=[["Server",SERVERVIEW],["System",s.system||""],["Case",CAMP.case_id]].filter(x=>x[1]).map(([k,v])=>`<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("")+(s.clock_measured?"":`<div class="custody warn">Clock not measured</div>`);
+  $("#nav").innerHTML=`<div class="navgroup"><button class="back-btn" onclick="campaignHome('c_overview')">\u2190 Back to the case</button></div>${others.length?`<details class="navgroup" id="nav-others"${open?" open":""}><summary class="navhead">Other servers (${others.length})</summary>${others.map(o=>`<button data-server="${esc(o.host)}" onclick="openServer(this.dataset.server,(document.querySelector('#nav button.active')||{dataset:{}}).dataset.v)">${esc(o.host)}<span class="htag">${esc(o.system)}</span></button>`).join("")}</details>`:""}`+navHtml(SERVER_NAV);
+}
 const hostPage=v=>NAV_GROUPS.some(g=>g[1].some(x=>x[0]===v));
 async function openHost(name, view){
   let payload;
   try{ payload=await (await fetch("/api/host/"+encodeURIComponent(name))).json(); }catch(e){ return false; }
   if(!payload||!payload.host) return false;
-  CASE=payload; HOSTVIEW=CASE.host; renderMeta(); renderNav();
+  SERVERVIEW=""; CASE=payload; HOSTVIEW=CASE.host; renderMeta(); renderNav();
   show(hostPage(view)?view:"overview");
   return true;
 }
@@ -555,7 +569,7 @@ function renderCampaignMeta(){
   $("#meta").innerHTML=html;
 }
 function renderCampaignNav(){
-  const hosts=attackOrder().map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("")+(CAMP.servers||[]).map(s=>`<button data-server="${esc(s.host)}" onclick="openServer(this.dataset.server,'${s.page}')">${esc(s.host)}<span class="htag">${esc(s.system)}</span></button>`).join("");
+  const hosts=attackOrder().map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("")+(CAMP.servers||[]).map(s=>`<button data-server="${esc(s.host)}" onclick="openServer(this.dataset.server)">${esc(s.host)}<span class="htag">${esc(s.system)}</span></button>`).join("");
   $("#nav").innerHTML=navHtml([AUTO_NAV,ENGAGED?ENGAGE_NAV:["Engagement",[["s_add","Add evidence"],["s_results","Reports and files"]]]])+CAMP_NAV.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
     (items?items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join(""):hosts)+`</div>`).join("")+navHtml([CONSOLE_NAV]);
 }
@@ -580,6 +594,7 @@ function renderNav(){
     `</div>`).join("")+(MODE==="host"?navHtml([HOST_NAV]):"");
 }
 function show(id){
+  if(SERVERVIEW&&!id.startsWith("v_")){ campaignHome(id); return; }
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b.dataset.v===id));
   const banner=(HOSTVIEW&&CASE&&CASE.corrected&&!id.startsWith("c_"))?
     `<div class="clocknote">⏱ ${esc(CASE.clock_text)} Times on these pages are on the case's reference clock; the Events table also shows the host's own stamp.</div>`:"";
@@ -594,7 +609,7 @@ function show(id){
     const q=new URLSearchParams(location.search).get("q");
     if(q&&!window.__askedFromLink){ window.__askedFromLink=true; ask(q); }
   }
-  if(TABLE_VIEWS.includes(id)) wireFilter();
+  if(TABLE_VIEWS.includes(id)||id.startsWith("v_")) wireFilter();
   if(id==="c_timeline") wireHostFilter();
   if(id==="c_graph") wireGraph();
   if(id==="c_rare") wireRare();
@@ -619,7 +634,7 @@ function show(id){
   if(AUTOKIND[id]) wireAuto(AUTOKIND[id]);
   if(id==="c_complete") wireComplete();
   drawRun(); drawAuto();
-  const addr=HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
+  const addr=SERVERVIEW?`server/${encodeURIComponent(SERVERVIEW)}/${id}`:HOSTVIEW?`host/${encodeURIComponent(HOSTVIEW)}/${id}`:id;
   arrived("#"+addr);
   window.scrollTo(0,0);
 }
@@ -640,8 +655,9 @@ function arrived(addr){
     opened=true;
   }
   const on=document.querySelector("#nav button.active");
-  $("#where").textContent=(HOSTVIEW?HOSTVIEW+" \u203a ":"")+(on?on.textContent.trim():"");
-  if(sidebarOf!==HOSTVIEW){ sidebarOf=HOSTVIEW; menuToTop(); }   // another list of pages: start at its top, where "Campaign" is
+  const one=HOSTVIEW||SERVERVIEW;
+  $("#where").textContent=(one?one+" \u203a ":"")+(on?on.textContent.trim():"");
+  if(sidebarOf!==one){ sidebarOf=one; menuToTop(); }   // another list of pages: start at its top, where "Campaign" is
   toggleMenu(false);
 }
 // Back and Forward, one after the other, so a slow host cannot land on top of a later step
@@ -1595,29 +1611,55 @@ async function wireGraph(){
 // a host outside Windows, from its own logs: ESXi and Linux share one screen
 const addButton=(what,kind)=>`<button class="btn" onclick="ADDKIND='${kind}';show('s_add')">Add ${esc(what)}</button>`;
 let ADDKIND="";
+// what is known of one server, in parts: its own pages show one part each, the page of all of them shows them together
+const loginBetween=x=>`<div class="find"><div class="ft"><span class="tag ${x.state==="both ends"?"ext":"susp"}">${esc(x.state)}</span> ${esc(x.from)} \u2192 ${esc(x.to)}</div><div class="fr">${esc(x.text)}</div>${x.evidence.map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`;
+function serverParts(h,title){
+  const act=[...(h.findings||[]),...(h.leads||[])].map(x=>`<div class="find"><div class="ft"><span class="tag ${x.level==="finding"?"ext":"susp"}">${esc(x.level)}${x.technique?" "+esc(x.technique):""}</span> ${esc(x.statement)}</div>
+        <div class="fr">${esc(x.ts||"no usable time")}. ${esc(x.caveat||"")} ${(x.needs||[]).length?`Needs: ${esc(x.needs.join(", "))}.`:""}</div>${(x.evidence||[]).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")||`<div class="dnone">${esc(h.quiet!==undefined?h.quiet:"none of the acts AFA looks for is in these logs")}</div>`;
+  const row=(x,ok)=>`<tr><td>${ok?"accepted":"rejected"}</td><td>${esc(ok?x.user:x.user_count?x.user_count+" user(s)":"names left out")}</td><td>${esc(x.how)}</td><td>${esc(x.ip||"not recorded")}${(x.from||[]).length?`<br>${esc(x.from.join("; "))}`:""}</td><td>${esc(x.count)}</td><td>${esc(x.first)}</td><td>${esc(x.source)}</td></tr>`;
+  const logins=[...(h.logins||[]).slice(0,100).map(x=>row(x,true)),...(h.rejected||[]).slice(0,20).map(x=>row(x,false))].join("");
+  const cmds=(h.commands||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.user)}</td><td>${esc(c.text)}</td><td>${esc(c.does)}</td><td>${esc(c.source)}</td></tr>`).join("");
+  const l=h.live||{}, all=(l.connections||[]).slice(0,60);
+  return {act,
+    facts:(h.facts||[]).length?`<ul class="list">${h.facts.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:"",
+    live:l.processes||(l.facts||[]).length?`<p class="subnote">Running at ${esc(l.at||"a time not recorded")}: ${esc(l.processes)} processes, ${esc(l.connection_count)} connections and open ports. ${esc((l.facts||[]).join(" "))}</p>
+        ${all.length?`<table><thead><tr><th>Process</th><th>Program</th><th>Here</th><th>Other side</th><th></th></tr></thead><tbody>${all.map(x=>`<tr><td>${esc(x.process||"not known")}${x.pid?" ("+esc(x.pid)+")":""}</td><td>${esc(x.program)}</td><td>${esc(x.local)}</td><td>${esc(x.remote)}</td><td>${esc(x.state)}${x.outside?", outside the network":""}</td></tr>`).join("")}</tbody></table>`:""}${l.connection_count>all.length?`<p class="subnote">${esc(l.connection_count-all.length)} more are not listed.</p>`:""}`:"",
+    logins:`${logins?`<table><thead><tr><th>Login</th><th>User</th><th>How</th><th>From</th><th>Times</th><th>First</th><th>Source</th></tr></thead><tbody>${logins}</tbody></table>`:""}
+        ${(h.logins||[]).length>100||(h.rejected||[]).length>20?`<p class="subnote">${esc(Math.max(0,(h.logins||[]).length-100))} more accepted and ${esc(Math.max(0,(h.rejected||[]).length-20))} more rejected login source(s) are not listed.</p>`:""}`,
+    cmds:cmds?`<table><thead><tr><th>Time</th><th>User</th><th>Command (${esc((h.commands||[]).length)} of ${esc(h.command_count)})</th><th>What it does</th><th>Source</th></tr></thead><tbody>${cmds}</tbody></table>`:"",
+    access:(h.changes||[]).length||(h.keys||[]).length?`<table><thead><tr><th>Account changes and keys</th><th></th><th>Source</th></tr></thead><tbody>${(h.changes||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.text)}</td><td>${esc(c.source)}</td></tr>`).join("")}${(h.keys||[]).map(c=>`<tr><td>key</td><td>${esc(c.key)} opens ${esc(c.user||"an account not named")}</td><td>${esc(c.source)}</td></tr>`).join("")}</tbody></table>`:"",
+    read:`<p class="subnote" style="margin-top:14px">${esc(Object.entries(h.reach||{}).map(([k,x])=>`${title==="ESXi hosts"?k+".log":k} ${x[0]} to ${x[1]}`).join("; "))}. ${esc((h.notes||[]).join(" "))}</p>`};
+}
+const ofServer=f=>{ const s=serverOf(SERVERVIEW); return f(s.h,serverParts(s.h,s.title),s); };
+const serverHead=(t,sub)=>`<header class="vhead"><h1>${esc(t)}</h1><p>${esc(sub)}</p></header>`;
+const nothingOf=t=>`<div class="dnone">${esc(t)}</div>`;
 function hostLogs(v,title,none,from){
     const more=`<div class="acts" style="margin:0 0 16px"><button class="btn quiet" onclick="show('s_srv')">${{"ESXi hosts":"Collect ESXi hosts over SSH","vCenter Server":"Collect a vCenter Server"}[title]||"Collect Linux servers over SSH"}</button></div>`;
     if(!v) return `<header class="vhead"><h1>${title}</h1></header><div class="dnone">${esc(none)}</div>${more}${addButton(title,{"ESXi hosts":"esxi","Linux hosts":"linux","vCenter Server":"vcenter"}[title])}`;
-    const hosts=(v.hosts||[]).map(h=>{
-      const act=[...(h.findings||[]),...(h.leads||[])].map(x=>`<div class="find"><div class="ft"><span class="tag ${x.level==="finding"?"ext":"susp"}">${esc(x.level)}${x.technique?" "+esc(x.technique):""}</span> ${esc(x.statement)}</div>
-        <div class="fr">${esc(x.ts||"no usable time")}. ${esc(x.caveat||"")} ${(x.needs||[]).length?`Needs: ${esc(x.needs.join(", "))}.`:""}</div>${(x.evidence||[]).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")||`<div class="dnone">${esc(h.quiet!==undefined?h.quiet:"none of the acts AFA looks for is in these logs")}</div>`;
-      const row=(x,ok)=>`<tr><td>${ok?"accepted":"rejected"}</td><td>${esc(ok?x.user:x.user_count?x.user_count+" user(s)":"names left out")}</td><td>${esc(x.how)}</td><td>${esc(x.ip||"not recorded")}${(x.from||[]).length?`<br>${esc(x.from.join("; "))}`:""}</td><td>${esc(x.count)}</td><td>${esc(x.first)}</td><td>${esc(x.source)}</td></tr>`;
-      const logins=[...(h.logins||[]).slice(0,100).map(x=>row(x,true)),...(h.rejected||[]).slice(0,20).map(x=>row(x,false))].join("");
-      const cmds=(h.commands||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.user)}</td><td>${esc(c.text)}</td><td>${esc(c.does)}</td><td>${esc(c.source)}</td></tr>`).join("");
-      const l=h.live||{}, all=(l.connections||[]).slice(0,60);
-      const live=l.processes||(l.facts||[]).length?`<p class="subnote">Running at ${esc(l.at||"a time not recorded")}: ${esc(l.processes)} processes, ${esc(l.connection_count)} connections and open ports. ${esc((l.facts||[]).join(" "))}</p>
-        ${all.length?`<table><thead><tr><th>Process</th><th>Program</th><th>Here</th><th>Other side</th><th></th></tr></thead><tbody>${all.map(x=>`<tr><td>${esc(x.process||"not known")}${x.pid?" ("+esc(x.pid)+")":""}</td><td>${esc(x.program)}</td><td>${esc(x.local)}</td><td>${esc(x.remote)}</td><td>${esc(x.state)}${x.outside?", outside the network":""}</td></tr>`).join("")}</tbody></table>`:""}${l.connection_count>all.length?`<p class="subnote">${esc(l.connection_count-all.length)} more are not listed.</p>`:""}`:"";
-      return `<h2 class="sec" data-server="${esc(h.as||h.host)}">${esc(h.as||h.host)}</h2>${(h.facts||[]).length?`<ul class="list">${h.facts.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}${act}${live}
-        ${logins?`<table><thead><tr><th>Login</th><th>User</th><th>How</th><th>From</th><th>Times</th><th>First</th><th>Source</th></tr></thead><tbody>${logins}</tbody></table>`:""}
-        ${(h.logins||[]).length>100||(h.rejected||[]).length>20?`<p class="subnote">${esc(Math.max(0,(h.logins||[]).length-100))} more accepted and ${esc(Math.max(0,(h.rejected||[]).length-20))} more rejected login source(s) are not listed.</p>`:""}
-        ${cmds?`<table><thead><tr><th>Time</th><th>User</th><th>Command (${esc((h.commands||[]).length)} of ${esc(h.command_count)})</th><th>What it does</th><th>Source</th></tr></thead><tbody>${cmds}</tbody></table>`:""}
-        ${(h.changes||[]).length||(h.keys||[]).length?`<table><thead><tr><th>Account changes and keys</th><th></th><th>Source</th></tr></thead><tbody>${(h.changes||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.text)}</td><td>${esc(c.source)}</td></tr>`).join("")}${(h.keys||[]).map(c=>`<tr><td>key</td><td>${esc(c.key)} opens ${esc(c.user||"an account not named")}</td><td>${esc(c.source)}</td></tr>`).join("")}</tbody></table>`:""}
-        <p class="subnote" style="margin-top:14px">${esc(Object.entries(h.reach||{}).map(([k,x])=>`${title==="ESXi hosts"?k+".log":k} ${x[0]} to ${x[1]}`).join("; "))}. ${esc((h.notes||[]).join(" "))}</p>`;}).join("");
-    const steps=(v.steps||{}).items||[], ways=(v.steps||{}).note?`<h2 class="sec">Logins between the hosts of this case</h2><p class="subnote">${esc(v.steps.note)}</p>${steps.map(x=>`<div class="find"><div class="ft"><span class="tag ${x.state==="both ends"?"ext":"susp"}">${esc(x.state)}</span> ${esc(x.from)} \u2192 ${esc(x.to)}</div><div class="fr">${esc(x.text)}</div>${x.evidence.map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")}`:"";
+    const hosts=(v.hosts||[]).map(h=>{ const p=serverParts(h,title), name=h.as||h.host;
+      return `<h2 class="sec" data-server="${esc(name)}">${esc(name)}</h2>${(CAMP.servers||[]).some(x=>x.host===name)?`<div class="acts" style="margin:0 0 14px"><button class="btn quiet" data-server="${esc(name)}" onclick="openServer(this.dataset.server)">Open its own pages</button></div>`:""}${p.facts}${p.act}${p.live}${p.logins}${p.cmds}${p.access}${p.read}`;}).join("");
+    const steps=(v.steps||{}).items||[], ways=(v.steps||{}).note?`<h2 class="sec">Logins between the hosts of this case</h2><p class="subnote">${esc(v.steps.note)}</p>${steps.map(loginBetween).join("")}`:"";
     return `<header class="vhead"><h1>${title}, ${from}</h1></header>${more}${ways}${hosts}<p class="subnote" style="margin-top:14px">${esc((v.limits||[]).join(" "))}</p>`;
   }
 
 const RENDER={
+  // ---- the pages of one Linux server or ESXi host ----
+  v_over(){ return ofServer((h,p,s)=>{ const about=(CAMP.servers||[]).find(x=>x.host===SERVERVIEW)||{indicators:[]};
+    return serverHead("What stands out",`${SERVERVIEW}, ${s.title==="ESXi hosts"?"ESXi":"Linux"}`)+tileRow([["Findings",String((h.findings||[]).length),"acts that add up"],["Leads",String((h.leads||[]).length),"places to look, not verdicts"],["Logins from",String((h.logins||[]).length),"accounts and addresses"],["Commands",String(h.command_count||0),"typed or run, in the logs"]])
+      +p.act+(about.indicators.length?`<h2 class="sec">Of this case, also on it</h2><ul class="list">${about.indicators.map(i=>`<li><b>${esc(i.value)}</b></li>`).join("")}</ul>`:"")
+      +(s.steps.length?`<h2 class="sec">Logins between it and other hosts of this case</h2>${s.steps.map(loginBetween).join("")}`:"")+`<p class="subnote" style="margin-top:14px">${esc(s.limits.join(" "))}</p>`; }); },
+  v_time(){ return ofServer((h,p)=>{ const rows=(CAMP.timeline||[]).filter(r=>r.host===SERVERVIEW&&r.system);
+    return rows.length?table("Timeline of this server",rows,[["ts","Time"],["process","What"],["detail","Record"],["file","Source"]])+`<p class="subnote" style="margin-top:14px">Only records with a usable time stand here, 300 at most, with what stands out first in line for a place.</p>`:serverHead("Timeline of this server","")+nothingOf("No record of this server has a time that can be compared with the others. The other pages show what was read."); }); },
+  v_logins(){ return ofServer((h,p,s)=>serverHead("Logins","accepted and rejected, by account and address")+(p.logins.trim()||nothingOf("No login is in what was read. The page What was read says which logs that was."))+(s.steps.length?`<h2 class="sec">Held against the other end</h2>${s.steps.map(loginBetween).join("")}`:"")); },
+  v_cmds(){ return ofServer((h,p)=>serverHead("Commands","what stands out among what was typed or run")+(p.cmds?p.cmds+`<p class="subnote" style="margin-top:14px">${esc(h.command_count)} were read. Words that may be a secret are left out of what is shown.</p>`:nothingOf(h.command_count?`${h.command_count} commands were read, and none of them does what AFA looks for.`:"No command is in what was read."))); },
+  v_run(){ return ofServer((h,p)=>{ const run=(h.live||{}).running||[], n=(h.live||{}).processes||0;
+    return serverHead("Running at collection","programs and connections at one moment")+p.facts+(p.live||nothingOf("What was running is not known: the collection holds logs only."))
+      +(run.length?`<h2 class="sec">Programs</h2><div class="toolbar"><input class="filter" id="filter" placeholder="Filter\u2026" aria-label="Filter the programs"><span class="count" id="fcount">${run.length} rows</span></div><table><thead><tr><th>Number</th><th>Name</th><th>Program</th><th>Command</th><th>Started</th></tr></thead><tbody id="tbody">${run.map(r=>`<tr data-s="${esc(JSON.stringify([r.pid,r.name,r.program,r.command]).toLowerCase())}"><td>${esc(r.pid)}</td><td>${esc(r.name)}</td><td>${esc(r.program)}</td><td>${esc(r.command)}</td><td>${esc(r.started)}</td></tr>`).join("")}</tbody></table>${n>run.length?`<p class="subnote">${esc(n-run.length)} more are not listed.</p>`:""}`:""); }); },
+  v_access(){ return ofServer((h,p)=>serverHead("Accounts and keys","what changed, and which keys open which account")+(p.access||nothingOf("No change of an account and no key is in what was read."))); },
+  v_read(){ return ofServer((h,p,s)=>{ const reach=Object.entries(h.reach||{});
+    return serverHead("What was read","how far each log goes back, and what is missing")+(reach.length?`<table><thead><tr><th>Log</th><th>First record</th><th>Last record</th></tr></thead><tbody>${reach.map(([k,x])=>`<tr><td>${esc(k)}</td><td>${esc(x[0])}</td><td>${esc(x[1])}</td></tr>`).join("")}</tbody></table>`:nothingOf("No log with a usable time was read."))
+      +((h.notes||[]).length?`<h2 class="sec">What to know</h2><ul class="list">${h.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:"")
+      +((h.files||[]).length?`<h2 class="sec">Files</h2><table><thead><tr><th>File</th><th>Lines used</th><th>SHA-256</th></tr></thead><tbody>${h.files.map(f=>`<tr><td>${esc(f.name)}</td><td>${esc(f.used)} of ${esc(f.lines)}</td><td><span class="hash">${esc(f.sha256)}</span></td></tr>`).join("")}</tbody></table>`:"")+(h.collection?`<p class="subnote">From ${esc(h.collection)}</p>`:"")+`<p class="subnote">${esc(s.limits.join(" "))}</p>`; }); },
   // ---- host pages: the two lateral-movement artifact tables ----
   services_inst(){ return table("Service installs (7045 / 4697)",CASE.artifacts.service_installs,
     [["ts","Time"],["service","Service"],["image","Image"],["account","Runs as"],["installed_by","Installed by"]],

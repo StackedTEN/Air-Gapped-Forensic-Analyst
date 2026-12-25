@@ -127,9 +127,11 @@ def _answered(case, run: dict, servers: list[dict] = ()) -> tuple:
     rows = {(r["system"], r["host"].lower()): r for s in servers for r in s["rows"]}
     lost = [f"{_plain(r['host'])}: {_plain(r['why']) or 'not collected'}." for r in rows.values() if r["state"] != "done" and not case.resolve_server(r["host"])]
     lost += [f"{_plain(r['host'])}: {_plain(r['why'])}" for r in rows.values() if r["state"] == "done" and r["system"] == "vcenter" and r["why"]]
+    ways = {"vcenter" if r["system"] == "vcenter" else "ssh" for r in rows.values() if r["system"] == "vcenter" and r["why"] or r["state"] != "done" and not case.resolve_server(r["host"])}
     if lost:
         said, because, nxt = _answered(case, run) if run else ("no", [], [])
-        return "no", lost[:SHOWN] + ([f"And {len(lost) - SHOWN} more servers."] if len(lost) > SHOWN else []) + (because if said == "no" else []), [*(nxt if said == "no" else []), "A server that did not answer is not clean. Find out whether SSH works there with this account, and collect it again."]
+        return "no", lost[:SHOWN] + ([f"And {len(lost) - SHOWN} more servers."] if len(lost) > SHOWN else []) + (because if said == "no" else []), [*(nxt if said == "no" else []), *(["A server that did not answer is not clean. Find out whether SSH works there with this account, and collect it again."] if "ssh" in ways else []),
+                *(["Collect vCenter again with an account that has the role Read-only on the whole vCenter Server. This computer has to reach its port 443."] if "vcenter" in ways else [])]
     if not run and rows:
         return "unsure", [f"Every server that was named was collected ({len(rows)}). Nobody looked at the rest of the network."], ["Run Investigate with a scope."]
     if not run:

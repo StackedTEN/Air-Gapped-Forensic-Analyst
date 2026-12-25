@@ -92,6 +92,8 @@ def _image(files: list[Path]) -> None:
     if odd := [f.name for f in files if f.suffix.lower() not in MEMORY]:
         disk = [n for n in odd if n.lower().endswith((".vmdk", ".vhd", ".vhdx", ".avhdx", ".qcow2", ".vdi"))]
         raise ValueError(f"{disk[0]} is a disk and holds no memory. Choose only the memory files of the snapshot" if disk else f"{odd[0]} is not named like a memory file ({', '.join(MEMORY)}). Unpack a .zip first, and choose the memory files only")
+    if none := [f.name for f in files if not f.stat().st_size]:
+        raise ValueError(f"{none[0]} is empty")
     if small := [f.name for f in files if f.suffix.lower() == ".vmem" and f.stat().st_size < POINTER]:
         raise ValueError(f"{small[0]} is too small for a machine's memory. On vSAN and vVol a single download gives only a pointer: mark the .vmem and the .vmsn file together in the datastore browser and download both as one .zip")
 
@@ -103,6 +105,8 @@ def next_for(files: list[Path]) -> list[str]:
     if ".vmem" in ends and not ends & {".vmsn", ".vmss"}:
         out.append("A .vmem file needs the .vmsn or .vmss file of the same snapshot beside it. It is not here: ask for it.")
     if ends & {".vmsn", ".vmss"} and ".vmem" not in ends:
+        if all(f.stat().st_size < POINTER for f in files):
+            out.append("What came is too small for a machine's memory. On vSAN and vVol it can be a pointer only: ask for the .vmem and the .vmsn file, downloaded together.")
         out.append("There is no .vmem file beside it. Some machines keep the memory inside the .vmsn file, and then that is enough. Otherwise ask for it.")
     if ".vmrs" in ends:
         out.append("A .VMRS file of Hyper-V has to be converted before most tools can read it.")

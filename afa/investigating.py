@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import collecting, serverruns
+from .opening import BASES
 from .collecting import CHECKS, CLOSED, COLLECTOR, OPEN, START_LIMIT, Refused, _Elevated, _json, is_administrator, powershell, windows_environment
 
 NAMES = {"investigate": "An investigation", "hunt": "A hunt", "collect": "A collection", "servers": "A collection of servers"}
@@ -110,7 +111,7 @@ def _whose(b: dict, engaged: dict | None) -> dict:
     case_id = str((engaged or {}).get("case_id") or b.get("case_id") or "").strip()
     if case_id and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", case_id):
         raise Refused("The case number may hold letters, digits, dot, dash and underscore (64 at most).")
-    return {"case_id": case_id}
+    return {"case_id": case_id, "engaged": bool(engaged)}
 
 
 def asked(body: dict, engaged: dict | None = None, have_case: bool = False, named=()) -> dict:
@@ -129,7 +130,7 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
             raise Refused("Name at least one Linux server, ESXi host or vCenter Server.")
         if not engaged and all(r["system"] == "vcenter" for r in there["rows"]):
             raise Refused(ALONE)
-        return {"kind": kind, "start": "servers", "start_with": [], "domain": "", "scope": [], "exclude": _exclusions(b, engaged), "indicators": [], "memory": "none", **_whose(b, engaged), "follow": there["onward"], "engaged": bool(engaged),
+        return {"kind": kind, "start": "servers", "start_with": [], "domain": "", "scope": [], "exclude": _exclusions(b, engaged), "indicators": [], "memory": "none", **_whose(b, engaged), "follow": there["onward"],
                 "targets_only": False, "ask_each_round": False, "ask_account": False, "servers": there, **{k: NUMBERS[k][2] for k in NUMBERS}}
     domain = str(b.get("domain") or "").strip()
     if domain and not _DOMAIN.fullmatch(domain):
@@ -308,9 +309,10 @@ class Investigations:
         if out["kind"] == "servers":
             out["stopped"] = out["servers"]["stopped"] if out["servers"] else ""
         out["can_open"] = state not in OPEN and (out["packages"] > 0 or bool(out["servers"] and out["servers"]["got"]))
-        out["only"] = [] if out["packages"] or not out["servers"] or state in OPEN else self._server_folders(folder).get("vcenter", []) if not any(r["state"] == "done" and r["system"] != "vcenter" for r in out["servers"]["rows"]) else []
+        spec = self.spec(run) if out["can_open"] and not out["packages"] else {}
+        out["only"] = spec.get("vcenter") or [] if not any(spec.get(k) for k in BASES) else []
         if out["only"] and job.get("engaged") is not True:
-            out["can_open"], out["detail"] = False, ONLY + ", ".join(out["only"])
+            out["can_open"], out["detail"] = False, f"{detail} {ONLY}{', '.join(out['only'])}".strip()
         out["can_open_hunt"] = out["hunt_packages"] > 0 and (state not in OPEN or out["now"]["step"] not in ("scope", "hunt"))
         return out
 

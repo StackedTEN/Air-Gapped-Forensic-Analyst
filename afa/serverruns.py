@@ -68,7 +68,7 @@ def vcenters(text) -> list[dict]:
         except vcapi.Refused:
             host = ""
         if not host or re.fullmatch(r"[0-9.]+", host) and not eng._net(host):
-            raise Refused(f"The vCenter Servers: {'an entry with a colon before the @' if ':' in word.rpartition('@')[0] else repr(word[:80])} cannot be read. Write a name or an address, with the account before it if you like: reader@vsphere.local@vc-01")
+            raise Refused(f"The vCenter Servers: {'an entry with a colon before the @' if ':' in word.rpartition('@')[0] else 'an entry with a colon' if ':' in word else repr(word[:80])} cannot be read. Write a name or an address, with the account before it if you like: reader@vsphere.local@vc-01")
         if (host.lower(), port) not in seen:
             seen.add((host.lower(), port))
             out.append({"system": "vcenter", "host": host, "account": account, "port": 0 if port == 443 else port})

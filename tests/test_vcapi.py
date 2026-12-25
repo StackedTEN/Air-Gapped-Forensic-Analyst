@@ -58,7 +58,7 @@ class Made:
         if over:                    # one whose time is over
             subprocess.run(["openssl", "x509", "-in", str(self.cert), "-signkey", str(self.key), "-days", "-1", "-out", str(self.cert) + ".old"], check=True, capture_output=True)
             self.cert = Path(str(self.cert) + ".old")
-        self.calls, self.change, self.older = [], {}, [OLDER, []]
+        self.calls, self.change, self.older, self.raw = [], {}, [OLDER, []], {}
         me = self
 
         class H(BaseHTTPRequestHandler):
@@ -68,6 +68,9 @@ class Made:
                 text = self.rfile.read(int(self.headers["Content-Length"])).decode()
                 call = re.search(r"<soapenv:Body><(\w+)", text)[1]
                 me.calls.append((call, text, self.path, self.headers.get("Cookie") or ""))
+                if call in me.raw:                          # an answer that is not in order
+                    self.close_connection = True
+                    return me.raw[call](self.wfile)
                 body = re.sub(r"\{at:(\d+)\}", lambda m: stamp(int(m[1])), me.answer(call, text))             # the time of the answer, not of the import
                 data = ('<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body>'
                         + (body if "Fault" in body[:20] else f'<{call}Response xmlns="urn:vim25">{body}</{call}Response>') + "</soapenv:Body></soapenv:Envelope>").encode()
@@ -201,7 +204,7 @@ class TestTheCertificate:
         other = Made(tmp_path, "other")
         try:
             c = vcapi.Connection("127.0.0.1", other.port, made.cert.read_text())
-            with pytest.raises((Refused, OSError)):
+            with pytest.raises(Refused, match="another certificate than the one that was confirmed"):
                 c.call("RetrieveServiceContent", ("ServiceInstance", "ServiceInstance"))
             assert not other.calls
         finally:
@@ -264,6 +267,55 @@ class TestWhatWentWrong:
         began = time.monotonic()
         got, d, _ = go(made, tmp_path)
         assert any(t.startswith("permissions could not") for t in got["trouble"]) and d["value"] and d["machines"] and time.monotonic() - began < 30
+
+    HEAD = b"HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nConnection: close\r\nContent-Length: %d\r\n\r\n"
+
+    @pytest.mark.parametrize("how,why", [("large", "larger than what is read"), ("broken", "could not be read"), ("drip", "within 2 seconds"), ("drip head", "within 2 seconds")])
+    def test_one_odd_answer_costs_one_part(self, made, tmp_path, monkeypatch, how, why):
+        monkeypatch.setattr(vcapi, "DEADLINE", 2)
+        monkeypatch.setattr(vcapi, "MOST_BYTES", 200_000)
+
+        def odd(out):
+            try:
+                if how == "large":
+                    out.write(self.HEAD % 900_000 + b"x" * 900_000)
+                elif how == "broken":
+                    out.write(self.HEAD % 900 + b"<x>")
+                else:
+                    out.write(self.HEAD % 900 if how == "drip" else b"HTTP/1.1 200 OK\r\nX: ")
+                    for _ in range(60):
+                        time.sleep(0.1)
+                        out.write(b"x")
+                        out.flush()
+            except OSError:
+                pass
+        made.raw["RetrieveAllPermissions"] = odd
+        began = time.monotonic()
+        got, d, _ = go(made, tmp_path)
+        assert len(got["trouble"]) == 1 and why in got["trouble"][0] and len(d["hosts"]) == 1 and len(d["machines"]) == 2 and d["value"] and time.monotonic() - began < 20, got["trouble"]
+
+    def test_the_servers_own_words_are_not_kept(self, made, tmp_path):
+        """vCenter names a collector by the number of its session, and somebody could sign in with that."""
+        made.change["RetrieveAllPermissions"] = made.fault("ManagedObjectNotFound", "The object EventHistoryCollector:session[52a1b2c3]5287 p&lt;&amp;&quot;w-reader is gone")
+        got, d, _ = go(made, tmp_path)
+        assert "52a1b2c3" not in json.dumps([got, d]) and "w-reader" not in json.dumps([got, d]) and "ManagedObjectNotFound" in got["trouble"][0]
+
+    def test_a_slow_typist(self, made, tmp_path):
+        """No connection is held open while a person types: a server hangs up on it."""
+        made.srv.RequestHandlerClass.timeout = 1
+        out = tmp_path / "t.json"
+        vcapi.collect(f"r@127.0.0.1:{made.port}", out, ask=lambda q: "yes", secret=lambda q: time.sleep(2) or SECRET, say=lambda t: None)
+        assert json.loads(out.read_text(encoding="utf-8"))["value"]
+
+    def test_a_slow_way_widens_the_tolerance(self, made, tmp_path, monkeypatch):
+        real = made.answer
+        monkeypatch.setattr(vcapi, "CLOCK_TOLERANCE", 1)
+        made.answer = lambda call, text: (time.sleep(2.2) if call == "CurrentTime" else None) or real(call, text)
+        assert go(made, tmp_path)[1]["clock"]["tolerance"] == 3 and [c[0] for c in made.calls].count("CurrentTime") == 3
+
+    def test_a_character_that_xml_has_no_room_for(self, made, tmp_path):
+        made.older = [[event(1, "VmRemovedEvent", "u", "a&#x7;b\x07c", 70, "srv")], []]
+        assert any(e.get("FullFormattedMessage") == "a b c" for e in go(made, tmp_path)[1]["value"])
 
     def test_what_came_before_a_break_is_kept(self, made, tmp_path):
         real, n = made.answer, []
@@ -401,6 +453,27 @@ class TestThePage:
         assert not s["can_open"] and str(f.parent) in s["detail"] and s["server_count"] == 1
         with pytest.raises(ValueError, match="Its file is kept"):
             inv.settle(s["id"], "A")
+
+    def test_the_only_new_one_beside_an_open_case(self, tmp_path):
+        """An investigation that goes on from a case with a Linux server has something to open, though only the vCenter Server came."""
+        inv = Investigations(tmp_path / "out", start=lambda j, e: None, ready=lambda: "")
+        s = inv.start(asked({**WANT, "linux": "web-9", "vcenter": "vc-01"}), "A", beside={"linux": [str(tmp_path / "web-1.afa")]})
+        f = Path(s["folder"]) / "servers" / "vcenter" / "vc-01" / "vc-01.json"
+        f.parent.mkdir(parents=True)
+        f.write_text("{}")
+        (Path(s["folder"]) / "servers" / "run.json").write_text(json.dumps({"servers": [{"system": "vcenter", "host": "vc-01", "state": "done", "why": ""}]}))
+        (Path(s["folder"]) / "state.json").write_text(json.dumps({"state": "done", "detail": ""}))
+        assert inv.state(s["id"])["can_open"]
+
+    def test_is_it_complete_gives_the_right_advice(self, tmp_path):
+        from afa.complete import _answered
+
+        class Case:
+            resolve_server = staticmethod(lambda n: "")
+        rows = [{"system": "vcenter", "host": "vc-01", "state": "done", "why": "permissions could not be read"}]
+        state, because, nxt = _answered(Case, {}, [{"rows": rows}])
+        assert state == "no" and "vc-01" in because[0] and "Read-only" in nxt[-1] and "SSH" not in " ".join(nxt)
+        assert "SSH" in " ".join(_answered(Case, {}, [{"rows": [{"system": "linux", "host": "a", "state": "failed", "why": "x"}]}])[2])
 
     def test_from_the_run_into_the_case(self, made, tmp_path, monkeypatch):
         """A Linux server and a vCenter Server, collected in one run, open as one case with both."""

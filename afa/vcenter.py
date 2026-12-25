@@ -52,7 +52,7 @@ MEANS = {"removed": ("virtual machines were removed", "what was removed, and who
          "ssh": ("SSH or the shell of an ESXi host was switched on", "who asked for it, and the ESXi host's own logs"), "lockdown": ("lockdown mode of an ESXi host was switched off", "the change record"),
          "rights": ("rights or roles were given or changed", "the change record, and who holds them now"), "account": ("an account was created or changed", "the change record for this account"),
          "signin": ("the way people sign in to vCenter was changed", "the change record, and the identity sources as they are now")}
-LIMITS = ["vCenter's clock was not measured for every file, and the times of the others can be off by its clock error.",
+LIMITS = ["Where vCenter's clock was not measured, the times can be off by its clock error.",
           "vCenter keeps events for 30 days unless that was changed, and an export holds only the period it was asked for. What is not in it is not shown to be absent.",
           "Snapshots and changed disks show in events only as tasks in vCenter's own language, and are not read here. The ESXi hosts' own logs show removed snapshots.",
           "One sign-in can stand in both files. They are listed apart and not added up."]
@@ -152,6 +152,9 @@ def _own(d: dict, name: str) -> tuple[list[str], list[str], int, bool]:
     if machines := rows("machines"):
         off = [m.get("name") for m in machines if m.get("runtime.powerState") == "poweredOff"]
         facts.append(f"{len(machines)} virtual machine(s), {len(off)} of them switched off" + (f": {some(off)}" if off else "") + ".")
+    for k, called in (("hosts", "ESXi host"), ("machines", "virtual machine"), ("permissions", "role of anybody")):
+        if d.get(k) == []:
+            notes.append(f"{name}: vCenter showed this account no {called}. An account that may see everything would have shown them.")
     for x in rows("not_read"):
         notes.append(f"{name}: {_clean(x.get('what'), 40)} could not be read ({_clean(x.get('why'))}). Nothing is said about that.")
     if d.get("cut"):

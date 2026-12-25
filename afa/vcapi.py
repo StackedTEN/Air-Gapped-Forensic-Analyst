@@ -20,6 +20,7 @@ import contextlib
 import hashlib
 import http.client
 import json
+import math
 import os
 import re
 import socket
@@ -41,12 +42,17 @@ MOST_TEXT = 200 << 20                                            # bytes of all 
 DEADLINE, TIRED = 300, 3                                         # seconds for one answer, however slowly it comes; answers in a row that bring nothing new
 CLOCK_TOLERANCE = 5
 LOCKED = {"esx.audit.account.locked", "esx.audit.account.loginfailures"}         # beside what vcenter.py calls rejected: they name an account after wrong passwords
+OTHER = "the server showed another certificate than the one that was confirmed. Somebody may stand in between. No password was sent"
 _XSI = "{http://www.w3.org/2001/XMLSchema-instance}type"
 _TARGET = re.compile(r"(?:(?P<account>[^\s:/]{1,200})@)?(?:\[(?P<six>[0-9A-Fa-f:]{2,45})\]|(?P<host>[A-Za-z0-9][A-Za-z0-9.-]{0,252}))(?::(?P<port>\d{1,5}))?")
 
 
 class Refused(Exception):
     """The run was not started, or brought nothing."""
+
+
+class Fault(Refused):
+    """The server's whole and well-formed no to one call."""
 
 
 def _known_file() -> Path:
@@ -83,9 +89,24 @@ def _kid(e, *path: str):
     return e
 
 
-def _text(e, *path: str) -> str:
+def _text(e, *path: str, most: int = 2000) -> str:
     e = _kid(e, *path)
-    return _plain(e.text) if e is not None else ""
+    return _plain(e.text, most) if e is not None else ""
+
+
+def _allowed(m) -> str:
+    """A character that is written as a number stays only when XML has room for it."""
+    n = int(m[1][1:], 16) if m[1][0] == "x" else int(m[1])
+    return m[0] if n in (9, 10, 13) or 32 <= n <= 0xD7FF or 0xE000 <= n <= 0xFFFD or 0x10000 <= n <= 0x10FFFF else " "
+
+
+def _shown(host: str, port: int) -> bytes:
+    """The certificate that a server shows. This only looks: nothing is sent over the connection."""
+    with socket.create_connection((host, port), 30) as s:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+        with context.wrap_socket(s, server_hostname=host) as t:
+            return t.getpeercert(True) or b""
 
 
 class Connection:
@@ -98,7 +119,8 @@ class Connection:
         context.check_hostname = False                                   # and it is this one, whatever name it was reached by
         self._print = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
         self._http = http.client.HTTPSConnection(host, port, timeout=timeout, context=context)            # knows no proxy
-        self._cookie = ""
+        self._cookie, self._sock, self._late = "", None, False
+        self.taken = 0                                                   # bytes of what was kept, of all parts together
 
     def call(self, name: str, this: tuple[str, str], body: str = ""):
         """Sends one of CALLS and gives its answer's elements."""
@@ -108,14 +130,21 @@ class Connection:
         text = ('<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
                 f'<soapenv:Body><{name} xmlns="urn:vim25"><_this type="{escape(kind)}">{escape(ref)}</_this>{body}</{name}></soapenv:Body></soapenv:Envelope>')
         self.open()
+        self._sock, self._late = self._http.sock, False                   # http.client lets go of it in the middle of some answers
         late = threading.Timer(DEADLINE, self._cut)
         late.daemon = True
         late.start()
         try:
             return self._answer(name, text)
-        except (OSError, http.client.HTTPException):
-            self._http.close()                                            # the next part may begin again on a fresh connection
+        except Fault:
             raise
+        except Exception as exc:                                          # half an answer may still lie in the connection: the next call begins on a fresh one
+            self._http.close()
+            if self._late:
+                raise Refused(f"no whole answer came within {DEADLINE} seconds") from None
+            if isinstance(exc, (Refused, OSError, http.client.HTTPException)):
+                raise
+            raise Refused(f"the answer could not be read ({type(exc).__name__})") from None
         finally:
             late.cancel()
 
@@ -125,28 +154,43 @@ class Connection:
             try:
                 self._http.connect()
             except ssl.SSLCertVerificationError as exc:
+                now = b""
+                with contextlib.suppress(OSError, ValueError):
+                    now = _shown(self._http.host, self._http.port)
+                if hashlib.sha256(now).hexdigest() != self._print:
+                    raise Refused(OTHER) from None
                 raise Refused(f"the certificate is the one that was confirmed, and it is not valid: {_plain(exc.verify_message)}. Look at its dates, and at this computer's clock. AFA does not go on with a certificate that is not valid") from None
             if hashlib.sha256(self._http.sock.getpeercert(True) or b"").hexdigest() != self._print:
                 self._http.close()
-                raise Refused("the server showed another certificate than the one that was confirmed")
+                raise Refused(OTHER)
 
     def _cut(self) -> None:
+        self._late = True
         with contextlib.suppress(OSError, AttributeError, ValueError):
-            self._http.sock.shutdown(socket.SHUT_RDWR)
+            self._sock.shutdown(socket.SHUT_RDWR)
 
     def _answer(self, name: str, text: str) -> list:
         self._http.request("POST", "/sdk", text.encode("utf-8"), {"Content-Type": "text/xml; charset=utf-8", "SOAPAction": "urn:vim25/6.5", "User-Agent": "AFA", **({"Cookie": self._cookie} if self._cookie else {})})
         r = self._http.getresponse()
-        data = r.read(MOST_BYTES + 1)
-        if len(data) > MOST_BYTES:
-            raise Refused("the server's answer is larger than what is read at once")
+        parts, size, end = [], 0, time.monotonic() + DEADLINE
+        while piece := r.read1(1 << 16):
+            parts.append(piece)
+            size += len(piece)
+            if size > MOST_BYTES:
+                raise Refused("the server's answer is larger than what is read at once")
+            if time.monotonic() > end:
+                self._late = True
+                raise Refused("too late")
+        if r.length:
+            raise http.client.IncompleteRead(b"", r.length)
+        data = b"".join(parts)
         for c in r.headers.get_all("Set-Cookie") or []:
             if c.startswith("vmware_soap_session="):
                 self._cookie = c.split(";")[0]
         said = data.decode("utf-8", "replace")
         if "\0" in said or "<!DOCTYPE" in said or "<!ENTITY" in said:               # another encoding would hide the other two
             raise Refused("the server's answer is in no form that is read here")
-        said = re.sub(r"[\x01-\x08\x0b\x0c\x0e-\x1f]", " ", said)                   # XML has no room for them, and one in a name would cost the whole answer
+        said = re.sub(r"[\x01-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", " ", re.sub(r"&#(x[0-9A-Fa-f]{1,8}|[0-9]{1,8});", _allowed, said))                   # XML has no room for them, and one in a name would cost the whole answer
         try:
             answer = _kid(ET.fromstring(said), "Body")
         except (ET.ParseError, LookupError, ValueError):
@@ -157,9 +201,10 @@ class Connection:
             what = _kid(answer[0], "detail")
             kind = _tag(what[0]).removesuffix("Fault") if what is not None and len(what) else ""
             kind = kind if re.fullmatch(r"[A-Za-z]{1,60}", kind) else ""
-            if name == "Login":                                           # the server's own words may repeat what was sent
-                raise Refused("the server did not take this account and password" if kind == "InvalidLogin" else f"the sign-in was refused{f' ({kind})' if kind else ''}")
-            raise Refused(f"{name}: {_text(answer[0], 'faultstring') or 'refused'}{f' ({kind})' if kind else ''}")
+            if name == "Login" and kind == "InvalidLogin":
+                raise Fault("the server did not take this account and password")
+            # never the server's own words: they may repeat what was sent, or name this session
+            raise Fault(f"{'the sign-in' if name == 'Login' else name} was refused{f' ({kind})' if kind else ''}")
         return list(answer[0])
 
     def one(self, name: str, this: tuple[str, str], body: str = ""):
@@ -185,11 +230,7 @@ def target_of(text: str) -> tuple[str, str, int]:
 def certificate(host: str, port: int, ask, say) -> str:
     """The server's certificate, confirmed: known from before, or a person says yes to its fingerprint now."""
     try:
-        with socket.create_connection((host, port), 30) as s:
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)              # only looks at what the server shows. Nothing is sent over this connection
-            context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
-            with context.wrap_socket(s, server_hostname=host) as t:
-                der = t.getpeercert(True)
+        der = _shown(host, port)
     except (OSError, ValueError) as exc:
         raise Refused(f"no answer from {host}, port {port}: {_plain(exc)}") from None
     shown, where, known = hashlib.sha256(der).hexdigest().upper(), f"{host.lower()}:{port}", _known()
@@ -205,13 +246,18 @@ def certificate(host: str, port: int, ask, say) -> str:
     return ssl.DER_cert_to_PEM_cert(der)
 
 
+def _whole(e) -> str:
+    text = _text(e, "fullFormattedMessage", most=20_001)
+    return text if len(text) <= 20_000 else text[:20_000] + " (AFA cut the rest)"
+
+
 def _event(e) -> dict:
     """One event as the export of PowerCLI names its fields."""
     kind = (e.get(_XSI) or "").rpartition(":")[2] or "Event"
     known = _text(e, "eventTypeId") or kind
     hidden = any(TYPES.get(k) == "rejected" or k in LOCKED for k in (x.lower().removeprefix("vmware.vim.").removeprefix("vim.event.") for x in (kind, known)))
     out = {"Key": _text(e, "key"), "CreatedTime": _text(e, "createdTime"), "EventTypeId": known, "UserName": "" if hidden else _text(e, "userName"), "Vm": _text(e, "vm", "name"), "Host": _text(e, "host", "name"),
-           "Datacenter": _text(e, "datacenter", "name"), "IpAddress": _text(e, "ipAddress"), "UserAgent": _text(e, "userAgent"), "FullFormattedMessage": "" if hidden else _text(e, "fullFormattedMessage")}
+           "Datacenter": _text(e, "datacenter", "name"), "IpAddress": _text(e, "ipAddress"), "UserAgent": _text(e, "userAgent"), "FullFormattedMessage": "" if hidden else _whole(e)}
     return {k: v for k, v in out.items() if v}
 
 
@@ -221,7 +267,10 @@ def _withheld(answers, what: str, out: dict) -> None:
         for m in (x for x in got.iter() if _tag(x) == "missingSet"):
             fault = _kid(m, "fault", "fault")
             why = f"{_text(m, 'path')}: {((fault.get(_XSI) or '') if fault is not None else '').rpartition(':')[2] or 'not given'}"
-            if (row := {"what": f"part of the {what}", "why": why}) not in out["not_read"] and len(out["not_read"]) < 50:
+            if (row := {"what": f"part of the {what}", "why": why}) not in out["not_read"]:
+                if len(out["not_read"]) >= 50:
+                    out["not_read"][50:] = [{"what": "more of it", "why": "there are more kinds of what was kept back than are listed here"}]
+                    return
                 out["not_read"].append(row)
 
 
@@ -240,12 +289,14 @@ def _objects(c: Connection, content, kind: str, paths: list[str], what: str, out
         for o in (x for x in got[0] if _tag(x) == "objects"):
             row = {"id": _text(o, "obj")}
             for p in (x for x in o if _tag(x) == "propSet"):
-                row[_text(p, "name")] = _text(p, "val")
+                if _text(p, "name") in paths:
+                    row[_text(p, "name")] = _text(p, "val")
             rows.append(row)
+            c.taken += len(json.dumps(row))
         token, tired = _text(got[0], "token"), 0 if len(rows) > before else tired + 1
         if not token:
             break
-        if len(rows) >= MOST_EVENTS or tired >= TIRED or stop and stop():
+        if len(rows) >= MOST_EVENTS or c.taken >= MOST_TEXT or tired >= TIRED or stop and stop():
             out["not_read"].append({"what": f"the rest of the {what}", "why": f"{len(rows):,} were read, and there are more"})
             break
         got = c.call("ContinueRetrievePropertiesEx", collector, f"<token>{escape(token)}</token>")
@@ -263,11 +314,16 @@ def read(c: Connection, account: str, password: str, days: int, say, stop=None, 
     manager = ("SessionManager", _text(content, "sessionManager"))
     c.call("Login", manager, f"<userName>{escape(account)}</userName><password>{escape(password)}</password>")
     try:
-        here = time.time()
-        now = _when(_plain(c.one("CurrentTime", ("ServiceInstance", "ServiceInstance")).text))
-        after = time.time()
-        if now:
-            out["clock"] = {"offset": round(now.timestamp() - (here + after) / 2), "tolerance": CLOCK_TOLERANCE, "at": datetime.fromtimestamp(here, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        now, way = None, 0.0
+        for _ in range(3):                                                # what the way took is not known to be the same both ways, so the quickest answer counts
+            here = time.time()
+            said = _when(_plain(c.one("CurrentTime", ("ServiceInstance", "ServiceInstance")).text))
+            took = max(0.0, time.time() - here)
+            if said and (now is None or took < way):
+                now, way = said, took
+                out["clock"] = {"offset": round(now.timestamp() - (here + took / 2)), "tolerance": max(CLOCK_TOLERANCE, math.ceil(took / 2) + 1), "at": datetime.fromtimestamp(here, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            if not said or took < 2:
+                break
         since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
         parts = (("events", lambda: _events(c, content, since, say, stop, most, out)), ("permissions", lambda: _permissions(c, content, out)),
                  ("hosts", lambda: _objects(c, content, "HostSystem", ["name", "summary.config.product.fullName", "runtime.bootTime", "runtime.connectionState"], "hosts", out, stop)),
@@ -303,14 +359,13 @@ def _events(c: Connection, content, since: datetime, say, stop, most: int, out: 
     """The newest first, so that a limit costs the oldest."""
     made = c.one("CreateCollectorForEvents", ("EventManager", _text(content, "eventManager")), f"<filter><time><beginTime>{since.strftime('%Y-%m-%dT%H:%M:%SZ')}</beginTime></time><disableFullMessage>false</disableFullMessage></filter>")          # without the last one vCenter leaves the texts away
     ref = ("EventHistoryCollector", _plain(made.text))
-    rows, seen, size, tired = out["value"], set(), 0, 0
+    rows, seen, tired = out["value"], set(), 0
 
     def keep(got) -> int:
-        nonlocal size
         fresh = 0
         for e in got:
             row = _event(e)
-            size += len(json.dumps(row, ensure_ascii=False).encode("utf-8", "replace"))
+            c.taken += len(json.dumps(row, ensure_ascii=False).encode("utf-8", "replace"))
             if row.get("Key", "") not in seen or not row.get("Key"):
                 seen.add(row.get("Key", ""))
                 rows.append(row)
@@ -333,7 +388,7 @@ def _events(c: Connection, content, since: datetime, say, stop, most: int, out: 
             got = c.call("ReadPreviousEvents", ref, f"<maxCount>{PAGE}</maxCount>")
             if not got:
                 break
-            if len(rows) >= most or size >= MOST_TEXT:
+            if len(rows) >= most or c.taken >= MOST_TEXT:
                 out["cut"] = len(rows)
                 break
             tired = 0 if keep(got) else tired + 1
@@ -396,6 +451,7 @@ def collect(target: str, out: Path, days: int = 30, ask=input, secret=None, say=
     c = Connection(host, port, pem)
     try:
         c.open()                                                          # a certificate that is not valid is said before the password is asked for
+        c.close()                                                         # typing takes a while, and a server hangs up on whoever says nothing
         got = read(c, account, (secret or _secret)(f"Password of {account} on {host}: "), days, say, stop)
     except (OSError, http.client.HTTPException) as exc:
         raise Refused(f"the connection to {host} ended: {_plain(exc) or type(exc).__name__}") from None
@@ -408,6 +464,13 @@ def collect(target: str, out: Path, days: int = 30, ask=input, secret=None, say=
     text = json.dumps({**got, "value": []}, indent=1, ensure_ascii=False).removesuffix("[]\n}") + "[\n" + ",\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n]\n}\n"
     data = text.encode("utf-8", "replace")
     with os.fdopen(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
-        f.write(data)
+        try:
+            f.write(data)
+            f.flush()
+        except OSError as exc:
+            f.close()
+            with contextlib.suppress(OSError):
+                out.unlink()                                              # half a file would look like a whole one
+            raise Refused(f"{out} could not be written: {_plain(exc.strerror)}") from None
     trouble = [f"{x['what']} could not be read: {x['why']}." for x in got["not_read"]] + ([f"There are more events than the newest {got['cut']:,}. The older ones were not read."] if got.get("cut") else []) + (["It was stopped before the end."] if got["stopped"] else [])
     return {"file": str(out), "sha256": hashlib.sha256(data).hexdigest().upper(), "trouble": trouble}

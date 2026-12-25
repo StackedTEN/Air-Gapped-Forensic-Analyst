@@ -13,7 +13,7 @@ Newest entry first. **Next for a scheduled run: v3.4, the last part of item 8** 
 - **vCenter Server through its own interface:** a fixed list of reading calls, a certificate that a person confirms once, a password that is typed in the window and kept nowhere. On the page, in Investigate, and as `afa collect-vcenter`.
 - **A machine's memory** from a snapshot is recorded by path, size and hash, marked as sensitive, and never read. vSAN's pointer files are refused.
 - **A page for the customer:** open SSH on an ESXi host for one hour, and close it again.
-- **Fresh reviews before each merge found 73 points.** Three would have mattered most: a file name on a host could forge a login in the stream, a vCenter server's error text could have carried the password into a log, and a real vCenter would have sent its events without their texts, which the simulator does not show.
+- **Fresh reviews before each merge found 91 points.** Three would have mattered most: a file name on a host could forge a login in the stream, a vCenter server's error text could have carried the password into a log, and a real vCenter would have sent its events without their texts, which the simulator does not show.
 - **Tests:** @N@, with PowerShell and Chromium. The workflow runs the memory checks on three of GitHub's Linux machines, which have to stay quiet, and the vCenter collection against `vcsim`.
 
 Known limits:

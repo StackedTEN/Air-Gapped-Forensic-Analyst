@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import io
 import re
 import tarfile
 import zlib
@@ -32,17 +33,17 @@ from collections import Counter
 from ipaddress import ip_address
 from pathlib import Path
 
-from . import timeutil
+from . import esxilive, servers, timeutil
 from .findings import item
 
 LOGS = ("auth", "shell", "hostd", "vobd", "vpxa")
 _NAME = re.compile(r"(.{0,200}[_-])?(auth|shell|hostd|vobd|vpxa)(?:\.log(?:[.-]\d{1,14}|\.old|\.txt)?|\.\d{1,3}(?:\.log)?)(?:\.gz)?", re.I)
 _LIKE = re.compile(r"(?:auth|shell|hostd|vobd|vpxa)\b.{0,80}\.log|(?:auth|shell|hostd|vobd|vpxa)[ .(].{0,80}log|(?:auth|shell|hostd|vobd|vpxa)\.log", re.I)
-_BUNDLE = re.compile(r"\.(?:tgz|tar\.gz|tar)$", re.I)
+_BUNDLE = re.compile(r"\.(?:tgz|tar\.gz|tar|afa)$", re.I)
 _PACKED = re.compile(r"\.(?:tgz|tar|tar\.\w{1,4}|zip|7z|rar|txz|tbz2?)$", re.I)
 _PLAIN_FOLDERS = {"", ".", "log", "logs", "run", "var", "scratch", "vmfs"}                   # folders every host has: they do not name one
 WRITERS = {"auth": {"sshd", "sshd-session", "sshd-auth", "ssh"}, "shell": {"shell", "esxshell", "esxishell", "sh", "ash"}, "hostd": {"hostd"}, "vobd": {"vobd"}, "vpxa": {"vpxa"}}
-MAX_LINE, KEEP = 1 << 16, 500
+MAX_LINE, KEEP, MAX_FILE = 1 << 16, 500, 1 << 30
 NIGHT = 3600                        # s: how close together the parts of one act lie
 MANY = 5                            # servers stopped one by one that count as "many"
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
@@ -286,12 +287,18 @@ def _files(paths: list[Path], notes: list[str]):
     """(name, which log, SHA-256 of the file as given, its lines as a stream) for every ESXi log in files, a folder or a support bundle. Nothing is
     unpacked to disk, and what is left out (links, archives inside) is noted."""
     for p in paths:
-        if p.is_file() and _BUNDLE.search(p.name):
-            with tarfile.open(p, "r:*") as t:
+        ours = p.is_file() and esxilive.is_stream(p)
+        if ours and esxilive.Part(p).empty:
+            notes.append(f"{p.name} holds no log.")
+            continue
+        if ours or p.is_file() and _BUNDLE.search(p.name):
+            with tarfile.open(p, "r:*") if not ours else tarfile.open(fileobj=io.BufferedReader(esxilive.Part(p)), mode="r|") as t:
                 for member in t:
                     log = _log_of(member.name)
                     if member.isfile() and log:
                         f = t.extractfile(member)
+                        if ours:                    # it is read once from its start to its end
+                            f = io.BytesIO(f.read(MAX_FILE))
                         yield f"{p.name}/{member.name}", log, _hash(f), (gzip.GzipFile(fileobj=f) if member.name.lower().endswith(".gz") else f)
                     elif log or member.isfile() and _left_out(member.name):
                         notes.append(f"{p.name}/{member.name} {_left_out(member.name) or 'is a link'} and was not read.")
@@ -320,7 +327,8 @@ def _name_of(p: Path) -> str:
 def read_host(path, name: str = "") -> dict:
     """One ESXi host's logs. The host is called what the operator's folder or file is called: a local log does not name it."""
     paths = [Path(x) for x in (path if isinstance(path, list) else [path])]
-    r = {"host": name or _name_of(paths[0]), "files": [], "reach": {}, "rows": [], "notes": [], "names": []}
+    own = esxilive.read(paths[0]) if len(paths) == 1 and paths[0].is_file() and esxilive.is_stream(paths[0]) else {}
+    r = {"host": name or own.get("name") or _name_of(paths[0]), "own": own, "collection": str(paths[0]), "files": [], "reach": {}, "rows": [], "notes": [], "names": []}
     seen, names, undated, unread, known, repeated, long, strange, reach = {}, Counter(), 0, Counter(), set(), 0, 0, Counter(), {}
     lines_of: Counter = Counter()
     seen_as: dict[str, str] = {}
@@ -421,7 +429,7 @@ def _apart(unit) -> list:
 def _by_name(r: dict) -> list[dict]:
     """A syslog server's copy can hold several hosts. Each host its lines name is read on its own, so no conclusion is drawn across them."""
     reach = r.pop("by_name")
-    if len(r["names"]) < 2:
+    if len(r["names"]) < 2 or r.get("own"):
         return [r]
     note = f"These logs name {len(r['names'])} hosts in their lines. Each is shown on its own; the file notes are about all of them."
     short = Counter(n.split(".")[0].lower() for n in r["names"] if not _ip(n))
@@ -448,7 +456,7 @@ def load(paths) -> list[dict]:
             else:
                 units.append(p)
             continue
-        inside = sorted(p.iterdir())
+        inside = sorted(x for x in p.iterdir() if not x.name.endswith("-not-finished.afa"))
         folders = [x for x in inside if x.is_dir() or x.is_file() and _BUNDLE.search(x.name)]
         real = [x for x in folders if x.name.lower() not in _PLAIN_FOLDERS and (x.is_file() or any(_log_of(f.relative_to(x).as_posix()) or _PACKED.search(f.name) for f in x.rglob("*")))]
         loose_here = [x for x in inside if x.is_file() and _log_of(x.name)]
@@ -498,13 +506,21 @@ def _logins(rows: list[dict], what: str) -> list[dict]:
 def assess(r: dict) -> dict:
     """The rows as logins, commands, changes, findings and leads. The rows themselves are not kept."""
     acts, commands, rows = [], [], r.pop("rows")
+    own = r.pop("own", {})
+    r["records"], r["points"], r["keys"], r["live"], r["changes"] = own.get("records", []), own.get("points", []), own.get("keys", []), own.get("live") or {}, []
+    r["notes"] += own.get("notes", [])
     for e in rows:
+        text = e.get("text") or (f"{e.get('user') or 'somebody'} {'logged in' if e['what'] == 'login' else 'was rejected'} from {e['ip']}" if e.get("ip") else "")
+        servers.add(r["records"], e["ts"], text, e["source"], e["what"] == "command")
         if e["what"] == "command":
             found, e = signs(e["text"]), {**e, "many": bool(_LOOP.search(e["text"]) and not _CHOSEN.search(e["text"])), "forced": bool(_FORCED.search(e["text"])),
                                                  "starts": not re.match(r"\s{0,3}chmod\b[^;&|]{0,400}$", e["text"])}
             raw, e["text"] = e["text"], _safe(e["text"])
             commands.append({"ts": e["ts"] or e["stated"], "user": e["user"], "text": e["text"], "does": "; ".join(w for _, w in found), "how": e["how"], "source": e["source"]})
             which = _WHICH.search(raw)
+            if any(s in ("fetch", "tunnel") for s, _ in found):
+                for value, kind in servers.named_in(e["text"]):
+                    servers.point(r["points"], value, kind, "a command there downloaded from it or opened a tunnel to it")
             acts += [{**e, "sign": s, "weak": w in _WEAK, "vm": next((x for x in which.groups() if x), "") if which else ""} for s, w in found]
         elif e["what"] in ("event", "task"):
             which = _WHICH.search(e["text"])
@@ -557,10 +573,14 @@ def assess(r: dict) -> dict:
         rest = [a for a in by.get(sign, []) if id(a) not in used]
         if rest:
             leads.append(item(f"esxi_{sign}", "", "lead", next((a["ts"] for a in rest if a["ts"]), ""), f"on {r['host']}, {meaning} ({len(rest)} record(s))", [_cite(a) for a in sorted(rest, key=lambda a: not a["starts"])[:5]] + ([f"and {len(rest) - 5} more"] if len(rest) > 5 else []), needs=[needs[sign]]))
-    leads.sort(key=lambda x: timeutil.key(x["ts"]))
+    leads = own.get("leads", []) + sorted(leads, key=lambda x: timeutil.key(x["ts"]))
+    users = {a["user"] for a in cited if a.get("user")} | {a["user"] for a in acts if a["sign"] in ("fetch", "tunnel", "run", "logs") and not a["weak"] and a["what"] == "command"}
+    went = [{"user": e["user"], "ts": e["ts"], "text": e["text"], "source": e["source"]} for e in rows if e["what"] == "command"]
     # what matters first when the list has to be cut
     kept = commands if len(commands) <= KEEP else sorted(sorted(commands, key=lambda c: not c["does"])[:KEEP], key=lambda c: timeutil.key(c["ts"]))
     r.update(logins=_logins(rows, "login"), rejected=sorted(_logins(rows, "rejected"), key=lambda x: -x["count"]), commands=kept, command_count=len(commands), findings=findings, leads=leads)
+    r["onward"] = servers.onward(went, r["logins"], users - {"vpxuser", "dcui"}, r["live"])
+    r["addresses"] = own.get("addresses") or servers.own_addresses(r["live"])
     return r
 
 

@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+from afa.case_tools import case_find_indicator
 from afa.cli import app
 from afa.correlate import open_case
 from afa.esxi import _safe, load, signs
@@ -112,7 +113,12 @@ class TestCommands:
     @pytest.mark.parametrize("cmd", ["esxcli system account add -i svc -p S3cret! -c S3cret!", "esxcli system account set --password='S3cret! x' --password-confirmation 'S3cret! x' -i root", "echo 'S3cret!' | passwd --stdin root",
                                      "echo -e \"S3cret!\\nS3cret!\" | passwd root", "wget ftp://me:S3cret!@203.0.113.5/a", "curl --token=S3cret! x", "openssl passwd S3cret!"])
     def test_no_password_is_shown(self, cmd, tmp_path):
-        assert "S3cret" not in _safe(cmd) and "S3cret" not in str(one(tmp_path, shell=[typed("10:00", cmd)]))
+        h = one(tmp_path, shell=[typed("10:00", cmd)])
+        assert any("S3cret" in text for _, text, _, _ in h.pop("records"))             # it is searched whole
+        assert "S3cret" not in _safe(cmd) and "S3cret" not in str(h)
+        case = open_case([], esxi=[one(tmp_path / "b", shell=[typed("10:00", cmd)])])     # and shown masked wherever it is found
+        found = case_find_indicator(case, "S3cret")
+        assert found["items"] and "S3cret" not in str(found["items"]) + str(found["by_host"]) and "S3cret" not in str(case.campaign)
 
 
 class TestWhatItAddsUpTo:

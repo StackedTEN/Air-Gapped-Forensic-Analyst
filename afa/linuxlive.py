@@ -19,7 +19,7 @@ import io
 import re
 import struct
 from collections import defaultdict
-from ipaddress import IPv4Address, IPv6Address, ip_address
+from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 
 from .findings import item
@@ -177,11 +177,15 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     from .linux import _epoch
     for p in procs:
         p["started"] = _epoch(begun + p["ticks"] // (num("ticks") or 100)) if begun and p["ticks"] else ""
-    leads, facts, notes = [], [], []
+    leads, facts, notes, records, points = [], [], [], [], []
+    at = _plain(about.get("at", ""), 40)
+    from . import servers
 
     def who(p):
         return f"{p['name'] or 'a process without a name'} ({p['pid']}), account {p['uid'] or '?'}" + (f", started {p['started']}" if p["started"] else "")
 
+    for p in procs:
+        servers.add(records, p["started"], f"{p['exe'].removesuffix(' (deleted)')} {p['cmd']}".strip(), f"/proc/{p['pid']}", True)
     found: dict[tuple, list] = {}             # one lead for a program, however many of its processes run
 
     def lead(kind, p, what, value, caveat, needs):
@@ -225,7 +229,13 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
             if t.startswith("udp") and not bp or state not in _STATES and t.startswith("tcp"):
                 continue
             links.append({"kind": t[:3], "local": f"{a}:{ap}", "remote": f"{b}:{bp}" if bp else "", "state": _STATES.get(state, "open"), "process": p["name"] if p else "", "pid": p["pid"] if p else 0, "uid": f[7],
-                          "outside": bool(bp) and ip_address(b).is_global, "program": show(p["exe"].removesuffix(" (deleted)")) if p else ""})
+                          "outside": bool(bp) and servers.outside(b), "program": show(p["exe"].removesuffix(" (deleted)")) if p else ""})
+    odd = {p["pid"]: kind for (kind, *_), same in found.items() for p, *_ in same if kind != "library forced into a program"}
+    for x in links:
+        if x["remote"]:
+            servers.add(records, at, f"{x['process'] or 'a process not known'} ({x['pid'] or '?'}) had a connection from {x['local']} to {x['remote']}", f"/proc/net/{x['kind']}")
+        if x["outside"] and x["pid"] in odd:
+            servers.point(points, x["remote"].rpartition(":")[0], "ipv4" if x["remote"].count(":") == 1 else "ipv6", f"a program there had a connection to it, and that program stood out ({odd[x['pid']]})")
     links.sort(key=lambda x: (x["state"] != "open", not x["outside"], x["process"], x["local"]))
     if bad:
         notes.append(f"{bad} line(s) about connections could not be read.")
@@ -248,6 +258,8 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
         notes.append(f"Not in the collection: {'; '.join(lost)}. Nothing is said about what they would show.")
     if given.get("journal", ("",))[0] in ("read", "partial") and "journal" in about:
         notes.append("This host keeps its journal in memory only, so it begins at the last start of the machine.")
+    if "find" in about:
+        notes.append("This host has no program called find. The script went through the folders itself, and took the login logs whatever their age.")
     if "logins" in about:
         notes.append("This host writes its logins to /var/log/messages, which is not read. Only the journal, wtmp and btmp say who logged in here.")
     if odd := sum(int(x.removeprefix("//odd ")) for k in ("odd", "suid") for x in _rows(text.get(k, "")) if _number(x.removeprefix("//odd "))):
@@ -260,7 +272,7 @@ def read(given: dict[str, tuple[str, str, bytes]], show) -> dict:
     suid = [x for x in _rows(text.get("suid", "")) if _ODD.search(x)]
     for x in suid[:20]:
         leads.append(item("runs as its owner", "", "lead", "", f"{show(x)} runs with its owner's rights, whoever starts it", [f"{show(x)} [SUID]"], "Few programs need that, and none in such a folder.", ["who set it, and when"]))
-    return {"at": _plain(about.get("at", ""), 40), "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],
+    return {"records": records, "points": points, "at": at, "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],
             "connections": links[:SHOWN], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "started": p["started"], "program": show(p["exe"].removesuffix(" (deleted)")), "command": show(p["cmd"])} for p in procs[:SHOWN * 4]]}
 
 

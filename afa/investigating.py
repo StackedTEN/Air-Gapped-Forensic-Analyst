@@ -1,4 +1,4 @@
-"""The pages "Investigate", "Hunt the enterprise" and "Collect machines": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3).
+"""The pages "Investigate", "Hunt the enterprise", "Collect machines" and "Linux and ESXi servers": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3 to v3.5).
 
 The work is done by Invoke-AfaSweep.ps1 in a window of its own. This module checks what was asked for, starts it, reads what it
 writes down, and stops it. What keeps it inside its fence:
@@ -10,6 +10,9 @@ writes down, and stops it. What keeps it inside its fence:
   every list first      each round writes which machines it will contact, and why, before it contacts them.
 
 The values go to the script in a file, as values. No command line is put together from them.
+
+Linux and ESXi servers are collected over SSH by serverruns.py, in the same window: by themselves from any workstation, or as the
+first part of an investigation of Windows machines, which then looks for what they showed, and in them for what it finds.
 """
 
 from __future__ import annotations
@@ -25,10 +28,10 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import collecting
+from . import collecting, serverruns
 from .collecting import CHECKS, CLOSED, COLLECTOR, OPEN, START_LIMIT, Refused, _Elevated, _json, is_administrator, powershell, windows_environment
 
-NAMES = {"investigate": "An investigation", "hunt": "A hunt", "collect": "A collection"}
+NAMES = {"investigate": "An investigation", "hunt": "A hunt", "collect": "A collection", "servers": "A collection of servers"}
 RUNNER = "Invoke-AfaInvestigateRun.ps1"
 NEEDS = ("Invoke-AfaSweep.ps1", "AfaSweepCheck.ps1", *collecting.NEEDS)
 # least, most, usual
@@ -85,14 +88,43 @@ def _number(given: dict, k: str) -> int:
     return v
 
 
+def _exclusions(b: dict, engaged: dict | None) -> list[str]:
+    from .engagement import UNKNOWN
+    if engaged:
+        if engaged["exclude"] == UNKNOWN:
+            raise Refused("The engagement does not say yet what must never be touched. Answer that on the page Questions first.")
+        return entries(list(engaged["exclude"]), "Never touch", True)
+    exclude = entries(b.get("exclude"), "Never touch", True)
+    if not exclude and b.get("nothing_excluded") is not True:
+        raise Refused("Say what must never be touched, such as medical devices or a plant's control system, or tick that nothing is left out.")
+    return exclude
+
+
+def _whose(b: dict, engaged: dict | None) -> dict:
+    if not str(b.get("by") or "").strip():
+        raise Refused("Say who you are: the name stands in the packages, in the evidence register and in the report.")
+    case_id = str((engaged or {}).get("case_id") or b.get("case_id") or "").strip()
+    if case_id and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", case_id):
+        raise Refused("The case number may hold letters, digits, dot, dash and underscore (64 at most).")
+    return {"case_id": case_id}
+
+
 def asked(body: dict, engaged: dict | None = None, have_case: bool = False, named=()) -> dict:
     """What a person asked for on the page, checked. `engaged`: the exclusions, the domain and the case number of the engagement that is open.
     `named`: the machines that the open case's evidence names, which are never a scope by themselves."""
-    from .engagement import UNKNOWN
     from .intel import parse_intel
     b, kind = body if isinstance(body, dict) else {}, str(body.get("kind") or "")
     if kind not in NAMES:
         raise Refused("Say whether to investigate, to hunt or to collect.")
+    try:
+        there = serverruns.asked(b) if kind in ("investigate", "servers") else {}
+    except serverruns.Refused as e:
+        raise Refused(str(e)) from None
+    if kind == "servers":
+        if not there:
+            raise Refused("Name at least one Linux server or ESXi host.")
+        return {"kind": kind, "start": "servers", "start_with": [], "domain": "", "scope": [], "exclude": _exclusions(b, engaged), "indicators": [], "memory": "none", **_whose(b, engaged), "follow": there["onward"],
+                "targets_only": False, "ask_each_round": False, "ask_account": False, "servers": there, **{k: NUMBERS[k][2] for k in NUMBERS}}
     domain = str(b.get("domain") or "").strip()
     if domain and not _DOMAIN.fullmatch(domain):
         raise Refused("The domain needs its full name, for example corp.example.")
@@ -110,15 +142,9 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
             scope = scope + [n for n in chosen if n not in scope]
     if not domain and not scope:
         raise Refused("Say which machines are in scope: the domain, or names, addresses, networks or OUs. Nothing outside it is ever contacted.")
-    if engaged:
-        exclude = engaged["exclude"]
-        if exclude == UNKNOWN:
-            raise Refused("The engagement does not say yet what must never be touched. Answer that on the page Questions first.")
-        exclude = entries(list(exclude), "Never touch", True)
-    else:
-        exclude = entries(b.get("exclude"), "Never touch", True)
-        if not exclude and b.get("nothing_excluded") is not True:
-            raise Refused("Say what must never be touched, such as medical devices or a plant's control system, or tick that nothing is left out.")
+    exclude = _exclusions(b, engaged)
+    if there and any("=" in x for x in exclude):
+        raise Refused("An OU among what must never be touched cannot be held against a Linux or ESXi server. Name those machines with a pattern or a network.")
     lines = [x for x in str(b.get("indicators") or "").splitlines() if x.strip()]
     iocs = parse_intel(lines) if lines else []
     if len(iocs) > MOST_INDICATORS:
@@ -135,26 +161,26 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
             raise Refused("No case is open to go on from.")
         elif first == "indicators" and not iocs:
             raise Refused("Give at least one indicator: an address, a domain, a hash, a file or an account.")
-        elif first not in ("case", "indicators", "here"):
+        elif first == "servers" and not there:
+            raise Refused("Name at least one Linux server or ESXi host to begin with.")
+        elif first not in ("case", "indicators", "here", "servers"):
             raise Refused("Say where to begin.")
         start = first
     if kind == "collect":
         if first not in ("host", "scope"):
             raise Refused("Say which machines to collect.")
         start, names, iocs = first, chosen, []
-    if not str(b.get("by") or "").strip():
-        raise Refused("Say who you are: the name stands in the packages, in the evidence register and in the report.")
+    who = _whose(b, engaged)
     memory = str(b.get("memory") or "map")
     if memory not in CHECKS:
         raise Refused("Say what to do about memory.")
-    case_id = str((engaged or {}).get("case_id") or b.get("case_id") or "").strip()
-    if case_id and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", case_id):
-        raise Refused("The case number may hold letters, digits, dot, dash and underscore (64 at most).")
-    return {"kind": kind, "start": start, "start_with": names, "domain": domain, "scope": scope, "exclude": exclude, "indicators": lines if iocs else [], "memory": memory, "case_id": case_id, "follow": b.get("follow") is True,
+    return {"kind": kind, "start": start, "start_with": names, "domain": domain, "scope": scope, "exclude": exclude, "indicators": lines if iocs else [], "memory": memory, **who, "servers": there or None, "follow": b.get("follow") is True,
             "targets_only": b.get("targets_only") is True, "ask_each_round": b.get("ask_each_round") is True, "ask_account": b.get("ask_account") is not False, **{k: _number(b, k) for k in NUMBERS}}
 
 
 def launch(job: Path, elevated: bool):
+    if _json(job).get("kind") == "servers":
+        return serverruns.launch(job)
     program, script = powershell(), COLLECTOR / RUNNER
     args = [program, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Job", str(job)]
     if elevated:
@@ -169,11 +195,13 @@ class Investigations:
         self.out, self.allowed, self._start, self._ready, self._busy = Path(out), allowed, start, ready, busy
         self._lock, self._live, self._last = threading.Lock(), {}, {}
 
-    def why_not(self) -> str:
+    def why_not(self, kind: str = "investigate") -> str:
         if not self.allowed:
             return "This console was started with --view-only, so it starts nothing."
         if self._ready is not None:
             return self._ready()
+        if kind == "servers":
+            return self.no_ssh()
         if sys.platform != "win32":
             return "This runs from a Windows workstation, and this console does not run on one. Open AFA on a Windows computer to use it."
         if not powershell():
@@ -181,10 +209,19 @@ class Investigations:
         missing = [n for n in (RUNNER, *NEEDS) if not (COLLECTOR / n).exists()]
         return f"The collector is not beside AFA: {', '.join(missing)} is missing from {COLLECTOR}." if missing else ""
 
+    @staticmethod
+    def no_ssh() -> str:
+        if not shutil.which("ssh"):
+            return "This computer has no ssh. On Windows it is an optional feature: Settings > System > Optional features > OpenSSH Client."
+        if sys.platform != "win32" and not serverruns.terminal():
+            return "ssh asks its questions in a window, and no program that opens one was found here (xterm, for example). Start the console on a desktop, or collect with `afa collect-linux` and `afa collect-esxi`."
+        return ""
+
     # ---- start ------------------------------------------------------------
-    def start(self, want: dict, by: str = "", packages: list[str] = ()) -> dict:
-        """`want` comes from asked(). `packages`: those of the open case, to go on from. They are copied, so that the case's own folder stays as it is."""
-        if why := self.why_not():
+    def start(self, want: dict, by: str = "", packages: list[str] = (), beside: dict | None = None) -> dict:
+        """`want` comes from asked(). `packages`: those of the open case, to go on from. They are copied, so that the case's own folder stays as it is.
+        `beside`: the case's Linux and ESXi hosts, which are read where they lie."""
+        if why := self.why_not(want["kind"]) or want.get("servers") and self._ready is None and self.no_ssh():
             raise Refused(why)
         with self._lock:
             if going := self.running():
@@ -208,7 +245,7 @@ class Investigations:
                 (folder / "indicators.txt").write_text("\n".join(want["indicators"]) + "\n", encoding="utf-8", newline="\n")
             live, process, no_lsass = CHECKS[want["memory"]]
             job = {**want, "case_id": case_id, "operator": by, "python": sys.executable, "folder": str(folder), "packages": str(folder / "packages"), "run": str(folder / "run"), "iocs": str(folder / "indicators.txt") if want["indicators"] else "",
-                   "copied": copied, "live_memory_seconds": live, "process_memory_seconds": process, "no_lsass_read": no_lsass, "started_at": now.isoformat(timespec="seconds")}
+                   "copied": copied, "beside": {k: [str(Path(p).resolve()) for p in ([v] if isinstance(v, str) else v)] for k, v in (beside or {}).items() if v}, "live_memory_seconds": live, "process_memory_seconds": process, "no_lsass_read": no_lsass, "started_at": now.isoformat(timespec="seconds")}
             (folder / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
             try:
                 handle = self._start(folder / "job.json", want["start"] == "here" and not is_administrator())
@@ -224,7 +261,7 @@ class Investigations:
     def _folder(self, run: str) -> Path | None:
         if run in self._live:
             return self._live[run]["folder"]
-        if not re.fullmatch(r"(?:investigate|hunt|collect)-\d{8}-\d{6}-[0-9a-f]{6}", run or ""):
+        if not re.fullmatch(r"(?:investigate|hunt|collect|servers)-\d{8}-\d{6}-[0-9a-f]{6}", run or ""):
             return None
         p = self.out / run
         return p if (p / "job.json").is_file() else None
@@ -258,9 +295,24 @@ class Investigations:
         out = {"id": run, "kind": str(job.get("kind") or "investigate"), "state": state, "detail": detail, "seconds": seconds, "started_at": str(job.get("started_at") or ""), "case_id": str(job.get("case_id") or ""), "folder": str(folder),
                "operator": str(job.get("operator") or ""), "start": str(job.get("start") or ""), "start_with": job.get("start_with") or [], "scope": [x for x in [str(job.get("domain") or "")] if x] + list(job.get("scope") or []), "exclude": job.get("exclude") or [], "follow": job.get("follow") is True,
                "limits": {k: job.get(k) for k in ("max_hosts", "max_rounds", "max_hunt_hosts", "days")}, "stopping": state in OPEN and (folder / "stop").exists(), "lines": lines, **self._told(folder, record, state in OPEN)}
-        out["can_open"] = state not in OPEN and out["packages"] > 0
+        out["servers"] = self._servers(folder, job)
+        out["server_count"] = (out["servers"] or {}).get("got", 0)
+        if out["kind"] == "servers":
+            out["stopped"] = out["servers"]["stopped"] if out["servers"] else ""
+        out["can_open"] = state not in OPEN and (out["packages"] > 0 or bool(out["servers"] and out["servers"]["got"]))
         out["can_open_hunt"] = out["hunt_packages"] > 0 and (state not in OPEN or out["now"]["step"] not in ("scope", "hunt"))
         return out
+
+    @staticmethod
+    def _servers(folder: Path, job: dict) -> dict | None:
+        """The Linux and ESXi servers of a run: each with how it went, and where they lead further. None when the run has none."""
+        if not isinstance(job.get("servers"), dict):
+            return None
+        r = _json(folder / "servers" / "run.json")
+        rows = [x for x in r.get("servers") or [] if isinstance(x, dict)] or [{**x, "state": "waiting", "why": ""} for x in job["servers"].get("rows") or []]
+        keep = ("system", "host", "account", "port", "state", "why", "seconds", "from", "because")
+        return {"rows": [{k: x.get(k, "") for k in keep} for x in rows], "got": sum(x.get("state") == "done" for x in rows), "further": [{k: str(x.get(k) or "") for k in ("host", "from", "what", "why")} for x in r.get("further") or [] if isinstance(x, dict)][:ROWS],
+                "stopped": str(r.get("stopped") or ""), "over": bool(r.get("finished_at")), "onward": job["servers"].get("onward") is True, "scope": job["servers"].get("scope") or []}
 
     @staticmethod
     def _there(folder: Path) -> list[Path]:
@@ -309,8 +361,13 @@ class Investigations:
             return {}
         if hunt:
             return {"packages": str(folder / "run" / "hunt" / "packages")}
-        checks = folder / "run" / "checks"
-        return {"packages": str(folder / "packages"), **({"checks": [str(checks)]} if checks.is_dir() else {})}
+        checks, own, had = folder / "run" / "checks", self._server_folders(folder), _json(folder / "job.json").get("beside") or {}
+        theirs = {k: [*had.get(k, []), *own.get(k, [])] for k in serverruns.SYSTEMS if had.get(k) or own.get(k)}
+        return {**({"packages": str(folder / "packages")} if self._there(folder / "packages") or not theirs else {}), **theirs, **({"checks": [str(checks)]} if checks.is_dir() else {})}
+
+    @staticmethod
+    def _server_folders(folder: Path) -> dict:
+        return {s: [str(folder / "servers" / s)] for s in serverruns.SYSTEMS if any(not f.stem.endswith("-not-finished") for f in (folder / "servers" / s).glob("*.afa"))}
 
     def new_packages(self, run: str) -> list[str]:
         """What the run itself brought, without the copies it went on from."""
@@ -319,6 +376,11 @@ class Investigations:
             return []
         had = set(_json(folder / "job.json").get("copied") or [])
         return sorted(str(p) for p in self._there(folder / "packages") if p.name not in had)
+
+    def new_servers(self, run: str) -> dict:
+        """The same for the Linux and ESXi servers: the folder of each system that holds one."""
+        folder = self._folder(run)
+        return self._server_folders(folder) if folder else {}
 
     def settle(self, run: str, by: str, say=lambda text="": None) -> dict:
         """The end of an investigation: an engagement of its own around what came back, everything in the evidence register, and the
@@ -330,7 +392,7 @@ class Investigations:
         by = by or s["operator"]
         if not (home / "scope.json").is_file():
             eng.start(home, s["case_id"])
-            known = {**({"domain": job["domain"]} if job.get("domain") else {}), "winrm": "yes"}
+            known = {**({"domain": job["domain"]} if job.get("domain") else {}), **({"winrm": "yes"} if job.get("kind") != "servers" else {})}
             rules = [str(x) for x in job.get("exclude") or []]
             if not any("=" in x for x in rules):    # an OU cannot be told from a name later, so then the question stays open and nothing more is collected before somebody answers it
                 known["exclude"] = rules or "none"
@@ -351,6 +413,15 @@ class Investigations:
             except results.Exists:
                 pass
         return got
+
+    def servers_for(self, files: list[str]) -> list[dict]:
+        """How each server went in the runs that brought one of these files, the newest run last."""
+        out, mine = [], {str(Path(f).resolve().parent.parent) for f in files if f}
+        for run in sorted({*self._live, *(e["id"] for e in self.earlier())}, key=lambda n: n.split("-", 1)[1]):
+            folder = self._folder(run)
+            if folder and str((folder / "servers").resolve()) in mine and (s := self._servers(folder, _json(folder / "job.json"))):
+                out.append(s)
+        return out
 
     def record_for(self, packages: list[str]) -> dict:
         """What the newest run that brought one of these packages wrote about itself: the case may have been opened again days later.
@@ -377,5 +448,5 @@ class Investigations:
             names = sorted((p.name for p in self.out.iterdir() if p.is_dir() and self._folder(p.name)), key=lambda n: n.split("-", 1)[1], reverse=True)[:30]
         except OSError:
             return []
-        keep = ("id", "kind", "state", "detail", "started_at", "case_id", "folder", "start_with", "stopped", "packages", "hunt_packages", "can_open", "can_open_hunt")
+        keep = ("id", "kind", "state", "detail", "started_at", "case_id", "folder", "start_with", "stopped", "packages", "hunt_packages", "server_count", "can_open", "can_open_hunt")
         return [{k: s[k] for k in keep} for n in names if n not in self._live and (s := self.state(n))]

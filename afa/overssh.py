@@ -1,4 +1,4 @@
-"""AFA's own Linux collector over SSH, with the workstation's own `ssh` (plan, v3.4 item 2).
+"""AFA's own Linux and ESXi collectors over SSH, with the workstation's own `ssh` (plan, v3.4 item 2 and v3.5).
 
 One connection brings everything back. The script travels inside the command, `ssh -tt` gives the remote side a terminal, and what
 the script writes comes back through it. So the questions (is this the host's key, the password, sudo's password) are asked and
@@ -12,6 +12,9 @@ The host may be the attacker's. So its words are shown without control character
 is off before anything else happens, or a password that is typed where nobody asked would land in the evidence. The stream begins at a mark
 made for this run, which the script's own shell prints, so a banner or a login script is not taken for it. Whoever controls the login
 account or root on the host still decides what comes back. It counts as whole only when the reader finds it whole.
+
+ESXi has no sudo, so nothing is asked on the host and the connection has no terminal: the logs come back byte for byte. The
+script goes over readable, because the host's shell.log keeps it, and whoever watches that log should see what was done.
 """
 
 from __future__ import annotations
@@ -29,8 +32,9 @@ import sys
 import threading
 from pathlib import Path
 
-from . import linuxlive
+from . import esxilive, linuxlive
 
+ESXI = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-esxi.sh"
 SCRIPT = Path(__file__).resolve().parent.parent / "collector" / "afa-collect-linux.sh"
 MOST = 4 << 30                                  # bytes that are taken from a host
 NEWER = ("KnownHostsCommand=none", "SessionType=default", "StdinNull=no", "ForkAfterAuthentication=no")      # an ssh that does not know one of them cannot be led astray by it either
@@ -57,15 +61,22 @@ def remote(script: bytes, days: int, sudo: bool = True, mark: str = "") -> str:
     return f"/bin/sh -c {shlex.quote(inner)}"
 
 
-def command(target: str, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, script: bytes | None = None, mark: str = "") -> list[str]:
+def remote_esxi(script: bytes, mark: str = "") -> str:
+    """The one command an ESXi host runs. Readable, because its shell.log keeps it. ESXi has no sudo, so nothing is asked there."""
+    text = "\n".join(x for x in script.decode("utf-8").splitlines() if x.strip() and not x.startswith("#"))
+    return f"/bin/sh -c {shlex.quote(f'# AFA collects evidence. It only reads.{chr(10)}echo; echo {mark}{chr(10)}{text}')}"
+
+
+def command(target: str, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, script: bytes | None = None, mark: str = "", system: str = "linux") -> list[str]:
     if not _TARGET.fullmatch(target or ""):
         raise Refused("the host has to be a name or an address, with an account before it if it needs one: admin@web-01")
     if not 1 <= days <= 3650 or not 0 <= port <= 65535:
         raise Refused("the days go from 1 to 3650, and the port from 1 to 65535")
     if identity and not Path(identity).is_file():
         raise Refused(f"there is no key file {identity}")
-    return ["ssh", *FIXED, *(["-p", str(port)] if port else []), *(["-i", str(Path(identity).resolve()), "-o", "IdentitiesOnly=yes"] if identity else []), "--", target,
-            remote(script if script is not None else SCRIPT.read_bytes(), days, sudo, mark)]
+    esxi = system == "esxi"
+    return ["ssh", *(["-T", *FIXED[3:]] if esxi else FIXED), *(["-p", str(port)] if port else []), *(["-i", str(Path(identity).resolve()), "-o", "IdentitiesOnly=yes"] if identity else []), "--", target,
+            remote_esxi(script if script is not None else ESXI.read_bytes(), mark) if esxi else remote(script if script is not None else SCRIPT.read_bytes(), days, sudo, mark)]
 
 
 def newer(ssh: str) -> list[str]:
@@ -132,10 +143,30 @@ def _keep(part: Path, out: Path) -> None:
         part.rename(out)
 
 
-def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, say=None, extra: list[str] | None = None) -> dict:
-    """Collects one host: {file, sha256, trouble}. `trouble` is empty when the stream is whole. An unfinished one is kept under a name that says so. `extra` is for tests."""
+def _trouble(part: Path, system: str) -> list[str]:
+    """Why a stream is not whole ([] when it is)."""
+    notes: list[str] = []
+    if system == "esxi":
+        if not esxilive.is_stream(part):
+            return ["It does not begin like a collection."]
+        head, _, _, wrong = esxilive.parts(part)
+        for _ in linuxlive.sections_of(head, notes):
+            pass
+        return [n for n in [wrong, *notes] if n and re.search("cut off|damaged|no form|larger than", n)]
+    for _ in linuxlive.sections(part, notes) if linuxlive.is_stream(part) else ():
+        pass
+    trouble = [n for n in notes if re.search("cut off|damaged|no form", n)]           # that it is larger than what is read at once is no trouble of the connection
+    with part.open("rb") as f:
+        f.seek(max(0, part.stat().st_size - 100))
+        if not trouble and not (linuxlive.is_stream(part) and re.search(rb"\nZ [0-9]{1,9}\r?\n$", f.read())):
+            trouble.append("It does not begin and end like a collection.")
+    return trouble
+
+
+def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str = "", sudo: bool = True, say=None, extra: list[str] | None = None, system: str = "linux", script: bytes | None = None) -> dict:
+    """Collects one Linux or ESXi host: {file, sha256, trouble}. `trouble` is empty when the stream is whole. An unfinished one is kept under a name that says so. `extra` is for tests."""
     say, mark = say or _aloud, "AFA-" + secrets.token_hex(16)
-    line = command(target, days, port, identity, sudo, mark=mark)
+    line = command(target, days, port, identity, sudo, script, mark, system)
     ssh = shutil.which("ssh")
     if not ssh or Path(ssh).resolve().parent == Path.cwd().resolve():             # Windows also looks in the folder one stands in
         raise Refused("this computer has no ssh. On Windows it is an optional feature called OpenSSH Client")
@@ -152,10 +183,10 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
         line[1:1] = extra                   # ssh takes the first value it is given
     f = os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb")
     digest, p, done = "", None, False
-    say("ssh asks its questions here. To break off, press Enter and then ~ and . (Ctrl+C goes to the host).\r\n")
+    say("ssh asks its questions here. " + ("Ctrl+C breaks it off.\r\n" if system == "esxi" else "To break off, press Enter and then ~ and . (Ctrl+C goes to the host).\r\n"))
     try:
         with f:
-            p = subprocess.Popen(line, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={k: v for k, v in os.environ.items() if k.upper() in KEPT})
+            p = subprocess.Popen(line, stdin=subprocess.DEVNULL if system == "esxi" else None, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={k: v for k, v in os.environ.items() if k.upper() in KEPT})
 
             def words():
                 said = 0
@@ -178,14 +209,7 @@ def collect(target: str, out: Path, days: int = 30, port: int = 0, identity: str
             other.join(5)
         if not part.stat().st_size:
             part.unlink()
-    notes: list[str] = []
-    for _ in linuxlive.sections(part, notes) if linuxlive.is_stream(part) else ():
-        pass
-    trouble = [n for n in notes if re.search("cut off|damaged|no form", n)]           # that it is larger than what is read at once is no trouble of the connection
-    with part.open("rb") as f:
-        f.seek(max(0, part.stat().st_size - 100))
-        if not trouble and not (linuxlive.is_stream(part) and re.search(rb"\nZ [0-9]{1,9}\r?\n$", f.read())):
-            trouble.append("It does not begin and end like a collection.")
+    trouble = _trouble(part, system)
     if not trouble:
         _keep(part, out)
     return {"file": str(part if trouble else out), "sha256": digest, "trouble": trouble}

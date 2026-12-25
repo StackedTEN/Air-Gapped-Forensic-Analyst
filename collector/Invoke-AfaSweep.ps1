@@ -62,6 +62,14 @@
   again, with more days and more events, at most this many times (default 2; 0 = never). It is
   collected without memory, file scan and journal then. When the host's own log begins
   later, a new collection cannot help, and that is said instead.
+.PARAMETER Linux
+  Linux hosts that are collected already (a file, or a folder of them, as afa case --linux takes it).
+  They are read beside the packages in every round: what stands out on them is looked for on the
+  Windows machines, and the other way round. This script never contacts them. Several are possible.
+.PARAMETER Esxi
+  The same for ESXi hosts.
+.PARAMETER Servers
+  Names or addresses of those hosts, so that nobody knocks on them with WinRM.
 .PARAMETER ConfirmEachRound
   Stop after each list and wait for 'yes'.
 .PARAMETER Python
@@ -102,6 +110,9 @@ param(
   [hashtable]$CollectWith = @{},
   [ValidateRange(60, 604800)] [int]$HostTimeoutSeconds = 7200,
   [ValidateRange(0, 5)] [int]$FurtherTimes = 2,
+  [string[]]$Linux,
+  [string[]]$Esxi,
+  [string[]]$Servers,
   [switch]$ConfirmEachRound,
   [string]$OutputPath = (Join-Path (Get-Location) ("afa-sweep-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
   [string]$Python = 'python',
@@ -252,6 +263,18 @@ function Test-Own($x) {
   return ''
 }
 # What to contact for a machine the evidence names, or why it is not contacted.
+# A server that is collected over SSH, by its name or by its address.
+$sshAt = @{}
+function Test-OverSsh([string]$name) {
+  $a = ConvertTo-Address $name
+  foreach ($s in @($Servers | Where-Object { "$_".Trim() } | ForEach-Object { "$_".Trim().TrimEnd('.').ToLower() })) {
+    if ($s -eq $name) { return $true }
+    if (-not $a -and -not (ConvertTo-Address $s)) { if ((Get-Short $s) -eq (Get-Short $name) -and ($s -notmatch '\.' -or $name -notmatch '\.')) { return $true }; continue }
+    if (-not $sshAt.ContainsKey($s)) { $sshAt[$s] = @(Get-Addresses $s | ForEach-Object { "$_" }) }
+    if ($a) { if ($sshAt[$s] -contains "$a") { return $true } } elseif (@(Get-Addresses $name | Where-Object { $sshAt[$s] -contains "$_" }).Count) { return $true }
+  }
+  return $false
+}
 function Resolve-Target([string]$target) {
   $t = $target.Trim().TrimEnd('.').ToLower(); $contact = ''
   if (Test-Me $t) { return @{ contact = ''; why = 'it is this workstation' } }
@@ -297,6 +320,7 @@ function Resolve-Target([string]$target) {
   }
   if (Test-Me $contact) { return @{ contact = ''; why = 'it is this workstation' } }
   if ($why = Test-Excluded $contact) { return @{ contact = ''; why = $why } }
+  if (Test-OverSsh $contact) { return @{ contact = ''; why = 'it is a Linux or ESXi server, which is collected over SSH' } }
   if ($notWindows.Contains($contact)) { return @{ contact = ''; why = "the directory says it runs $($notWindows[$contact])" } }
   return @{ contact = $contact; why = '' }
 }
@@ -306,8 +330,11 @@ function Invoke-Analyzer([string[]]$what) {
   Push-Location (Join-Path $PSScriptRoot '..')
   try { & $Python -m afa.cli @what | Out-Host; if ($LASTEXITCODE) { throw "the analyzer stopped with an error (afa $($what[0]))" } } finally { Pop-Location }
 }
+# What the analyzer reads: the packages, once there is one, and the Linux and ESXi hosts beside them.
+function Test-Package { return [bool](@(Get-ChildItem -LiteralPath $Packages -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.zip' -or (Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json')) }).Count -or (Test-Path -LiteralPath (Join-Path $Packages 'manifest.json'))) }
+function Get-Evidence { return @($(if (Test-Package) { @('--packages', $Packages) }) + $beside | Where-Object { $_ }) }
 function Invoke-Sweep([string]$page) {
-  Invoke-Analyzer (@('sweep', '--packages', $Packages, '--out', $page) + $(if ($Iocs) { @('--iocs', $Iocs) }) + $(if (Test-Path -LiteralPath $checks) { @('--checks', $checks) }))
+  Invoke-Analyzer (@('sweep') + @(Get-Evidence) + @('--out', $page) + $(if ($Iocs) { @('--iocs', $Iocs) }) + $(if (Test-Path -LiteralPath $checks) { @('--checks', $checks) }))
 }
 # One failing run of the collector must not end the loop: what it did not bring back is named afterwards.
 function Invoke-Collector([hashtable]$with) {
@@ -339,6 +366,9 @@ if (-not (Test-Path -LiteralPath $Collector)) { throw "the collector is not at $
 $Packages = (New-Item -ItemType Directory -Force -Path $Packages).FullName
 $OutputPath = (New-Item -ItemType Directory -Force -Path $OutputPath).FullName
 if ($OutputPath.TrimEnd('\', '/') -eq $Packages.TrimEnd('\', '/')) { throw '-OutputPath must not be the folder of the packages' }
+$beside = @()
+foreach ($p in @($Linux | Where-Object { $_ })) { $beside += @('--linux', (Resolve-Path -LiteralPath $p).ProviderPath) }
+foreach ($p in @($Esxi | Where-Object { $_ })) { $beside += @('--esxi', (Resolve-Path -LiteralPath $p).ProviderPath) }
 if ($Iocs) { $Iocs = (Resolve-Path -LiteralPath $Iocs).ProviderPath }
 $myNames = @(@("$env:COMPUTERNAME", [System.Net.Dns]::GetHostName(), 'localhost') | Where-Object { $_ } | ForEach-Object { Get-Short $_ } | Select-Object -Unique)
 $myIPs = @(); try { $myIPs = @(Get-NetIPAddress -ErrorAction Stop | ForEach-Object { "$($_.IPAddress)" -replace '%.*$', '' }) } catch { }
@@ -470,7 +500,7 @@ if (@($StartWith | Where-Object { $_ }).Count -and -not $run.stopped) {
     }
   }
   if ($OnlyCollect -and -not $run.stopped) { $run.stopped = $(if (Test-Stop) { 'the operator stopped it' } elseif (-not $need.Count) { 'none of the chosen machines may be contacted' } else { "$($run.first.got.Count) of $($need.Count) machine(s) brought a package" }) }
-  if (-not $run.stopped -and -not $there.Count -and -not $Iocs) { $run.stopped = 'the first machine brought no package back, so there is nothing to go on from' }
+  if (-not $run.stopped -and -not $there.Count -and -not $Iocs -and -not $beside.Count) { $run.stopped = 'the first machine brought no package back, so there is nothing to go on from' }
   & $save
 }
 for ($round = 1; -not $run.stopped; $round++) {
@@ -480,8 +510,8 @@ for ($round = 1; -not $run.stopped; $round++) {
   & $at 'analyze' @()
   # 1. what the case shows so far
   $case = $null; $list = Join-Path $here 'indicators.txt'
-  if (@(Get-ChildItem -LiteralPath $Packages -ErrorAction SilentlyContinue | Where-Object { $_.Extension -eq '.zip' -or (Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json')) }).Count -or (Test-Path -LiteralPath (Join-Path $Packages 'manifest.json'))) {
-    Invoke-Analyzer (@('targets', '--packages', $Packages, '--out', $here) + $(if ($Iocs) { @('--iocs', $Iocs) }))
+  if ((Test-Package) -or $beside.Count) {
+    Invoke-Analyzer (@('targets') + @(Get-Evidence) + @('--out', $here) + $(if ($Iocs) { @('--iocs', $Iocs) }))
     $case = Read-Json (Join-Path $here 'targets.json')
   } elseif ($Iocs) { Copy-Item -LiteralPath $Iocs -Destination $list } else { throw "there is no package in $Packages, and no -Iocs to start from" }
   $have = @($case.collected | Where-Object { $_ })
@@ -653,7 +683,7 @@ if ($run.still_named.Count) { Write-Host "  named by the evidence and without a 
 if ($run.out_of_scope.Count) { Write-Host "  of these, not contacted: $(@($run.out_of_scope | ForEach-Object { "$($_.host) ($($_.reason))" }) -join '; ')" }
 foreach ($x in $run.trouble) { Write-Host "  note: $x" }
 if ($case -or $added) {
-  try { Invoke-Sweep (Join-Path $OutputPath 'sweep.html'); Invoke-Analyzer @('case', '--packages', $Packages, '--out', (Join-Path $OutputPath 'campaign.html')); Invoke-Analyzer @('complete', '--packages', $Packages, '--run', (Join-Path $OutputPath 'sweep-run.json'), '--out', (Join-Path $OutputPath 'complete.json')) } catch { Write-Warning "$($_.Exception.Message)" }
+  try { Invoke-Sweep (Join-Path $OutputPath 'sweep.html'); Invoke-Analyzer (@('case') + @(Get-Evidence) + @('--out', (Join-Path $OutputPath 'campaign.html'))); Invoke-Analyzer (@('complete') + @(Get-Evidence) + @('--run', (Join-Path $OutputPath 'sweep-run.json'), '--out', (Join-Path $OutputPath 'complete.json'))) } catch { Write-Warning "$($_.Exception.Message)" }
 }
 Write-Host "the run, with every list and reason: $(Join-Path $OutputPath 'sweep-run.json')"
 if ($run.stopped -like 'an error:*') { exit 1 }

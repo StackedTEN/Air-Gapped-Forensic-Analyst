@@ -165,9 +165,9 @@ def _sources(folder: Path, needed: bool = True) -> dict:
     import json
     p = folder / _SOURCES
     if not p.exists():
-        raise ValueError(f"name the case's collections first: afa engage use {folder} --packages <folder>")
+        raise ValueError(f"name the case's collections first: afa engage use {folder} --packages <folder>, or --linux and --esxi for servers alone")
     s = json.loads(p.read_text(encoding="utf-8-sig"))
-    if not isinstance(s, dict) or needed and not s.get("packages"):
+    if not isinstance(s, dict) or needed and not any(s.get(k) for k in ("packages", "linux", "esxi")):
         raise ValueError(f"{p} is not a list of sources")
     return s
 
@@ -185,6 +185,8 @@ def _register(folder: Path):
     from .casebook import register_of
     s = _safely(eng.scope, folder)
     case = _case(folder)
+    if not case.campaign["case_id"]:            # servers alone name no case
+        case.campaign["case_id"] = s["case_id"]
     if case.campaign["case_id"] != s["case_id"]:
         typer.secho(f"  ! the collections were made for case {case.campaign['case_id']}, and this engagement is {s['case_id']}", fg=typer.colors.YELLOW)
     reg = _safely(register_of, case, folder)
@@ -194,7 +196,7 @@ def _register(folder: Path):
 
 
 @app.command()
-def use(folder: Path = _FOLDER, packages: str = typer.Option(..., "--packages", help="the case's collections: a folder of packages, or a glob"),
+def use(folder: Path = _FOLDER, packages: str = typer.Option("", "--packages", help="the case's collections: a folder of packages, or a glob. Not needed for Linux and ESXi hosts alone"),
         velociraptor: Path = typer.Option(None, "--velociraptor"), vpn: list[Path] = typer.Option(None, "--vpn"), vpn_zone: str = typer.Option("", "--vpn-zone"), vpn_year: str = typer.Option("", "--vpn-year"),
         esxi: list[Path] = typer.Option(None, "--esxi"), linux: list[Path] = typer.Option(None, "--linux"), linux_zone: str = typer.Option("", "--linux-zone"), linux_year: str = typer.Option("", "--linux-year"),
         vcenter: list[Path] = typer.Option(None, "--vcenter")):
@@ -202,7 +204,7 @@ def use(folder: Path = _FOLDER, packages: str = typer.Option(..., "--packages", 
     import json
     _safely(eng.scope, folder)
     full = lambda xs: [str(x.resolve()) for x in xs or []]
-    s = {"packages": str(Path(packages).resolve()), "velociraptor": str(velociraptor.resolve()) if velociraptor else "", "vpn": full(vpn), "vpn_zone": vpn_zone, "vpn_year": vpn_year, "esxi": full(esxi),
+    s = {"packages": str(Path(packages).resolve()) if packages else "", "velociraptor": str(velociraptor.resolve()) if velociraptor else "", "vpn": full(vpn), "vpn_zone": vpn_zone, "vpn_year": vpn_year, "esxi": full(esxi),
          "linux": full(linux), "linux_zone": linux_zone, "linux_year": linux_year, "vcenter": full(vcenter)}
     if (folder / _SOURCES).exists():            # what only the console can add stays
         s.update({k: v for k, v in _safely(_sources, folder, False).items() if k in ("volatility", "checks") and v})

@@ -24,6 +24,8 @@ from .intel import classify as _classify_ioc
 from .intel import parse_intel
 from .joined import _fold_rows, package_of
 from .rootcause import build_reconstruction, phase_when
+from .servers import Records
+from .servers import indicators as server_indicators
 
 # the artifact lists on Evidence that an indicator search covers
 ARTIFACTS = ("events", "processes", "network", "registry", "services", "drivers", "programs",
@@ -383,7 +385,7 @@ def _rows_of(art: str, ev) -> list[dict]:
 
 
 def _case_items(case: Case) -> list[tuple]:
-    return [(host, ev, case.package_of(host, {})) for host, ev in case.evidence.items()]
+    return [(host, ev, case.package_of(host, {})) for host, ev in case.evidence.items()] + [(host, r, r.package) for host, r in case.servers.items()]
 
 
 def _scan_one(items: list[tuple], value: str) -> list[dict]:
@@ -391,6 +393,9 @@ def _scan_one(items: list[tuple], value: str) -> list[dict]:
     match = _matcher(value)
     hits: list[dict] = []
     for host, ev, package in items:
+        if isinstance(ev, Records):                 # a Linux or ESXi host
+            hits += ev.find(host, value, match)
+            continue
         for art in ARTIFACTS:
             for row in rows_of(art, ev):
                 if isinstance(row, dict) and match(_row_text(row)):
@@ -421,7 +426,7 @@ def case_find_indicator(case: Case, value: str) -> dict:
     hits = _scan_one(_case_items(case), value)
     hosts = _by_host(hits)
     return {"indicator": value, "count": len(hits), "host_count": len(hosts),
-            "hosts_searched": sorted(case.evidence), "by_host": hosts, "items": hits[:60]}
+            "hosts_searched": sorted([*case.evidence, *case.servers]), "by_host": hosts, "items": hits[:60]}
 
 
 def _resolve_iocs(iocs=None, intel_path=None) -> list[dict]:
@@ -528,6 +533,8 @@ def gather_case_indicators(case: Case, pivot: bool = False) -> list[dict]:
                 continue
             where = ", ".join(sorted({m["host"] for m in item.get("hosts", [])}))
             add(item.get("value", ""), typ, f"shared across {where}: {lbl}")
+    for x in server_indicators(case.campaign or {}):
+        add(x["value"], x["type"], x["origin"])
     return [bag[k] for k in order]
 
 
@@ -644,9 +651,9 @@ def case_timeline(case: Case, host: str | None = None, contains: str | None = No
     """The unified cross-host timeline, optionally narrowed to a host, a keyword or a time window."""
     rows = case.campaign["timeline"]
     if host:
-        h = case.resolve_host(host)
+        h = case.resolve_host(host) or case.resolve_server(host)
         if not h:
-            return {"error": f"unknown host: {host}", "hosts": sorted(case.evidence)}
+            return {"error": f"unknown host: {host}", "hosts": sorted([*case.evidence, *case.servers])}
         rows = [r for r in rows if r["host"] == h]
         host = h
     if contains:

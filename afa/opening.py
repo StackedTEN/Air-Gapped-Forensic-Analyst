@@ -22,6 +22,7 @@ ROWS = 1500                 # names shown of one folder; what is over is counted
 PEEK = 300                  # .zip files, and folders, looked into in one folder
 MANIFEST_MOST = 20_000_000
 SAMPLES = Path(__file__).resolve().parent.parent / "examples" / "sample-case"
+BASES = ("packages", "linux", "esxi")       # any of these makes a case; the rest goes beside one
 KEYS = ("packages", "velociraptor", "vpn", "vpn_zone", "vpn_year", "esxi", "linux", "linux_zone", "linux_year", "vcenter")
 
 
@@ -60,6 +61,26 @@ def _zip_is_package(path: Path) -> bool:
     return False
 
 
+def _server(path: Path) -> str:
+    """Which kind of server a file of AFA's own collectors is from, or ''."""
+    from .esxilive import is_stream as esxi
+    from .linuxlive import is_stream as linux
+    if path.suffix.lower() != ".afa" or path.stem.endswith("-not-finished"):
+        return ""
+    return "linux" if linux(path) else "esxi" if esxi(path) else ""
+
+
+def found_in(folder: Path) -> dict:
+    """What can be opened out of a folder: its packages, and the Linux and ESXi hosts beside them."""
+    out: dict = {}
+    for p in sorted(folder.iterdir()):
+        if p.is_file() and (kind := _server(p)):
+            out.setdefault(kind, []).append(str(p))
+    if any(_is_package(p) if p.is_dir() else p.suffix.lower() == ".zip" and _zip_is_package(p) for p in folder.iterdir()):
+        out["packages"] = str(folder)
+    return out
+
+
 def _is_engagement(folder: Path) -> bool:
     try:
         return (folder / "scope.json").is_file()
@@ -68,13 +89,13 @@ def _is_engagement(folder: Path) -> bool:
 
 
 def _holds_packages(folder: Path) -> bool:
-    """A quick look for a folder in a list: is a package among its first names? Opening the folder looks at all of them."""
+    """A quick look for a folder in a list: is a package or a server's file among its first names? Opening the folder looks at all of them."""
     try:
         with os.scandir(folder) as it:
             for n, e in enumerate(it):
                 if n >= 60:
                     return False
-                if e.is_dir() and (Path(e.path) / "manifest.json").is_file() and _is_package(Path(e.path)) or e.name.lower().endswith(".zip") and n < 20 and _zip_is_package(Path(e.path)):
+                if e.is_dir() and (Path(e.path) / "manifest.json").is_file() and _is_package(Path(e.path)) or e.name.lower().endswith(".zip") and n < 20 and _zip_is_package(Path(e.path)) or _server(Path(e.path)):
                     return True
     except OSError:
         pass
@@ -148,14 +169,17 @@ def look(path, files: bool = False) -> dict:
             zips += 1
             unread += zips > PEEK
             plain.append({"name": e.name, "path": str(full), "is": "package" if zips <= PEEK and _zip_is_package(full) else ""})
+        elif e.name.lower().endswith(".afa") and (kind := _server(full)):
+            plain.append({"name": e.name, "path": str(full), "is": kind})
         elif files:
             plain.append({"name": e.name, "path": str(full), "is": ""})
     rows = [{"name": n, "path": str(f), "is": "engagement" if _is_engagement(f) else "package" if _is_package(f) else "case" if i < PEEK and _holds_packages(f) else ""} for i, (n, f) in enumerate(folders[:ROWS])]
     if not files:
         plain = [f for f in plain if f["is"]]
     packages = sum(r["is"] == "package" for r in rows) + sum(f["is"] == "package" and not (Path(f["path"]).with_suffix("") / "manifest.json").exists() for f in plain)
-    kind = "engagement" if _is_engagement(p) else "package" if _is_package(p) else "case" if packages else ""
-    return {"path": str(p), "name": p.name or str(p), "parent": str(p.parent) if p.parent != p else "", "is": kind, "packages": packages, "folders": rows, "files": plain[:ROWS],
+    servers = sum(f["is"] in ("linux", "esxi") for f in plain)
+    kind = "engagement" if _is_engagement(p) else "package" if _is_package(p) else "case" if packages or servers else ""
+    return {"servers": servers, "path": str(p), "name": p.name or str(p), "parent": str(p.parent) if p.parent != p else "", "is": kind, "packages": packages, "folders": rows, "files": plain[:ROWS],
             "more": max(len(folders) - ROWS, 0) + max(len(plain) - ROWS, 0), "hidden": hidden, "not_looked_into": unread}
 
 
@@ -198,17 +222,17 @@ def read_case(spec: dict, say=lambda text: None) -> dict:
     for host, paths in (spec.get("volatility") or {}).items():
         from .memory import load
         memory[host] = load([Path(p) for p in paths])
-    case = open_case(spec["packages"], velociraptor=velociraptor, memory=memory, **got)
+    case = open_case(spec.get("packages") or [], velociraptor=velociraptor, memory=memory, **got)
     if lost := [h for h in memory if not case.resolve_host(h)]:
         raise ValueError(f"There is Volatility output for {', '.join(lost)}, and no package of that host.")
-    if not case.campaign["hosts"]:
+    if not case.campaign["hosts"] and (spec.get("packages") or not case.servers):
         why = [f"{Path(r['package']).name}: {r['reason']}" for r in case.campaign["rejected"]]
         raise ValueError("No package here can be used. " + ("; ".join(why[:5]) + (f"; and {len(why) - 5} more" if len(why) > 5 else "") if why else "None was found."))
     checks = spec.get("checks") or []
     if checks:
         from .hostcheck import load as light
         checks = [{"folder": c, **light(c)} for c in ([checks] if isinstance(checks, str) else checks)]
-    return {**got, "packages": spec["packages"], "velociraptor": velociraptor, "checks": checks, "case": case, "spec": spec}
+    return {**got, "packages": spec.get("packages") or [], "velociraptor": velociraptor, "checks": checks, "case": case, "spec": spec}
 
 
 def open_path(path, say=lambda text: None) -> dict:
@@ -221,18 +245,21 @@ def open_path(path, say=lambda text: None) -> dict:
         got = {"kind": "engagement", "engagement": p, "case_id": s["case_id"]}
         try:
             got["spec"] = sources_of(p)
-            if got["spec"].get("packages"):
+            if any(got["spec"].get(k) for k in BASES):
                 got.update(read_case(got["spec"], say))
         except (OSError, ValueError) as exc:        # the evidence may lie on a drive that is not connected: the engagement still opens
             got["problem"] = f"The case behind this engagement could not be read: {exc}"
         return got
+    spec = {"packages": str(p)}
     if p.is_dir() and _is_package(p) or p.is_file() and p.suffix.lower() == ".zip" and _zip_is_package(p):
         kind = "package"
+    elif p.is_file() and (server := _server(p)):
+        kind, spec = "case", {server: [str(p)]}
     elif p.is_dir() and look(p)["is"] == "case":
-        kind = "case"
+        kind, spec = "case", found_in(p)
     else:
         raise ValueError(f"{p} is no package, no case and no engagement")
-    got = read_case({"packages": str(p)}, say)
+    got = read_case(spec, say)
     return {**got, "kind": kind, "case_id": got["case"].campaign["case_id"]}
 
 

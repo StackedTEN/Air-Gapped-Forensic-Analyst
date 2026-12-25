@@ -18,7 +18,7 @@ import ipaddress
 import re
 
 from . import coverage as _coverage
-from . import timeutil
+from . import servers, timeutil
 from .nameservers import _problems, asked_for, holder
 from .lateral import ADMIN_PORTS, RDP_CLIENT_LOG, is_local_address, norm_ip, split_endpoint
 
@@ -198,6 +198,12 @@ def find_targets(case, names=()) -> dict:
         for a in v["ips"]:
             if _address(a):
                 addresses.setdefault(_address(a), v["host"])
+    beyond = [h for _, h in servers.every(campaign)]              # the Linux and ESXi hosts that are in the case too
+    theirs = {_short(n) for h in beyond for n in (h["host"], *h["names"])}
+    for h in beyond:
+        for a in h.get("addresses") or []:
+            if _address(a):
+                addresses.setdefault(_address(a), h["as"])
     near = {_net(a) for a in addresses}
     c2 = {_address(a) for v in campaign["hosts"] for a in v["c2"]}
     path = [e for e in campaign["directed_edges"] if e.get("on_attack_path")]
@@ -209,6 +215,12 @@ def find_targets(case, names=()) -> dict:
                 since[h] = ts
 
     found = [(h, m) for h, ev in evidence.items() for m in _mentions(ev, accounts)]
+    for h in beyond:
+        for x in h.get("onward") or []:
+            since[h["as"]] = ""                             # something telling was done there, and it says when only sometimes
+            a = _address(x["host"])
+            found.append((h["as"], {"to": not x["came"], "name": "" if a else _name(x["host"]), "address": a, "raw": "", "ts": x["ts"], "account": x["user"], "says": False, "via": "", "use": False, "acct": False, "given": "",
+                                    "what": x["what"], "ref": f"{h['as']} {x['source']}"}))
     asked, many = {}, []
     for r in asked_for(evidence, _names(case, names)):
         asked.setdefault(r["wanted"], []).append(r)
@@ -311,6 +323,8 @@ def find_targets(case, names=()) -> dict:
         t["records"].append({**record, "tier": tier})
     items = []
     for t in targets.values():
+        if not t["is_address"] and _short(t["target"]) in theirs:           # it is here already, as a Linux or ESXi host
+            continue
         rows = sorted(t["records"], key=lambda r: (r["tier"], not r["ts"], timeutil.key(r["ts"]), r["host"], r["evidence"]))
         dated = [r["ts"] for r in rows if timeutil.parse(r["ts"])]
         items.append({"target": t["target"], "is_address": t["is_address"], "addresses": sorted(t["addresses"]), "tier": t["tier"], "why": WHY[t["tier"]], "count": len(rows), "first": min(dated, key=timeutil.key, default=""),

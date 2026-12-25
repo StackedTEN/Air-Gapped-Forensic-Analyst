@@ -444,10 +444,10 @@ const CAMP_NAV=[
   ["Other systems",[["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux hosts"],["c_vcenter","vCenter Server"]]],
   ["Evidence",[["c_coverage","Collection coverage"],["c_clocks","Host clocks"],["c_custody","Chain of custody"]]]
 ];
-const AUTO_NAV=["Automatic",[["s_inv","Investigate"],["s_wide","Hunt the enterprise"],["s_coll","Collect machines"]]];
+const AUTO_NAV=["Automatic",[["s_inv","Investigate"],["s_wide","Hunt the enterprise"],["s_coll","Collect machines"],["s_srv","Linux and ESXi servers"]]];
 const ENGAGE_NAV=["Engagement",[["e_home","Where it stands"],["e_scope","Questions"],["e_plan","First plan"],["e_requests","Requests"],["e_pages","Pages for the customer"],["e_usb","Collect with a USB drive"],["s_add","Add evidence"],["s_results","Reports and files"]]], CONSOLE_NAV=["Console",[["s_runs","What runs"],["s_start","Open another case"]]], HOST_NAV=["Console",[["s_results","Reports and files"],["s_runs","What runs"],["s_start","Open another case"]]];
 // which pages there are, by what is open
-const canShow=id=>!!RENDER[id]&&(id==="s_start"||id==="s_runs"||id==="s_inv"||id==="s_wide"||id==="s_coll"||id==="s_add"&&MODE!=="start"&&MODE!=="host"||id==="s_results"&&MODE!=="start"||!id.startsWith("s_")&&((id.startsWith("e_")?ENGAGED:id.startsWith("c_")?MODE==="case":MODE==="host"||!!HOSTVIEW)));
+const canShow=id=>!!RENDER[id]&&(id==="s_start"||id==="s_runs"||id==="s_inv"||id==="s_wide"||id==="s_coll"||id==="s_srv"||id==="s_add"&&MODE!=="start"&&MODE!=="host"||id==="s_results"&&MODE!=="start"||!id.startsWith("s_")&&((id.startsWith("e_")?ENGAGED:id.startsWith("c_")?MODE==="case":MODE==="host"||!!HOSTVIEW)));
 const firstPage=()=>MODE==="start"?"s_start":MODE==="engagement"?"e_home":MODE==="case"?"c_overview":"overview";
 const TABLE_VIEWS=["processes","network","persistence","events","logons","accounts","programs","execution","amcache","srum","prefetch",
   "shimcache","filesystem","browser","wmi","services_inst","tasks_inst","creds","journal"];
@@ -513,6 +513,22 @@ function attackOrder(){
   return order.map(n=>CAMP.hosts.find(h=>h.host===n)).filter(Boolean);
 }
 function campaignHome(view){ HOSTVIEW=""; CASE=null; renderCampaignMeta(); renderCampaignNav(); show(view||"c_overview"); }
+// the Linux and ESXi hosts of the case: what stands out on each, and what of the case is on it too
+const serverCards=c=>(c.servers||[]).map(s=>`<div class="hcard"><div class="hc-top"><span class="hc-name">${esc(s.host)}</span><span class="htag ${s.findings?"compromised":s.reached?"reached":""}">${s.findings?plural(s.findings,"finding"):s.reached?"part of it":s.leads?plural(s.leads,"lead"):"nothing stood out"}</span></div>
+    <div class="hc-ip">${esc(s.system)}</div><div class="hc-how">${s.first?esc(s.first):"No act that AFA looks for is in what was read. That is no proof that nothing happened."}</div>
+    ${s.indicators.length?`<div class="hc-rc">Also on it: ${s.indicators.slice(0,4).map(i=>`<b>${esc(i.value)}</b>`).join(", ")}${s.indicators.length>4?` and ${s.indicators.length-4} more`:""}</div>`:""}
+    <button class="hc-open" data-host="${esc(s.host)}" onclick="openServer(this.dataset.host,'${s.page}')">Open ${esc(s.host)} \u2192</button></div>`).join("");
+function serverOverview(c){
+  const v=c.servers||[], sum=k=>v.reduce((a,s)=>a+s[k],0);
+  return `<header class="vhead"><h1>Case overview</h1><p>${plural(v.length,"server")}, and no Windows host</p></header>
+    ${tileRow([["Servers",String(v.length),[...new Set(v.map(s=>s.system))].join(" and ")],["Findings",String(sum("findings")),"acts that add up"],["Leads",String(sum("leads")),"places to look, not verdicts"],["On the timeline",String(c.timeline.length),"dated records"]])}
+    <div class="callout lead"><span class="lab">What this case can say</span><p>${esc(c.root_cause)}</p>
+      <div class="acts"><button class="btn" onclick="show('c_timeline')">Read the timeline</button><button class="btn quiet" onclick="show('c_targets')">See where it leads</button><button class="btn quiet" onclick="show('s_inv')">Look for it on the Windows machines</button></div></div>
+    ${(c.notes||[]).length?`<h2 class="sec">What to know</h2><ul class="list">${c.notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:""}
+    <h2 class="sec">Servers</h2><div class="hgrid">${serverCards(c)}</div>`;
+}
+// a server has no pages of its own: its part of the page of all of them
+function openServer(name,page){ show(page); const at=[...document.querySelectorAll("#main h2[data-server]")].find(x=>x.dataset.server===name); if(at){ at.tabIndex=-1; at.focus({preventScroll:true}); at.scrollIntoView(); } }
 const hostPage=v=>NAV_GROUPS.some(g=>g[1].some(x=>x[0]===v));
 async function openHost(name, view){
   let payload;
@@ -530,16 +546,16 @@ function hostTag(h){
 }
 function renderCampaignMeta(){
   const c=CAMP, ok=c.custody.every(x=>x.ok)&&!c.rejected.length;
-  const rows=[["Case",c.case_id],["Hosts",c.host_count],["Entry",(c.hosts.some(h=>h.compromised)&&c.entry_host)||"—"],["Confidence",c.confidence]];
+  const rows=[["Case",c.case_id],["Hosts",c.host_count+(c.servers||[]).length],...(c.hosts.length?[["Entry",(c.hosts.some(h=>h.compromised)&&c.entry_host)||"—"],["Confidence",c.confidence]]:[])];        // a beginning and its confidence come from Windows records
   let html=rows.map(([k,v])=>`<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("");
-  html+=`<div class="custody ${ok?"ok":"bad"}">${ok?"✓ Every package verified":"✗ "+c.rejected.length+" package(s) rejected"}</div>`;
+  if(c.custody.length||c.rejected.length) html+=`<div class="custody ${ok?"ok":"bad"}">${ok?"✓ Every package verified":"✗ "+c.rejected.length+" package(s) rejected"}</div>`;
   if((c.clock||{}).corrected&&c.clock.corrected.length){
     html+=`<div class="custody warn">⏱ Clock corrected: ${esc(c.clock.corrected.join(", "))}</div>`;
   }
   $("#meta").innerHTML=html;
 }
 function renderCampaignNav(){
-  const hosts=attackOrder().map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("");
+  const hosts=attackOrder().map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("")+(CAMP.servers||[]).map(s=>`<button data-host="${esc(s.host)}" onclick="openServer(this.dataset.host,'${s.page}')">${esc(s.host)}<span class="htag">${esc(s.system)}</span></button>`).join("");
   $("#nav").innerHTML=navHtml([AUTO_NAV,ENGAGED?ENGAGE_NAV:["Engagement",[["s_add","Add evidence"],["s_results","Reports and files"]]]])+CAMP_NAV.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
     (items?items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join(""):hosts)+`</div>`).join("")+navHtml([CONSOLE_NAV]);
 }
@@ -670,7 +686,7 @@ function huntHtml(s){
   return `${huntSteps(!any)}${any?`<div class="callout"><span class="lab">${s.items.length} lead(s) to check</span><p>A lead is a place to look, not a verdict. Nothing here changes a conclusion.</p></div>`
       :`<div class="callout"><span class="lab">${thin?"There is not enough here to compare":"Nothing stands out"}</span><p>${esc(s.quiet||`${HOSTVIEW||MODE!=="case"?"This machine recorded too little":"These machines recorded too little, or are too few,"} to say what is unusual. That is not a clean result.`)}</p>
         ${more?`<div class="acts">${HOSTVIEW?`<button class="btn" onclick="campaignHome('c_hunt')">Compare it with the other machines</button><button class="btn quiet" onclick="show('memory')">Collect it again with more history</button>`
-          :`<button class="btn" onclick="show('c_targets')">See which machines to collect next</button><button class="btn quiet" onclick="openHost(CAMP.entry_host||CAMP.hosts[0].host,'memory')">Collect again with more history</button>`}</div>`:""}</div>`}
+          :`<button class="btn" onclick="show('c_targets')">See which machines to collect next</button>${CAMP.hosts.length?`<button class="btn quiet" onclick="openHost(CAMP.entry_host||CAMP.hosts[0].host,'memory')">Collect again with more history</button>`:""}`}</div>`:""}</div>`}
     ${testsHtml(s)}
     ${s.items.length?`<h2 class="sec">The leads, the most telling first</h2>`:""}${s.items.map(item).join("")}
     ${s.notes.length?`<h2 class="sec">What could not be judged, and why</h2><ul class="list">${s.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
@@ -861,8 +877,8 @@ function picker(el,want,onPick){
   const draw=d=>{
     const mark={engagement:"Engagement",package:"Package",case:"Case"};
     const rows=d.folders.map(f=>`<button class="pick" data-go="${esc(f.path)}"><span>${esc(f.name)}</span>${f.is?`<span class="tag ok">${mark[f.is]}</span>`:`<span aria-hidden="true">\u203a</span>`}</button>`)
-      .concat(d.files.map(f=>`<button class="pick" data-file="${esc(f.path)}" aria-pressed="${chosen.has(f.path)}"><span>${esc(f.name)}</span><span class="tag ${chosen.has(f.path)?"susp":"ok"}">${chosen.has(f.path)?"Chosen":f.is?"Package":"File"}</span></button>`));
-    const what={case:`This folder holds ${d.packages===1?"one package":d.packages+" packages"}.`,package:"This folder is a collection package of one host.",engagement:"This folder is an engagement."}[d.is];
+      .concat(d.files.map(f=>`<button class="pick" data-file="${esc(f.path)}" aria-pressed="${chosen.has(f.path)}"><span>${esc(f.name)}</span><span class="tag ${chosen.has(f.path)?"susp":"ok"}">${chosen.has(f.path)?"Chosen":{package:"Package",linux:"Linux server",esxi:"ESXi host"}[f.is]||"File"}</span></button>`));
+    const what={case:`This folder holds ${[d.packages?plural(d.packages,"package"):"",d.servers?plural(d.servers,"server"):""].filter(Boolean).join(" and ")}.`,package:"This folder is a collection package of one host.",engagement:"This folder is an engagement."}[d.is];
     const foot=want==="open"?(d.is?`<span>${what}</span><button class="btn" data-take="1">Open this ${esc(d.is)}</button>`:`<span>Nothing here can be opened as it is. Go to the folder of a case, a package or an engagement.</span>`)
       :want==="folder"?`<span>${esc(d.path)}</span><button class="btn quiet" data-take="1">Use this folder</button>`
       :`<span>${chosen.size?`${chosen.size} file(s) chosen`:d.is?what:"Choose files, or take the whole folder."}</span><button class="btn quiet" data-take="1">${chosen.size?"Take these files":"Take this folder"}</button>`;
@@ -896,7 +912,7 @@ async function wireStart(){
       <button class="linkbtn" id="forget">Clear this list</button></section>`:""}
     <div id="start-say" aria-live="polite"></div>
     <section class="panel"><h2>Let AFA do it</h2><p>Name one machine and where AFA may go. It collects, analyzes, follows what it finds from machine to machine, and writes the report. Or let it hunt over every machine without a starting point.</p>
-      <div class="acts"><button class="btn" onclick="show('s_inv')">Investigate from one machine</button><button class="btn quiet" onclick="show('s_wide')">Hunt the enterprise</button></div></section>
+      <div class="acts"><button class="btn" onclick="show('s_inv')">Investigate from one machine</button><button class="btn quiet" onclick="show('s_wide')">Hunt the enterprise</button><button class="btn quiet" onclick="show('s_srv')">Collect Linux and ESXi servers</button></div></section>
     <section class="panel"><h2>Open what is on this computer</h2><p>Go to the folder with the packages, to one package, or to an engagement. The console lists names, and looks into a folder or .zip only to tell whether it is a package. It reads the evidence when you open it.</p>
       ${placesHtml(c.places)}<div id="start-pick"></div><div style="height:12px"></div>${typed("start-path","the whole path of a folder or a .zip")}
       ${c.sample?`<div class="acts"><button class="btn quiet" data-open="${esc(c.sample)}">Look at the sample case</button><span class="subnote" style="margin:0">Three made-up hosts, to see what AFA shows.</span></div>`:""}</section>
@@ -1150,11 +1166,36 @@ let RUNSTIMER=null;
 let AUTO=null, AUTOTIMER=null;            // the run that goes on now, or the last one that ended while this page was open
 const autoTitle=k=>k==="hunt"?"Hunt the enterprise":"Investigate";
 // three kinds of a run: its page, and how it is spoken of
-const AUTOPAGE={investigate:"s_inv",hunt:"s_wide",collect:"s_coll"}, AUTOKIND={s_inv:"investigate",s_wide:"hunt",s_coll:"collect"};
-const AUTOWORD={investigate:["The investigation","Investigating","An investigation"],hunt:["The hunt","Hunting","A hunt"],collect:["The collection","Collecting","A collection"]};
-const AGAINWORD={investigate:"Start another investigation",hunt:"Start another hunt",collect:"Collect more machines"};
+const AUTOPAGE={investigate:"s_inv",hunt:"s_wide",collect:"s_coll",servers:"s_srv"}, AUTOKIND={s_inv:"investigate",s_wide:"hunt",s_coll:"collect",s_srv:"servers"};
+const AUTOWORD={investigate:["The investigation","Investigating","An investigation"],hunt:["The hunt","Hunting","A hunt"],collect:["The collection","Collecting","A collection"],servers:["The collection of servers","Collecting servers","A collection of servers"]};
+const AGAINWORD={investigate:"Start another investigation",hunt:"Start another hunt",collect:"Collect more machines",servers:"Collect more servers"};
 let ENGCASE="", CHOSEN="";              // names on their way from Hosts to collect
+const tickline=(id,on,t,d)=>`<label class="tickline"><input type="checkbox" id="${id}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
+const neverHtml=e=>e?`<div class="field">What must never be touched<small>${Array.isArray(e.exclude)?(e.exclude.length?esc(e.exclude.join(", ")):"Nothing is left out."):"Not answered yet. Nothing starts before that."} This is the engagement's answer. <button class="linkbtn" onclick="show('e_scope')">Change it on the page Questions</button></small></div>`
+  :`<label class="field">What must never be touched<small>Medical devices, a plant's control system. Names may hold *. This always wins over the scope.</small><textarea id="au-exclude" placeholder="hmi-*&#10;10.9.0.0/16" spellcheck="false"></textarea></label>${tickline("au-none",false,"Nothing is left out","Tick this only when somebody decided it.")}`;
+const whoHtml=(s,e)=>`<label class="field">Your name<small>It stands in the packages, in the evidence register and in the report.</small><input id="au-by" maxlength="100" value="${esc(s.person||"")}" autocomplete="name"></label>
+  ${e?"":`<label class="field">Case number<small>Letters, digits, dot, dash and underscore. Empty: AFA makes one from the time.</small><input id="au-case" maxlength="64" placeholder="IR-2026-014" spellcheck="false"></label>`}`;
+// the fields for servers that are reached over SSH: on their own page, and folded into Investigate
+const serverFields=()=>`<label class="field">Linux servers<small>One on a line, with the account before it: admin@web-01. Another port: admin@web-01:2222.</small><textarea id="au-linux" placeholder="admin@web-01&#10;admin@10.0.4.21" spellcheck="false"></textarea></label>
+  <label class="field">Account for Linux servers without one<small>Empty: ssh takes its own setting.</small><input id="au-lacc" maxlength="64" placeholder="admin" spellcheck="false" autocomplete="off"></label>
+  ${tickline("au-sudo",true,"Read them as root, through sudo","sudo asks for its password in the window of the run. Without root, much of a server cannot be read, and AFA says what.")}
+  <label class="field">ESXi hosts<small>One on a line. The account is root if you give none. SSH has to be switched on there already: AFA never switches it on.</small><textarea id="au-esxi" placeholder="esx-01&#10;root@10.0.4.5" spellcheck="false" style="min-height:64px"></textarea></label>
+  <label class="field">Private key file on this computer<small>Empty: ssh uses the keys it knows, or asks for the password in the window.</small><input id="au-key" placeholder="C:\\Users\\me\\.ssh\\id_ed25519" spellcheck="false" autocomplete="off"></label>
+  <label class="field">Days of logs from Linux servers<small>Running programs, connections, accounts and start entries are always read. Of ESXi, all its logs are.</small><input type="number" id="au-sdays" min="1" max="3650" value="30"></label>
+  ${tickline("au-onward",false,"Go on by itself to the Linux servers they lead to","Where an account did something that stands out, AFA looks where it went by SSH and which machine it came from, and collects those too, until nothing new comes.")}
+  <div class="under" data-tick="au-onward" hidden><label class="field">Where it may go on<small>Names, addresses and networks. Names may hold *. Nothing outside is contacted.</small><textarea id="au-sscope" placeholder="10.0.4.0/24&#10;app-*" spellcheck="false" style="min-height:64px"></textarea></label></div>`;
+function serverForm(s){
+  const e=s.engagement, why=s.why_not_servers;
+  return `<form id="au-form" autocomplete="off" onsubmit="return false">
+    <section class="panel"><h2>1. Which servers</h2>${serverFields()}</section>
+    <section class="panel"><h2>2. What must never be touched</h2><p>Each server is held against it by its name and by its address, right before AFA contacts it.</p>${neverHtml(e)}</section>
+    <section class="panel"><h2>3. Your name and the case</h2>${whoHtml(s,e)}</section>
+    <div class="clocknote">Tell the customer's SOC first: a security product may report it. AFA only reads. It writes no file on a server, changes no setting and installs nothing. Its own login and sudo record stay in the server's logs. The first time, ssh shows the server's key and asks whether you know it: compare it with what the customer tells you.</div>
+    ${why?`<div class="dnone">${esc(why)}</div>`:""}
+    <button class="btn" id="au-go"${why?" disabled":""}>Collect them</button><div id="au-say" aria-live="polite" style="margin-top:14px"></div></form>`;
+}
 function autoForm(kind,s){
+  if(kind==="servers") return serverForm(s);
   const hunt=kind==="hunt", only=kind==="collect";
   const e=s.engagement, c=s.case, num=(k,label,hint)=>`<label class="field">${label}<small>${hint}</small><input type="number" data-n="${k}" min="${s.numbers[k][0]}" max="${s.numbers[k][1]}" value="${s.numbers[k][2]}"></label>`;
   const tick=(id,on,t,d)=>`<label class="tickline"><input type="checkbox" id="${id}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
@@ -1171,16 +1212,17 @@ function autoForm(kind,s){
       <div class="under" data-for="host"><label class="field"><input id="au-host" placeholder="web-01.corp.example" spellcheck="false" aria-label="The first machine"></label></div>
       ${way("here",false,`This computer (${esc(s.computer||"")})`,"Collected here, without the network. Windows asks whether it may run as administrator.")}
       ${way("indicators",false,"Indicators only","Addresses, domains, hashes, files or accounts from a warning or another case. AFA looks for them and starts where it finds them.")}
-      <div class="under" data-for="indicators"><label class="field"><textarea id="au-iocs" placeholder="203.0.113.45&#10;C:\\Users\\Public\\u.exe" spellcheck="false" aria-label="Indicators, one on a line"></textarea></label></div></section>`}
+      <div class="under" data-for="indicators"><label class="field"><textarea id="au-iocs" placeholder="203.0.113.45&#10;C:\\Users\\Public\\u.exe" spellcheck="false" aria-label="Indicators, one on a line"></textarea></label></div>
+      ${way("servers",false,"The Linux and ESXi servers that you name below","AFA collects them first and looks for what they show on every Windows machine in scope.")}</section>`}
     <section class="panel"><h2>${hunt?"1":"2"}. Where AFA may go</h2><p>${hunt?"Every machine in here is collected once, lightly.":only?"A name of the list that is not in here is refused, and the page says so.":"AFA picks machines only from here."} Nothing outside it is ever contacted, whatever the evidence names.</p>
       <label class="field">Windows domain<small>Every computer account of the domain, read from Active Directory.</small><input id="au-domain" placeholder="corp.example" value="${esc(e?e.domain:"")}" spellcheck="false"></label>
       <label class="field">Or machines, addresses, networks and OUs<small>One on a line. A network such as 10.0.4.0/24 may hold 1,024 addresses.</small><textarea id="au-scope" placeholder="db-02&#10;10.0.4.0/24&#10;OU=Servers,DC=corp,DC=example" spellcheck="false"></textarea></label>
-      ${e?`<div class="field">What must never be touched<small>${Array.isArray(e.exclude)?(e.exclude.length?esc(e.exclude.join(", ")):"Nothing is left out."):"Not answered yet. Nothing starts before that."} This is the engagement's answer. <button class="linkbtn" onclick="show('e_scope')">Change it on the page Questions</button></small></div>`
-        :`<label class="field">What must never be touched<small>Medical devices, a plant's control system. Names may hold *. This always wins over the scope.</small><textarea id="au-exclude" placeholder="hmi-*&#10;10.9.0.0/16" spellcheck="false"></textarea></label>${tick("au-none",false,"Nothing is left out","Tick this only when somebody decided it.")}`}</section>
-    <section class="panel"><h2>${hunt?"2":"3"}. ${hunt?"What happens with the leads":"Your name and the case"}</h2>
+      ${neverHtml(e)}</section>
+    ${hunt||only?"":`<section class="panel"><h2>3. Linux and ESXi servers</h2><p>Named here, they belong to the investigation: what stands out on them is looked for on the Windows machines, and what is found there is looked for on them. ssh asks its questions in the window of the run, at the start.</p>
+      ${s.why_not_servers?`<div class="dnone">${esc(s.why_not_servers)}</div>`:`<details class="byhand" id="au-servers"><summary>Add Linux and ESXi servers</summary><div style="padding-top:10px">${serverFields()}</div></details>`}</section>`}
+    <section class="panel"><h2>${hunt?"2":only?"3":"4"}. ${hunt?"What happens with the leads":"Your name and the case"}</h2>
       ${hunt?tick("au-follow",true,"Follow the strong leads by itself","A lead with a second sign, such as a steady connection from a folder where anybody can write, starts an investigation: its machine is collected in full, and its address and program are looked for on every machine. Without the tick, the hunt ends with the list of leads."):""}
-      <label class="field">Your name<small>It stands in the packages, in the evidence register and in the report.</small><input id="au-by" maxlength="100" value="${esc(s.person||"")}" autocomplete="name"></label>
-      ${e?"":`<label class="field">Case number<small>Letters, digits, dot, dash and underscore. Empty: AFA makes one from the time.</small><input id="au-case" maxlength="64" placeholder="IR-2026-014" spellcheck="false"></label>`}
+      ${whoHtml(s,e)}
       <details class="byhand"><summary>More choices: how far back, limits, memory</summary><div style="padding-top:10px">
         ${num("days","Days back","How far back the event logs are read.")}${num("max_events","Events kept in full for each event number","Above it, repeats are counted and the reach is said.")}
         ${hunt?num("max_hunt_hosts","At most this many machines in the hunt","Those left out are named."):""}
@@ -1198,11 +1240,28 @@ function autoAsked(kind){
   const v=id=>($("#"+id)||{}).value||"", on=id=>!!($("#"+id)||{}).checked, n={};
   document.querySelectorAll("#au-form [data-n]").forEach(i=>{ n[i.dataset.n]=i.value===""?null:Number(i.value); });
   return {kind,list_is_scope:on("au-listscope"),first:(document.querySelector("[name=au-first]:checked")||{}).value||"",host:v("au-host"),indicators:v("au-iocs"),domain:v("au-domain"),scope:v("au-scope"),exclude:v("au-exclude"),nothing_excluded:on("au-none"),follow:on("au-follow"),
-    by:v("au-by"),case_id:v("au-case"),memory:v("au-memory")||"map",targets_only:on("au-named"),ask_each_round:on("au-ask"),ask_account:on("au-account"),...n};
+    by:v("au-by"),case_id:v("au-case"),memory:v("au-memory")||"map",targets_only:on("au-named"),ask_each_round:on("au-ask"),ask_account:on("au-account"),
+    linux:v("au-linux"),linux_account:v("au-lacc"),esxi:v("au-esxi"),identity:v("au-key"),sudo:on("au-sudo"),server_days:v("au-sdays")===""?30:Number(v("au-sdays")),onward:on("au-onward"),server_scope:v("au-sscope"),...n};
 }
 const listed=(l,most)=>`${esc(l.slice(0,most).join(", "))}${l.length>most?` and ${l.length-most} more`:""}`;
 // what a run did so far, and what came of it
+const SRVWORD={done:["ok","collected"],part:["susp","not whole"],failed:["ext","not collected"],left:["susp","not contacted"],running:["susp","collecting now"],waiting:["","waiting"]};
+const serverRows=v=>`<table class="au-rounds" data-servers="1"><thead><tr><th>Server</th><th>How it went</th><th>Why it is here</th></tr></thead><tbody>${v.rows.map(x=>`<tr><td><b>${esc(x.host)}</b><div class="why">${x.system==="esxi"?"ESXi":"Linux"}${x.account?`, as ${esc(x.account)}`:""}</div></td><td><span class="tag ${SRVWORD[x.state][0]}">${SRVWORD[x.state][1]}</span>${x.why?`<div class="why">${esc(x.why)}</div>`:""}</td><td class="long">${x.from?`On ${esc(x.from)}, ${esc(x.because)}.`:"You named it."}</td></tr>`).join("")}</tbody></table>
+  ${v.further.length?`<details class="byhand" open><summary>They also lead to machines that were not contacted (${v.further.length})</summary><table><thead><tr><th>Machine</th><th>Why</th></tr></thead><tbody>${v.further.map(x=>`<tr><td><b>${esc(x.host)}</b></td><td class="long">On ${esc(x.from)}, ${esc(x.what)}. Not contacted: ${esc(x.why)}.</td></tr>`).join("")}</tbody></table></details>`:""}`;
+function serverView(r){
+  const going=OPENRUN.includes(r.state), v=r.servers||{rows:[],further:[],scope:[]}, n=k=>v.rows.filter(x=>k.includes(x.state)).length, at=v.rows.find(x=>x.state==="running");
+  const inside=CAMP&&["linux","esxi"].some(k=>((CAMP[k]||{}).hosts||[]).some(h=>(h.collection||"").includes(r.id)));
+  const now=r.state==="starting"?"Starting in a window of its own":going?(at?`Collecting ${at.host}`:"Collecting servers"):`${AUTOWORD.servers[0]} ${r.state==="failed"?"ended early":"is done"}`;
+  return `<section class="panel" id="au-run"><div class="runbox${r.state==="failed"?" bad":""}" style="margin:0 0 16px"><b>${going?`<i class="spin"></i>`:""}${esc(now)} <span class="t">${r.seconds?clockOf(r.seconds):""}</span></b><p>${going?"ssh and sudo ask for passwords in the window of the run. If you do not see it, it is behind this one. AFA does not see what you type.":esc(r.detail||"")}</p>
+      ${going?`<div class="acts"><button class="btn quiet" data-stopauto="${esc(r.id)}"${r.stopping?" disabled":""}>${r.stopping?"Stopping":"Stop"}</button><span class="subnote" style="margin:0">${r.stopping?"The server at hand is finished first. Ctrl+C in the window breaks off an ESXi host at once; for a Linux server press Enter, then ~ and . there.":""}</span></div>`:""}
+      ${!going&&r.can_open?`<div class="acts">${inside?`<button class="btn quiet" onclick="show('c_overview')">They are in the open case</button>`:`<button class="btn" data-openauto="${esc(r.id)}">${ENGCASE&&r.case_id===ENGCASE?"Put them into the case":"Open the case with its report"}</button>`}</div>`:""}<div data-autosay></div></div>
+    ${tileRow([["Servers collected",String(n(["done"])),`of ${v.rows.length}`],["Not collected",String(n(["failed","part"])),"never counted as clean"],["Not contacted",String(n(["left"])),"each with its reason below"]])}
+    ${serverRows(v)}
+    ${going&&r.lines.length?`<details class="byhand"><summary>What the run says</summary><div class="cmd">${r.lines.map(esc).join("\n")}</div></details>`:""}
+    <p class="subnote" style="margin:12px 0 0">Case ${esc(r.case_id)}. ${v.onward?`It goes on inside: ${listed(v.scope,6)}. `:"It collects what you named, and nothing further. "}Never touched: ${r.exclude.length?listed(r.exclude,6):"nothing was named"}. Everything is in ${esc(r.folder)}</p></section>`;
+}
 function autoView(r){
+  if(r.kind==="servers") return serverView(r);
   const going=OPENRUN.includes(r.state), hunt=r.kind==="hunt", only=r.kind==="collect", h=r.hunt, collected=r.rounds.flatMap(x=>x.added).concat(r.first.got), last=r.rounds[r.rounds.length-1];
   const now=r.state==="starting"?"Starting in a window of its own":r.state==="account"?"Windows is asking for the account":going?r.now.text:`${AUTOWORD[r.kind][0]} ${r.state==="failed"?"ended early":"is done"}`;
   const hint=r.state==="account"?"Type it into the window that Windows opened. If you do not see it, it is behind this one.":going?(r.now.hosts.length?listed(r.now.hosts,12):"Keep the window of the run open. You can use the other pages meanwhile."):r.detail;
@@ -1216,6 +1275,7 @@ function autoView(r){
       ${going&&r.state!=="account"?`<div class="acts"><button class="btn quiet" data-stopauto="${esc(r.id)}"${r.stopping?" disabled":""}>${r.stopping?"Stopping":"Stop"}</button>${r.stopping?`<span class="subnote" style="margin:0">What is on its way ends first, so that nothing stays behind on a machine.</span>`:""}</div>`:""}
       ${!going&&r.packages&&r.can_open?`<div class="acts"><button class="btn" data-openauto="${esc(r.id)}">${only&&ENGCASE&&r.case_id===ENGCASE?"Put them into the case":"Open the case with its report"}</button></div>`:""}${r.can_open_hunt?`<div class="acts"><button class="btn quiet" data-openauto="${esc(r.id)}" data-hunt="1">Open the leads of the hunt</button></div>`:""}<div data-autosay></div></div>
     ${tileRow([[hunt?"Collected in full":"Machines collected",String(new Set(collected).size||r.packages),r.in_scope?`${r.in_scope} in scope`:"the scope is being read"],...(only?[["Not contacted",String(r.left.length),"each with its reason below"]]:[["Rounds",String(r.rounds.length),r.stopped||(going?"it goes on until nothing new comes":"")],["Indicators",String(last?last.indicators:0),"looked for on every machine"]]),["Did not answer",String(r.not_answering.length+r.could_not_collect.length),"never counted as clean"]])}
+    ${r.servers?serverRows(r.servers):""}
     ${rows.length?`<table class="au-rounds"><thead><tr><th>Step</th><th>What was looked at</th><th>What was collected, and why</th></tr></thead><tbody>${rows.map(([a,b,c],i)=>`<tr><td><b>${esc(a)}</b></td><td>${esc(b)}</td><td class="long">${a.startsWith("Round")?c:esc(c)}</td></tr>`).join("")}</tbody></table>`:""}
     ${why("Did not answer or brought no package",[...r.not_answering,...r.could_not_collect])}${why("Left alone although the evidence names them",r.out_of_scope)}${why(only?"Not contacted":"Came up and was not collected",r.left)}${why("Its logs do not reach back to the attack",r.not_again||[])}${(r.ordinary||[]).length?`<details class="byhand"><summary>Taken as ordinary, because many machines have it (${r.ordinary.length})</summary><table><thead><tr><th>What</th><th>On</th></tr></thead><tbody>${r.ordinary.map(x=>`<tr><td class="long">${esc(x.value)}</td><td>${esc(x.hosts)} of ${esc(x.of)} machines</td></tr>`).join("")}</tbody></table><p class="subnote">Only files, paths and accounts can be ordinary, never an address, a domain or a hash. If one of these is the attacker's, start again with it as an indicator.</p></details>`:""}${h?why("Not part of the hunt",[...h.not_contacted,...h.no_package.map(x=>({host:x,reason:"No package came back"}))]):""}
     ${r.trouble.length?`<div class="clocknote" style="margin-top:12px">${r.trouble.map(esc).join("<br>")}</div>`:""}
@@ -1230,12 +1290,12 @@ async function wireAuto(kind){
   const live=s.runs.find(r=>OPENRUN.includes(r.state)), mine=s.runs.find(r=>r.kind===kind);
   const old=s.earlier.filter(r=>r.kind===kind).concat(s.runs.filter(r=>r.kind===kind&&r!==mine));
   box.innerHTML=`<div id="au-now"></div>${live?"":`<div id="au-new">${mine?`<details class="byhand" id="au-again"><summary>${AGAINWORD[kind]}</summary><div style="padding-top:12px">${autoForm(kind,s)}</div></details>`:autoForm(kind,s)}</div>`}
-    ${old.length?`<section class="panel" style="margin-top:22px"><h2>Earlier</h2>${old.map(r=>`<div class="line"><div class="w"><b>${esc(r.case_id)}</b><small>${esc(when(r.started_at))}. ${esc(r.stopped||r.detail||"")} ${plural(r.packages||0,"package")}<br>${esc(r.folder)}</small></div>${r.can_open?`<button class="btn quiet" data-openauto="${esc(r.id)}">Open the case</button>`:""}${r.can_open_hunt?`<button class="btn quiet" data-openauto="${esc(r.id)}" data-hunt="1">Open the leads</button>`:""}<div data-autosay style="flex-basis:100%"></div></div>`).join("")}</section>`:""}`;
+    ${old.length?`<section class="panel" style="margin-top:22px"><h2>Earlier</h2>${old.map(r=>`<div class="line"><div class="w"><b>${esc(r.case_id)}</b><small>${esc(when(r.started_at))}. ${esc(r.stopped||r.detail||"")} ${r.server_count?plural(r.server_count,"server"):""}${r.server_count&&r.packages?", ":""}${r.packages||!r.server_count?plural(r.packages||0,"package"):""}<br>${esc(r.folder)}</small></div>${r.can_open?`<button class="btn quiet" data-openauto="${esc(r.id)}">Open the case</button>`:""}${r.can_open_hunt?`<button class="btn quiet" data-openauto="${esc(r.id)}" data-hunt="1">Open the leads</button>`:""}<div data-autosay style="flex-basis:100%"></div></div>`).join("")}</section>`:""}`;
   if(live&&live.kind!==kind) $("#au-now").innerHTML=`<div class="runbox"><b><i class="spin"></i>${AUTOWORD[live.kind][2]} is running</b><p>One at a time.</p><div class="acts"><button class="btn quiet" onclick="show('${AUTOPAGE[live.kind]}')">Watch it</button></div></div>`;
   else if(mine) $("#au-now").innerHTML=autoView(mine);
   if(live) followAuto(live);
   const form=$("#au-form"); if(!form) return;
-  const first=()=>{ const v=(form.querySelector("[name=au-first]:checked")||{}).value; form.querySelectorAll(".under").forEach(u=>{ u.hidden=u.dataset.for!==v; }); }; form.addEventListener("change",first); first();
+  const first=()=>{ const v=(form.querySelector("[name=au-first]:checked")||{}).value; form.querySelectorAll(".under").forEach(u=>{ u.hidden=u.dataset.tick?!$("#"+u.dataset.tick).checked:u.dataset.for!==v; }); if(v==="servers"&&$("#au-servers")) $("#au-servers").open=true; }; form.addEventListener("change",first); first();
   const list=$("#au-host"), told=$("#au-list-say"), typed=$("#au-listscope"), foreign=()=>{ const l=typed&&typed.closest("label"); if(l){ typed.checked=false; l.remove(); } };
   const put=(names,from)=>{ const have=list.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean), low=new Set(have.map(x=>x.toLowerCase())), fresh=names.filter(x=>!low.has(x.toLowerCase())); list.value=[...have,...fresh].join("\n"); told.innerHTML=`<p class="subnote">${plural(fresh.length,"machine")} added from ${esc(from)}.</p>`; };
   if(CHOSEN){ CHOSEN=""; const fold=$("#au-again"); if(fold){ fold.open=true; fold.scrollIntoView(); } }
@@ -1270,7 +1330,7 @@ function drawAuto(){
   if(on){ const open=[...here.querySelectorAll("details")].map(d=>d.open); here.innerHTML=autoView(r); here.querySelectorAll("details").forEach((d,i)=>{ d.open=!!open[i]; }); if(r.over) r.seen=true; }
   if(RUN&&!RUN.over) return;
   chip.hidden=!!on||(r.over&&r.seen); if(chip.hidden) return;
-  chip.textContent=r.over?`${AUTOWORD[r.kind][0]} is done`:`${AUTOWORD[r.kind][1]}: ${plural(r.packages||r.hunt_packages,"machine")} so far, ${clockOf(r.seconds)}`;
+  chip.textContent=r.over?`${AUTOWORD[r.kind][0]} is done`:`${AUTOWORD[r.kind][1]}: ${plural(r.kind==="servers"?r.server_count:r.packages||r.hunt_packages,r.kind==="servers"?"server":"machine")} so far, ${clockOf(r.seconds)}`;
 }
 async function openAuto(id,hunt,say){
   try{ const d=await follow_work(await press(`/api/investigate/${encodeURIComponent(id)}/open`,{hunt:!!hunt}),say); freshPage(hunt?"c_hunt":"c_complete",hunt?"":"The machines are one case now. Its report, readout and block list are written: see Reports and files."); }
@@ -1528,7 +1588,8 @@ async function wireGraph(){
 const addButton=(what,kind)=>`<button class="btn" onclick="ADDKIND='${kind}';show('s_add')">Add ${esc(what)}</button>`;
 let ADDKIND="";
 function hostLogs(v,title,none,from){
-    if(!v) return `<header class="vhead"><h1>${title}</h1></header><div class="dnone">${esc(none)}</div>${addButton(title,{"ESXi hosts":"esxi","Linux hosts":"linux","vCenter Server":"vcenter"}[title])}`;
+    const more=title==="vCenter Server"?"":`<div class="acts" style="margin:0 0 16px"><button class="btn quiet" onclick="show('s_srv')">Collect ${title==="ESXi hosts"?"ESXi hosts":"Linux servers"} over SSH</button></div>`;
+    if(!v) return `<header class="vhead"><h1>${title}</h1></header><div class="dnone">${esc(none)}</div>${more}${addButton(title,{"ESXi hosts":"esxi","Linux hosts":"linux","vCenter Server":"vcenter"}[title])}`;
     const hosts=(v.hosts||[]).map(h=>{
       const act=[...(h.findings||[]),...(h.leads||[])].map(x=>`<div class="find"><div class="ft"><span class="tag ${x.level==="finding"?"ext":"susp"}">${esc(x.level)}${x.technique?" "+esc(x.technique):""}</span> ${esc(x.statement)}</div>
         <div class="fr">${esc(x.ts||"no usable time")}. ${esc(x.caveat||"")} ${(x.needs||[]).length?`Needs: ${esc(x.needs.join(", "))}.`:""}</div>${(x.evidence||[]).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("")||`<div class="dnone">${esc(h.quiet!==undefined?h.quiet:"none of the acts AFA looks for is in these logs")}</div>`;
@@ -1536,15 +1597,15 @@ function hostLogs(v,title,none,from){
       const logins=[...(h.logins||[]).slice(0,100).map(x=>row(x,true)),...(h.rejected||[]).slice(0,20).map(x=>row(x,false))].join("");
       const cmds=(h.commands||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.user)}</td><td>${esc(c.text)}</td><td>${esc(c.does)}</td><td>${esc(c.source)}</td></tr>`).join("");
       const l=h.live||{}, all=(l.connections||[]).slice(0,60);
-      const live=l.processes?`<p class="subnote">Running at ${esc(l.at||"a time not recorded")}: ${esc(l.processes)} processes, ${esc(l.connection_count)} connections and open ports. ${esc((l.facts||[]).join(" "))}</p>
+      const live=l.processes||(l.facts||[]).length?`<p class="subnote">Running at ${esc(l.at||"a time not recorded")}: ${esc(l.processes)} processes, ${esc(l.connection_count)} connections and open ports. ${esc((l.facts||[]).join(" "))}</p>
         ${all.length?`<table><thead><tr><th>Process</th><th>Program</th><th>Here</th><th>Other side</th><th></th></tr></thead><tbody>${all.map(x=>`<tr><td>${esc(x.process||"not known")}${x.pid?" ("+esc(x.pid)+")":""}</td><td>${esc(x.program)}</td><td>${esc(x.local)}</td><td>${esc(x.remote)}</td><td>${esc(x.state)}${x.outside?", outside the network":""}</td></tr>`).join("")}</tbody></table>`:""}${l.connection_count>all.length?`<p class="subnote">${esc(l.connection_count-all.length)} more are not listed.</p>`:""}`:"";
-      return `<h2 class="sec">${esc(h.host)}</h2>${act}${live}
+      return `<h2 class="sec" data-server="${esc(h.as||h.host)}">${esc(h.as||h.host)}</h2>${act}${live}
         ${logins?`<table><thead><tr><th>Login</th><th>User</th><th>How</th><th>From</th><th>Times</th><th>First</th><th>Source</th></tr></thead><tbody>${logins}</tbody></table>`:""}
         ${(h.logins||[]).length>100||(h.rejected||[]).length>20?`<p class="subnote">${esc(Math.max(0,(h.logins||[]).length-100))} more accepted and ${esc(Math.max(0,(h.rejected||[]).length-20))} more rejected login source(s) are not listed.</p>`:""}
         ${cmds?`<table><thead><tr><th>Time</th><th>User</th><th>Command (${esc((h.commands||[]).length)} of ${esc(h.command_count)})</th><th>What it does</th><th>Source</th></tr></thead><tbody>${cmds}</tbody></table>`:""}
         ${(h.changes||[]).length||(h.keys||[]).length?`<table><thead><tr><th>Account changes and keys</th><th></th><th>Source</th></tr></thead><tbody>${(h.changes||[]).map(c=>`<tr><td>${esc(c.ts)}</td><td>${esc(c.text)}</td><td>${esc(c.source)}</td></tr>`).join("")}${(h.keys||[]).map(c=>`<tr><td>key</td><td>${esc(c.key)} opens ${esc(c.user||"an account not named")}</td><td>${esc(c.source)}</td></tr>`).join("")}</tbody></table>`:""}
         <p class="subnote" style="margin-top:14px">${esc(Object.entries(h.reach||{}).map(([k,x])=>`${title==="ESXi hosts"?k+".log":k} ${x[0]} to ${x[1]}`).join("; "))}. ${esc((h.notes||[]).join(" "))}</p>`;}).join("");
-    return `<header class="vhead"><h1>${title}, ${from}</h1></header>${hosts}<p class="subnote" style="margin-top:14px">${esc((v.limits||[]).join(" "))}</p>`;
+    return `<header class="vhead"><h1>${title}, ${from}</h1></header>${more}${hosts}<p class="subnote" style="margin-top:14px">${esc((v.limits||[]).join(" "))}</p>`;
   }
 
 const RENDER={
@@ -1684,6 +1745,7 @@ const RENDER={
   s_inv(){ return `<header class="vhead"><h1>Investigate</h1><p>from one machine to the whole timeline, by itself</p></header><p class="subnote" style="margin:-8px 0 18px">AFA collects the first machine, analyzes it, looks for what it found on every machine in scope, collects those where it turns up, and starts again with the old and the new indicators. It ends when nothing new comes, puts everything into one case and writes the report.</p><div id="auto">Looking\u2026</div>`; },
   s_wide(){ return `<header class="vhead"><h1>Hunt the enterprise</h1><p>what stands out on any machine, without an indicator to start from</p></header><p class="subnote" style="margin:-8px 0 18px">AFA collects every machine in scope lightly, compares them with each other, and lists what stands out by its timing, its numbers or its rarity. It takes five or more machines of one kind to compare them.</p><div id="auto">Looking\u2026</div>`; },
   s_coll(){ return `<header class="vhead"><h1>Collect machines</h1><p>the ones you choose, and nothing further</p></header><p class="subnote" style="margin:-8px 0 18px">AFA collects these machines in full, all in one go, and stops there. With an engagement open they join its case. A machine that did not answer is named and never counts as clean.</p><div id="auto">Looking\u2026</div>`; },
+  s_srv(){ return `<header class="vhead"><h1>Linux and ESXi servers</h1><p>collected over SSH, from this computer</p></header><p class="subnote" style="margin:-8px 0 18px">AFA reads each server through one SSH connection: what runs now and what it is connected to, then logins, typed commands, what starts by itself, accounts and keys, and of ESXi its virtual machines, packages and logs. The servers open as a case, alone or beside Windows machines.</p><div id="auto">Looking\u2026</div>`; },
   c_complete(){ return `<header class="vhead"><h1>Is it complete?</h1><p>what is still missing for a whole timeline, and what would settle it</p></header>${ADDED.replace("<b>Added</b>","<b>Done</b>")}<div id="complete">Working it out\u2026</div>`; },
   s_runs(){ return `<header class="vhead"><h1>What runs</h1><p>what was started here, how far it is and how it ended</p></header><div id="runs">Looking\u2026</div>`; },
   s_results(){ return `<header class="vhead"><h1>Reports and files</h1><p>what can be written, and what was</p></header><div id="results">Reading\u2026</div>`; },
@@ -1691,6 +1753,7 @@ const RENDER={
   s_add(){ return `<header class="vhead"><h1>Add evidence</h1><p>what arrives is hashed first, then checked, then read</p></header><div id="adding">Reading the register\u2026</div>`; },
   c_checks(){ return `<header class="vhead"><h1>Light checks</h1><p>hosts that were only asked whether an indicator is there</p></header><div id="checks">Reading\u2026</div>`; },
   c_overview(){
+    if(!CAMP.hosts.length) return serverOverview(CAMP);
     const c=CAMP, hit=c.hosts.filter(h=>h.compromised), last=(c.pivot_chain||[]).filter(x=>x.kind==="pivot"&&x.ts).slice(-1)[0], ok=c.custody.filter(x=>x.ok).length;
     const took=last&&c.entry_ts?(Date.parse(last.ts)-Date.parse(c.entry_ts))/1000:0, a=c.attack||{};
     const tiles=tileRow([["Hosts compromised",`${hit.length} of ${c.host_count}`,attackOrder().filter(h=>h.compromised).map(h=>h.host).join(", ")||"no malicious execution found"],
@@ -1724,7 +1787,8 @@ const RENDER={
         <span><b class="l-shared">– –</b> shared indicator</span></div>
       ${notes?`<h2 class="sec">What to know</h2><ul class="list">${notes}</ul>`:""}
       ${(c.host_ranking&&c.host_ranking.items||[]).length?`<h2 class="sec">Which host first</h2><p class="subnote">${esc(c.host_ranking.note)}</p>`+c.host_ranking.items.map(r=>`<div class="find"><div class="ft"><b>${esc(r.rank)}. ${esc(r.host)}</b> \u00b7 ${esc(r.why)}${r.unread.length?` <span class="tag susp">not all read: ${esc(r.unread.join(", "))}</span>`:""}</div>${r.reasons.filter(x=>x.kind!=="nothing").slice(0,5).map(x=>`<div class="fr">${esc(x.ts)} ${esc(x.text)}</div>${x.evidence&&x.evidence!==x.text?`<div class="fp">${esc(x.evidence)}</div>`:""}`).join("")}</div>`).join(""):""}
-      <h2 class="sec">Hosts</h2><div class="hgrid">${cards}</div>`;
+      <h2 class="sec">Hosts</h2><div class="hgrid">${cards}</div>
+      ${(c.servers||[]).length?`<h2 class="sec">Linux and ESXi servers</h2><p class="subnote">Read beside the Windows hosts. Their clocks were not measured, so they stand beside the attack path and not on it.</p><div class="hgrid">${serverCards(c)}</div>`:""}`;
   },
   c_path(){
     const steps=CAMP.pivot_chain||[];
@@ -1792,14 +1856,14 @@ const RENDER={
   },
   c_timeline(){
     const rows=CAMP.timeline||[];
-    const chips=attackOrder().map(h=>`<button class="hchip on" data-h="${esc(h.host)}">${esc(h.host)}</button>`).join("");
+    const chips=[...attackOrder(),...(CAMP.servers||[])].map(h=>`<button class="hchip on" data-h="${esc(h.host)}">${esc(h.host)}</button>`).join("");
     const body=rows.map(r=>{
       const src=r.src&&!(r.detail||"").includes("from "+r.src)?` <span class="tag ok">from ${esc(r.src)}</span>`:"";
       return `<tr data-h="${esc(r.host)}"><td>${esc(r.ts)}${r.ts_host?`<div class="hostclock">host clock ${esc(r.ts_host)}</div>`:""}</td>
-        <td><span class="hostname">${esc(r.host)}</span></td><td>${esc(r.event_id)}</td>
+        <td><span class="hostname">${esc(r.host)}</span></td><td>${r.system?`<span class="hostclock">${r.system==="esxi"?"ESXi":"Linux"}</span>`:esc(r.event_id)}</td>
         <td>${esc(r.process||"")}</td><td>${esc(r.detail||"")}${src}</td></tr>`;
     }).join("");
-    return `<header class="vhead"><h1>Timeline</h1><p>every host on one clock</p></header>
+    return `<header class="vhead"><h1>Timeline</h1><p>${(CAMP.servers||[]).length?"Windows hosts on one clock, servers on their own":"every host on one clock"}</p></header>
       <div class="toolbar"><span class="count">${rows.length} events · hosts shown:</span>${chips}</div>
       <table class="tl-table"><thead><tr><th>Time (case clock)</th><th>Host</th><th>ID</th><th>Process</th><th>Detail</th></tr></thead>
       <tbody id="tbody">${body}</tbody></table>`;

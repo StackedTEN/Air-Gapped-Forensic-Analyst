@@ -8,13 +8,17 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import time
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from afa import linux, overssh
+from afa import esxi, esxilive, linux, overssh
 from afa.cli import app
+
+sys.path.insert(0, str(Path(__file__).parent / "lab"))
 
 SSHD = shutil.which("sshd", path=os.environ.get("PATH", "") + ":/usr/sbin")
 real = pytest.mark.skipif(not sys.platform.startswith("linux") or not SSHD or not shutil.which("ssh"), reason="needs a Linux machine with sshd")
@@ -146,6 +150,23 @@ class TestARealServer:
         assert passwd["sha256"] == hashlib.sha256(open("/etc/passwd", "rb").read()).hexdigest().upper()      # the terminal in between changed nothing
         with pytest.raises(overssh.Refused):            # and nothing is written over
             overssh.collect("web-01", tmp_path / "me.afa")
+
+    @pytest.mark.skipif(not shutil.which("busybox"), reason="needs BusyBox")
+    def test_it_brings_an_esxi_host(self, server, tmp_path):
+        """A stand-in for ESXi behind a real connection. Its log archive holds every byte value, and nothing on the way may change one."""
+        import esxi_host
+        d, port = server
+        folder, script = esxi_host.build(tmp_path / "host")
+        odd = bytes(range(256)) * 400 + b"\r\n\n\r~.\n"
+        (folder / "scratch/log/vobd.0.log").write_bytes(odd)
+        got = overssh.collect(f"{getpass.getuser()}@127.0.0.1", tmp_path / "esx.afa", 1, port, str(d / "me"), say=str, extra=self.known(d, port, "host"), system="esxi", script=script)
+        assert not got["trouble"]
+        with tarfile.open(fileobj=io.BufferedReader(esxilive.Part(got["file"])), mode="r|") as t:
+            assert next(t.extractfile(m).read() for m in t if m.name.endswith("vobd.0.log")) == odd
+        h, = esxi.load(got["file"])
+        assert h["host"] == "esx-07.corp.example" and len(h["findings"]) == 2
+        with pytest.raises(overssh.Refused):            # and nothing is written over
+            overssh.collect("root@esx-07", tmp_path / "esx.afa", system="esxi")
 
     def test_what_is_typed_meanwhile_is_not_in_the_file(self, server, tmp_path):
         """An operator who expects sudo to ask types the password although nobody asked."""

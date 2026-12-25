@@ -957,6 +957,7 @@ class Case:
     campaign: dict
     evidence: dict = field(default_factory=dict)   # host -> Evidence
     packages: dict = field(default_factory=dict)   # host -> package path (the newest, when it was collected more than once)
+    servers: dict = field(default_factory=dict)    # Linux and ESXi host -> its records, to be searched (servers.py)
 
     def packages_of(self, host: str) -> list[str]:
         """Every package of a host, newest last."""
@@ -970,6 +971,11 @@ class Case:
         """The package that one row was read from."""
         ev = self.evidence.get(host)
         return joined.package_of(ev, row, self.packages.get(host, "")) if ev else self.packages.get(host, "")
+
+    def resolve_server(self, name: str) -> str:
+        """The same for a Linux or ESXi host."""
+        n = (name or "").strip().lower()
+        return next((h for h in self.servers if n and (h.lower() == n or h.lower().split(".")[0] == n.split(".")[0])), "")
 
     def resolve_host(self, name: str) -> str:
         """Match a host name case-insensitively (full or short name); '' if unknown."""
@@ -1000,21 +1006,29 @@ def open_case(spec, verify: bool = True, velociraptor=None, vpn: dict | None = N
     if vpn:
         from .vpn import join, relate
         campaign["vpn"] = relate(vpn, campaign, join(vpn, [(h["host"], joined.package_of(h["_ev"], {}, h["package"]), h["_events"]) for h in hosts]))
+    from . import servers
+    looks, taken = {}, {h["host"].lower() for h in hosts}
     if esxi:
-        from copy import deepcopy
         from .esxi import relate as place, summary
-        campaign["esxi"] = summary(place(deepcopy(esxi), campaign, vpn))
+        mine, rows = servers.take(esxi, "esxi", taken)
+        campaign["esxi"] = summary(place(mine, campaign, vpn))
+        looks |= rows
     if linux:
-        from copy import deepcopy
         from . import linux as lx
-        campaign["linux"] = lx.summary(lx.relate(deepcopy(linux), campaign, vpn))
+        mine, rows = servers.take(linux, "linux", taken)
+        campaign["linux"] = lx.summary(lx.relate(mine, campaign, vpn))
+        looks |= rows
     if vcenter:
         from copy import deepcopy
         from . import vcenter as vc
         campaign["vcenter"] = vc.summary(vc.relate(deepcopy(vcenter), campaign, vpn))
-    return Case(campaign=campaign,
+    case = Case(campaign=campaign,
                 evidence={h["host"]: h["_ev"] for h in hosts},
-                packages={h["host"]: h["package"] for h in hosts})
+                packages={h["host"]: h["package"] for h in hosts}, servers=looks)
+    if looks:
+        from .case_tools import gather_case_indicators
+        servers.join(campaign, looks, gather_case_indicators(case, pivot=True))
+    return case
 
 
 def render_case_terminal(campaign: dict) -> str:

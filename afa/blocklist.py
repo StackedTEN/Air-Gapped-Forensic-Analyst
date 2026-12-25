@@ -18,15 +18,14 @@ from urllib.parse import urlsplit
 
 from .case_tools import seed_indicators
 from .intel import classify, parse_intel
+from .servers import INSIDE as _NOT_OUTSIDE
+from .servers import RESOLVERS as _RESOLVERS
 from .sysmon import _SYSTEM_NAMES
 from .targets import _net
 from .tools import SUSPICIOUS_PATHS
 from .casebook import _PLACE
 from .toolkit import attacker_toolkit, tool_of
 
-_NOT_OUTSIDE = [ipaddress.ip_network(n) for n in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4", "::/127", "fc00::/7", "fe80::/10", "ff00::/8")]
-# public name servers that whole companies depend on
-_RESOLVERS = {"1.0.0.1", "1.1.1.1", "8.8.4.4", "8.8.8.8", "9.9.9.9", "149.112.112.112", "208.67.220.220", "208.67.222.222", "2606:4700:4700::1111", "2606:4700:4700::1001", "2001:4860:4860::8888", "2001:4860:4860::8844", "2620:fe::fe"}
 # sites under which everyone can put something: the site itself is not the attacker's
 SHARED = ("1drv.ms", "adobe.com", "aka.ms", "amazontrust.com", "apple.com", "broadcom.com", "chocolatey.org", "comodoca.com", "debian.org", "digicert.com", "entrust.net", "globalsign.com", "godaddy.com", "icanhazip.com", "icloud.com", "ifconfig.me", "ipify.org", "ipinfo.io",
           "lencr.org", "letsencrypt.org", "mozilla.com", "mozilla.net", "mozilla.org", "npmjs.org", "ntp.org", "nuget.org", "oracle.com", "pki.goog", "powershellgallery.com", "pypi.org", "python.org", "pythonhosted.org", "redhat.com", "sectigo.com", "sourceforge.net", "symcb.com",

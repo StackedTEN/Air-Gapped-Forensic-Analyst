@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 
 from . import engagement as eng
-from .opening import KEYS, _folder, read_case, sources_of
+from .opening import BASES, KEYS, _folder, read_case, sources_of
 from .register import intake, read
 from .register import verify as verify_chain
 
@@ -21,8 +21,8 @@ MOST = 200_000              # files in one go; more is almost always the wrong f
 KINDS = [
     ("packages", "Collection packages", "Folders or .zip files that the collector made, or a folder of them."),
     ("vpn", "VPN logs", "Cisco ASA, FortiGate, GlobalProtect, SonicWall or NetScaler: a file or a folder."),
-    ("esxi", "ESXi logs", "A folder of logs per host, or a support bundle (.tgz)."),
-    ("linux", "Linux hosts", "The file that AFA's own Linux collector made (.afa), a UAC archive per host, its unpacked folder, or a folder of them."),
+    ("esxi", "ESXi hosts", "The files that AFA's own ESXi collector made (.afa), a folder of logs per host, or a support bundle (.tgz)."),
+    ("linux", "Linux hosts", "The files that AFA's own Linux collector made (.afa), a UAC archive per host, its unpacked folder, or a folder of them."),
     ("vcenter", "vCenter Server", "audit_events.log and an event export (CSV or JSON), or a folder with them."),
     ("velociraptor", "Velociraptor collection", "Its .zip or folder. It goes beside the host it names."),
     ("volatility", "Volatility 3 output", "JSON files of one host's memory image. Say which host it was."),
@@ -101,7 +101,7 @@ def unrecorded(folder, spec: dict) -> list[str]:
     return [p for p in dict.fromkeys(paths_of(spec)) if p not in had]
 
 
-def record(folder, spec: dict, by: str, say=lambda text: None) -> list[dict]:
+def record(folder, spec: dict, by: str, say=lambda text="": None) -> list[dict]:
     """Hash into the register what the case rests on already."""
     reg = Path(folder) / "evidence-register.jsonl"
     if reg.exists() and not verify_chain(reg)["ok"]:
@@ -182,7 +182,7 @@ def write_sources(folder, spec: dict) -> None:
     os.replace(new, p)                      # whole or not at all
 
 
-def add(folder, spec: dict, kind: str, paths, opts: dict, say=lambda text: None, hosts=()) -> dict:
+def add(folder, spec: dict, kind: str, paths, opts: dict, say=lambda text="": None, hosts=()) -> dict:
     """Record, check, read. Returns what the console shows next, with the register's new entries. `spec` is what is open now, `hosts` its machines."""
     _still(folder, spec)
     seen = look(folder, spec, kind, paths)
@@ -207,7 +207,7 @@ def add(folder, spec: dict, kind: str, paths, opts: dict, say=lambda text: None,
         why = _alone(kind, chosen, opts)
         new = _merged(spec, kind, chosen, opts) if kind != "other" else {}
         got = {}
-        if not why and new.get("packages"):
+        if not why and any(new.get(k) for k in BASES):
             got = read_case(new, say)
             why = _unused(kind, chosen, got, hosts)
         _still(folder, spec)

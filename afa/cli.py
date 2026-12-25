@@ -180,9 +180,9 @@ def rootcause(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _RE
 
 
 @app.command()
-def case(packages: str = typer.Option(..., "--packages",
+def case(packages: str = typer.Option("", "--packages",
                                       help="a set of collection packages: a directory of packages, "
-                                           "a single package, or a glob"),
+                                           "a single package, or a glob. Without it, the case is the Linux and ESXi hosts that are given"),
          velociraptor: Path = _VELOS, vpn: list[Path] = _VPN, vpn_zone: str = _VPN_ZONE, vpn_year: str = _VPN_YEAR, esxi: list[Path] = _ESXI, linux: list[Path] = _LINUX, linux_zone: str = _LINUX_ZONE, linux_year: str = _LINUX_YEAR, vcenter: list[Path] = _VCENTER,
          out: Path = typer.Option(None, help="optional self-contained campaign HTML report")):
     """Correlate a SET of packages into one cross-host campaign (v2).
@@ -194,13 +194,13 @@ def case(packages: str = typer.Option(..., "--packages",
     """
     from .correlate import open_case, render_case_terminal
     try:
-        whole = open_case(packages, velociraptor=velociraptor, vpn=_vpn_logs(vpn, vpn_zone, vpn_year), esxi=_esxi_logs(esxi), linux=_linux_hosts(linux, linux_zone, linux_year), vcenter=_vcenter_logs(vcenter))
+        whole = open_case(packages or [], velociraptor=velociraptor, vpn=_vpn_logs(vpn, vpn_zone, vpn_year), esxi=_esxi_logs(esxi), linux=_linux_hosts(linux, linux_zone, linux_year), vcenter=_vcenter_logs(vcenter))
         campaign = whole.campaign
     except FileNotFoundError as exc:
         typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
         raise typer.Exit(1)
-    if not campaign["hosts"] and not campaign["rejected"]:
-        typer.secho(f"\n  no collection packages found at: {packages}\n", fg=typer.colors.RED)
+    if not campaign["hosts"] and not campaign["rejected"] and not whole.servers:
+        typer.secho(f"\n  no collection packages found at: {packages}\n" if packages else "\n  say what the case is: --packages, --linux or --esxi\n", fg=typer.colors.RED)
         raise typer.Exit(1)
     typer.echo("\n" + render_case_terminal(campaign) + "\n")
     if campaign["rejected"]:
@@ -213,8 +213,8 @@ def case(packages: str = typer.Option(..., "--packages",
         typer.echo(f"  wrote campaign report -> {out}")
 
 
-_CASE_PKGS = typer.Option(..., "--packages", help="the case: a directory of packages, a single "
-                                                   "package, or a glob")
+_CASE_PKGS = typer.Option("", "--packages", help="the case: a directory of packages, a single package, or a glob. Without it, "
+                                                 "the case is the Linux and ESXi hosts that are given")
 _CASE_MODE = typer.Option("offline", help="offline | local (cross-host questions never leave the host)")
 
 
@@ -272,12 +272,12 @@ def _vcenter_logs(paths) -> list | None:
 def _open_case_or_exit(packages: str, velociraptor=None, vpn=None, esxi=None, linux=None, vcenter=None):
     from .correlate import open_case
     try:
-        case = open_case(packages, velociraptor=velociraptor, vpn=vpn, esxi=esxi, linux=linux, vcenter=vcenter)
+        case = open_case(packages or [], velociraptor=velociraptor, vpn=vpn, esxi=esxi, linux=linux, vcenter=vcenter)
     except FileNotFoundError as exc:
         typer.secho(f"\n  {exc}\n", fg=typer.colors.RED)
         raise typer.Exit(1)
-    if not case.campaign["hosts"]:
-        typer.secho(f"\n  no verified collection packages found at: {packages}\n", fg=typer.colors.RED)
+    if not case.campaign["hosts"] and (packages or not case.servers):
+        typer.secho(f"\n  no verified collection packages found at: {packages}\n" if packages else "\n  say what the case is: --packages, --linux or --esxi\n", fg=typer.colors.RED)
         raise typer.Exit(1)
     if case.campaign["rejected"]:
         typer.secho(f"  {len(case.campaign['rejected'])} package(s) rejected for custody failure "
@@ -334,7 +334,7 @@ def case_tools_cmd():
 
 
 @app.command()
-def sweep(packages: str = _CASE_PKGS,
+def sweep(packages: str = _CASE_PKGS, linux: list[Path] = _LINUX, esxi: list[Path] = _ESXI,
           iocs: Path = typer.Option(None, "--iocs", exists=True, dir_okay=False, help="an intel list file (one IOC per line) to merge in"),
           ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to sweep (repeatable), merged in"),
           from_analysis: bool = typer.Option(
@@ -359,7 +359,7 @@ def sweep(packages: str = _CASE_PKGS,
         typer.secho("\n  --manual-only needs indicators: pass --iocs <file> and/or --ioc <value>,"
                     "\n  or drop --manual-only to seed from the analysis.\n", fg=typer.colors.RED)
         raise typer.Exit(1)
-    case = _open_case_or_exit(packages)
+    case = _open_case_or_exit(packages, linux=_linux_hosts(linux), esxi=_esxi_logs(esxi))
     result = case_ioc_sweep(case, iocs=items or None, from_analysis=from_analysis)
     if checks:
         from .hostcheck import beside, load
@@ -386,7 +386,7 @@ def checks(folder: Path = typer.Argument(..., exists=True, file_okay=False, help
 
 
 @app.command()
-def targets(packages: str = _CASE_PKGS,
+def targets(packages: str = _CASE_PKGS, linux: list[Path] = _LINUX, esxi: list[Path] = _ESXI,
             iocs: Path = typer.Option(None, "--iocs", exists=True, dir_okay=False, help="an intel list file (one IOC per line) to add to indicators.txt"),
             ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to add to indicators.txt (repeatable)"),
             top: int = typer.Option(25, help="how many targets to print"),
@@ -398,7 +398,7 @@ def targets(packages: str = _CASE_PKGS,
     from .intel import parse_intel
     from .report import render_targets_terminal
     from .targets import write_files
-    case = _open_case_or_exit(packages)
+    case = _open_case_or_exit(packages, linux=_linux_hosts(linux), esxi=_esxi_logs(esxi))
     from .targets import find_targets
     given = (parse_intel(str(iocs)) if iocs else []) + (parse_intel(list(ioc)) if ioc else [])
     result = find_targets(case, [i["value"] for i in given if i["type"] == "domain"])
@@ -445,7 +445,7 @@ def hunt(package: Path = typer.Option(None, "--package", help="one host's collec
 
 
 @app.command()
-def complete(packages: str = _CASE_PKGS,
+def complete(packages: str = _CASE_PKGS, linux: list[Path] = _LINUX, esxi: list[Path] = _ESXI,
              run: Path = typer.Option(None, "--run", exists=True, dir_okay=False, help="sweep-run.json of the investigation, for what was asked beyond these hosts"),
              out: Path = typer.Option(None, help="optional JSON file with the answers")):
     """Is the timeline complete? Eight fixed questions, each answered with its reason and with what would settle it."""
@@ -458,7 +458,7 @@ def complete(packages: str = _CASE_PKGS,
         except ValueError:
             typer.echo(f"{run} is not the record of an investigation")
             raise typer.Exit(1) from None
-    result = judge(_open_case_or_exit(packages), said)
+    result = judge(_open_case_or_exit(packages, linux=_linux_hosts(linux), esxi=_esxi_logs(esxi)), said)
     typer.echo("\n" + render_terminal(result) + "\n")
     if out:
         out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
@@ -552,14 +552,15 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
         host: str = typer.Option("127.0.0.1", help="bind address (localhost only by default)")):
     """Launch the local web GUI on 127.0.0.1. It sends no evidence anywhere. With nothing to open it shows a start page. On Windows its Collect memory button can run the collector."""
     from .gui import serve
-    nothing = not any((evidence, events, registry, package, prefetch, shimcache, mft, browser, wmi, packages))
+    nothing = not any((evidence, events, registry, package, prefetch, shimcache, mft, browser, wmi, packages, linux, esxi))
     vpn_logs = _vpn_logs(vpn, vpn_zone, vpn_year)
     esxi_logs, linux_hosts = _esxi_logs(esxi), _linux_hosts(linux, linux_zone, linux_year)
     vcenter_logs = _vcenter_logs(vcenter)
-    if (vpn_logs or esxi_logs or linux_hosts or vcenter_logs) and not packages:
-        typer.secho("\n  --vpn, --esxi, --linux and --vcenter go with --packages: they are read beside the hosts of a case\n", fg=typer.colors.RED)
+    servers = bool(esxi_logs or linux_hosts)
+    if (vpn_logs or vcenter_logs) and not (packages or servers) or servers and package:
+        typer.secho("\n  --vpn, --esxi, --linux and --vcenter go with --packages: they are read beside the hosts of a case. --esxi and --linux can also be the case\n", fg=typer.colors.RED)
         raise typer.Exit(1)
-    if engagement and not packages and not nothing:
+    if engagement and not (packages or servers) and not nothing:
         typer.secho("\n  --engagement goes with --packages, or alone: then it opens the case it names itself\n", fg=typer.colors.RED)
         raise typer.Exit(1)
     if packages:
@@ -570,9 +571,9 @@ def gui(evidence: Path = _EV, events: Path = _EVENTS, registry: Path = _REG, pac
     src = {"collect": not view_only, "out": out, "dir": evidence, "events": events, "registry": registry, "package": package,
            "prefetch": prefetch, "shimcache": shimcache, "mft": mft, "browser": browser, "wmi": wmi,
            "packages": packages, "memory": _volatility(vol), "journal": _checked_collection(velociraptor, package) if package else {}, "velociraptor": velociraptor, "vpn": vpn_logs, "esxi": esxi_logs, "linux": linux_hosts, "vcenter": vcenter_logs, "engagement": engagement, "mode": mode, "model": model}
-    if packages:                # what the page adds evidence to, by path
+    if packages or servers:     # what the page adds evidence to, by path
         full = lambda xs: [str(x.resolve()) for x in xs or []]     # noqa: E731
-        spec = {"packages": str(Path(packages).resolve()), "velociraptor": str(velociraptor.resolve()) if velociraptor else "", "vpn": full(vpn), "vpn_zone": vpn_zone, "vpn_year": vpn_year,
+        spec = {"packages": str(Path(packages).resolve()) if packages else "", "velociraptor": str(velociraptor.resolve()) if velociraptor else "", "vpn": full(vpn), "vpn_zone": vpn_zone, "vpn_year": vpn_year,
                 "esxi": full(esxi), "linux": full(linux), "linux_zone": linux_zone, "linux_year": linux_year, "vcenter": full(vcenter)}
         src["spec"] = {k: v for k, v in spec.items() if v}
     if nothing:
@@ -745,9 +746,22 @@ def collect_linux(host: str = typer.Argument(..., help="the host, with the accou
                   identity: str = typer.Option("", "--identity", help="a private key file for ssh to use"),
                   no_sudo: bool = typer.Option(False, "--no-sudo", help="collect as this account only, without root")):
     """Collect one Linux host over SSH with AFA's own script. ssh and sudo ask for their passwords here in the terminal; AFA does not see them. AFA writes no file on the host; its own login and sudo records show the visit. An engagement's list of machines that must not be touched is not read here: check it yourself."""
+    _over_ssh("linux", host, out, days, port, identity, not no_sudo)
+
+
+@app.command("collect-esxi")
+def collect_esxi(host: str = typer.Argument(..., help="the host, with the account: root@esx-01"),
+                 out: Path = typer.Option(..., "--out", help="the file to write, ending in .afa"),
+                 port: int = typer.Option(0, "--port", help="another port than the usual one"),
+                 identity: str = typer.Option("", "--identity", help="a private key file for ssh to use")):
+    """Collect one ESXi host over SSH with AFA's own script: what runs, its connections, virtual machines, packages, accounts, settings and logs. SSH has to be switched on there already; AFA never switches it on. ssh asks for the password here in the terminal, and AFA does not see it. AFA writes no file on the host; its own login and command stand in the host's logs. An engagement's list of machines that must not be touched is not read here: check it yourself."""
+    _over_ssh("esxi", host, out, 30, port, identity, False)
+
+
+def _over_ssh(system: str, host: str, out: Path, days: int, port: int, identity: str, sudo: bool) -> None:
     from .overssh import Refused, collect
     try:
-        got = collect(host, out, days, port, identity, not no_sudo)
+        got = collect(host, out, days, port, identity, sudo, system=system)
     except (Refused, OSError) as exc:
         typer.secho(f"  {exc}", fg=typer.colors.RED)
         raise typer.Exit(1) from None
@@ -755,7 +769,7 @@ def collect_linux(host: str = typer.Argument(..., help="the host, with the accou
     if got["trouble"]:
         typer.secho("  Not whole. " + " ".join(got["trouble"]), fg=typer.colors.RED)
         raise typer.Exit(1)
-    typer.echo(f"  Read it: python -m afa.cli linux {got['file']}")
+    typer.echo(f"  Read it: python -m afa.cli {system} {got['file']}")
 
 
 @app.command("register-verify")

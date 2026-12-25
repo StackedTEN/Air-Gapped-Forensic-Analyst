@@ -10,7 +10,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from afa import engagement
+from afa import engagement, esxi
 from afa.gui import create_app
 
 CASE, PKG = "examples/sample-case", "examples/sample-collection"
@@ -144,17 +144,18 @@ class TestInABrowser:
         _at(page, "events")
         assert not page.errors
 
-    @pytest.mark.parametrize("way", ["start", "host", "case", "engagement"])
+    @pytest.mark.parametrize("way", ["start", "host", "case", "engagement", "servers"])
     def test_every_page_is_in_the_menu_and_opens_from_it(self, browser, tmp_path, monkeypatch, way):
         """What the console can show stands in its menu, whichever way it was opened, and one press leads there."""
         monkeypatch.setenv("AFA_STATE_DIR", str(tmp_path / "state"))
         engagement.start(tmp_path / "eng", case_id="IR-1", customer="X")
-        server, url = _serve({"start": {"start": True}, "host": {"package": PKG}, "case": {"packages": CASE}, "engagement": {"engagement": tmp_path / "eng"}}[way])
+        server, url = _serve({"start": {"start": True}, "host": {"package": PKG}, "case": {"packages": CASE}, "engagement": {"engagement": tmp_path / "eng"},
+                              "servers": {"esxi": esxi.load("examples/sample-esxi")}}[way])
         try:
             page = _open(browser, url, 1280)
             menu = lambda: page.evaluate("[...document.querySelectorAll('#nav button[data-v]')].map(b => b.dataset.v)")          # noqa: E731
             can = page.evaluate("Object.keys(RENDER).filter(canShow)")
-            assert sorted(menu()) == sorted(can) and {"s_inv", "s_wide", "s_coll", "s_runs", "s_start"} <= set(can), way
+            assert sorted(menu()) == sorted(can) and {"s_inv", "s_wide", "s_coll", "s_srv", "s_runs", "s_start"} <= set(can), way
             for v in menu():
                 page.click(f"#nav button[data-v={v}]")
                 _at(page, v)

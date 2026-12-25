@@ -1,6 +1,27 @@
+PHASE COMPLETE
+
+Every release of the plan (v2.9 to v3.6) is built and merged. Later runs pull, run the tests and end. If the demo's repository can be reached, rebuild the public demo first. What needs the owner is in `owner-actions.md`.
+
 # Progress
 
-Newest entry first. **Next for a scheduled run: v3.6, macOS** (item 1; item 2 is done by Add evidence and the pages for the customer, so check it and say so). v3.5 and everything before it is built: do not build it again. What needs the owner is in `owner-actions.md`.
+Newest entry first.
+
+## 2026-12-25: macOS (v3.6), the last release of the plan
+
+- **A collector for Macs.** One script that only reads, over SSH or on the Mac itself: programs with their real file and signer, connections, start entries, login items, accounts, keys, histories, and the logins and sudo commands of the unified log.
+- **On the page "Linux, Macs and VMware"**, in Investigate, and as `afa collect-macos`. A Mac opens as a case alone or beside the others, with its own pages.
+- **What stands out:** programs from odd folders, programs whose file is gone, start entries that call themselves Apple's, programs that no developer signed, hidden accounts, protection that is switched off, and the commands and logins known from Linux.
+- **Two pages for the customer's staff**, on Macs and on storage systems, and two more questions for the first call.
+- **Two fresh reviews found 25 points, all fixed or stated.** Three mattered most: a file above 786 KB would have made the whole collection unusable, one account could have filled it, and a certificate with Apple's name written into it would have passed for Apple's.
+- **Tests:** 3118, with PowerShell and Chromium. GitHub's Macs (macOS 15 and 26) run the script on every change, clean and with harmless things planted, and start a run from the page with a Mac as the workstation.
+
+Known limits:
+
+- **No customer's Mac was collected yet.** GitHub's Macs have System Integrity Protection off and give the login more access than most Macs do.
+- No screen sharing login was seen for real, only its documented form.
+- The list of downloads and the privacy permissions are not read, and Apple's own start entries are left out.
+- Logs of storage systems and traffic logs of firewalls are kept with their hash and not read by AFA.
+- **The public demo was not rebuilt**, although pages changed: this session cannot reach that repository. See `owner-actions.md`.
 
 ## 2026-12-25: the rest for Linux, and vCenter (v3.4 and v3.5)
 

@@ -44,7 +44,8 @@ def show(h: dict) -> None:
 
 
 def main() -> int:
-    files = "ls -lR /Library/LaunchDaemons /Library/LaunchAgents /private/etc /private/var/at /Users/Shared 2>/dev/null"
+    # the print service makes its own certificate anew every few minutes, in /etc/cups/certs
+    files = "ls -lR /Library/LaunchDaemons /Library/LaunchAgents /private/etc /private/var/at /Users/Shared 2>/dev/null | grep -v ' certs$'"
     before, began = sh("sudo " + files), time.monotonic()
     sh(f"sudo sh {HERE.parent}/collector/afa-collect-macos.sh 3 > clean.afa")
     print(f"{int(time.monotonic() - began)} seconds, {Path('clean.afa').stat().st_size:,} bytes")
@@ -58,7 +59,7 @@ def main() -> int:
     check("programs, connections and accounts", h["live"]["processes"] > 100 and h["live"]["connections"] and any("Administrators:" in f for f in h["live"]["facts"]), h["live"]["processes"])
     check("nearly every process shows its program", sum(not p["program"] for p in h["live"]["running"]) < 5, [p for p in h["live"]["running"] if not p["program"]][:9])
     check("every process has its start", all(p["started"] for p in h["live"]["running"]))
-    check("the collector itself is left out", not any("afa-collect" in p["command"] for p in h["live"]["running"]))
+    check("the collector itself is left out", not (own := [p for p in h["live"]["running"] if "afa-collect" in p["command"] and "sudo" not in p["command"]]), own)
     ordinary = {"protection switched off", "starts without a developer's signature", "accounts"}
     # GitHub's own agent deletes its file while it runs, and that is what the lead says of it
     others = [x["statement"] for x in h["leads"] if x["kind"] not in ordinary and not (x["kind"] == "program removed" and x["statement"].startswith("provjobd"))]

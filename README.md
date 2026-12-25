@@ -482,7 +482,7 @@ It reads Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. A logon t
 
 ### Linux and ESXi servers at the press of a button
 
-The page **Linux, Macs and VMware** takes a list, such as `admin@web-01` or `root@esx-01`, and collects them over SSH with your own `ssh`, one after the other. It runs from a Windows or Linux computer. From a Mac it has not been tried.
+The page **Linux, Macs and VMware** takes a list, such as `admin@web-01` or `root@esx-01`, and collects them over SSH with your own `ssh`, one after the other. It runs from a Windows or Linux computer, and from a Mac.
 
 - **Passwords stay with you.** `ssh` and `sudo` ask in a window of their own. AFA never sees them. A key file works too. An unknown server's key is shown and asked about, and a changed one ends the connection.
 - **It follows the trail.** With **Go on by itself to the Linux servers they lead to**, AFA looks at accounts that did something telling, or whose password was guessed. It collects the servers they went to by SSH and the machines they came from, until nothing new comes. Only inside the names and networks you allow. The rest is named with its reason.

@@ -2,6 +2,17 @@
 
 Newest entry first.
 
+## 2026-12-24: Linux and ESXi servers from the console (v3.4 and v3.5)
+
+- **Servers are collected one after the other.** Each may ask for a password, and two questions at once in one window cannot be told apart.
+- **In an investigation they come first.** The person who pressed the button is still there to type. After that the loop runs alone.
+- **The trail begins only at an account that did something telling, or was guessed.** Every administrator's history is full of `ssh`. Following all of it would collect the whole company.
+- **What cannot be told apart from something excluded is left alone**, as in the Windows loop. An address without a name is one, when a name pattern is excluded.
+- **ESXi gets its script as plain text.** Its `shell.log` keeps every command. A wall of encoded text there would look like an attack to the customer's staff, and would hide what AFA did.
+- **An indicator is taken only from the masked form of a command.** The first version took web addresses from the command as it was typed, and one with a password in it would have been shown. A test found it.
+- **A stand-in for ESXi, and it says so everywhere.** VMware's terms do not let a public workflow download ESXi. The commands are held against Broadcom's reference instead.
+- **Real distributions in containers, on every change.** Mock files had not shown that a small system can lack `find`.
+
 ## 2026-12-24: a Linux host over SSH (v3.4, item 2, first part)
 
 - **One connection with a terminal, and the script inside the command.** Tried first against a real server with a password for the login and another for sudo: both are asked in the operator's window, neither is echoed when it was asked for, and the stream came back whole through the terminal. The command is about 14,000 characters long, and Windows allows 32,767.

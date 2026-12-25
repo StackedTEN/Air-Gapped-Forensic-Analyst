@@ -26,6 +26,15 @@ on:
       - "afa/linux.py"
       - "afa/linuxlive.py"
       - "afa/overssh.py"
+      - "afa/serverruns.py"
+      - "afa/servers.py"
+      - "afa/esxi.py"
+      - "afa/esxilive.py"
+      - "tests/test_serverruns.py"
+      - "tests/test_esxi_collector.py"
+      - "tests/live_servers.py"
+      - "tests/lab/servers.sh"
+      - "tests/lab/esxi_host.py"
       - "tests/test_overssh.py"
       - "tests/test_linux_collector.py"
       - "afa/regf.py"
@@ -450,7 +459,7 @@ jobs:
 
       - name: The pages' own tests, with stand-ins for the network
         shell: pwsh
-        run: python -m pytest -q -rs tests/test_investigating.py tests/test_sweep.py tests/test_further.py tests/test_joined.py
+        run: python -m pytest -q -rs tests/test_investigating.py tests/test_sweep.py tests/test_further.py tests/test_joined.py tests/test_serverruns.py tests/test_servers.py
 
       - name: A second name for this computer
         shell: powershell
@@ -552,7 +561,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q busybox dash openssh-server
 
       - name: The script's own tests, on this machine
-        run: python -m pytest -q -rs tests/test_linux_collector.py tests/test_linux.py tests/test_overssh.py
+        run: python -m pytest -q -rs tests/test_linux_collector.py tests/test_linux.py tests/test_overssh.py tests/test_servers.py tests/test_serverruns.py tests/test_esxi_collector.py tests/test_esxi.py
 
       - name: As root, on a machine nobody attacked
         run: |
@@ -566,3 +575,101 @@ jobs:
           assert h["live"]["processes"] > 50 and h["live"]["connections"] and h["logins"] is not None
           print(len(h["leads"]), "lead(s) on a clean machine:", *[i["statement"] for i in h["leads"]], sep="\n")
           EOF
+
+  # The page "Linux and ESXi servers", pressed for real: five distributions and a stand-in for ESXi's shell, each with an SSH server.
+  # Each one's history leads to the next, and AFA has to follow it through all of them.
+  servers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the analyzer, a browser and a terminal window
+        run: |
+          python -m pip install -r requirements.txt -r requirements-dev.txt playwright
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -q && sudo apt-get install -y -q busybox xvfb xterm
+
+      - name: Start the servers
+        run: sh tests/lab/servers.sh start lab
+
+      - name: Press the button
+        run: xvfb-run -a python tests/live_servers.py lab out-pictures
+
+      - name: One of them for a Windows machine
+        run: |
+          mkdir roots && cp lab/key lab/key.pub lab/ubuntu.pub lab/esxi-root.tar roots/
+          docker export afa-ubuntu | gzip > roots/ubuntu.tar.gz
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: afa-lab-servers
+          path: roots/**
+          retention-days: 1
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: afa-servers
+          path: out-pictures/**
+
+  # The same page from Windows, with Windows' own ssh and a window of its own. The servers run in WSL, which shares this machine's network.
+  servers-from-windows:
+    needs: servers
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the analyzer and a browser
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt -r requirements-dev.txt playwright
+          python -m playwright install chromium
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: afa-lab-servers
+          path: lab
+
+      - name: Start the servers
+        shell: pwsh
+        run: |
+          $lab = (Resolve-Path lab).Path
+          $env:WSL_UTF8 = '1'
+          New-Item -ItemType Directory -Force C:\wsl | Out-Null
+          wsl --import ubuntu C:\wsl\ubuntu "$lab\ubuntu.tar.gz" --version 1
+          # Alpine's sshd does not run in WSL 1, so here the stand-in for ESXi lies over a second Ubuntu
+          wsl --import esx-07 C:\wsl\esx-07 "$lab\ubuntu.tar.gz" --version 1
+          Copy-Item "$lab\ubuntu.pub" "$lab\esx-07.pub"
+          wsl -d esx-07 --cd "$lab" -u root -- sh -c 'tar -C / -o --keep-directory-symlink -xf esxi-root.tar && mkdir -p /run/sshd /root/.ssh && cp key.pub /root/.ssh/authorized_keys && chmod 755 / && chmod 700 /root /root/.ssh && chmod 600 /root/.ssh/authorized_keys && ls -l /bin/esxcli'
+          Start-Process wsl -ArgumentList '-d','ubuntu','-u','root','--','sh','-c','"mkdir -p /run/sshd; /tmp/.cache-x/upd -c ''while :; do sleep 1000; done'' & exec /usr/sbin/sshd -D -e -p 2201"' -WindowStyle Hidden
+          Start-Process wsl -ArgumentList '-d','esx-07','-u','root','--','/usr/sbin/sshd','-D','-e','-p','2207' -WindowStyle Hidden
+          wsl --list --verbose
+          Set-Content -Path "$lab\servers.txt" -Value "ubuntu linux 127.0.0.1:2201`nesx-07 esxi 127.0.0.1:2207"
+          # Windows' ssh takes no key that others may read
+          icacls "$lab\key" /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
+          Start-Sleep -Seconds 8
+          (Get-Command ssh).Source; cmd /c "ssh -V 2>&1"
+          foreach ($p in 2201, 2207) { Test-NetConnection 127.0.0.1 -Port $p -InformationLevel Quiet }
+
+      - name: Press the button
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32\OpenSSH;$env:PATH"
+          python tests/live_servers.py lab out-pictures
+          if ($LASTEXITCODE) { Get-ChildItem out-servers -Recurse -Filter run.log | ForEach-Object { Get-Content $_.FullName }; exit 1 }
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: afa-servers-from-windows
+          path: out-pictures/**

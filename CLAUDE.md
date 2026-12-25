@@ -372,7 +372,27 @@ to survive another examiner checking it. These are invariants, each with a test:
 - **Leads and facts only.** A program whose file was replaced is a count, because every update does that. Lists are called different only when both were read.
 - Everything it shows of a command goes through `linux._show`.
 
-### Over SSH (`afa/overssh.py`, `afa collect-linux`)
+### Servers at the press of a button (`afa/serverruns.py`, the page "Linux and ESXi servers", the fields in Investigate)
+
+- **What may be contacted:** what a person named, and with "go on by itself" what `servers.onward()` gives, inside the scope only. `Fence.why_not()` holds every server against the exclusions by name, by address, and by the name that the operator's ssh settings give it, right before it is contacted. "Cannot be told" counts as excluded. Never lead back to the workstation: AFA's own login is in every log (`_mine`).
+- `servers.onward()` starts only from accounts that did something telling, or were guessed. An administrator's ssh commands lead nowhere. A test has both.
+- The window is `python -m afa.serverruns <job.json>`, started by `launch()`, or by `Invoke-AfaInvestigateRun.ps1` with `--part`, before the loop: ssh asks while the person is there. The page reads `servers/run.json`.
+- In an investigation the servers go to `Invoke-AfaSweep.ps1` as `-Linux` and `-Esxi`, and into every call of the analyzer. `-Servers` keeps WinRM away from them.
+- `tests/lab/servers.sh` starts five real distributions and an ESXi stand-in as containers, and `tests/live_servers.py` presses the button against them. Run both after a change to a collector script: the first run found a system without `find`, on which almost nothing had been read.
+
+### Linux and ESXi hosts in a case (`afa/servers.py`)
+
+- A case can be made of servers alone (`opening.BASES`). Then there is no root cause, no attack path and no confidence, and the pages say so. Any new page has to work without a Windows host: `test_every_page_is_in_the_menu_and_opens_from_it[servers]`.
+- `Records` is searched whole and shown masked. An indicator comes only from what stood out, and only from a command **as it is shown** (`named_in(_show(...))`), so that no secret becomes one. Sites that everybody uses are left out.
+- Their clocks were not measured: they are on the timeline and never on the attack path.
+
+### AFA's own ESXi collector (`collector/afa-collect-esxi.sh`, `afa/esxilive.py`)
+
+- `esxcli ... list|get|verify`, `vim-cmd vmsvc/getallvms`, `ps -c`, five kinds of files and the logs. Nothing else: `tests/test_esxi_collector.py` has the list, and a new command needs its page in Broadcom's reference. ESXi's BusyBox has no `base64`, `tr` or `id`.
+- It goes over as readable text and not encoded, because the host's `shell.log` keeps it. No terminal (`-T`), so the log archive comes back byte for byte.
+- AFA never switches SSH on. **No real host was ever collected**: say so wherever it is described, until the owner reports a run.
+
+### Over SSH (`afa/overssh.py`, `afa collect-linux`, `afa collect-esxi`)
 
 - The workstation's own `ssh`, one connection, `-tt`. The script is inside the command, so nothing is copied to the host, and sudo gets it as its input and asks at the terminal. AFA reads only what comes back.
 - **AFA never sees, takes or passes on a password**: no option, no `SSH_ASKPASS`, no `sshpass`. Host keys are always checked (`FIXED` comes before any setting of the workstation, `KnownHostsCommand` included). The terminal's echo goes off first of all: what is typed during the stream must never land in it, and a test types. A host whose terminal cannot be made silent is not collected. A new option that older versions of ssh do not know goes into `NEWER`, never behind `IgnoreUnknown`. A name goes through `_TARGET` and stands behind `--`.
@@ -503,6 +523,7 @@ Pipeline: **COLLECT → PACKAGE → ANALYZE**.
 
 ```
 collector/Invoke-AfaCollect.ps1   read-only live triage collector (Windows, PowerShell)
+collector/afa-collect-linux.sh, collector/afa-collect-esxi.sh   the same for Linux and ESXi, sent over SSH
 collector/Invoke-AfaConsoleRun.ps1 runs it for the console's button, in a window of its own
                                   → writes a collection package (artifacts + manifest)
 collector/AfaLiveMemory.ps1       the live memory tier: queries only, off unless asked for
@@ -561,6 +582,9 @@ afa/esxi.py       ESXi host logs: logins, commands (secrets left out), servers s
 afa/vcenter.py    vCenter Server: sign-in log and event export; leads only
 afa/linux.py      Linux hosts from our own script or UAC: logins, commands, cron, units, keys, accounts; leads only
 afa/overssh.py    the `ssh` run of our own script: the fixed options, the one command, what comes back
+afa/servers.py    Linux and ESXi hosts in a case: searched, dated, what they lead to
+afa/serverruns.py servers over SSH for the console: the fence, one after the other, on to the next
+afa/esxilive.py   our own ESXi script's stream read back: the host's lists, and its logs as one archive; leads only
 afa/linuxlive.py  our own script's stream read back: processes, connections, modules, SUID programs; leads only
 afa/further.py    which hosts to collect once more, because their logs were read only from after the attack there
 afa/targets.py    which hosts to collect next, from the case's own records; places to look, never pivots
@@ -602,7 +626,7 @@ examples/sample-esxi/      made-up logs of one ESXi host for the sample case, fr
 examples/synthetic_files.py  writers for synthetic hives and ESE databases (tests, sample data)
 docs/field-guides/         one page per release: each artifact, what it proves, how to check it by hand
 examples/sample-iocs.txt   a worked intel / IOC list for the sweep over examples/sample-case
-tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_linux_collector.py: our own Linux script and its reader; test_overssh.py: the same over a real SSH server; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs; test_capture.py: capturing memory; test_vcenter.py: vCenter Server; test_start_page.py: starting without a command, who may press; test_runs_and_answerer.py: what runs, stopping it, who answers; test_collecting_more.py: several hosts, every choice, a memory image, Stop; test_add_evidence.py: evidence into an open case; test_engage_pages.py: the engagement and the reports from the pages, a whole case with the mouse; test_usb_kit.py: the USB drive; test_joined.py: several collections of one host; test_further.py: which hosts are collected once more; test_engagement.py: scope, plan, requests, runbooks, documents; test_casebook.py: findings, reviews, advice, block list, report)
+tests/test_afa.py          the suite (test_execution.py: execution and source states; test_privesc.py: escalation, Kerberos; test_backhalf.py: toolkit, exfiltration, encryption, ranking; test_stacking.py: stacking; test_lab.py: the lab checker; test_memory.py: Volatility output; test_live_memory.py: the live memory tier; test_calibration.py: a clean host reads as one; test_journal.py: the change journal; test_vpn.py: VPN logs; test_esxi.py: ESXi host logs; test_process_memory.py: reading process memory, LSA packages; test_linux.py: Linux hosts; test_linux_collector.py: our own Linux script and its reader; test_overssh.py: the same over a real SSH server; test_servers.py: servers in a case, alone and beside Windows; test_serverruns.py: the page for servers, its fence and its trail; test_esxi_collector.py: our own ESXi script; test_lsass.py: was LSASS dumped; test_volatile.py: what a reboot erases; test_hunting.py: hunting without an indicator; test_targets.py: which hosts to collect next; test_sweep.py: the light check, the scope and the loop; test_nameservers.py: DHCP and DNS server logs; test_capture.py: capturing memory; test_vcenter.py: vCenter Server; test_start_page.py: starting without a command, who may press; test_runs_and_answerer.py: what runs, stopping it, who answers; test_collecting_more.py: several hosts, every choice, a memory image, Stop; test_add_evidence.py: evidence into an open case; test_engage_pages.py: the engagement and the reports from the pages, a whole case with the mouse; test_usb_kit.py: the USB drive; test_joined.py: several collections of one host; test_further.py: which hosts are collected once more; test_engagement.py: scope, plan, requests, runbooks, documents; test_casebook.py: findings, reviews, advice, block list, report)
 tests/lab/                 the owner's lab check: harmless activity script and checker (docs/lab-check.md)
 tests/collector_functions.ps1  the collector's event-parsing functions, run under PowerShell vs mock events
 tests/live_memory_functions.ps1  the live memory tier against a stand-in for Windows (every access right it asks for is recorded)
@@ -641,7 +665,7 @@ The air-gap is structural, not documentation: `afa/egress.py`'s `assert_local()`
 
 `ask` · `repl` · `report` · `attack` · `brief` · `rootcause` · `verify` · `gui` · `tools`, and for a
 multi-host case: `case` · `case-ask` · `case-repl` · `case-tools` · `sweep` · `checks` · `stack` · `targets` · `hunt` (one host too) · `gui --packages`. The
-evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. The change journal (the package's own, or a Velociraptor collection): `journal`. VPN logs: `vpn`. ESXi host logs: `esxi`. Linux hosts: `linux`, and `collect-linux` over SSH. vCenter Server: `vcenter`. The engagement: `engage` and its own commands.
+evidence register: `intake` · `register-verify`. An existing Volatility 3 run: `memory`. The change journal (the package's own, or a Velociraptor collection): `journal`. VPN logs: `vpn`. ESXi host logs: `esxi`. Linux hosts: `linux`, and `collect-linux` and `collect-esxi` over SSH. vCenter Server: `vcenter`. The engagement: `engage` and its own commands.
 Most analysis commands accept `--package <dir|zip>`, or `--evidence` / `--events` / `--registry`
 to point at your own exports. The case commands take `--packages <dir|glob>`; `case-ask`/`case-repl`
 run `--mode offline` (default) or `--mode local`, and refuse cloud. `gui` binds `127.0.0.1:8420` by default.
@@ -675,7 +699,7 @@ Run the suite:
 pytest -q
 ```
 
-Current status: **2592 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
+Current status: **2701 tests pass** with PowerShell and Playwright installed; without them the tests that need them are skipped. Across hosts, the suite proves the case is custody-checked per
 package, the attack path / shared indicators / timeline / rollup carry per-host provenance, every
 invariant in "The same rule across hosts", "How each hop was made", "Busy hosts and coverage",
 "Sysmon when present" and "Clocks and time" holds (including a 4648 that never becomes a pivot and

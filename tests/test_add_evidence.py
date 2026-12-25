@@ -251,7 +251,10 @@ class TestBeforeThereIsAPackage:
         c = TestClient(create_app(open_path(tmp_path / "ir")), base_url=HERE, client=("127.0.0.1", 5000))
         c.headers["X-AFA-Token"] = c.get("/api/console").json()["token"]
         c.post("/api/person", json={"name": "A"})
-        assert add(c, "esxi", ESXI)["result"]["open"] is False and c.get("/api/mode").json()["mode"] == "engagement"
+        from test_sweep import answer
+        answer(tmp_path / "checks", "web-01", "2026-05-08T00:00:00Z")
+        assert add(c, "checks", tmp_path / "checks")["result"]["open"] is False and c.get("/api/mode").json()["mode"] == "engagement"
+        assert add(c, "esxi", ESXI)["result"]["open"] is True and c.get("/api/mode").json()["servers"]         # an ESXi host is a case by itself
         assert add(c, "packages", CASE)["result"]["open"] is True and c.get("/api/campaign").json()["esxi"]["hosts"]
 
     def test_the_command_keeps_what_only_the_page_can_add(self, tmp_path):

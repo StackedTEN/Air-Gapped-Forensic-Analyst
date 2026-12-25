@@ -35,12 +35,12 @@ import tarfile
 import zipfile
 import zlib
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from ipaddress import IPv6Address
 from pathlib import Path
 
-from . import linuxlive, timeutil
+from . import linuxlive, servers, timeutil
 from .esxi import _KNOWN as _WORDS, _ip, _safe
 from .findings import item
 from .vpn import _Clock, _year_for, _years, zone_of
@@ -401,8 +401,8 @@ def _wtmp(data: bytes, src: str, failed: bool, notes: list[str]):
     return rows
 
 
-def _history(data: bytes, src: str, user: str, notes: list[str]):
-    """(commands that stand out, how many there are)."""
+def _history(data: bytes, src: str, user: str, notes: list[str], records: list, went: list):
+    """(commands that stand out, how many there are). All of them go into `records`, to be searched."""
     rows, ts, total, more = [], "", 0, 0
     for n, line in _text_lines(data, joined=True):
         if m := re.fullmatch(r"#(\d{9,11})", line):
@@ -414,6 +414,9 @@ def _history(data: bytes, src: str, user: str, notes: list[str]):
             total += 1
             if total > MAX_LINES:
                 continue
+            servers.add(records, ts, line, f"{src} line {n}", True)
+            if len(went) < MAX_TYPED and servers.reaches(line):
+                went.append({"user": user, "ts": ts, "text": line, "source": f"{src} line {n}"})
             if signs(line):
                 if len(rows) >= MAX_TYPED:
                     more += 1
@@ -470,6 +473,31 @@ def _key_line(line: str) -> tuple[str, list[str], str]:
     return f"{m[1]} SHA256:{base64.b64encode(digest).decode().rstrip('=')}", options, command
 
 
+def _collected(live: dict) -> tuple[datetime | None, int]:
+    """(when our own script ran, how many days back a log it took was still written). A None when that cannot settle a year."""
+    about = dict(x.partition(" ")[::2] for x in (live.get("host") or ("", "", b""))[2].decode("utf-8", "replace").splitlines())
+    at, days = timeutil.parse(about.get("at", "").strip()), about.get("days", "").strip()
+    known = at and re.fullmatch(r"\d{1,3}", days) and int(days) <= 330 and about.get("find", "none but ages") == "none but ages"          # without find, it takes logs of any age
+    return (at, int(days)) if known else (None, 0)
+
+
+def _own_year(rows: list[dict], at: datetime, days: int) -> int | None:
+    """The year of a log's first line. The log was still written in the days before the collection, so the year of its last line is
+    known, and going back from there each new year's eve is one less. None when the last line does not lie in those days."""
+    parts = [(int(m[1]), int(m[2])) for e in rows if not e["ts"] and (m := re.match(r"(\d\d)-(\d\d) \d\d:", e["stated"]))]
+    if not parts:
+        return None
+    eves = sum(b[0] * 31 + b[1] - a[0] * 31 - a[1] < -2 for a, b in zip(parts, parts[1:]))
+    for y in (at.year + 1, at.year, at.year - 1):
+        try:
+            last = datetime(y, *parts[-1], tzinfo=timezone.utc)
+        except ValueError:                      # the 29th of February
+            continue
+        if timedelta(days=-days - 3) <= last - at <= timedelta(days=2):
+            return y - eves
+    return None
+
+
 def _twice(rows: list[dict], clock: _Clock) -> int:
     """Lines whose local time lies in the hour that a change of clocks skips or repeats."""
     n = 0
@@ -484,7 +512,7 @@ def _twice(rows: list[dict], clock: _Clock) -> int:
 def read_host(path, zone: str = "", year: str = "") -> dict:
     """One collection, or one folder with a host's files. What was read before an archive breaks off is kept."""
     p = Path(path)
-    r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0, "live": {}}
+    r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0, "live": {}, "records": [], "points": [], "went": [], "collection": str(p)}
     stream, live, linked = p.is_file() and linuxlive.is_stream(p), {}, []
 
     def files(notes, unread, only=None):
@@ -529,7 +557,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         r["collector"] = "AFA's own"
     named = re.match(r"uac-(.{1,255})-(?:linux|esxi|freebsd|netbsd|openbsd|macos|solaris|aix|netscaler|haos)-\d{8,14}", p.name)
     r["host"] = said or _clean(named[1] if named else p.name)
-    own = _clean(first.get("timezone", b"")[:1000].decode("utf-8", "replace").strip())[:64]
+    own = _clean(first.get("timezone", b"")[:1000].decode("utf-8", "replace").strip().lstrip("/"))[:64]
     clock, how = _Clock(zone), f"the zone {zone} that was given" if zone else ""
     if own and not zone:
         try:
@@ -546,10 +574,18 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         rows: list[dict] = []
         have.add("btmp" if "/btmp" in src else kind)
         if kind == "auth":
-            clock.year = _year_for(src.lstrip("/"), year)
+            clock.year, (at, days) = _year_for(src.lstrip("/"), year), _collected(live) if stream else (None, 0)
+            own_year = not clock.year and at
+            clock.year = clock.year or own_year and at.year
             rows, total, used = _auth(data, src, clock, r["notes"])
             names.update(e["named"] for e in rows)
-            if clock.year and any(not e["ts"] for e in rows) and (text := _years(rows, clock.year, clock)):
+            if own_year and any(not e["ts"] for e in rows):
+                clock.year = _own_year(rows, at, days)
+                if clock.year and _years(rows, clock.year, clock):
+                    r["notes"].append(f"{src} gives no year. It was still written in the {days} days before the collection, and that settles the year of its last line and of those before it.")
+                elif not clock.year:
+                    clock.missing["year"] += 1
+            elif clock.year and any(not e["ts"] for e in rows) and (text := _years(rows, clock.year, clock)):
                 r["notes"].append(f"{src}: {text}")
             twice += _twice(rows, clock)
             if total and not used:
@@ -561,14 +597,17 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
             rows, total = found or [], len(data) // 384
             used = len(rows)
         elif kind == "history":
-            rows, total = _history(data, src, _owner(src), r["notes"])
+            rows, total = _history(data, src, _owner(src), r["notes"], r["records"], r["went"])
             used = total
             r["typed"] += total
         elif kind in ("cron", "unit", "startup", "script"):
             for n, cmd in _started(kind, src, data):
                 total += 1
+                servers.add(r["records"], "", cmd, f"{src} line {n}", True)
                 if words := [w for s, w in signs(cmd) if s in _TELLING]:
                     r["starts"].append({"path": src, "source": f"{src} line {n}", "text": _show(cmd), "words": words})
+                    for value, kind_of in servers.named_in(_show(cmd)):
+                        servers.point(r["points"], value, kind_of, f"named by {src}, which runs by itself")
             used = total
         elif kind == "keys":
             for n, line in _text_lines(data):
@@ -579,6 +618,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                 if fp:
                     used += 1
                     r["keys"].append({"user": _owner(src), "key": fp, "options": options, "source": f"{src} line {n}"})
+                    servers.add(r["records"], "", f"the key {fp} opens {_owner(src)}", f"{src} line {n}")
                     if words := [w for s, w in signs(command) if s in _TELLING]:
                         r["starts"].append({"path": src, "source": f"{src} line {n}, the command this key starts", "text": _show(command), "words": words})
             if total > used:
@@ -608,6 +648,9 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         if stream:
             r["live"] = linuxlive.read(live, _show)
             r["notes"] += r["live"].pop("notes")
+            r["records"] += r["live"].pop("records")
+            for x in r["live"].pop("points"):
+                servers.point(r["points"], x["value"], x["type"], x["why"])
             for src, to in linked:
                 if _of_ours(src)[0] == "history":
                     r["facts"].append(("history switched off", f"{src} is a link to {_show(to) or 'another file'}, so no typed command is kept there", f"{src} -> {_show(to)}"))
@@ -650,7 +693,7 @@ def load(paths, zone: str = "", year: str = "") -> list[dict]:
         if not p.exists():
             raise FileNotFoundError(f"no such file or folder: {p}")
         inside = sorted(p.iterdir()) if p.is_dir() else []
-        packed = [x for x in inside if x.is_file() and re.search(r"\.(?:tar\.gz|tgz|tar|zip|afa)$", x.name, re.I)]
+        packed = [x for x in inside if x.is_file() and re.search(r"(?<!-not-finished)\.(?:tar\.gz|tgz|tar|zip|afa)$", x.name, re.I)]
         whole = any(x.name in ("[root]", "etc", "var", "home", "root", "live_response", "uac.log") for x in inside)
         units += [p] if not inside or whole else [*packed, *(x for x in inside if x.is_dir())] or [p]
     out, taken = [], Counter()
@@ -777,8 +820,13 @@ def assess(r: dict) -> dict:
     commands = [e for e in rows if e["what"] == "command"]
     for e in commands:
         found = signs(e["text"])
+        if not e["how"].startswith("typed"):            # a history has put its own in already
+            servers.add(r["records"], e["ts"], e["text"], e["source"], True)
         for s, w in found:
             by.setdefault(s, (w, []))[1].append(e)
+            if s in ("remote shell", "download and run", "moves data") and not e.get("refused"):
+                for value, kind in servers.named_in(_show(e["text"])):
+                    servers.point(r["points"], value, kind, f"a command there {w}")
         if found:
             shown.append({"ts": e["ts"] or e["stated"], "user": e["user"], "text": _show(e["text"]), "does": "; ".join(w for _, w in found), "how": e["how"], "source": e["source"]})
     for s in FIRST:
@@ -800,6 +848,11 @@ def assess(r: dict) -> dict:
     if made:
         leads.append(_lead("accounts", made[0]["ts"], f"{len(made)} new account(s) or additions to powerful groups on {r['host']}", [_cite(e) for e in made[:5]], "Ordinary administration.", ["a change request, or who asked for it"]))
     r["logins"], r["rejected"] = _group(rows, "login"), _group(rows, "failed")
+    for e in rows:
+        if e["what"] in ("login", "account"):
+            servers.add(r["records"], e["ts"], e["text"] or f"{e['user']} logged in by {e['how']} from {e['ip'] or 'an address not recorded'}", e["source"])
+    for x in r["rejected"]:                 # by address: a flood of them is one record
+        servers.add(r["records"], x["times"][0] if x["times"] else "", f"{x['count']} rejected login(s) from {x['ip'] or 'an address not recorded'}", x["source"])
     # auth.log and btmp record the same rejected login each: the larger of the two counts, never their sum
     tries: dict[str, dict[bool, list]] = {}
     for e in rows:
@@ -811,8 +864,13 @@ def assess(r: dict) -> dict:
         before = max(sum(n for t, n in side if t < begun) for side in tries[x["ip"]].values())
         if before >= MANY and (x["user"], x["ip"]) not in guessed:
             guessed.add((x["user"], x["ip"]))
+            if servers.outside(x["ip"]):
+                servers.point(r["points"], x["ip"], "ipv4" if ":" not in x["ip"] else "ipv6", f"it logged in as {x['user']} after {before} rejected logins")
             leads.append(_lead("guessed login", x["times"][0], f"{x['user']} logged in to {r['host']} from {x['ip']} after {before} rejected logins from that address", [f"{x['times'][0]} {x['how']} [{x['source']}]"],
                                "Someone who mistypes, or a program with an old password, leaves the same trace.", ["whether the user knows this login", "who holds that address"]))
+    users = {e["user"] for s in (*_TELLING, "moves data") if s in by for e in by[s][1] if not e.get("refused")} | {u for u, _ in guessed}
+    went = r.pop("went") + [{"user": e["user"], "ts": e["ts"], "text": e["text"], "source": e["source"]} for e in commands if not e["how"].startswith("typed")]
+    r["onward"], r["addresses"] = servers.onward(went, r["logins"], users, r["live"]), servers.own_addresses(r["live"])
     order = {s: i for i, s in enumerate(["library forced into every program", "full rights", "runs from memory", "lists disagree", "runs as its owner", "remote shell", "hidden code", "download and run", "runs by itself", "guessed login", "missing in a log"])}
     order |= {"program removed": 20, "library forced into a program": 21}
     leads.sort(key=lambda i: order.get(i["kind"], 10))

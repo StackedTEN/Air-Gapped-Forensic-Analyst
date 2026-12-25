@@ -1,6 +1,26 @@
 # Progress
 
-Newest entry first. **Next for a scheduled run: v3.4, item 2** (the Collect button over SSH, on top of `afa/overssh.py`; try Windows' own `ssh` first), then the rest of item 3. v3.3 and everything before it is built. What needs the owner is in `owner-actions.md`.
+Newest entry first. **Next for a scheduled run: v3.4, item 5** (the memory checks for Linux), then the rest of item 3 (`audit.log`, `/var/log/messages`, who is logged in, containers, changed files of packages), then what is left of item 8. The button, the page and Investigate for Linux and ESXi servers are built: do not build them again. v3.3 and everything before it is built. What needs the owner is in `owner-actions.md`.
+
+## 2026-12-24, asked by the owner: Linux and ESXi servers from the console (v3.4 and v3.5)
+
+- **A page for them.** "Linux and ESXi servers" takes a list, asks nothing in the browser that is a secret, and collects one server after the other in a window where `ssh` and `sudo` ask. What must never be touched is checked by name and address before each one.
+- **It follows the trail.** From accounts that did something telling, AFA goes on to the servers they went to, inside a scope, until nothing new comes.
+- **Inside Investigate too.** Servers are collected first. What stands out on them is looked for on every Windows machine, and the other way round, in every round. An investigation can begin with them.
+- **ESXi has its own collector**, one readable script over SSH that only shows things. What stands out: programs from a datastore, machines that are not registered, packages without a valid signature, keys, start files.
+- **A case of servers alone opens**, with its timeline, its register and its reports. Before this, a case needed a Windows package.
+- **Tried for real** on Debian 12, Ubuntu 24.04, Rocky Linux 9, openSUSE Leap 15.6 and Amazon Linux 2023, as containers: one name typed, and the trail led through all five. Amazon Linux's small image has no `find`, and the script had read almost nothing there. It now goes through the folders itself.
+- **Red Hat's log gives no year and no zone.** AFA takes the year from the day of its own collection, and finds the zone's name by its rules when `/etc/localtime` is only a copy.
+
+- **Fixed on the way:** the engagement's answers were written while another part of the console could be reading them, which ended one in twenty test runs with half a file. They are written whole now.
+- **Tests:** 2701, with PowerShell and Chromium. GitHub's Linux machine presses the button against the five distributions, and its Windows machine does it with Windows' own `ssh`.
+
+Known limits:
+
+- **ESXi has not met a real host.** The stand-in is the same shell with commands that answer in the form of the real ones.
+- In a container the kernel's modules and other accounts' programs are not shown. A full Red Hat, SUSE or Amazon server has not been tried.
+- A server's clock is not measured, and a login that both ends recorded is not joined yet.
+- From a Mac the page has not been tried.
 
 ## 2026-12-24: our own collector for Linux (v3.4, item 1)
 

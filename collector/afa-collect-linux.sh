@@ -18,7 +18,7 @@
 #
 # No here-documents: an older shell writes each of them to a file in /tmp.
 
-VERSION=1.0.0
+VERSION=1.1.0
 DAYS=${1:-30}
 MOST=${2:-268435456}
 case "$DAYS$MOST" in *[!0-9]*) echo "usage: sh afa-collect-linux.sh [days] > host.afa" >&2; exit 2 ;; esac
@@ -29,6 +29,8 @@ LC_ALL=C; PATH=/usr/sbin:/usr/bin:/sbin:/bin; export LC_ALL PATH
 NL='
 '
 if command -v base64 >/dev/null 2>&1; then CODE=base64; else CODE=hex; fi
+FIND=$(command -v find 2>/dev/null)
+AGES=$(date -r /etc/passwd +%s 2>/dev/null)          # can date tell a file's last change? Only asked when there is no find
 
 begin() { printf 'S %s %s\n' "$1" "$2"; }
 finish() { printf 'E %s %s\n' "$1" "$2"; }
@@ -59,7 +61,7 @@ one_file() {
     limit=1048576
     case "$1" in *history) limit=33554432 ;; esac
     if [ "$most" -gt "$limit" ]; then most=$limit; fi
-    if [ -z "$(find "$1" -prune -links 1)" ]; then begin text "file:$1"; finish denied 'it is a second name of another file, so it was not read'; return; fi
+    if [ "$(ls -ldn "$1" | awk '{ print $2; exit }')" != 1 ]; then begin text "file:$1"; finish denied 'it is a second name of another file, so it was not read'; return; fi
   fi
   if [ ! -r "$1" ]; then begin text "file:$1"; finish denied 'it may not be read'; return; fi
   size=$(wc -c < "$1"); size=${size##* }
@@ -73,8 +75,37 @@ each_file() { while IFS= read -r f; do one_file "$f" "$1"; done; }
 
 # find, with every name on one line: a name with a line break in it could pass for two, so it is counted and left out
 names() {
+  if [ -z "$FIND" ]; then walk "$@"; return; fi
   find "$@" ! -path "*$NL*" | sort
   find "$@" -path "*$NL*" -exec sh -c 'echo "//odd $#"' sh {} +
+}
+
+# the same without find, which a small system may not have: the shell goes through the folders itself
+older() { [ -n "$AGES" ] && [ $(($(date +%s) - $(date -r "$1" +%s))) -gt $(((DAYS + 1) * 86400)) ]; }
+within() (
+  for f in "$1"/* "$1"/.[!.]*; do
+    case "$f" in *"$NL"*) echo '//odd 1'; continue ;; esac
+    if [ -d "$f" ] && [ ! -L "$f" ]; then if [ "$2" = deep ]; then within "$f" deep; fi
+    elif [ -e "$f" ] || [ -L "$f" ]; then printf '%s\n' "$f"; fi
+  done
+)
+walk() {
+  want=all; case "$*" in *'*.service'*) want=unit ;; *'auth.log*'*) want=log ;; esac
+  for p in "$@"; do
+    case "$p" in /*) ;; *) break ;; esac
+    if [ -L "$p" ] || [ -f "$p" ]; then printf '%s\n' "$p"; elif [ "$want" = log ]; then within "$p" flat; elif [ -d "$p" ]; then within "$p" deep; fi
+  done | while IFS= read -r f; do
+    if [ "$want" = log ] && older "$f"; then continue; fi
+    case "$want:${f##*/}" in unit:*.service|unit:*.timer|unit:*.conf|log:auth.log*|log:secure*|log:wtmp*|log:btmp*|all:*|*:'odd '*) printf '%s\n' "$f" ;; esac
+  done | sort
+}
+
+# /etc/localtime as a copy names no zone. The first zone with the same content does
+same_zone() {
+  here=$(cksum < /etc/localtime)
+  for z in UTC $(awk '!/^#/ { print $3 }' /usr/share/zoneinfo/zone1970.tab /usr/share/zoneinfo/zone.tab); do
+    if [ -f "/usr/share/zoneinfo/$z" ] && [ "$(cksum < "/usr/share/zoneinfo/$z")" = "$here" ]; then echo "$z"; return; fi
+  done
 }
 
 # ---- what is gone after a restart, in the order in which it goes ----
@@ -144,6 +175,7 @@ main() {
     echo "uptime $(cat /proc/uptime)"
     sed -n 's/^PRETTY_NAME=/release /p' /etc/os-release
     if [ ! -d /var/log/journal ]; then echo 'journal volatile'; fi
+    if [ -z "$FIND" ]; then echo "find none${AGES:+ but ages}"; fi
     if [ ! -e /var/log/auth.log ] && [ ! -e /var/log/secure ] && [ -e /var/log/messages ]; then echo 'logins messages'; fi
   } | lines
   if [ "$(id -u)" = 0 ]; then finish read ''; else finish partial 'not started as root: other accounts and most of the logs cannot be read'; fi
@@ -163,10 +195,13 @@ main() {
   # ---- the logs ----
   begin text file:/etc/timezone
   if [ -r /etc/timezone ]; then clean < /etc/timezone | lines; finish read ''
-  else readlink /etc/localtime | sed -n 's,.*zoneinfo/,,p' | clean | lines; finish read 'from the link /etc/localtime'; fi
+  elif [ ! -e /etc/localtime ] && [ ! -L /etc/localtime ]; then echo '|UTC'; finish read 'no zone is set on this host, which means UTC'
+  elif [ ! -L /etc/localtime ]; then same_zone | lines; finish read 'the zone whose rules are the same as in /etc/localtime'
+  else readlink /etc/localtime | sed -n 's,.*zoneinfo//*,,p' | clean | lines; finish read 'from the link /etc/localtime'; fi
   one_file /etc/hostname
   names /var/log -maxdepth 1 \( -name 'auth.log*' -o -name 'secure*' -o -name 'wtmp*' -o -name 'btmp*' \) -mtime "-$((DAYS + 1))" | each_file
-  left=$(find /var/log -maxdepth 1 \( -name 'auth.log*' -o -name 'secure*' -o -name 'wtmp*' -o -name 'btmp*' \) ! -mtime "-$((DAYS + 1))" | wc -l)
+  if [ -z "$FIND" ]; then left=$(within /var/log flat | while IFS= read -r f; do case "${f##*/}" in auth.log*|secure*|wtmp*|btmp*) if older "$f"; then echo; fi ;; esac; done | wc -l)
+  else left=$(find /var/log -maxdepth 1 \( -name 'auth.log*' -o -name 'secure*' -o -name 'wtmp*' -o -name 'btmp*' \) ! -mtime "-$((DAYS + 1))" | wc -l); fi
   begin text live:journal
   if command -v journalctl > /dev/null; then
     size=$(journal | wc -c)
@@ -182,12 +217,17 @@ main() {
   names /etc/systemd/system /etc/systemd/user /run/systemd/system /usr/local/lib/systemd /usr/lib/systemd/system $lib \( -type f -o -type l \) \( -name '*.service' -o -name '*.timer' -o -name '*.conf' \) | each_file
   # ---- programs that run with their owner's rights ----
   begin text live:suid
+  if [ -z "$FIND" ]; then
+    for d in /tmp /var/tmp /dev/shm /home /root /opt /usr/local /usr/bin /usr/sbin; do within "$d" deep; done | while IFS= read -r f; do if [ -u "$f" ] && [ ! -L "$f" ]; then printf '%s\n' "$f"; fi; done | sort | lines
+    finish partial 'this host has no find, so only the folders of programs, homes and temporary files were searched'
+  else
   for m in / /tmp /var/tmp /dev/shm /home /run /var /opt /srv; do
     if [ "$m" = / ] || awk -v "m=$m" '$2 == m { found = 1 } END { exit !found }' /proc/mounts; then      # once for each file system
       find "$m" -xdev -type f -perm -4000 \( -path "*$NL*" -exec sh -c 'echo "//odd $#"' sh {} + -o ! -path "*$NL*" -print \)
     fi
   done | sort | lines
   finish read 'the root file system and the folders where files are usually written; other file systems were not searched'
+  fi
 
   # ---- the homes come last: an ordinary account can fill its own ----
   files_at_home | each_file home

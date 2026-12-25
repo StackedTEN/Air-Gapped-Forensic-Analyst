@@ -1139,10 +1139,16 @@ class CaseOfflinePlanner:
                     f"{', from ' + h['attack_start'] if h['compromised'] and h['attack_start'] else ''})"
                     for h in sorted(r["hosts"], key=lambda h: (not h["compromised"],
                                                                h["attack_start"] or "9999")))
+                beside = [f"{s['host']} ({s['system']}): " + (f"{s['findings']} finding(s) and {s['leads']} lead(s)" + (f", the first: {s['first']}" if s["first"] else "") if s["findings"] or s["leads"] else "nothing stood out")
+                          + (f"; also on it: {', '.join(i['value'] for i in s['indicators'][:5])}" if s["indicators"] else "") + "." for s in r.get("servers") or []]
+                if not r["hosts"] and beside:
+                    parts += [r["root_cause"], *beside, *r["notes"]]
+                    continue
                 when = f" at {r['entry_ts']}" if r["entry_ts"] else ""
                 parts.append(f"Case {r['case_id']}: {r['host_count']} verified host(s): {hosts}. "
                              f"Entry: {r['entry_host']}{when}. {r['root_cause']} "
                              f"(confidence: {r['confidence']})")
+                parts += ["Linux and ESXi servers beside them: " + " ".join(beside)] if beside else []
                 parts += r["notes"]
                 if r["rejected"]:
                     parts.append(f"{len(r['rejected'])} package(s) failed custody and are excluded: "

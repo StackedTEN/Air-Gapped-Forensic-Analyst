@@ -154,7 +154,7 @@ class View:
         self.source, self.id = source, secrets.token_hex(6)
         self._host_view = lru_cache(maxsize=64)(self._read_host)     # its own, so that it goes when the view goes
         self.stack, self.hunt = lru_cache(maxsize=32)(self._read_stack), lru_cache(maxsize=32)(self._read_hunt)
-        self.mode = "case" if source.get("packages") else "engagement" if source.get("engagement") else "start" if source.get("start") else "host"
+        self.mode = "case" if source.get("case") or any(source.get(k) for k in opening.BASES) else "engagement" if source.get("engagement") else "start" if source.get("start") else "host"
 
     # ---- one host -------------------------------------------------------
     @cached_property
@@ -186,12 +186,14 @@ class View:
         if self.source.get("case"):
             return self.source["case"]
         from .correlate import open_case
-        return open_case(self.source["packages"], **{k: self.source.get(k) for k in ("velociraptor", "vpn", "esxi", "linux", "vcenter")})
+        return open_case(self.source.get("packages") or [], **{k: self.source.get(k) for k in ("velociraptor", "vpn", "esxi", "linux", "vcenter")})
 
     @cached_property
     def campaign(self) -> dict:
         from .report import _case_graph_svg
         c = self.case.campaign
+        if not c["case_id"] and self.source.get("engagement"):            # servers alone name no case
+            c["case_id"] = opening.eng.scope(self.source["engagement"])["case_id"]
         return {**c, "graph_svg": _case_graph_svg(c)}
 
     @cached_property
@@ -784,8 +786,8 @@ def create_app(source: dict | None = None):
         gate.here(request, "Investigating")
         view = _view(request)
         live = [inv.state(r) for r in reversed(list(inv._live))]
-        return {"token": gate.token, "allowed": gate.allowed, "why_not": inv.why_not(), "runs": live, "earlier": inv.earlier(), "engagement": _fence(view), "folder": str(inv.out), "numbers": investigating.NUMBERS, "computer": socket.gethostname(),
-                "case": {"case_id": str(view.case.campaign["case_id"] or ""), "hosts": sorted(view.case.evidence)} if view.mode == "case" else None, "person": person["name"], "sample": source.get("sample") is True}
+        return {"token": gate.token, "allowed": gate.allowed, "why_not": inv.why_not(), "why_not_servers": inv.why_not("servers"), "runs": live, "earlier": inv.earlier(), "engagement": _fence(view), "folder": str(inv.out), "numbers": investigating.NUMBERS, "computer": socket.gethostname(),
+                "case": {"case_id": str(view.case.campaign["case_id"] or ""), "hosts": [*sorted(view.case.evidence), *sorted(view.case.servers)]} if view.mode == "case" else None, "person": person["name"], "sample": source.get("sample") is True}
 
     @app.post("/api/investigate")
     def investigate_start(request: Request, body: dict = Body(...)):
@@ -797,7 +799,7 @@ def create_app(source: dict | None = None):
                                        [x for t in view.targets()["items"] for x in (t["target"], *t["addresses"])] if view.mode == "case" and body.get("list_is_scope") is True else ())
             if want["start"] == "case" and not want["case_id"]:
                 want["case_id"] = str(view.case.campaign["case_id"] or "")
-            return inv.start(want, person["name"], sorted(view.case.every_package()) if want["start"] == "case" else [])
+            return inv.start(want, person["name"], sorted(view.case.every_package()) if want["start"] == "case" else [], {k: list(view.spec.get(k) or []) for k in ("linux", "esxi")} if want["start"] == "case" else None)
         except collecting.Refused as e:
             raise HTTPException(status_code=409, detail=str(e)) from e
 
@@ -833,13 +835,14 @@ def create_app(source: dict | None = None):
                 new = [p for p in inv.new_packages(run) if str(Path(p)).lower() not in had]
                 now, got = view.spec, None
                 note = {"from": "AFA", "via": "the network, by AFA's own collector", "note": f"Run {run}", "by": person["name"] or s["operator"]}
-                for kind, paths in (("packages", new), ("checks", [c for c in spec.get("checks", []) if str(Path(c)).lower() not in had])):
+                fresh = {k: [p for p in v if str(Path(p)).lower() not in had] for k, v in inv.new_servers(run).items()}
+                for kind, paths in (("packages", new), *fresh.items(), ("checks", [c for c in spec.get("checks", []) if str(Path(c)).lower() not in had])):
                     if paths:
                         got = adding.add(folder, now, kind, paths, note, say, sorted(view.case.evidence) if view.mode == "case" else ())
                         now = got["spec"]
                 if got:
                     _show(got)
-                return {"kind": "engagement", "case_id": s["case_id"], "added": len(new)}
+                return {"kind": "engagement", "case_id": s["case_id"], "added": len(new) + (s["server_count"] if any(fresh.values()) else 0)}
             if hunt:
                 got = {**opening.read_case(spec, say), "kind": "case"}
                 opening.remember(spec["packages"], "case", got["case"].campaign["case_id"])
@@ -855,7 +858,8 @@ def create_app(source: dict | None = None):
     def complete_(request: Request):
         from .complete import judge
         view = _need_case(request)
-        return judge(view.case, inv.record_for(view.case.every_package()))
+        mine = [h.get("collection") for k in ("linux", "esxi") for h in (view.case.campaign.get(k) or {}).get("hosts") or []]
+        return judge(view.case, inv.record_for(view.case.every_package()), inv.servers_for(mine))
 
     @app.get("/api/collect")
     def collect_state(request: Request, host: str):
@@ -917,7 +921,7 @@ def create_app(source: dict | None = None):
         out = {"mode": view.mode, "opened": view.id}
         if view.mode == "case":
             c = view.case.campaign
-            return {**out, "case_id": c["case_id"], "hosts": [h["host"] for h in c["hosts"]],
+            return {**out, "case_id": c["case_id"], "hosts": [h["host"] for h in c["hosts"]], "servers": [h["host"] for h in c.get("servers") or []],
                     "entry_host": c["entry_host"], "engagement": bool(view.source.get("engagement"))}
         return {**out, "host": view.evidence[0].host} if view.mode == "host" else out
 
@@ -936,6 +940,8 @@ def create_app(source: dict | None = None):
         view = _view(request)
         if view.mode == "case":   # the entry host's pages; /api/host/<name> for any other host
             c = view.case.campaign
+            if not c["hosts"]:
+                raise HTTPException(status_code=404, detail="no Windows host is in this case")
             return view.host_page(c["entry_host"] or c["hosts"][0]["host"])
         if view.mode != "host":
             raise HTTPException(status_code=404, detail="nothing is open yet")

@@ -1,6 +1,6 @@
 # AFA build plan
 
-Version 2, 2026-12-23. This plan covers everything after v2.8. Everything in it is built. v3.2 to v3.6 are the owner's order of 2026-12-23: the console runs the whole tool, and collects from Linux and the other machines too. `CLAUDE.md` is the engineering contract and wins wherever the two disagree.
+Version 3, 2026-12-25. This plan covers everything after v2.8. Everything up to v3.6 is built. v3.7 and v3.8 are open: the owner's order of 2026-12-25 for Macs. v3.2 to v3.6 are the owner's order of 2026-12-23: the console runs the whole tool, and collects from Linux and the other machines too. `CLAUDE.md` is the engineering contract and wins wherever the two disagree.
 
 ## 1. Goal
 
@@ -258,6 +258,32 @@ The owner decided on 2026-12-23 that the same button has to work for Linux and t
 
 1. **macOS** over SSH with the script of v3.4 where it fits: processes, connections, what starts by itself, logons, shell histories, the unified log for the window. Apple protects the memory of programs, so the memory checks say "not available on this system". Tested on GitHub's macOS runner.
 2. **Firewalls, VPN gateways and storage** are not collected from by AFA: each vendor's way differs, and most need an administrator's rights that can change the device. The console takes their exports (v3.2) and gives the customer's staff the page for each.
+
+### v3.7 Macs, all the way
+
+The owner on 2026-12-25: "Macs are not available with AFA although there appears to be a script for it? Can you please add this capability." v3.6 brought the collector, the field on the page and in Investigate. What a Windows machine or a Linux server has and a Mac still lacks comes here, in this order.
+
+1. **The USB drive collects from Macs and Linux servers too.** Remote Login is off on most Macs, so for many of them the drive is the only way, and today the page "Collect with a USB drive" writes one for Windows only.
+   - The same page and the same drive. Beside `Collect-this-computer.cmd` it holds `Collect-this-Mac.command` (a double click opens Terminal) and `collect-this-linux-server.sh`, with `afa-collect-macos.sh` and `afa-collect-linux.sh` in its `collector` folder.
+   - Each asks for `sudo` in its own window, says what it does, writes one `.afa` file into the drive's `collections` folder and shows "Done" or what went wrong. A stream that broke off gets the ending that `overssh.py` gives it, and is never taken for a whole one.
+   - The exclusions travel with it and are held against the computer's own names and present addresses before anything is read, by the same rules as `Invoke-AfaUsbRun.ps1`. What cannot be read or told stops the run. Test both sides with the same list of cases.
+   - "Take what came back" copies, hashes and adds the `.afa` files through `adding.py`, as it does with packages, and names the host and its system in the list.
+   - Think of drives formatted FAT or exFAT: no rights to execute, no letters that Windows refuses in a name, no file above 4 GB on FAT32. Check on GitHub's Macs whether macOS lets the `.command` file start from a drive, with a disk image as the stand-in for one. When Gatekeeper stops it, the page says the one line for Terminal, and nobody is told to switch a protection off.
+2. **A trail goes on to a Mac.** Today AFA sends the Linux script to every machine that a trail leads to. On a Mac that script stops at once and says that it is a Mac, so nothing is read there. Let the first answer decide: when the machine is a Mac and lies inside the scope, it is collected with the Mac's script in the same run, asked once more for its password if that is needed, and the page says why. The same for a Linux server that was written into the field for Macs, and the other way round. A Mac's own trail (`onward`) leads on as a Linux server's does.
+3. **More of a Mac, always read:** the configuration profiles that are installed (`profiles`, only the forms that show), and for each program whose signature is read, whether macOS marked it as downloaded, when, by which program and from where (the attribute `com.apple.quarantine`). A web address can hold a token, so it goes through `linux._show`. Leads need their everyday twin: companies install profiles, and people download programs.
+4. **The list of downloads and the privacy permissions, only when the operator asks for them.** Off by default, one tick each, with a sentence that says whose data it is. The databases are taken by `take` like every other file and are read on the operator's computer only, as a hostile file: a copy, read only, `trusted_schema` off, no extension, fixed columns, limits on size, rows and seconds. Without full disk access macOS refuses the second one. That is said and never worked around. This changes the decision of v3.6 to leave both out, because an analyst asks first how a program got onto a Mac.
+5. **What is still unproven stays said:** screen sharing logins were never seen for real, and no customer's Mac was collected until the owner reports a run.
+
+**Done means** also: GitHub's Macs start the drive's own file from a disk image, once with this Mac excluded (it stops and has read nothing) and once not (its file is taken into a case), and a trail that leads from a Linux server to a Mac collects the Mac.
+
+### v3.8 Hunting on Macs and Linux servers
+
+"Hunt the enterprise" and the fourteen tests compare Windows machines only. The owner asked on 2026-12-24 for a hunt that covers the machines he meets, and most servers are Linux.
+
+1. **Rare items** (`stacking.py`): start entries, cron and systemd or launchd, programs that run, who signed them, listening ports, keys, administrators, packages and profiles, over hosts of one kind. A Mac is compared with Macs and a Linux server with Linux servers of the same family, by stacking's rules for few hosts and lists that were read only in part.
+2. **The tests of `measures.py` that these records can carry:** rare commands, failed logins, one account on many hosts, logins at a new hour, random names, groups of commands, hosts that are alike. A Mac and a Linux server have no history of connections and no bytes per program, so the tests that need them say `thin` and name what is missing. Never a quiet answer in their place.
+3. **From the page:** "Hunt the enterprise" gets the fields for Linux servers and Macs that Investigate has. They are collected over SSH first, while somebody is there to type. The strong leads can be followed, inside the scope.
+4. Each new lead needs a planted case and its everyday twin in the sample fleet, and the page shows the tests for each kind of machine by itself.
 
 ### The public demo
 

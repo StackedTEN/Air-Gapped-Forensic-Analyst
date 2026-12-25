@@ -1,10 +1,13 @@
-PHASE COMPLETE
-
-Every release of the plan (v2.9 to v3.6) is built and merged. Later runs pull, run the tests and end. If the demo's repository can be reached, rebuild the public demo first. What needs the owner is in `owner-actions.md`.
-
 # Progress
 
 Newest entry first.
+
+## 2026-12-25, asked by the owner: what Macs still lack
+
+- **The plan goes on.** v3.7 (Macs, all the way) and v3.8 (hunting on Macs and Linux servers) are new and open. Begin with v3.7, item 1: the USB drive for Macs, because Remote Login is off on most of them.
+- **Checked by a second pair of eyes:** the collector for Macs of v3.6. Both jobs on GitHub's Macs passed on its last commit, clean and with things planted. The run on `main` after the merge ended red only because GitHub had no Mac free ("The job was not acquired by Runner"); it was started again.
+- **What the README did not say and does now:** the hunt compares Windows machines only, the USB drive is for Windows only, and no customer's Mac was collected yet.
+- **The public demo** was rebuilt by hand from this state, with a Mac and a vCenter Server in it.
 
 ## 2026-12-25: macOS (v3.6), the last release of the plan
 

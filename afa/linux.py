@@ -42,7 +42,7 @@ from functools import lru_cache
 from ipaddress import IPv6Address
 from pathlib import Path
 
-from . import linuxaudit, linuxlive, servers, timeutil
+from . import linuxaudit, linuxlive, macos, servers, timeutil
 from .esxi import _KNOWN as _WORDS, _ip, _safe
 from .findings import item
 from .vpn import _Clock, _year_for, _years, zone_of
@@ -78,7 +78,8 @@ _ACCOUNT = [(re.compile(p), w, much) for p, w, much in (
     (r"add '([^']{1,64})' to group '(sudo|wheel|admin|root|docker|lxd)'", "{0} was added to the group {1}", True), (r"user (\S{1,64}) added by \S{1,64} to group (sudo|wheel|admin|root|docker|lxd)$", "{0} was added to the group {1}", True),
     (r"delete user '([^']{1,64})'", "account {0} was deleted", False), (r"password changed for (\S{1,64})", "the password of {0} was changed", False),
     (r"change user '([^']{1,64})' UID from '\d{1,10}' to '(0)'", "{0} was given UID {1}", True))]
-_PROCS = {"sshd", "sshd-session", "sshd-auth", "sudo", "su", "useradd", "adduser", "usermod", "userdel", "passwd", "chpasswd", "gpasswd", "groupadd"}
+_SCREEN = re.compile(rf"Authentication: (SUCCEEDED|FAILED) :: .{{0,100}}?User Name: (.{{0,256}}) :: Viewer Address: {_ADDRESS}(?: :: Type: (.{{0,60}}))?$")       # screen sharing on a Mac; the name is typed by the caller
+_PROCS = {"sshd", "sshd-session", "sshd-auth", "screensharingd", "sudo", "su", "useradd", "adduser", "usermod", "userdel", "passwd", "chpasswd", "gpasswd", "groupadd"}
 
 # What a command does. The words are for an analyst: every one of them is also done by administrators. Case matters: curl -F sends a file, curl -f does not
 _AS = r"(?:\w{1,40}=[^\s$`\"'(]{0,100}\s{1,3}){0,3}(?:(?:sudo|env|/usr/bin/env|nohup|setsid|exec|time|timeout|nice)(?:\s{1,3}(?:-u\s{1,3}\S{1,64}|-{1,2}[\w-]{1,20}|\w{1,40}=\S{0,100}|\d{1,6}[smhd]?)){0,4}\s{1,3}){0,3}"
@@ -341,6 +342,11 @@ def _auth(data: bytes, src: str, clock: _Clock, notes: list[str], numbered: bool
                 e.update(what="failed", how="SSH", ip=_ip(x[2]))
             else:
                 unknown += msg.startswith(("Accepted ", "Failed "))
+        elif proc == "screensharingd":
+            if x := _SCREEN.match(msg):
+                e.update(what="login", how="screen sharing", user=x[2], ip=_ip(x[3])) if x[1] == "SUCCEEDED" else e.update(what="failed", how="screen sharing", ip=_ip(x[3]))
+            else:
+                unknown += msg.startswith("Authentication: ")
         elif proc == "sudo":
             if not _sudo(msg, e):
                 unknown += "COMMAND=" in msg or "(command continued)" in msg
@@ -432,7 +438,7 @@ def _history(data: bytes, src: str, user: str, notes: list[str], records: list, 
 
 
 def _owner(path: str) -> str:
-    return "root" if path.startswith("/root/") else m[1] if (m := re.match(r"/(?:home|export/home|var/lib)/([^/]+)/", path)) else path.rpartition("/")[0]
+    return "root" if path.startswith(("/root/", "/var/root/")) else m[1] if (m := re.match(r"/(?:home|export/home|var/lib|Users)/([^/]+)/", path)) else path.rpartition("/")[0]
 
 
 def _started(kind: str, path: str, data: bytes):
@@ -517,6 +523,8 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
     p = Path(path)
     r = {"host": "", "names": [], "reach": {}, "files": [], "notes": [], "rows": [], "starts": [], "keys": [], "facts": [], "typed": 0, "ran": 0, "live": {}, "records": [], "points": [], "went": [], "collection": str(p)}
     stream, live, linked = p.is_file() and linuxlive.is_stream(p), {}, []
+    mac, jobs = stream and linuxlive.from_a_mac(p), []
+    r["system"] = "macOS" if mac else "Linux"
     picked: set[str] = set()                              # files of which our own collector brought only the lines that are read
 
     def files(notes, unread, only=None):
@@ -531,13 +539,15 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                 live[path] = (state, detail, live[path][2] + data if path in ("odd", "more") and path in live else data)
                 if path == "journal" and data.strip():
                     yield "auth", JOURNAL, data
+                elif path == "unified" and mac and data.strip():
+                    yield "auth", macos.UNIFIED, macos.log_lines(data, _clean(first.get("hostname", b"")[:200].decode("utf-8", "replace").strip()), notes)
             elif where in ("file", "picked"):
-                kind, src = _of_ours(path)
+                kind, src = _of_ours(path) if not mac else (macos.kind_of(macos.place(path)), _clean(macos.place(path)))
                 if where == "picked":
                     picked.add(src)
                     if not only and state not in ("read", "partial") and not kind:           # the audit folder itself
                         notes.append(f"{src}: {_clean(detail) or state}.")
-                if only and kind not in only or not kind and state != "link":
+                if only and kind not in only or not kind and state not in ("link", *(("denied",) if mac else ())):
                     continue
                 if state in ("read", "partial"):
                     data = data if where == "picked" else _unzipped(src, data, notes)
@@ -638,6 +648,9 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                     for value, kind_of in servers.named_in(_show(cmd)):
                         servers.point(r["points"], value, kind_of, f"named by {src}, which runs by itself")
             used = total
+        elif kind == "launchd":
+            jobs.append((src, data))
+            used = total = 1
         elif kind == "keys":
             for n, line in _text_lines(data):
                 if not line.strip() or line.strip().startswith("#"):
@@ -664,7 +677,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
                 if line.strip() and not line.strip().startswith("#"):
                     used += 1
                     r["facts"].append(("library forced into every program", f"{_show(line)} is loaded into every program that starts", f"{src} line {n}: {_show(line)}"))
-        if any(len(x) > MAX_LINE for x in io.BytesIO(data)) and kind not in ("wtmp",):
+        if any(len(x) > MAX_LINE for x in io.BytesIO(data)) and kind not in ("wtmp", "launchd"):
             r["notes"].append(f"{src} has lines longer than {MAX_LINE:,} characters. Only the start of those was read.")
         r["rows"] += rows
         times = [e["ts"] for e in rows if e["ts"]]
@@ -674,19 +687,23 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
     try:
         for got in files(r["notes"], unread):
             one(*got)
-        if stream:
+        if mac:
+            r["live"] = macos.read(live, _show, ahead, clock.zone, jobs, r)
+            _corrected(r, ahead)
+        elif stream:
             if ahead:                       # what the running host brings next is corrected there
                 _twins(r)
                 _corrected(r, ahead)
             r["live"] = linuxlive.read(live, _show, ahead)
+        if stream:
             r["notes"] += r["live"].pop("notes")
             r["records"] += r["live"].pop("records")
             for x in r["live"].pop("points"):
                 servers.point(r["points"], x["value"], x["type"], x["why"])
             for src, to in linked:
-                if _of_ours(src)[0] == "history":
+                if (macos.kind_of(src) if mac else _of_ours(src)[0]) == "history":
                     r["facts"].append(("history switched off", f"{src} is a link to {_show(to) or 'another file'}, so no typed command is kept there", f"{src} -> {_show(to)}"))
-                elif not _of_ours(src)[0] and not re.search(r"/\.(?:ssh|config)(?:/|$)", src):
+                elif not (macos.kind_of(src) if mac else _of_ours(src)[0]) and not re.search(r"/\.(?:ssh|config|zsh_sessions|bash_sessions)(?:/|$)|/Library(?:/LaunchAgents)?$", src):
                     pass                             # a link of a kind that is not read
                 elif not (_of_ours(src)[0] == "unit" and _PLACES.match(posixpath.normpath(posixpath.join(posixpath.dirname(src), to))) or posixpath.normpath(posixpath.join(posixpath.dirname(src), to)) in {f["name"] for f in r["files"]}) and src != "/etc/init.d":      # an enabled unit is a link to a packaged one
                     r["notes"].append(f"{src} is a link to {_show(to) or 'another file'} and was not followed.")
@@ -709,6 +726,9 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
         r["notes"].append(f"Also in the collection, and not read here: {', '.join(sorted(unread))}. They can say more.")
     if not have:
         r["notes"].append("No file that is read here was found. That is not a clean result.")
+    elif mac:
+        if lacking := [w for k, w in (("auth", "logins and sudo in the unified log"), ("history", "a shell history")) if k not in have]:
+            r["notes"].append(f"Nothing came of: {', '.join(lacking)}. Nothing is said about what they would show.")
     elif lacking := [w for k, w in (("auth", "auth.log or secure"), ("wtmp", "wtmp"), ("history", "a shell history"), ("cron", "a cron table")) if k not in have]:
         r["notes"].append(f"Not in the collection: {', '.join(lacking)}. Nothing is said about what they would show.")
     if picked:
@@ -717,7 +737,7 @@ def read_host(path, zone: str = "", year: str = "") -> dict:
     if r["clock"]["measured"]:
         r["notes"].append(f"The clock of this host was {abs(ahead):,} second(s) {'ahead of' if ahead > 0 else 'behind'} the computer that collected it. All times here are corrected by that. A line in a log on the host still shows the host's own time." if ahead
                           else f"The clock of this host agreed with the computer that collected it, to within {r['clock']['tolerance']} seconds.")
-    r["entries"] = sum(f["lines"] for f in r["files"] if _kind(f["name"])[0] in ("cron", "unit"))
+    r["entries"] = r.pop("files_started", 0) + sum(f["lines"] for f in r["files"] if (macos.kind_of(f["name"]) if mac else _kind(f["name"])[0]) in ("cron", "unit"))
     return assess(r)
 
 

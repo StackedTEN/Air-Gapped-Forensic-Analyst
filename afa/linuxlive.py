@@ -26,6 +26,7 @@ from . import linuxhost, linuxmem, timeutil
 from .findings import item
 
 MAGIC = b"AFA-LINUX 1 "
+MAC = b"AFA-MACOS 1 "                     # the same form, from afa-collect-macos.sh (afa/macos.py)
 MAX_LINE, MAX_SECTIONS, SHOWN = 1 << 20, 20_000, 500
 MAX_SECTION, MAX_ALL = 400 << 20, 2 << 30          # bytes of the text of one section, and of all together
 LIMIT = "What the kernel itself hides, or a library that is loaded into every program, cannot be seen from the running host."
@@ -36,7 +37,15 @@ _STATES = {"01": "open", "02": "being opened", "0A": "listening"}
 def is_stream(path) -> bool:
     try:
         with Path(path).open("rb") as f:
-            return f.read(len(MAGIC)) == MAGIC
+            return f.read(len(MAGIC)) in (MAGIC, MAC)
+    except OSError:
+        return False
+
+
+def from_a_mac(path) -> bool:
+    try:
+        with Path(path).open("rb") as f:
+            return f.read(len(MAC)) == MAC
     except OSError:
         return False
 

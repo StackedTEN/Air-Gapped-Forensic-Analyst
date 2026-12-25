@@ -127,7 +127,7 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
         raise Refused(str(e)) from None
     if kind == "servers":
         if not there:
-            raise Refused("Name at least one Linux server, ESXi host or vCenter Server.")
+            raise Refused("Name at least one Linux server, Mac, ESXi host or vCenter Server.")
         if not engaged and all(r["system"] == "vcenter" for r in there["rows"]):
             raise Refused(ALONE)
         return {"kind": kind, "start": "servers", "start_with": [], "domain": "", "scope": [], "exclude": _exclusions(b, engaged), "indicators": [], "memory": "none", **_whose(b, engaged), "follow": there["onward"],
@@ -169,7 +169,7 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
         elif first == "indicators" and not iocs:
             raise Refused("Give at least one indicator: an address, a domain, a hash, a file or an account.")
         elif first == "servers" and all(r["system"] == "vcenter" for r in there.get("rows") or []):
-            raise Refused("Name at least one Linux server or ESXi host to begin with.")
+            raise Refused("Name at least one Linux server, Mac or ESXi host to begin with.")
         elif first not in ("case", "indicators", "here", "servers"):
             raise Refused("Say where to begin.")
         start = first
@@ -221,7 +221,7 @@ class Investigations:
         if not shutil.which("ssh"):
             return "This computer has no ssh. On Windows it is an optional feature: Settings > System > Optional features > OpenSSH Client."
         if sys.platform != "win32" and not serverruns.terminal():
-            return "ssh asks its questions in a window, and no program that opens one was found here (xterm, for example). Start the console on a desktop, or collect with `afa collect-linux` and `afa collect-esxi`."
+            return "ssh asks its questions in a window, and no program that opens one was found here (xterm, for example). Start the console on a desktop, or collect with `afa collect-linux`, `afa collect-macos` and `afa collect-esxi`."
         return ""
 
     # ---- start ------------------------------------------------------------

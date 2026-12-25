@@ -22,7 +22,7 @@ KINDS = [
     ("packages", "Collection packages", "Folders or .zip files that the collector made, or a folder of them."),
     ("vpn", "VPN logs", "Cisco ASA, FortiGate, GlobalProtect, SonicWall or NetScaler: a file or a folder."),
     ("esxi", "ESXi hosts", "The files that AFA's own ESXi collector made (.afa), a folder of logs per host, or a support bundle (.tgz)."),
-    ("linux", "Linux hosts", "The files that AFA's own Linux collector made (.afa), a UAC archive per host, its unpacked folder, or a folder of them."),
+    ("linux", "Linux hosts and Macs", "The files that AFA's own Linux and macOS collectors made (.afa), a UAC archive per host, its unpacked folder, or a folder of them."),
     ("vcenter", "vCenter Server", "audit_events.log and an event export (CSV or JSON), or a folder with them."),
     ("velociraptor", "Velociraptor collection", "Its .zip or folder. It goes beside the host it names."),
     ("volatility", "Volatility 3 output", "JSON files of one host's memory image. Say which host it was."),

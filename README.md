@@ -632,7 +632,7 @@ There is no model and no training: fixed rules over the case's own records, so t
 
 ```bash
 python -m afa.cli engage start   ir-045 --case IR-2026-045 --customer "Example Corp"
-python -m afa.cli engage scope   ir-045 --ask            # 23 questions for the first call
+python -m afa.cli engage scope   ir-045 --ask            # 25 questions for the first call
 python -m afa.cli engage plan    ir-045                  # what to collect first, and why in that order
 python -m afa.cli engage use     ir-045 --packages examples/sample-case --esxi examples/sample-esxi
 python -m afa.cli engage findings ir-045                 # every finding and lead, with its records and who reviewed it

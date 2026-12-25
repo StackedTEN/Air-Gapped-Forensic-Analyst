@@ -51,10 +51,11 @@ ask() {
 }
 
 # opens a file once and looks at what it then holds, so that nobody can swap it in between: no link anywhere on the way
-# (0x20000000 is macOS' O_NOFOLLOW_ANY), no pipe, and for a file in a home no second name of another file. It gives the newest
+# (0x20000000 is O_NOFOLLOW_ANY of macOS 11, which goes with no O_NOFOLLOW beside it), no pipe, and for a file in a home no second name of another file. It gives the newest
 # part up to a limit, and says on its third output how that went
 READ='use Fcntl; my ($most, $path, $home) = @ARGV; open(my $say, ">&=", 3); $| = 1;
-sysopen(my $f, $path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | ($^O eq "darwin" ? 0x20000000 : 0)) or do { print $say "refused"; exit };
+my $any = $^O eq "darwin" && (split /\./, qx(uname -r))[0] >= 20;
+sysopen(my $f, $path, O_RDONLY | O_NONBLOCK | ($any ? 0x20000000 : O_NOFOLLOW)) or do { print $say "refused"; exit };
 my @s = stat $f; if (!-f _) { print $say "odd"; exit } if ($home && $s[3] != 1) { print $say "second"; exit }
 my ($left, $all) = ($s[7], $s[7]); if ($left > $most) { sysseek($f, $left - $most, 0); $left = $most }
 my $took = 0; while ($took < $left) { my $n = sysread($f, my $b, $left - $took < 65536 ? $left - $took : 65536); last unless $n; $took += $n; syswrite(STDOUT, $b) }
@@ -84,7 +85,7 @@ one_file() {
   told=$( { { take "$most" "$1" "$own" || echo ' late' >&3; } | coded >&4; } 3>&1 )
   case "$told" in
     *late*|'') finish partial 'it could not be read to its end' ;;
-    refused) finish denied 'macOS did not let it be read' ;;
+    refused) finish denied 'macOS did not let it be read, or a link is on the way to it' ;;
     odd) finish denied 'it is no ordinary file' ;;
     second) finish denied 'it is a second name of another file, so it was not read' ;;
     noperl) finish denied 'this macOS has no perl, which the script reads files with' ;;

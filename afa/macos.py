@@ -236,6 +236,9 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
 
     def who(p):
         return f"{p['name'] or 'a process without a name'} ({p['pid']}), account {p['uid']}" + (f", started {p['started']}" if p["started"] else "")
+
+    def said(p):                    # a path may hold a space, and the file's own name is no secret
+        return f"{_plain(p['exe'], 400)} {show(p['cmd'][len(p['exe']):])}".strip() if p["exe"] and p["cmd"].startswith(p["exe"]) else show(p["cmd"])
     found: dict[tuple, list] = {}
     for p in procs:
         servers.add(records, p["started"], f"{p['exe']} {p['cmd']}".strip(), f"process {p['pid']}", True)
@@ -250,7 +253,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
     for (kind, what, path, uid), same in found.items():
         p = min(same, key=lambda x: (x["started"] or "9", x["pid"]))
         says = (f"{who(p)} runs" if len(same) == 1 else f"{len(same)} processes of account {uid} run") + f" {what}: {_plain(path, 400)}" + (f", {by(path)}" if by(path) and kind != "program removed" else "") + ("" if len(same) == 1 else f". The first is {who(p)}")
-        leads.append(item(kind, "", "lead", p["started"], says, [f"{who(q)}: {show(q['cmd']) or 'no command line'} [process {q['pid']}]" for q in same[:5]], caveat[kind], ["what the program is, and who put it there"]))
+        leads.append(item(kind, "", "lead", p["started"], says, [f"{who(q)}: {said(q) or 'no command line'} [process {q['pid']}]" for q in same[:5]], caveat[kind], ["what the program is, and who put it there"]))
     unusual = {p["pid"]: kind for (kind, *_), same in found.items() for p in same if kind != "library from an odd place"}
 
     # ---- connections ----
@@ -296,7 +299,8 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
             notes.append(f"{path} is no launchd file that can be read, so what it starts is not known.")
             continue
         servers.add(records, "", j["command"], path, True)
-        start = lambda words, line=j["command"]: r["starts"].append({"path": path, "source": path, "text": show(line), "words": words})         # noqa: E731
+        shown = f"{_plain(j['program'], 400)} {show(' '.join(j['words'][1:]))}".strip()
+        start = lambda words, line=shown: r["starts"].append({"path": path, "source": path, "text": line, "words": words})         # noqa: E731
         words = [w for s, w in signs(j["command"]) if s in _TELLING]
         if odd(j["program"]) and "runs a file from a folder everyone can write to" not in words:
             words.append("runs a program from a folder where that is unusual")
@@ -364,8 +368,8 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
             servers.add(records, at, f"{x['user']} was logged in on {x['where']} from {x['from'] or 'this Mac'}", "who")
 
     # ---- what was not read ----
-    said = {"programs": "The processes", "files": "The programs of the processes", "sockets": "The connections", "unified": "The unified log", "last": "The sessions", "accounts": "The accounts", "background": "The list of login items", "signatures": "The signatures of programs", "host": "The host", "kexts": "The kernel extensions", "sysext": "The system extensions", "hooks": "The login hooks", "who": "Who was logged in", "suid": "The search for programs with their owner's rights"}
-    for k, w in said.items():
+    sources = {"programs": "The processes", "files": "The programs of the processes", "sockets": "The connections", "unified": "The unified log", "last": "The sessions", "accounts": "The accounts", "background": "The list of login items", "signatures": "The signatures of programs", "host": "The host", "kexts": "The kernel extensions", "sysext": "The system extensions", "hooks": "The login hooks", "who": "Who was logged in", "suid": "The search for programs with their owner's rights"}
+    for k, w in sources.items():
         state, detail, _ = given.get(k) or ("missing", "", b"")
         if state == "missing":
             notes.append(f"{w}: not in the collection. Nothing is said about what they would show.")
@@ -390,7 +394,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
     if strange := sum(int(x.removeprefix("//odd ")) for k in ("odd", "suid") for x in _rows(text.get(k, "")) if _number(x.removeprefix("//odd "))):
         notes.append(f"{strange} file(s) with a line break in their name were not read. Nobody names a file like that by accident.")
     return {"records": records, "points": points, "at": at, "memory": "", "sessions": here, "containers": [], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", ""), 200), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, *LIMITS],
-            "connections": links[:500], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "box": "", "started": p["started"], "program": _plain(p["exe"], 400), "command": show(p["cmd"])} for p in procs[:2000]]}
+            "connections": links[:500], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "box": "", "started": p["started"], "program": _plain(p["exe"], 400), "command": said(p)} for p in procs[:2000]]}
 
 
 def _background(text: str) -> list[dict]:

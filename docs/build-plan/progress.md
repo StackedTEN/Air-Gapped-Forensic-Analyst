@@ -14,6 +14,8 @@ Newest entry first.
 - **Seven of the fourteen tests are listed as not possible** on these systems, with what is missing. They keep no history of their connections.
 - **A fresh review found 11 points, all fixed.** Three mattered most: a machine that was collected twice hid an attacker's items, a cut or linked file of keys still counted as whole, and one busy server pushed another one's new key off the list.
 
+- **GitHub's Windows machine found two more:** Git had changed the line ends of the new samples there, and reading the engagement's answers in the very moment they are saved could be refused. Both are fixed.
+
 Known limits:
 
 - Five machines of one kind are needed. On Red Hat and its rebuilds the installed packages are not known.

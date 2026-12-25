@@ -6,6 +6,7 @@
   2. over SSH, with this Mac's own ssh and a terminal, as an operator does it
   3. what was planted is found: a program that runs from a hidden folder, one whose file is gone, a start entry that calls itself
      Apple's, a typed command (it is text and was never run), and the login that brought it all here
+  4. the USB drive's own file is opened from a disk image, as with a double click: once with this Mac excluded, once not
 """
 
 import difflib
@@ -43,6 +44,48 @@ def show(h: dict) -> None:
         print("   file", f["name"], f["used"], f["lines"])
 
 
+def drive() -> None:
+    """The drive that the page writes, on a disk image in the format of most USB drives."""
+    from afa import adding, usbkit
+    from afa import engagement as eng
+    ir, vol = Path("out-usb/ir").resolve(), Path("/Volumes/AFAUSB")
+    ir.parent.mkdir(exist_ok=True)
+    print(sh(f"hdiutil create -size 400m -fs ExFAT -volname AFAUSB {ir.parent}/usb.dmg && hdiutil attach {ir.parent}/usb.dmg"))
+    me = sh("scutil --get LocalHostName").strip()
+    eng.start(ir, "CI-USB", "Example Corp")
+    eng.answer(ir, {"exclude": me})
+    try:
+        kit = usbkit.write(ir, vol, "map", {"days": 1}, "CI")
+        file = kit / usbkit.START_MAC
+        print(sh(f"ls -lO '{kit}'; xattr -l '{file}'"))
+        r = subprocess.run([str(file)], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "AFA_NO_PAUSE": "1"}, timeout=300)
+        check("an excluded Mac is left alone", r.returncode == 3 and f"{me.lower()} is meant by {me}" in r.stdout, (r.returncode, r.stdout, r.stderr))
+        subprocess.run(["open", str(file)], check=True)
+        time.sleep(25)
+        check("also when its file is opened, and nothing was read", not (kit / "collections").exists())
+        eng.answer(ir, {"exclude": "med-*, 203.0.113.0/24"})
+        check("the page says that the drive has an older list", usbkit.status(ir)["kits"][0]["stale"])
+        usbkit.renew(ir, str(kit))
+        subprocess.run(["open", str(file)], check=True)
+        until = time.monotonic() + 900
+        while not (rows := usbkit.status(ir)["kits"][0]["packages"]) or rows[0]["state"] != "new":
+            if time.monotonic() > until:
+                break
+            time.sleep(3)
+        if not rows:            # what does it say when it is started without a window?
+            r = subprocess.run([str(file)], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, "AFA_NO_PAUSE": "1"}, timeout=900)
+            print(r.returncode, r.stdout, r.stderr)
+        check("a file opened from the drive collects this Mac", [(p["state"], p["system_name"]) for p in rows] == [("new", "macOS")], rows)
+        time.sleep(5)
+        check("with its hash beside it", [p.name.endswith(".afa.sha256") for p in (kit / "collections").iterdir() if p.suffix == ".sha256" and not p.name.startswith(".")] == [True], sorted(p.name for p in (kit / "collections").iterdir()))
+        got = usbkit.take(ir, {}, str(kit), "CI", print)
+        check("and it is taken into the case", len(got["taken"]) == 1 and not got["left"] and [h["system"] for h in got["case"].campaign["linux"]["hosts"]] == ["macOS"] and adding.sources_of(ir) == got["spec"], (got["taken"], got["left"]))
+    except Exception as e:
+        check("the drive", False, f"{type(e).__name__}: {e}")
+    finally:
+        print(sh(f"hdiutil detach {vol} -force"))
+
+
 def main() -> int:
     # the print service starts and ends when it likes, and makes its own certificate in /etc/cups/certs each time. Every line holds its whole path
     files = "find /Library/LaunchDaemons /Library/LaunchAgents /private/etc /private/var/at /Users/Shared -path /private/etc/cups/certs -prune -o -ls 2>/dev/null"
@@ -64,6 +107,8 @@ def main() -> int:
     # GitHub's own agent deletes its file while it runs, and that is what the lead says of it
     others = [x["statement"] for x in h["leads"] if x["kind"] not in ordinary and not (x["kind"] == "program removed" and x["statement"].startswith("provjobd"))]
     check("on a Mac that nobody attacked nothing else stands out", not others, others)
+
+    drive()
 
     # ---- plant ----
     history = Path.home() / ".zsh_history"

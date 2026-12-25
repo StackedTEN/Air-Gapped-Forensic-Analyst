@@ -10,9 +10,11 @@ ESXi. Each Linux server's history leads to the one before it in the list, so one
   1. one name, a scope and one press: AFA follows the trail through all of them, and the ESXi host comes along
   2. what is excluded is never contacted, also when the trail leads there
   3. the case that opens has what was planted, and the report is written
+  4. the USB drive's own file, started inside each distribution: once with that server excluded, once not (only where docker is)
 """
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -29,6 +31,38 @@ def check(what: str, ok, more="") -> None:
     global bad
     bad += not ok
     print(("ok   " if ok else "FAIL ") + what + ("" if ok or not more else f"\n       {more}"), flush=True)
+
+
+def drive(linux: list[list[str]]) -> None:
+    from afa import engagement as eng
+    from afa import usbkit
+    if not shutil.which("docker") or sys.platform == "win32":
+        return
+    home = Path("out-usb").resolve()
+    ir, place = home / "ir", home / "usb"
+    place.mkdir(parents=True)
+    eng.start(ir, "CI-USB", "Example Corp")
+    network = linux[0][2].rsplit(".", 1)[0] + ".0/24"
+    eng.answer(ir, {"exclude": network})
+    kit = usbkit.write(ir, place, "none", {"days": 1}, "CI")
+
+    def go(name: str):
+        box = f"afa-{name}"
+        subprocess.run(["docker", "exec", box, "rm", "-rf", "/mnt/kit"], check=True)
+        subprocess.run(["docker", "cp", "-q", str(kit), f"{box}:/mnt/kit"], check=True)
+        subprocess.run(["docker", "exec", box, "chown", "-R", "ir", "/mnt/kit"], check=True)
+        return subprocess.run(["docker", "exec", "-u", "ir", "-e", "AFA_NO_PAUSE=1", box, "sh", f"/mnt/kit/{usbkit.START_LINUX}"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900)
+    for name, *_ in linux:
+        r = go(name)
+        check(f"{name}: the drive leaves it alone when its network is excluded", r.returncode == 3 and f"is in {network}" in r.stdout, r.stdout + r.stderr)
+    eng.answer(ir, {"exclude": "med-*, 198.51.100.0/24"})
+    usbkit.renew(ir, str(kit))
+    for name, *_ in linux:
+        r = go(name)
+        check(f"{name}: and collects it when it is not", r.returncode == 0 and "Done:" in r.stdout, r.stdout + r.stderr)
+        subprocess.run(["docker", "cp", "-q", f"afa-{name}:/mnt/kit/collections", str(kit)], check=True)
+    got = usbkit.take(ir, {}, str(kit), "CI", print)
+    check("what the drive brought is a case", sorted(got["taken"]) == sorted(r[0] for r in linux) and not got["left"], (got["taken"], got["left"]))
 
 
 def main(lab: str, pictures: str) -> int:
@@ -119,6 +153,7 @@ def main(lab: str, pictures: str) -> int:
             time.sleep(0.5)
         state = {r["host"]: r["state"] for r in s["servers"]["rows"]}
         check("an excluded server is left alone when the trail leads there", state == {addresses[-1]: "done", left: "left"}, state)
+    drive(linux)
     print("ALL OK" if not bad else f"{bad} problem(s)")
     return bool(bad)
 

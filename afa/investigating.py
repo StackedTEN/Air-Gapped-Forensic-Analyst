@@ -1,4 +1,4 @@
-"""The pages "Investigate", "Hunt the enterprise", "Collect machines" and "Linux and VMware servers": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3 to v3.5).
+"""The pages "Investigate", "Hunt the enterprise", "Collect machines" and "Linux, Macs and VMware": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3 to v3.5).
 
 The work is done by Invoke-AfaSweep.ps1 in a window of its own. This module checks what was asked for, starts it, reads what it
 writes down, and stops it. What keeps it inside its fence:

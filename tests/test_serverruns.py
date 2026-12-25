@@ -233,7 +233,7 @@ class TestInTheConsole:
         fits = lambda: max(page.evaluate("[document.documentElement.scrollWidth, innerWidth]")) <= width      # noqa: E731
         try:
             page = _open(browser, url, width, 900, phone=width < 500)
-            page.click("text=Collect Linux and VMware servers")
+            page.click("text=Collect Linux, Macs and VMware")
             page.wait_for_selector("#au-go")
             picture("servers-form")
             page.click("#au-go")

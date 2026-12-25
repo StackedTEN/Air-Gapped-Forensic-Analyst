@@ -482,7 +482,7 @@ It reads Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. A logon t
 
 ### Linux and ESXi servers at the press of a button
 
-The page **Linux and VMware servers** takes a list, such as `admin@web-01` or `root@esx-01`, and collects them over SSH with your own `ssh`, one after the other. It runs from a Windows or Linux computer. From a Mac it has not been tried.
+The page **Linux, Macs and VMware** takes a list, such as `admin@web-01` or `root@esx-01`, and collects them over SSH with your own `ssh`, one after the other. It runs from a Windows or Linux computer. From a Mac it has not been tried.
 
 - **Passwords stay with you.** `ssh` and `sudo` ask in a window of their own. AFA never sees them. A key file works too. An unknown server's key is shown and asked about, and a changed one ends the connection.
 - **It follows the trail.** With **Go on by itself to the Linux servers they lead to**, AFA looks at accounts that did something telling, or whose password was guessed. It collects the servers they went to by SSH and the machines they came from, until nothing new comes. Only inside the names and networks you allow. The rest is named with its reason.
@@ -498,7 +498,7 @@ A test does this for real on every change: five Linux distributions, each leadin
 
 ### vCenter Server through its own interface
 
-Name it on the page **Linux and VMware servers** or in **Investigate**, or run:
+Name it on the page **Linux, Macs and VMware** or in **Investigate**, or run:
 
 ```bash
 python -m afa.cli collect-vcenter reader@vsphere.local@vc-01 --out vc-01.json
@@ -591,7 +591,7 @@ Or let it run by itself, from the page [Investigate](#investigate-one-machine-in
 
 Each round asks the hosts of the scope whether the case's indicators show on them (a light, read-only check that brings back only matching rows), collects the hosts that hit and the hosts the evidence names, and starts again. It stops when a round adds no host. No host outside the scope is contacted, and a host that did not answer is never called clean.
 
-`next/targets.txt` goes straight into the collector's `-ComputerName`. Servers that a Windows machine reached over SSH (OpenSSH, PuTTY, WinSCP or port 22) stand in a list of their own, and one press takes them to the page **Linux and VMware servers**. A target is a place to look, never a compromised host by itself. Read the list first: a machine that connects chooses the name it gives, so names that no machine can have are left out, and addresses outside the network are listed apart. The [field guide](docs/field-guides/v2.16.md) has the sources and their limits.
+`next/targets.txt` goes straight into the collector's `-ComputerName`. Servers that a Windows machine reached over SSH (OpenSSH, PuTTY, WinSCP or port 22) stand in a list of their own, and one press takes them to the page **Linux, Macs and VMware**. A target is a place to look, never a compromised host by itself. Read the list first: a machine that connects chooses the name it gives, so names that no machine can have are left out, and addresses outside the network are listed apart. The [field guide](docs/field-guides/v2.16.md) has the sources and their limits.
 
 ### Hunt without intel: timing, amounts and one-off commands
 
@@ -733,7 +733,7 @@ afa/vcapi.py      vCenter Server collected through its own interface: a fixed li
 afa/vcenter.py    vCenter Server: sign-ins, servers stopped, rights changed, from its sign-in log and an event export
 afa/linux.py      Linux hosts, from our own script or UAC: logins, commands, what runs by itself, keys and accounts
 afa/servers.py    Linux and ESXi hosts as hosts of a case: searched, on the timeline, and where they lead
-afa/serverruns.py the page "Linux and VMware servers": what may be contacted, one after the other, and on to the next
+afa/serverruns.py the page "Linux, Macs and VMware": what may be contacted, one after the other, and on to the next
 afa/overssh.py    runs our scripts on a Linux or ESXi host over SSH, with your own ssh
 afa/esxilive.py   what our own ESXi script brings: the host's lists, and its logs
 afa/linuxlive.py  what our own Linux script brings: its stream, and the running host in it
@@ -812,7 +812,7 @@ Next, in this order:
 
 - **v3.6, macOS.**
 
-Built for v3.4 and v3.5, Linux and VMware servers:
+Built for v3.4 and v3.5, Linux, Macs and VMware:
 
 - **vCenter Server through its own interface**, with an account that may only read and a certificate that is confirmed once.
 - **A virtual machine's memory** from a snapshot that the customer makes: recorded by path, size and hash under Add evidence, marked as sensitive, never read by AFA. A `.vmem` file that is only vSAN's pointer is refused.

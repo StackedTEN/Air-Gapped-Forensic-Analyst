@@ -165,7 +165,7 @@ def render_targets_terminal(r: dict, top: int = 25) -> str:
         out.append(f"  {n}. {t['target']}" + (f" ({', '.join(t['addresses'])})" if t["addresses"] and not t["is_address"] else "") + f"  ·  {t['count']} record(s), named by {', '.join(t['named_by'])}")
         out += [f"       {x['text']}  {x['evidence']}" for x in t["records"][:2]]
     if r.get("servers"):
-        out += ["", "SERVERS REACHED OVER SSH ONLY (collect them with collect-linux, or on the page Linux and VMware servers)"]
+        out += ["", "SERVERS REACHED OVER SSH ONLY (collect them with collect-linux, or on the page Linux, Macs and VMware)"]
         for t in r["servers"][:top]:
             out += [f"  {t['target']}  ·  {t['count']} record(s), named by {', '.join(t['named_by'])}. {t['why'][0].upper() + t['why'][1:]}", *(f"       {x['text']}  {x['evidence']}" for x in t["records"][:2])]
         out += [f"  and {len(r['servers']) - top} more"] if len(r["servers"]) > top else []
@@ -641,8 +641,10 @@ def _esxi_html(v: dict | None, title: str = "ESXi hosts") -> str:
     steps = v.get("steps") or {"items": []}
     ways = "".join(f'<li>{esc(x["text"])}<span class="cprov">{esc("; ".join(x["evidence"]))}</span></li>' for x in steps["items"][:60])
     if steps.get("note"):
-        ways += f'<li>{steps["count"] - 60} more: the page Linux hosts lists them.</li>' if steps["count"] > 60 else ""
+        ways += f'<li>{steps["count"] - 60} more: the page Linux and Mac hosts lists them.</li>' if steps["count"] > 60 else ""
         out = f'<p><b>Logins between the hosts of this case</b></p><ul class="corr">{ways}</ul><p class="sub">{esc(steps["note"])}</p>' + out
+    if any(h.get("system") == "macOS" for h in v["hosts"]):
+        title = "Linux and Mac hosts"
     return f'<h2>{title}</h2><p class="sub">{esc(" ".join(v["limits"]))}</p>{out}'
 
 

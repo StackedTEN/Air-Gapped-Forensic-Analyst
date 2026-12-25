@@ -383,7 +383,7 @@ to survive another examiner checking it. These are invariants, each with a test:
 - **Leads and facts only.** A program whose file was replaced is a count, because every update does that. Lists are called different only when both were read.
 - Everything it shows of a command goes through `linux._show`.
 
-### Servers at the press of a button (`afa/serverruns.py`, the page "Linux and VMware servers", the fields in Investigate)
+### Servers at the press of a button (`afa/serverruns.py`, the page "Linux, Macs and VMware", the fields in Investigate)
 
 - **What may be contacted:** what a person named, and with "go on by itself" what `servers.onward()` gives, inside the scope only. `Fence.why_not()` holds every server against the exclusions by name, by address, and by the name that the operator's ssh settings give it, right before it is contacted. "Cannot be told" counts as excluded. Never lead back to the workstation: AFA's own login is in every log (`_mine`).
 - `servers.onward()` starts only from accounts that did something telling, or were guessed. An administrator's ssh commands lead nowhere. A test has both.

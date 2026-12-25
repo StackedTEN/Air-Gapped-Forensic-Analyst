@@ -193,7 +193,7 @@ main() {
   { scutil --get LocalHostName || hostname; } | head -n 1 | clean | lines; finish read ''
   begin text live:unified
   through lines newest_logged
-  if [ -n "$bad" ]; then finish partial 'the log could not be read to its end'; else finish read ''; fi
+  if [ -n "$bad" ]; then finish partial 'log did not finish'; else finish read ''; fi
   # since when macOS still has its log
   begin text live:kept
   stat -f '%B' /private/var/db/diagnostics/Persist/*.tracev3 | sort -n | head -n 1 | lines
@@ -228,4 +228,4 @@ owners_rights() { { waits 600 find -x /Library /Users /Applications /private/tmp
 
 printf 'AFA-MACOS 1 %s\n' "$VERSION"
 exec 2>/dev/null          # processes end while they are read; what could not be read is in the states
-main 4>&1 | awk '{ print } /^S / { n++ } /^S text live:end$/ { whole = 1 } END { if (whole) print "Z " n }'
+main 4>&1 < /dev/null | awk '{ print } /^S / { n++ } /^S text live:end$/ { whole = 1 } END { if (whole) print "Z " n }'

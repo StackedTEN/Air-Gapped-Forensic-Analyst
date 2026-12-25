@@ -113,7 +113,7 @@ _VPN = typer.Option(None, "--vpn", help="VPN logs of the case: a file (repeatabl
 _VPN_ZONE = typer.Option("", "--vpn-zone", help="the zone of VPN lines that give none, e.g. -06:00 or America/Chicago")
 _VPN_YEAR = typer.Option("", "--vpn-year", help="the year of VPN lines that give none: the year of each file's first line, e.g. 2026, or 2026,vpn-2027*=2027 for files of different years")
 _ESXI = typer.Option(None, "--esxi", help="ESXi logs of the case: a folder per host, or a support bundle (.tgz). Repeatable")
-_LINUX = typer.Option(None, "--linux", help="Linux hosts of the case: a file of AFA's own collector or a UAC archive per host, or a folder of them. Repeatable")
+_LINUX = typer.Option(None, "--linux", help="Linux hosts and Macs of the case: a file of AFA's own collector or a UAC archive per host, or a folder of them. Repeatable")
 _VCENTER = typer.Option(None, "--vcenter", help="vCenter Server of the case: its audit_events.log and an event export (CSV or JSON), or a folder with them. Repeatable")
 _LINUX_ZONE = typer.Option("", "--linux-zone", help="the zone of Linux log lines that give none, when the host's own /etc/timezone was not collected")
 _LINUX_YEAR = typer.Option("", "--linux-year", help="the year of Linux log lines that give none: that of each file's first line, e.g. 2026, or 2026,*.log.1=2025")

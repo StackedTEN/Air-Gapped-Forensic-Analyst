@@ -52,6 +52,7 @@ QUESTIONS = [
     ("vpn", "Which VPN or firewall product do people log in through?", "Many break-ins begin there. Answer 'none' if there is none.", "text"),
     ("vpn_mfa", "Does every VPN user need a second factor?", "A stolen password alone would then not be enough.", "yesno"),
     ("linux", "Are there Linux servers?", "They are collected in another way.", "yesno"),
+    ("macs", "Are there Macs that are hit, or that administrators work on?", "They are collected in another way, and they hold keys to servers.", "yesno"),
     ("dhcp_dns", "Are DHCP and DNS run on Windows servers?", "They say which machine had which address, and who asked for the attacker's site.", "yesno"),
     ("edr", "Which security product (EDR, antivirus) runs on the machines?", "It may block our collector, and it has records of its own.", "text"),
     ("siem", "Are logs sent to a central place (SIEM, syslog server), and for how long are they kept?", "An attacker can clear a machine's own log. A copy elsewhere is harder to change.", "text"),
@@ -337,7 +338,9 @@ def make_plan(s: dict, today: date | None = None) -> dict:
     if maybe("vcenter"):
         add("vcenter", "Export vCenter Server's events and sign-ins", "customer", "after 30 days, unless that was changed", "From there one account can stop every server.", ["vcenter"], runbook="vcenter", request="vCenter events of the last 30 days and audit_events.log")
     if maybe("linux"):
-        add("linux", "Collect the Linux servers", "customer", "as their logs are rotated, often after four weeks", "Attackers use them because they are watched less.", ["linux"], runbook="linux-servers", request="A UAC collection of every Linux server that was hit or can be reached from outside")
+        add("linux", "Collect the Linux servers", "customer", "as their logs are rotated, often after four weeks", "Attackers use them because they are watched less.", ["linux"], runbook="linux-servers", request="The file of our script, or a UAC archive, of every Linux server that was hit or can be reached from outside")
+    if maybe("macs"):
+        add("macs", "Collect the Macs", "customer", "with a restart, and the log after some days or weeks", "Administrators and developers often work on Macs, and those hold keys to servers.", ["macs"], runbook="macs", request="The file of our script of every Mac that was hit or that an administrator uses")
     add("central", "Have the central logs and the security product's records kept", "customer", "when their storage time runs out",
         "An attacker can clear the log on a machine. A copy that was already sent away is harder to change. Ask to stop the deletion first, and export later.", ["siem", "edr"],
         request="Stop the deletion of old logs in the SIEM, syslog server and security product, and tell us how far back they go")

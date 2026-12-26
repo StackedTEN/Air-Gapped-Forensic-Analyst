@@ -154,6 +154,12 @@ class TestOnAMacOrALinuxServer:
         r = run_sh(tmp_path, "check", " ".join(names), " ".join(addresses), rules=rules)
         assert r.returncode == 3 and "STOP" in r.stdout and not r.stderr, r.stdout + r.stderr
 
+    def test_no_script_needs_an_awk_that_can_do_math(self):
+        """A small BusyBox has an awk without it: "Math support is not compiled in". The check of the exclusions stopped there, so nothing was collected."""
+        for f in usbkit.COLLECTOR.glob("*.sh"):
+            text = re.sub(r"(?m)^\s*#.*", "", f.read_text(encoding="utf-8"))
+            assert not re.search(r"[\w)] ?(?:\^|\*\*) ?[\d(]|\b(?:log|exp|sqrt|sin|cos|atan2)\(", text), f.name
+
     @pytest.mark.parametrize("shell", SHELLS, ids=lambda s: s[0])
     def test_the_others_are_not(self, tmp_path, shell):
         if not shutil.which(shell[0]):

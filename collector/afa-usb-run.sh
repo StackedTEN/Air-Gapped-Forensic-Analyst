@@ -111,7 +111,7 @@ $1 == "rule" {
   for (j = 1; j <= k; j++) {
     if (len[j] != n) continue
     same = 1
-    for (i = 1; i <= n && same; i++) { left = bits - 8 * (i - 1); if (left <= 0) break; d = left >= 8 ? 1 : 2 ^ (8 - left); same = int(byte[j, i] / d) == int(B[i] / d) }
+    for (i = 1; i <= n && same; i++) { left = bits - 8 * (i - 1); if (left <= 0) break; d = 1; for (b = left; b < 8; b++) d *= 2; same = int(byte[j, i] / d) == int(B[i] / d) }
     if (same) { print "yes " at[j] " is in " $2; done = 1; exit }
   }
   if (!placed) { print "unsure " $2; done = 1; exit }

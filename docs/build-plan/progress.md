@@ -1,10 +1,15 @@
 PHASE COMPLETE
 
-Every release of the plan is built, v2.9 to v3.8. What is left needs the owner: see `owner-actions.md`. The public demo is still that of v3.6.
+Every release of the plan is built, v2.9 to v3.8. What is left needs the owner: see `owner-actions.md`. The public demo was rebuilt by hand from v3.8 on 2026-12-26.
 
 # Progress
 
 Newest entry first.
+
+## 2026-12-26: v3.8 checked, and the public demo brought up to it
+
+- **The whole suite ran on another machine.** One test failed there, and it was right: the exclusion check of the USB drive on Linux used an exponent in `awk`. A small BusyBox (Ubuntu's `busybox-static`, for example) is built without that, so the check stopped and nothing was collected. It works without one now, and a test keeps it so.
+- **The public demo shows v3.7 and v3.8.** Its investigation has a Linux server, a Mac and an ESXi host in it, its hunt goes over eight Windows servers, eight Linux servers and six Macs, and its Mac has downloads, permissions and a profile. The scheduled runs still cannot reach it, see `owner-actions.md`.
 
 ## 2026-12-25: hunting on Macs and Linux servers (v3.8)
 

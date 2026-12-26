@@ -1,6 +1,6 @@
 # Owner actions
 
-- **Let the scheduled runs reach the public demo.** Until then somebody has to rebuild the demo by hand after each release. The demo was rebuilt by hand on 2026-12-25 from v3.6. v3.7 and v3.8 changed the pages for the USB drive, for servers, Macs, the hunt and rare items since. A run cannot add a repository to itself. Cost: none. Five minutes. Deadline: none; nothing else waits on it.
+- **Let the scheduled runs reach the public demo.** Until then somebody has to rebuild the demo by hand after each release. The demo was rebuilt by hand on 2026-12-26 from v3.8, so nothing is missing in it now. The next change to a page makes it older again. A run cannot add a repository to itself. Cost: none. Five minutes. Deadline: none; nothing else waits on it.
   1. Open a new chat with Claude Code at claude.ai and ask it to add both repositories: `StackedTEN/Air-Gapped-Forensic-Analyst` and `StackedTEN/Air-Gapped-Forensic-Analyst-Demo`.
   2. Ask it, in that chat, to replace this scheduled task with a new one that has the same instructions. Then delete the old one.
   3. The words of the refusal on 2026-12-24: "GitHub access to this repository is not enabled for this session. [...] This is a run of a scheduled task, and a run cannot add repositories, so do not retry this request. [...] The user can fix that in a new chat on claude.ai, by asking Claude there to add every repository that the task needs, not only the missing one, and then to replace this scheduled task with a new one created in that chat."

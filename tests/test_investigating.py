@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from test_console_navigation import _open, _serve, browser  # noqa: F401  (browser is a fixture)
+from test_console_navigation import _menu, _open, _serve, browser  # noqa: F401  (browser is a fixture)
 from test_sweep import FAKE, PWSH, needs_pwsh
 
 from afa import engagement as eng
@@ -48,7 +48,7 @@ def wait(inv, run, limit=240):
 
 class TestWhatWasAsked:
     def test_nothing_starts_without_a_scope_and_an_answer_about_what_to_leave_alone(self):
-        for change, words in (({"scope": ""}, "in scope"), ({"exclude": ""}, "never be touched"), ({"kind": "x"}, "to hunt or to collect"), ({"host": ""}, "first machine"), ({"first": "case"}, "No case is open"),
+        for change, words in (({"scope": ""}, "in scope"), ({"exclude": ""}, "never be touched"), ({"kind": "x"}, "to hunt or to collect"), ({"host": ""}, "first host"), ({"first": "case"}, "No case is open"),
                               ({"first": "indicators"}, "at least one indicator"), ({"by": " "}, "who you are"), ({"domain": "corp"}, "full name"), ({"max_hosts": 0}, "max hosts"), ({"days": "7"}, "days"), ({"host": "10.0.0.0/24"}, "a name or an address"),
                               ({"case_id": "../x"}, "case number"), ({"memory": "all"}, "memory")):
             with pytest.raises(Refused, match=words):
@@ -59,7 +59,7 @@ class TestWhatWasAsked:
         for x in ("10.0.4.*", "10.0.4.40-60", "$(calc)", "a;b|c", "10.0.0.0/33"):
             with pytest.raises(Refused):
                 entries(x, "Never touch", True)
-        with pytest.raises(Refused, match="only where machines are left out"):
+        with pytest.raises(Refused, match="only where hosts are left out"):
             entries("web-*", "The scope")
         with pytest.raises(Refused, match="1,024"):
             entries("10.0.0.0/16", "The scope")
@@ -189,7 +189,7 @@ class TestOnlyTheChosenOnes:
     ASK = {"kind": "collect", "first": "host", "host": "web-01\ndb-02, evil-1\nhmi-1\noff-7", "scope": "web-01\ndb-02\ndc-01\nhmi-1\noff-7", "exclude": "hmi-*", "by": "A. Analyst", "case_id": "IR-9", "ask_account": False}
 
     def test_what_was_asked(self):
-        for body, word in (({**self.ASK, "host": ""}, "at least one machine"), ({**self.ASK, "host": "10.0.0.0/24"}, "belongs to the scope"), ({**self.ASK, "scope": ""}, "in scope"), ({**self.ASK, "first": "case"}, "which machines"),
+        for body, word in (({**self.ASK, "host": ""}, "at least one host"), ({**self.ASK, "host": "10.0.0.0/24"}, "belongs to the scope"), ({**self.ASK, "scope": ""}, "in scope"), ({**self.ASK, "first": "case"}, "which hosts"),
                            ({**self.ASK, "exclude": ""}, "never be touched"), ({**self.ASK, "host": "web-01\n$(calc)"}, "calc")):
             with pytest.raises(Refused, match=word):
                 asked(body)
@@ -228,7 +228,7 @@ class TestOnlyTheChosenOnes:
     def test_each_one_is_collected_or_named_and_no_other_is_touched(self, tmp_path):
         inv, c = TestAWholeInvestigation().desk(tmp_path)
         s = wait(inv, c.post("/api/investigate", json=self.ASK).json()["id"])
-        assert s["state"] == "done" and s["stopped"] == "2 of 3 machine(s) brought a package", s
+        assert s["state"] == "done" and s["stopped"] == "2 of 3 host(s) brought a package", s
         log = (tmp_path / "log").read_text().split("\n")[:-1]
         assert log == ["collect20000 web-01,db-02,off-7"]                                   # one go, no light check, no further round
         why = {x["host"]: x["reason"] for x in s["left"]}
@@ -249,7 +249,7 @@ class TestOnlyTheChosenOnes:
     def test_nothing_that_may_be_contacted(self, tmp_path):
         inv, c = TestAWholeInvestigation().desk(tmp_path)
         s = wait(inv, c.post("/api/investigate", json={**self.ASK, "host": "hmi-1\nevil-1"}).json()["id"])
-        assert not (tmp_path / "log").exists() and s["stopped"] == "none of the chosen machines may be contacted" and not s["can_open"]
+        assert not (tmp_path / "log").exists() and s["stopped"] == "none of the chosen hosts may be contacted" and not s["can_open"]
 
     def test_from_hosts_to_collect_to_a_bigger_case(self, browser, tmp_path):  # noqa: F811
         """The list that the evidence gives goes into the form by itself, and what comes back joins the open engagement."""
@@ -268,7 +268,7 @@ class TestOnlyTheChosenOnes:
             assert set(page.input_value("#au-host").split("\n")) >= {"db-02", "dc-01"} and not page.query_selector("#au-listscope")      # typed by an attacker, so never a scope
             page.set_input_files("#au-file", files=[{"name": "more.txt", "mimeType": "text/plain", "buffer": b"# leave alone: hmi-1, plc-8\ndb-02 # ours, plc-7 is NOT\noff-9\n"}])
             page.wait_for_function("document.querySelector('#au-host').value.endsWith('off-9')")
-            assert "1 machine added from more.txt" in page.inner_text("#au-list-say")
+            assert "1 host added from more.txt" in page.inner_text("#au-list-say")
             page.set_input_files("#au-file", files=[{"name": "t.csv", "mimeType": "text/csv", "buffer": b"name,owner\nx-1,Finance\n"}])
             page.wait_for_selector("#au-list-say .runbox.bad")
             assert "Finance" not in page.input_value("#au-host") and "plc" not in page.input_value("#au-host")
@@ -287,7 +287,7 @@ class TestOnlyTheChosenOnes:
             page.wait_for_selector("#au-run")
             page.wait_for_timeout(300)
             said = page.inner_text("#au-run")
-            assert "The collection is done" in said and "1 of 2 machine(s) brought a package" in said and not page.errors
+            assert "The collection is done" in said and "1 of 2 host(s) brought a package" in said and not page.errors
             if shots:
                 page.screenshot(path=f"{shots}/collect-done.png", full_page=True)
         finally:
@@ -386,7 +386,7 @@ class TestThePages:
         server, url = _serve({"start": True, "out": tmp_path / "out", "investigations": inv})
         try:
             page = _open(browser, url, 1280, 900)
-            page.click("text=Investigate from one machine")
+            page.click("text=Investigate from one host")
             page.wait_for_selector("#au-go")
             page.click("#au-go")
             page.wait_for_selector("#au-say .runbox.bad")
@@ -402,7 +402,7 @@ class TestThePages:
             page.uncheck("#au-account")
             page.click("#au-go")
             page.wait_for_selector("#au-run")
-            page.click("#nav [data-v=s_start]")                                                # another page meanwhile: the chip leads back
+            _menu(page, "s_start")                                                # another page meanwhile: the chip leads back
             page.wait_for_function("!document.querySelector('#runchip').hidden&&/Investigating/.test(document.querySelector('#runchip').innerText)", timeout=60000)
             page.click("#runchip")
             page.wait_for_function("document.querySelector('#au-run')&&/named by|light check/.test(document.querySelector('#au-run').innerText)||!!document.querySelector('#complete')", timeout=240000)
@@ -410,11 +410,11 @@ class TestThePages:
                 page.screenshot(path=f"{shots}/investigate-running.png", full_page=True)
             page.wait_for_selector("#complete .find", timeout=240000)                          # it opened the case by itself
             said = page.inner_text("#main")
-            assert "Its report, readout and block list are written" in said and "It began on WEB-01" in said and "outside the scope" in said
+            assert "Its report, readout and IOC blocklist are written" in said and "It began on WEB-01" in said and "outside the scope" in said
             assert page.evaluate("CAMP.hosts.length") == 3
-            page.click("#nav [data-v=s_results]")
+            _menu(page, "s_results")
             page.wait_for_selector("#res-files .line:has-text('report.pdf')")
-            page.click("#nav [data-v=s_inv]")
+            _menu(page, "s_inv")
             page.wait_for_selector("#au-run")
             page.wait_for_timeout(300)
             assert "db-02" in page.inner_text("#au-run") and "Left alone although the evidence names them" in page.inner_text("#au-run")

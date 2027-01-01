@@ -60,8 +60,8 @@ class TestTheSampleCase:
         c = open_case([WEB])
         for q in ("Which hosts should we collect next?", "Which machines have not been collected?", "What should I collect next?"):
             a = CaseOfflinePlanner().investigate(q, c)
-            assert [x.name for x in a.tool_calls] == ["case_targets"] and "1. db-02" in a.text and "What this cannot show" in a.text
-        assert "Hosts to collect next" in render_case_html({**c.campaign, "targets": case_targets(c)})
+            assert [x.name for x in a.tool_calls] == ["case_targets"] and "1. db-02" in a.text and "Limitations" in a.text
+        assert "Pending collection" in render_case_html({**c.campaign, "targets": case_targets(c)})
         assert TestClient(create_app({"packages": CASE})).get("/api/targets").json()["items"][0]["target"] == "fs-03"
         run = CliRunner().invoke(app, ["targets", "--packages", WEB, "--ioc", "updates.example.net", "--out", str(tmp_path / "o")])
         assert run.exit_code == 0 and "1. db-02" in run.output
@@ -119,7 +119,7 @@ class TestNamesAndAddresses:
     def test_hosts_with_a_package_are_no_targets(self):
         e = [ev(4624, src_host="H2", src_ip="10.0.0.2"), ev(4624, src_host="H2.corp.example"), ev(4624, src_ip="10.0.0.2"), ev(4624, src_host="H1", src_ip="127.0.0.1"), ev(4648, target_host="localhost", net_address="-"), ev(4648, target_host="corp.example"), ev(4624, src_host="-", src_ip="fe80::1")]
         r = find_targets(case(e, others=[("H2", ["10.0.0.2"])]))
-        assert not r["items"] and r["quiet"].startswith("The records of H1, H2 name no machine")
+        assert not r["items"] and r["quiet"].startswith("The records of H1, H2 name no host")
 
     def test_one_machine_with_a_name_and_an_address_is_one_target(self):
         e = [ev(4624, src_ip="10.0.0.7"), ev(4624, src_host="PC-7", src_ip="10.0.0.7"), ev(4648, target_host="pc-7.corp.example")]

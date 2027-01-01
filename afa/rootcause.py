@@ -191,7 +191,7 @@ def _initial_access(ev: Evidence, origin=None):
     firstrun = f" First written to disk at {fw}." if fw and fw != ts else ""
     if basis == "location":
         return (f"No root cause is established. The earliest activity that stands out is {name}{when}{via}: it ran from a temporary "
-                f"folder and was connected to another machine. Installers and updaters do the same, and nothing else in this "
+                f"folder and was connected to another host. Installers and updaters do the same, and nothing else in this "
                 f"collection ties this program to an attack. Find out what it is first.{firstrun}", "low", when_ts, False)
     return (f"Most likely root cause: {vector}. The earliest malicious activity was "
             f"{name}{when}{via}.{firstrun}", conf, when_ts, parent in LATERAL_PARENTS)

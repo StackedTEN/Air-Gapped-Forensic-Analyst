@@ -167,10 +167,10 @@ def _on_servers(case: Case, name: str | None, server: str, only: str = "") -> di
     from .serverhunt import hunt
     r = hunt([] if name else (case.campaign.get("linux") or {}).get("hosts") or [], case.servers, server)
     if only:
-        r = {**r, "items": [i for i in r["items"] if i["kind"] == only], "tests": [t for t in r["tests"] if t["name"] == "Rare items"]}
+        r = {**r, "items": [i for i in r["items"] if i["kind"] == only], "tests": [t for t in r["tests"] if t["name"] == "Frequency analysis (stacking)"]}
         r["count"] = len(r["items"])
         if r["present"] and not r["count"]:
-            r["quiet"] = "Nothing compared is on only one or two of these machines." if any(t["state"] != "thin" for t in r["tests"]) else "Too few machines of one kind to compare, so nothing is called rare. That is not a clean result."
+            r["quiet"] = "Nothing compared is on only one or two of these hosts." if any(t["state"] != "thin" for t in r["tests"]) else "Too few hosts of one kind to compare, so nothing is called rare. That is not a clean result."
     return r
 
 
@@ -246,7 +246,7 @@ def case_hunt(case: Case, host: str | None = None) -> dict:
 
 
 def case_targets(case: Case) -> dict:
-    """Which hosts to collect next: every machine the case's records name that has no package, in a fixed order, each with the record that names it. Places to look, never pivots."""
+    """Which hosts to collect next: every host the case's records name that has no package, in a fixed order, each with the record that names it. Places to look, never pivots."""
     from .targets import find_targets
     return find_targets(case)
 
@@ -270,7 +270,7 @@ def case_blocklist(case: Case) -> dict:
 
 
 def case_name_records(case: Case, address: str = "", name: str = "") -> dict:
-    """Which machine held an address and when (DHCP server logs), and which clients asked for a name (DNS server logs), from the servers collected in this case."""
+    """Which host held an address and when (DHCP server logs), and which clients asked for a name (DNS server logs), from the servers collected in this case."""
     from .nameservers import _address, records
     held = _address(str(address or "").strip())
     if address and not held:
@@ -513,7 +513,7 @@ def gather_case_indicators(case: Case, pivot: bool = False) -> list[dict]:
     indicators. Deduped by value, origins merged, so an indicator two sources name is marked once
     with both. This is what seeds the auto-sweep, so analysis output becomes fleet-wide hunting.
 
-    `pivot`: for a search that goes out to machines and collects where something shows. Then a file counts only on a
+    `pivot`: for a search that goes out to hosts and collects where something shows. Then a file counts only on a
     compromised host, from an hour before the attack there, and when it can run or carry something or a command names it, and a shared account only when the attack used it."""
     from .rootcause import extract_iocs
     bag: dict[str, dict] = {}
@@ -559,7 +559,7 @@ def gather_case_indicators(case: Case, pivot: bool = False) -> list[dict]:
 
 
 def seed_indicators(case: Case, iocs, from_analysis: bool, intel_path=None, pivot: bool = False) -> list[dict]:
-    """What a sweep looks for: the analysis's own indicators, with the analyst's intel merged on top. `pivot`: for a sweep that goes out to other machines."""
+    """What a sweep looks for: the analysis's own indicators, with the analyst's intel merged on top. `pivot`: for a sweep that goes out to other hosts."""
     seed = gather_case_indicators(case, pivot) if from_analysis else []
     by_value = {s["value"].lower(): s for s in seed}
     for a in _resolve_iocs(iocs, intel_path):
@@ -791,8 +791,8 @@ _CASE_REGISTRY = {
     "case_containment": (case_containment, {}),
     "case_blocklist": (case_blocklist, {}),
     "case_name_records": (case_name_records, {
-        "address": {"type": "string", "description": "an IP address: which machine held it, and what it asked DNS for"},
-        "name": {"type": "string", "description": "a domain: which clients asked for it; or a machine name: which addresses it held"}}),
+        "address": {"type": "string", "description": "an IP address: which host held it, and what it asked DNS for"},
+        "name": {"type": "string", "description": "a domain: which clients asked for it; or a host name: which addresses it held"}}),
     "case_vpn": (case_vpn, {}),
     "case_esxi": (case_esxi, {}),
     "case_linux": (case_linux, {}),

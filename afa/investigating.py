@@ -1,4 +1,4 @@
-"""The pages "Investigate", "Hunt the enterprise", "Collect machines" and "Linux, Macs and VMware": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3 to v3.5).
+"""The pages "Automated investigation", "Enterprise threat hunt", "Collect hosts" and "Collect Linux, macOS and VMware": one press, and AFA picks, collects and analyzes the machines itself (plan, v3.3 to v3.5).
 
 The work is done by Invoke-AfaSweep.ps1 in a window of its own. This module checks what was asked for, starts it, reads what it
 writes down, and stops it. What keeps it inside its fence:
@@ -39,8 +39,8 @@ NEEDS = ("Invoke-AfaSweep.ps1", "AfaSweepCheck.ps1", *collecting.NEEDS)
 NUMBERS = {"days": (1, 365, 30), "max_events": (100, 1000000, 20000), "max_hosts": (1, 10000, 100), "max_rounds": (1, 100, 100), "max_hunt_hosts": (5, 10000, 200), "host_minutes": (1, 10080, 120)}
 MOST_ENTRIES, MOST_INDICATORS, ROWS = 2000, 2000, 200
 REPORTS = ("report", "readout", "blocklist", "campaign", "targets", "findings", "sweep", "stack", "hunt", "attack-map", "checks")
-STEPS = {"scope": "Reading the scope", "servers": "Collecting the servers. Passwords are asked for in the window of the run", "hunt": "Collecting lightly from every machine", "compare": "Comparing the machines with each other", "first": "Collecting the machines you named",
-         "analyze": "Analyzing everything collected so far", "check": "Looking for the indicators on the machines in scope", "collect": "Collecting the machines that came up", "again": "Collecting once more, further back in time", "finish": "Putting the answer together", "done": "Done"}
+STEPS = {"scope": "Reading the scope", "servers": "Collecting the servers. Passwords are asked for in the window of the run", "hunt": "Collecting lightly from every host", "compare": "Comparing the hosts with each other", "first": "Collecting the hosts you named",
+         "analyze": "Analyzing everything collected so far", "check": "Looking for the indicators on the hosts in scope", "collect": "Collecting the hosts that came up", "again": "Collecting once more, further back in time", "finish": "Putting the answer together", "done": "Done"}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}\.?")
 _PATTERN = re.compile(r"[A-Za-z0-9_*?][A-Za-z0-9_.*?-]{0,252}")
 _DOMAIN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+")
@@ -72,7 +72,7 @@ def entries(text, what: str, patterns: bool = False) -> list[str]:
                 if not patterns and net.version == 4 and net.num_addresses > 1024:
                     raise Refused(f"{what}: {x} holds {net.num_addresses:,} addresses. One network may hold 1,024 at most: name smaller ones, or use the domain.")
             elif not (_PATTERN if patterns else _NAME).fullmatch(x) or re.fullmatch(r"[0-9.*?/-]+", x):
-                raise Refused(f"{what}: {x[:80]!r} is no machine name, address, network or OU" + ("." if patterns else ". A pattern with * works only where machines are left out."))
+                raise Refused(f"{what}: {x[:80]!r} is no host name, address, network or OU" + ("." if patterns else ". A pattern with * works only where hosts are left out."))
             out.append(x.rstrip("."))
     if len(out) > MOST_ENTRIES:
         raise Refused(f"{what}: {len(out):,} entries. {MOST_ENTRIES:,} is the most; use networks, an OU or the domain.")
@@ -137,9 +137,9 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
         raise Refused("The domain needs its full name, for example corp.example.")
     scope, chosen = entries(b.get("scope"), "The scope"), []
     if kind == "collect" and b.get("first") == "host":
-        chosen = entries(b.get("host"), "The machines")
+        chosen = entries(b.get("host"), "The hosts")
         if not chosen:
-            raise Refused("Name at least one machine.")
+            raise Refused("Name at least one host.")
         if any("=" in n or ((net := _network(n)) and net.num_addresses > 1) for n in chosen):
             raise Refused("The list takes names and addresses. A network or an OU belongs to the scope.")
         chosen = list(dict.fromkeys(str(net.network_address) if (net := _network(n)) else n for n in chosen))
@@ -148,10 +148,10 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
         if b.get("list_is_scope") is True:
             scope = scope + [n for n in chosen if n not in scope]
     if not domain and not scope:
-        raise Refused("Say which machines are in scope: the domain, or names, addresses, networks or OUs. Nothing outside it is ever contacted.")
+        raise Refused("Say which hosts are in scope: the domain, or names, addresses, networks or OUs. Nothing outside it is ever contacted.")
     exclude = _exclusions(b, engaged)
     if there and any("=" in x for x in exclude):
-        raise Refused("An OU among what must never be touched cannot be held against a Linux, ESXi or vCenter server. Name those machines with a pattern or a network.")
+        raise Refused("An OU among what must never be touched cannot be held against a Linux, ESXi or vCenter server. Name those hosts with a pattern or a network.")
     lines = [x for x in str(b.get("indicators") or "").splitlines() if x.strip()]
     iocs = parse_intel(lines) if lines else []
     if len(iocs) > MOST_INDICATORS:
@@ -159,11 +159,11 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
     first, start, names = str(b.get("first") or ""), "", []
     if kind == "investigate":
         if first == "host":
-            names = entries(b.get("host"), "The first machine")
+            names = entries(b.get("host"), "The first host")
             if not names:
-                raise Refused("Name the first machine: the one where something was noticed.")
+                raise Refused("Name the first host: the one where something was noticed.")
             if any("=" in n or ((net := _network(n)) and net.num_addresses > 1) for n in names) or len(names) > 25:
-                raise Refused("The first machine is a name or an address, or up to 25 of them.")
+                raise Refused("The first host is a name or an address, or up to 25 of them.")
         elif first == "case" and not have_case:
             raise Refused("No case is open to go on from.")
         elif first == "indicators" and not iocs:
@@ -175,7 +175,7 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
         start = first
     if kind == "collect":
         if first not in ("host", "scope"):
-            raise Refused("Say which machines to collect.")
+            raise Refused("Say which hosts to collect.")
         start, names, iocs = first, chosen, []
     who = _whose(b, engaged)
     memory = str(b.get("memory") or "map")

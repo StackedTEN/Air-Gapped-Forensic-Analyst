@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from test_console_navigation import _open, _serve, browser  # noqa: F401  (browser is a fixture)
+from test_console_navigation import _menu, _open, _serve, browser  # noqa: F401  (browser is a fixture)
 from typer.testing import CliRunner
 
 from afa import engagement as eng
@@ -447,7 +447,7 @@ class TestInABrowser:
             assert page.evaluate("document.documentElement.scrollWidth") <= width
             other = _open(browser, url, 1280)
             page.click("#start-pick [data-take]")
-            page.wait_for_function("() => MODE === 'case' && document.querySelector('#where').textContent === 'Overview'", timeout=30000)
+            page.wait_for_function("() => MODE === 'case' && document.querySelector('#where').textContent === CAMP.case_id", timeout=30000)
             assert "IR-2026" in page.inner_text("#meta")
             other.click("#start [data-place]")                       # a tab from before
             other.wait_for_selector("#stale:not([hidden])")
@@ -455,7 +455,7 @@ class TestInABrowser:
             other.wait_for_function("() => MODE === 'case'", timeout=30000)
             if phone:
                 page.click("#menubtn")
-            page.click("#nav [data-v=s_start]")
+            _menu(page, "s_start")
             page.wait_for_selector("#start [data-place]")
             assert not page.query_selector("#lately")                # the sample is no case of anybody's
             assert not page.errors and not other.errors

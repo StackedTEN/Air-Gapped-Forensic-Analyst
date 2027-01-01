@@ -411,7 +411,7 @@ def _command_lead(host: str, rows: list[dict], where: str, own: str = "", peers:
     c = rows[0]
     signs = _signs(c["image"]) + ([name] if name else [])
     if not signs and _telling(c["text"], file_name(c["image"])):
-        signs.append("the command itself names a place, another machine or a way to hide that stands out")
+        signs.append("the command itself names a place, another host or a way to hide that stands out")
     return _lead(COMMAND, host, c["ts"], f"{'A service was installed with a command' if c['id'] == 7045 else 'A command'} {where}: {c['text'][:300]}", [r["line"][:600] for r in rows[:3]],
                  "An administrator's one-off command looks the same.", signs, path=c["image"], value="once" if len(rows) == 1 else f"{len(rows)} times", own=own, peers=peers, text=c["text"])
 

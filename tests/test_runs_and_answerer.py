@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from test_add_evidence import CASE, ESXI, HERE, add, desk, entries  # noqa: F401  (desk is a fixture)
 from test_collecting import LINE, by_hand, say
-from test_console_navigation import _open, _serve, browser  # noqa: F401  (browser is a fixture)
+from test_console_navigation import _menu, _open, _serve, browser  # noqa: F401  (browser is a fixture)
 from test_start_page import finish, own_memory  # noqa: F401  (own_memory is a fixture)
 
 from afa import engagement as eng
@@ -235,10 +235,10 @@ class TestInABrowser:
             page.fill("#q", "What happened?")
             page.press("#q", "Enter")
             page.wait_for_function("() => /by small:1b, on this computer/.test(document.querySelector('#answers').textContent)")
-            page.click("#nav [data-v=c_custody]")
+            _menu(page, "c_custody")
             page.click("#ver-go")
             page.wait_for_function("() => /Nothing changed since/.test(document.querySelector('#ver-say').textContent)", timeout=30000)
-            page.click("#nav [data-v=s_runs]")
+            _menu(page, "s_runs")
             page.wait_for_function("() => /Hashing every package again/.test(document.querySelector('#runs').textContent)")
             assert not page.errors
         finally:

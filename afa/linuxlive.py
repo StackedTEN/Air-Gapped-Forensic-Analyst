@@ -313,7 +313,7 @@ def read(given: dict[str, tuple[str, str, bytes]], show, ahead: int = 0) -> dict
     if lost := [v for k, v in said.items() if k not in given and k not in ("tcp6", "udp6")]:
         notes.append(f"Not in the collection: {'; '.join(lost)}. Nothing is said about what they would show.")
     if given.get("journal", ("",))[0] in ("read", "partial") and "journal" in about:
-        notes.append("This host keeps its journal in memory only, so it begins at the last start of the machine.")
+        notes.append("This host keeps its journal in memory only, so it begins at the last start of the host.")
     if "find" in about:
         notes.append("This host has no program called find. The script went through the folders itself" + (", and took the login logs whatever their age." if "ages" not in about["find"] else "."))
     if about.get("logins") == "messages":           # from collector 1.2 and older
@@ -332,7 +332,7 @@ def read(given: dict[str, tuple[str, str, bytes]], show, ahead: int = 0) -> dict
     root = about.get("uid", "0") == "0"
     state = lambda *k: next((f"{given[x][1] or given[x][0]}" if x in given else "that collection does not hold it" for x in k if x not in given or given[x][0] != "read"), "" if root else "it was collected without root")          # noqa: E731
     lists = {"program": (state("processes"), sorted({(p["exe"].removesuffix(" (deleted)"), "", f"/proc/{p['pid']}") for p in outside})),
-             "port": (state("processes", "tcp", "udp"), [(f"{n or 'a process not known'} on {k} {port}", "for this machine only" if own_ else "open to other machines", exe) for (n, k, port, own_), exe in ports.items()]),
+             "port": (state("processes", "tcp", "udp"), [(f"{n or 'a process not known'} on {k} {port}", "for this host only" if own_ else "open to other hosts", exe) for (n, k, port, own_), exe in ports.items()]),
              "package": (state("installed"), [(x, "", "the list of packages") for x in sorted(set(_rows(text.get("installed", "")))) if x])}
     return {"lists": lists, "records": records, "points": points, "at": at, "memory": memory["asked"], "sessions": here, "containers": [{"id": n[:12], **c} for n, c in known.items()][:SHOWN], "system": _plain(about.get("system", ""), 200), "release": _plain(about.get("release", "").strip('"'), 200), "stood_out": sorted({p["uid"] for (kind, *_), same in found.items() if kind in ("odd place", "runs from memory") for p, *_ in same if p["uid"] and not p["box"]}), "processes": len(procs), "leads": leads, "facts": facts, "notes": [*notes, LIMIT],
             "connections": links[:SHOWN], "connection_count": len(links), "running": [{"pid": p["pid"], "ppid": p["ppid"], "name": p["name"], "uid": p["uid"], "box": p["box"], "started": p["started"], "program": show(p["exe"].removesuffix(" (deleted)")), "command": show(p["cmd"])} for p in procs[:SHOWN * 4]]}

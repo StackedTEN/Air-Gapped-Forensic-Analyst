@@ -400,7 +400,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
     # ---- accounts, protection, extensions ----
     _accounts(text.get("accounts", ""), about, r, facts, leads, _plain, _epoch, back)
     if (v := about.get("sip", "")) and "enabled" not in v.lower():
-        leads.append(item("protection switched off", "", "lead", "", "System Integrity Protection is not fully on, so root can change what Apple otherwise protects", [f"{_plain(v)} [csrutil status]"], "Developers and test machines are set up this way.", ["who switched it off: that takes a restart into recovery"]))
+        leads.append(item("protection switched off", "", "lead", "", "System Integrity Protection is not fully on, so root can change what Apple otherwise protects", [f"{_plain(v)} [csrutil status]"], "Developers and test hosts are set up this way.", ["who switched it off: that takes a restart into recovery"]))
     if "disabled" in (v := about.get("gatekeeper", "")).lower():
         leads.append(item("protection switched off", "", "lead", "", "Gatekeeper is off, so programs start whoever signed them", [f"{_plain(v)} [spctl --status]"], "Some companies steer it in another way.", ["who switched it off, and when"]))
     kexts = [m[1] for line in _rows(text.get("kexts", "")) if (m := re.search(r"\s([A-Za-z0-9_-]{1,60}(?:\.[A-Za-z0-9_-]{1,80}){1,12}) \(", line))]
@@ -457,7 +457,7 @@ def read(given: dict, show, ahead: int, zone, jobs: list[tuple[str, bytes]], r: 
     root = about.get("uid", "0") == "0"
     state = lambda *k: next((given[x][1] or given[x][0] if x in given else "that collection does not hold it" for x in k if x not in given or given[x][0] != "read"), "" if root else "it was collected without root")          # noqa: E731
     r["lists"] |= {"program": (state("programs", "files"), sorted({(p["exe"], "", f"process {p['pid']}") for p in procs if p["exe"]})),
-                   "port": (state("sockets"), [(f"{n or 'a process not known'} on {k} {port}", "for this machine only" if own_ else "open to other machines", exe) for (n, k, port, own_), exe in ports.items()]),
+                   "port": (state("sockets"), [(f"{n or 'a process not known'} on {k} {port}", "for this host only" if own_ else "open to other hosts", exe) for (n, k, port, own_), exe in ports.items()]),
                    "signer": (state("signatures"), sorted({(_plain(s["by"], 150), "", path) for path, s in signed.items() if s["how"] == "developer"})),
                    "profile": (state("profiles") or ("" if told else "it came in no form that is read"), [(p["id"] or p["name"], ", ".join(sorted(p["kinds"])), "profiles show") for p in held]),
                    "package": (state("receipts"), [(x, "", "pkgutil --pkgs") for x in sorted(set(_rows(text.get("receipts", "")))) if x]),

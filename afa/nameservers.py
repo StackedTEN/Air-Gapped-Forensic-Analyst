@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import timeutil
 
-GIVEN, ENDED = {"10": "leased", "11": "renewed", "20": "leased (BOOTP)"}, {"12": "released", "13": "found in use by another machine", "16": "deleted", "17": "expired", "18": "expired"}
+GIVEN, ENDED = {"10": "leased", "11": "renewed", "20": "leased (BOOTP)"}, {"12": "released", "13": "found in use by another host", "16": "deleted", "17": "expired", "18": "expired"}
 KEEP = 400_000                  # rows or client and name pairs kept per server; the rest is counted
 AGREES = 600                    # seconds between a file's last line and its last write that still count as the same moment
 DAY = 86400
@@ -38,7 +38,7 @@ _TIME = re.compile(r"(\d{1,2})[:.](\d\d)[:.](\d\d)(?: ?(AM|PM))?", re.I)
 _QUERY = re.compile(r"(\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}) (\d{1,2}[:.]\d\d[:.]\d\d(?: [AP]M)?) +[0-9A-Fa-f]{1,8} PACKET +(?:[0-9A-Fa-f]{8,16} +)?(?:UDP|TCP) +(Rcv|Snd) +([0-9A-Fa-f:.%]{2,60}) +[0-9A-Fa-f]{4} (.) ([A-Z?]) \[[^\]]{0,60}\] +(\S{1,12}) +(\S{1,1200})\s*")
 _START = re.compile(r"(\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}) (\d{1,2}[:.]\d\d[:.]\d\d(?: [AP]M)?) ")
 _PART = re.compile(r"\((\d{1,3})\)")
-LIMITS = ["A lease shows which network card held an address. The name beside it was sent by that machine and can be made up.",
+LIMITS = ["A lease shows which network card held an address. The name beside it was sent by that host and can be made up.",
           "An address set by hand is in no DHCP log. The log keeps one file for each day of the week.",
           "The DNS log names whoever asked this server. That can be another DNS server that asked for its own clients."]
 
@@ -321,7 +321,7 @@ def holder(evidence: dict, address: str, ts: str) -> dict:
         return {}                               # a record of this address without a usable time may lie in between
     if any(given <= t <= when for t in paused.get(server, [])) or not all(_covered(spans[s], given, when) for s in rows[address]):
         return {}
-    return {"name": r["name"], "mac": r["mac"], "server": server, "ts": r["ts"], "ref": f"{server} {r['file']} line {r['line']}: address {r['what']} to {r['name'] or 'a machine without a name'} ({r['mac'] or 'no MAC'}) at {r['ts']}"}
+    return {"name": r["name"], "mac": r["mac"], "server": server, "ts": r["ts"], "ref": f"{server} {r['file']} line {r['line']}: address {r['what']} to {r['name'] or 'a host without a name'} ({r['mac'] or 'no MAC'}) at {r['ts']}"}
 
 
 def asked_for(evidence: dict, names) -> list[dict]:
@@ -393,7 +393,7 @@ def records(evidence: dict, address: str = "", name: str = "", most: int = 60) -
         asked[k]["last"] = max(asked[k]["last"], r["last"], key=timeutil.key)
     found = list(asked.values())
     if maybe:
-        notes.append(f"Leases name {', '.join(sorted(maybe))} without a domain, which may be this machine. Ask for that name to see them.")
+        notes.append(f"Leases name {', '.join(sorted(maybe))} without a domain, which may be this host. Ask for that name to see them.")
     if not servers:
         notes.append("No package in this case holds a DHCP or DNS server log. Collect the servers that give out the addresses and answer the names.")
     return {"address": address, "name": name, "servers": sorted(servers), "lease_count": len(leases), "leases": leases[-most:], "asked_count": len(found), "asked": found[:most], "notes": notes, "limits": LIMITS}

@@ -127,7 +127,7 @@ def same_host(ev) -> dict:
     seen = {x for x in seen if x[0] is not None and x[1]}
     n = len(seen & live)
     text = (f"{n} of the {len(seen)} processes in this output are also in the package, by number and name. "
-            "The output does not name its host, so which machine it came from is the operator's statement.")
+            "The output does not name its host, so which host it came from is the operator's statement.")
     if seen and not n:
         text += " None agree: check that the image is from this host, or from the same start of it."
     return {"in_both": n, "in_memory_output": len(seen), "text": text}

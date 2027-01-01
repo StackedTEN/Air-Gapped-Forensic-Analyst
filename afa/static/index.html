@@ -61,7 +61,7 @@
   .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px;padding:9px 40px;border-bottom:1px solid var(--line);font-size:12.5px;background:var(--panel)}
   .meta:empty{display:none}
   .meta .row{display:flex;gap:7px;align-items:baseline}
-  .meta .k{color:var(--faint)}
+  .meta .k{color:var(--muted)}
   .meta .v{color:var(--text-strong);font-weight:600;word-break:break-word}
   .custody{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:3px 10px;border-radius:20px}
   .custody.ok{background:var(--ok-bg);color:var(--ok-fg)}
@@ -98,7 +98,7 @@
   .callout p{font-size:13.5px;line-height:1.6;margin:3px 0 0;color:var(--text-soft);max-width:110ch}
   /* the one conclusion of a page */
   .callout.lead{border:1px solid var(--ember-line);background:var(--ember-soft);border-radius:12px;padding:18px 24px 20px}
-  .callout.lead .lab{color:var(--ember)}
+  .callout.lead .lab{color:var(--hi-fg)}
   .callout.lead p{font-family:var(--serif);font-size:19px;line-height:1.5;margin:8px 0 0;color:var(--text-strong)}
   .pill{float:right;font-size:12px;font-weight:600;padding:2px 11px;border-radius:20px}
   .pill::first-letter{text-transform:uppercase}
@@ -114,7 +114,7 @@
   .step .num{flex:0 0 28px;height:28px;border-radius:50%;background:var(--ember);color:var(--on-accent);font-family:var(--mono);
     font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;z-index:1}
   .step .title{font-size:15px;font-weight:600;color:var(--text-strong)}
-  .step .ts{font-family:var(--mono);font-size:11px;color:var(--faint);margin-left:9px}
+  .step .ts{font-family:var(--mono);font-size:11px;color:var(--muted);margin-left:9px}
   .chip{display:inline-block;font-family:var(--mono);font-size:10.5px;color:var(--ember);
     border:1px solid var(--ember-line);border-radius:6px;padding:2px 7px;margin:5px 5px 0 0}
 
@@ -176,9 +176,9 @@
   .tcol{flex:1 1 150px;min-width:150px}
   .tcol h4{font-size:12.5px;font-weight:600;color:var(--text-strong);margin:0 0 9px;padding-bottom:8px;border-bottom:1px solid var(--line)}
   .cell{background:var(--ember-soft);border:1px solid var(--ember-line);border-radius:8px;padding:9px 11px;margin-bottom:8px}
-  .cell .id{display:block;font-family:var(--mono);font-size:12px;font-weight:600;color:var(--ember)}
+  .cell .id{display:block;font-family:var(--mono);font-size:12px;font-weight:600;color:var(--hi-fg)}
   .cell .nm{display:block;font-size:12px;color:var(--text-soft);margin-top:3px;line-height:1.35}
-  .cell .ct{font-family:var(--mono);font-size:10px;color:var(--faint)}
+  .cell .ct{font-family:var(--mono);font-size:10px;color:var(--muted)}
 
   /* tables */
   .toolbar{display:flex;align-items:center;gap:12px;margin-bottom:14px}
@@ -216,15 +216,34 @@
   .answer .q{font-size:15px;font-weight:600;color:var(--text-strong);margin-bottom:8px}
   .answer .a{color:var(--text-soft);white-space:pre-wrap}
   .prov{margin-top:11px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-  .prov .lbl{font-size:12px;color:var(--faint)}
+  .prov .lbl{font-size:12px;color:var(--muted)}
   .loading{color:var(--muted);font-size:13px;padding:10px 0}
-  nav{flex:1 1 auto;overflow-y:auto;min-height:0;padding:12px 10px 18px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-  .navgroup{display:flex;flex-direction:column;gap:1px;margin-bottom:14px}
-  .navhead{font-size:12px;font-weight:600;color:var(--faint);padding:4px 10px 5px} summary.navhead{cursor:pointer} summary.navhead:focus-visible{outline:2px solid var(--ember);outline-offset:-2px;border-radius:7px}
+  nav{flex:1 1 auto;overflow-y:auto;min-height:0;padding:12px 10px 12px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+  .navgroup{display:flex;flex-direction:column;gap:1px;margin-bottom:8px}
+  .navhead{font-size:12px;font-weight:600;color:var(--muted);padding:4px 10px 5px}
+  /* a group of the menu folds, and the arrow says which way */
+  summary.navhead{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:30px;list-style:none;border-radius:7px}
+  summary.navhead::-webkit-details-marker{display:none}
+  summary.navhead::after{content:"";flex:none;width:6px;height:6px;margin:0 4px 2px 0;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
+  details[open]>summary.navhead::after{transform:rotate(45deg)}
+  summary.navhead:hover{color:var(--text-strong)}
+  summary.navhead:focus-visible{outline:2px solid var(--ember);outline-offset:-2px;border-radius:7px}
+  summary.navhead .navnote{font-weight:400;margin:0 auto 0 7px}
+  details.navgroup:not([open]){margin-bottom:2px}
+  /* the hosts of a case: the first few, a box to find one, and the rest on request in a box of its own */
+  #hostfind{all:unset;box-sizing:border-box;width:100%;margin:2px 0 5px;padding:7px 10px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--text);font-size:13px}
+  #hostfind:focus-visible{outline:2px solid var(--ember);outline-offset:-1px}
+  #hostlist.all{max-height:300px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+  nav button.navmore{color:var(--hi-fg);font-weight:600}
+  nav p.navnote{margin:4px 10px;font-size:12px;color:var(--muted)}
+  /* the first stop of the Tab key: past the menu, to the page */
+  .skip{all:unset;box-sizing:border-box;position:fixed;left:-9999px;top:8px;z-index:60;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text-strong);font-weight:600;font-size:13.5px;cursor:pointer}
+  .skip:focus{left:8px;outline:2px solid var(--ember);outline-offset:2px}
+  #main:focus{outline:none}
   .tl-phases{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:0 0 22px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
   .tl-phase{font-size:13px;color:var(--text);display:inline-flex;align-items:center;gap:6px}
   .tl-phase b{display:inline-block;width:17px;height:17px;line-height:17px;text-align:center;border-radius:50%;background:var(--ember);color:var(--ink);font-size:10px}
-  .tl-arrow{color:var(--faint);font-size:12px}
+  .tl-arrow{color:var(--muted);font-size:12px}
   .tl-rail{position:relative;margin:8px 0 0 9px;padding-left:24px;border-left:2px solid var(--line)}
   .tl-node{position:relative;padding:0 0 20px}
   .tl-dot{position:absolute;left:-31px;top:4px;width:11px;height:11px;border-radius:50%;background:var(--ember);box-shadow:0 0 0 4px var(--ink)}
@@ -245,7 +264,9 @@
   /* a narrow screen: the page first, the sidebar behind a Menu button, and wide tables that slide by themselves */
   @media(max-width:820px){
     .app{grid-template-columns:minmax(0,1fr)}
-    .bar{padding-left:14px;padding-right:14px}
+    .bar{padding-left:14px;padding-right:14px;gap:8px}
+    .bar button{padding:0 10px}
+    #runchip{display:block;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:34px}
     #menubtn{display:inline-flex}
     main{padding:22px;min-width:0;overflow-x:auto}
     main :not(td):not(th){overflow-wrap:anywhere}
@@ -270,7 +291,7 @@
 
   /* campaign: host list in the sidebar, host cards, graph */
   .htag{margin-left:auto;font-size:11px;font-weight:600;padding:1px 7px;border-radius:5px;background:var(--low-bg);color:var(--low-fg)}
-  .htag::first-letter{text-transform:uppercase}
+  .htag::first-letter{text-transform:uppercase} .htag.sys::first-letter{text-transform:none}
   .htag.entry,.htag.foothold{background:var(--hi-bg);color:var(--hi-fg)}
   .htag.reached,.htag.compromised{background:var(--med-bg);color:var(--med-fg)}
   .htag.no{background:var(--ink2);color:var(--muted)}
@@ -283,9 +304,9 @@
   .nip{fill:var(--muted);font-family:var(--mono);font-size:10px;text-anchor:middle}
   .ntag{fill:var(--ember);font-family:var(--mono);font-size:9px;letter-spacing:.14em;text-transform:uppercase;text-anchor:middle}
   .elabel{fill:var(--gold);font-family:var(--mono);font-size:10px;text-anchor:middle}
-  .elabel.shared{fill:var(--gold)} .elabel.off{fill:var(--faint)}
+  .elabel.shared{fill:var(--gold)} .elabel.off{fill:var(--muted)}
   .legend{font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px 20px;margin:8px 0 6px}
-  .legend .l-pivot{color:var(--ember)} .legend .l-off{color:var(--faint)} .legend .l-shared{color:var(--gold)}
+  .legend .l-pivot{color:var(--ember)} .legend .l-off{color:var(--muted)} .legend .l-shared{color:var(--gold)}
   /* interactive network graph screen */
   .glayout{display:grid;grid-template-columns:1fr 300px;gap:16px;align-items:start}
   @media(max-width:1100px){.glayout{grid-template-columns:1fr}}
@@ -309,12 +330,12 @@
   .ggraph .gnode.sel rect,.ggraph .gnode.sel circle{stroke:var(--teal);stroke-width:3}
   .gside{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:14px 16px;position:sticky;top:72px}
   .gside .ghead{font-size:14px;font-weight:600;color:var(--ember);margin:0 0 4px;word-break:break-word}
-  .gside .gsub{font-family:var(--mono);font-size:10px;color:var(--faint);margin:0 0 10px}
-  .gside .gempty{color:var(--faint);font-size:12.5px;line-height:1.6}
-  .gside .gk{font-size:12.5px;color:var(--faint);margin:12px 0 3px}
+  .gside .gsub{font-family:var(--mono);font-size:10px;color:var(--muted);margin:0 0 10px}
+  .gside .gempty{color:var(--muted);font-size:12.5px;line-height:1.6}
+  .gside .gk{font-size:12.5px;color:var(--muted);margin:12px 0 3px}
   .gside .gv{font-size:13px;word-break:break-word}
   .gside .gorigin{border-left:2px solid var(--gold);padding:2px 0 2px 9px;margin:5px 0;font-size:12px;color:var(--muted);line-height:1.5}
-  .gside .gp{font-family:var(--mono);font-size:10.5px;color:var(--faint);word-break:break-word;margin:3px 0}
+  .gside .gp{font-family:var(--mono);font-size:10.5px;color:var(--muted);word-break:break-word;margin:3px 0}
   .gside .gcorr{display:inline-block;font-family:var(--mono);font-size:10px;color:var(--gold);border:1px solid var(--ember-line);border-radius:999px;padding:2px 8px;margin-top:6px}
   .glegend{font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px 16px;margin:12px 2px 0;align-items:center}
   .glegend .sw{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:middle;margin-right:5px;border:1.5px solid currentColor;background:currentColor;opacity:.85}
@@ -324,7 +345,7 @@
     display:flex;flex-direction:column;gap:6px}
   .hc-top{display:flex;align-items:center;gap:8px}
   .hc-name{font-weight:600;font-size:15px;color:var(--text-strong)}
-  .hc-ip{font-family:var(--mono);font-size:11px;color:var(--faint)}
+  .hc-ip{font-family:var(--mono);font-size:11px;color:var(--muted)}
   .hc-how{font-size:12.5px;color:var(--ember);font-weight:600;overflow-wrap:anywhere}
   .hc-rc{font-size:12.5px;color:var(--text-soft);line-height:1.45}
   .pill.inline{float:none;margin-left:4px;padding:1px 8px}
@@ -334,13 +355,13 @@
   /* campaign: attack path, leads, timeline */
   .hopmeta{font-size:13px;color:var(--gold);margin-top:3px}
   .hopmethod{font-size:13.5px;font-weight:600;color:var(--ember);margin-top:3px}
-  .hopmethod.none{color:var(--faint);font-weight:400}
+  .hopmethod.none{color:var(--muted);font-weight:400}
   ul.corr{margin:8px 0 6px;padding-left:18px;font-size:12.5px;color:var(--text-soft);line-height:1.5}
   ul.corr li{margin:6px 0} ul.corr .fp{margin-top:2px}
   .subnote{color:var(--muted);font-size:13px;line-height:1.6;margin:-4px 0 12px;max-width:100ch}
   .step .fp,ul.corr .fp{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:4px;word-break:break-word;line-height:1.5}
   .step .fp::before,ul.corr .fp::before{content:"Record";color:var(--ember);font-family:var(--sans);font-weight:600;margin-right:8px}
-  .hostclock{font-size:10px;color:var(--faint);margin-top:2px}
+  .hostclock{font-size:10px;color:var(--muted);margin-top:2px}
   .hostname{color:var(--ember);font-weight:600}
   table.tl-table{table-layout:fixed}
   table.tl-table th:nth-child(1){width:205px} table.tl-table th:nth-child(2){width:86px}
@@ -348,7 +369,7 @@
   table.tl-table td:nth-child(-n+3){white-space:nowrap}
   .hostrow{margin-top:6px;display:flex;flex-wrap:wrap;gap:4px}
   .hchip{all:unset;cursor:pointer;font-family:var(--mono);font-size:11px;padding:4px 10px;border-radius:14px;
-    border:1px solid var(--line);color:var(--faint)}
+    border:1px solid var(--line);color:var(--muted)}
   .hchip.on{border-color:var(--ember);color:var(--text)}
   .clocknote{font-size:12.5px;line-height:1.5;color:var(--med-fg);background:var(--med-bg);border-radius:10px;
     padding:9px 13px;margin-bottom:16px}
@@ -392,6 +413,7 @@
 </style>
 </head>
 <body>
+<button class="skip" onclick="toMain()">Skip to page</button>
 <div class="app">
   <aside>
     <div class="brand">
@@ -404,7 +426,7 @@
   <div class="col">
     <div class="bar">
       <button id="menubtn" aria-expanded="false" onclick="toggleMenu()">Menu</button>
-      <button id="homebtn" onclick="goHome()">Main screen</button>
+      <button id="homebtn" onclick="goHome()">Case overview</button>
       <span class="where" id="where" aria-live="polite"></span>
       <button id="runchip" onclick="openRun()" hidden></button>
       <button class="theme-btn" id="themebtn" onclick="toggleTheme()">Dark theme</button>
@@ -430,24 +452,24 @@ window.fetch=async(u,o={})=>{ const r=await plainFetch(u,{...o,headers:{...(o.he
   if(r.status===409&&r.headers.get("X-AFA-Stale")) $("#stale").hidden=false; return r; };
 function freshPage(to,word){ try{ if(word) sessionStorage.setItem("afa-word",word); history.replaceState(null,"",location.pathname+(to?"#"+to:"")); }catch(e){} location.reload(); }
 const NAV_GROUPS=[
-  ["Analysis",[["overview","Root cause"],["timeline","Timeline"],["attack","ATT&CK matrix"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware"],["memory","Memory"],["journal","File system journal"],["hunt","Hunt without intel"],["ask","Ask the analyst"]]],
-  ["Artifacts",[["processes","Processes"],["network","Network"],["persistence","Persistence"],["events","Events"],
-    ["logons","Logons"],["accounts","Accounts"],["programs","Programs"],["execution","Execution evidence"],["prefetch","Prefetch"],["shimcache","Shimcache"],
+  ["Analysis",[["overview","Host overview"],["timeline","Timeline"],["attack","MITRE ATT&CK"],["sysmon","Sysmon"],["coverage","Collection coverage"],["custody","Chain of custody"],["detections","Detections"],["ransomware","Ransomware"],["memory","Memory"],["journal","File system journal"],["hunt","Threat hunt results"],["ask","Ask the analyst"]]],
+  ["Artifacts",[["processes","Processes"],["network","Network connections"],["persistence","Persistence"],["events","Events"],
+    ["logons","Remote logons"],["accounts","Local accounts"],["programs","Program execution"],["execution","Execution evidence"],["prefetch","Prefetch"],["shimcache","Shimcache"],
     ["amcache","Amcache"],["srum","SRUM traffic"],
-    ["filesystem","Files ($MFT)"],["browser","Browser"],["wmi","WMI"],
+    ["filesystem","File system ($MFT)"],["browser","Browser history"],["wmi","WMI persistence"],
     ["services_inst","Service installs"],["tasks_inst","Scheduled tasks"],["creds","Explicit credentials"]]]
 ];
 const CAMP_NAV=[
-  ["Case",[["c_overview","Overview"],["c_complete","Is it complete?"],["c_findings","Findings and advice"],["c_path","Attack path"],["c_graph","Network graph"],["c_timeline","Timeline"],["c_attack","ATT&CK"],["c_ask","Ask the case"]]],
+  ["Case",[["c_overview","Case overview"],["c_complete","Investigation status"],["c_findings","Findings and response"],["c_path","Attack path"],["c_graph","Network graph"],["c_timeline","Timeline"],["c_attack","MITRE ATT&CK"],["c_ask","Ask the case"]]],
   ["Hosts",null],
-  ["Look closer",[["c_leads","Leads and attempts"],["c_shared","Shared indicators"],["c_sweep","Sweep for indicators"],["c_rare","Rare items"],["c_hunt","Hunt without intel"],["c_targets","Hosts to collect"],["c_checks","Light checks"]]],
-  ["Other systems",[["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux and Mac hosts"],["c_vcenter","vCenter Server"]]],
-  ["Evidence",[["c_coverage","Collection coverage"],["c_clocks","Host clocks"],["c_custody","Chain of custody"]]]
+  ["Hunting and triage",[["c_leads","Leads and failed attempts"],["c_shared","Shared IOCs"],["c_sweep","IOC sweep"],["c_rare","Frequency analysis (stacking)"],["c_hunt","Threat hunt results"],["c_targets","Pending collection"],["c_checks","IOC triage results"]]],
+  ["Other sources",[["c_vpn","VPN logins"],["c_esxi","ESXi hosts"],["c_linux","Linux and macOS hosts"],["c_vcenter","vCenter Server"]]],
+  ["Evidence",[["c_coverage","Collection coverage"],["c_clocks","Clock skew"],["c_custody","Chain of custody"]]]
 ];
 // the pages of one Linux server or ESXi host. All of them show what the case holds of it already
 const SERVER_NAV=[["This server",[["v_over","What stands out"],["v_time","Timeline"],["v_logins","Logins"],["v_cmds","Commands"],["v_run","Running at collection"],["v_access","Accounts and keys"],["v_came","Downloads and profiles"],["v_read","What was read"]]]];
-const AUTO_NAV=["Automatic",[["s_inv","Investigate"],["s_wide","Hunt the enterprise"],["s_coll","Collect machines"],["s_srv","Linux, Macs and VMware"]]];
-const ENGAGE_NAV=["Engagement",[["e_home","Where it stands"],["e_scope","Questions"],["e_plan","First plan"],["e_requests","Requests"],["e_pages","Pages for the customer"],["e_usb","Collect with a USB drive"],["s_add","Add evidence"],["s_results","Reports and files"]]], CONSOLE_NAV=["Console",[["s_runs","What runs"],["s_start","Open another case"]]], HOST_NAV=["Console",[["s_results","Reports and files"],["s_runs","What runs"],["s_start","Open another case"]]];
+const AUTO_NAV=["Collect and hunt",[["s_inv","Automated investigation"],["s_wide","Enterprise threat hunt"],["s_coll","Collect hosts"],["s_srv","Collect Linux, macOS and VMware"]]];
+const ENGAGE_NAV=["Engagement",[["e_home","Engagement status"],["e_scope","Scoping questionnaire"],["e_plan","Initial response plan"],["e_requests","Evidence requests"],["e_pages","Customer deliverables"],["e_usb","USB collection kit"],["s_add","Add evidence"],["s_results","Reports and exports"]]], CONSOLE_NAV=["Console",[["s_runs","Running jobs"],["s_start","Start page"]]], HOST_NAV=["Console",[["s_results","Reports and exports"],["s_runs","Running jobs"],["s_start","Start page"]]];
 // which pages there are, by what is open
 const canShow=id=>!!RENDER[id]&&(id==="s_start"||id==="s_runs"||id==="s_inv"||id==="s_wide"||id==="s_coll"||id==="s_srv"||id==="s_add"&&MODE!=="start"&&MODE!=="host"||id==="s_results"&&MODE!=="start"||!id.startsWith("s_")&&(id.startsWith("v_")?!!SERVERVIEW:(id.startsWith("e_")?ENGAGED:id.startsWith("c_")?MODE==="case":MODE==="host"||!!HOSTVIEW)));
 const firstPage=()=>MODE==="start"?"s_start":MODE==="engagement"?"e_home":MODE==="case"?"c_overview":"overview";
@@ -505,8 +527,17 @@ async function openAddress(){
   if(MODE==="host"){ if(CASE) show(canShow(hash)?hash:"overview"); return; }
   $("#meta").innerHTML=""; renderPlainNav(); show(canShow(hash)?hash:firstPage());
 }
-function navHtml(groups){ return groups.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join("")+`</div>`).join(""); }
-function renderPlainNav(){ $("#nav").innerHTML=navHtml(MODE==="start"?[["Start",[["s_start","Open or begin"]]],AUTO_NAV,["Console",[["s_runs","What runs"]]]]:[AUTO_NAV,ENGAGE_NAV,CONSOLE_NAV]); }
+// ---- the menu: groups that fold, in the order in which a case is read. Which ones are open is remembered ----
+const NAVOPEN=(()=>{ try{ return JSON.parse(localStorage.getItem("afa-nav")||"{}")||{}; }catch(e){ return {}; } })();
+function navGroup(group,inner,first=true,note=""){ const open=group in NAVOPEN?NAVOPEN[group]:first;
+  return `<details class="navgroup" data-g="${esc(group)}"${open?" open":""}><summary class="navhead"><span>${esc(group)}</span>${note?`<span class="navnote">${esc(note)}</span>`:""}</summary>${inner}</details>`; }
+const navItems=items=>items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join("");
+function navHtml(groups,shut=[]){ return groups.map(([group,items])=>navGroup(group,navItems(items),!shut.includes(group))).join(""); }
+// a group that the reader folds or unfolds stays that way; one that opened only to show where the page is does not count
+document.addEventListener("click",e=>{ const s=e.target.closest&&e.target.closest("#nav details[data-g]>summary"); if(!s) return; const d=s.parentElement;
+  setTimeout(()=>{ delete d.dataset.byPage; NAVOPEN[d.dataset.g]=d.open; try{ localStorage.setItem("afa-nav",JSON.stringify(NAVOPEN)); }catch(x){} },0); });
+function toMain(){ const m=$("#main"); m.tabIndex=-1; m.focus(); }
+function renderPlainNav(){ $("#nav").innerHTML=MODE==="start"?navHtml([["Start",[["s_start","Start page"]]],AUTO_NAV,["Console",[["s_runs","Running jobs"]]]]):navHtml([ENGAGE_NAV,AUTO_NAV,CONSOLE_NAV],["Console"]); }
 
 // hosts in the order the attack reached them: entry, the path, then the rest
 function attackOrder(){
@@ -527,11 +558,11 @@ function serverOverview(c){
   return `<header class="vhead"><h1>Case overview</h1><p>${plural(v.length,"server")}, and no Windows host</p></header>
     ${tileRow([["Servers",String(v.length),[...new Set(v.map(s=>s.system))].join(" and ")],["Findings",String(sum("findings")),"acts that add up"],["Leads",String(sum("leads")),"places to look, not verdicts"],["On the timeline",String(c.timeline.length),"dated records"]])}
     <div class="callout"><span class="lab">What this case can say</span><p>${esc(c.root_cause)}</p>
-      <div class="acts"><button class="btn" onclick="show('c_timeline')">Read the timeline</button><button class="btn quiet" onclick="show('c_targets')">See where it leads</button><button class="btn quiet" onclick="show('s_inv')">Look for it on the Windows machines</button></div></div>
-    ${(c.notes||[]).length?`<h2 class="sec">What to know</h2><ul class="list">${c.notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:""}
+      <div class="acts"><button class="btn" onclick="show('c_timeline')">Read the timeline</button><button class="btn quiet" onclick="show('c_targets')">See where it leads</button><button class="btn quiet" onclick="show('s_inv')">Look for it on the Windows hosts</button></div></div>
+    ${(c.notes||[]).length?`<h2 class="sec">Coverage gaps and caveats</h2><ul class="list">${c.notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:""}
     <h2 class="sec">Servers</h2><div class="hgrid">${serverCards(c)}</div>`;
 }
-const serverOf=name=>[["esxi","ESXi hosts"],["linux","Linux and Mac hosts"]].flatMap(([k,title])=>((CAMP&&CAMP[k]||{}).hosts||[]).filter(h=>(h.as||h.host)===name).map(h=>({h,title,system:k==="esxi"?"ESXi":h.system||"Linux",measured:!!(h.clock||{}).measured,limits:[...((h.clock||{}).measured?[]:["The clock of this server was not measured, so its times can be off by its clock error."]),...(CAMP[k].limits||[]).filter(x=>!/^The (clock of|ESXi host's clock) /.test(x))],steps:((CAMP[k].steps||{}).items||[]).filter(x=>x.from===name||x.to===name)})))[0];
+const serverOf=name=>[["esxi","ESXi hosts"],["linux","Linux and macOS hosts"]].flatMap(([k,title])=>((CAMP&&CAMP[k]||{}).hosts||[]).filter(h=>(h.as||h.host)===name).map(h=>({h,title,system:k==="esxi"?"ESXi":h.system||"Linux",measured:!!(h.clock||{}).measured,limits:[...((h.clock||{}).measured?[]:["The clock of this server was not measured, so its times can be off by its clock error."]),...(CAMP[k].limits||[]).filter(x=>!/^The (clock of|ESXi host's clock) /.test(x))],steps:((CAMP[k].steps||{}).items||[]).filter(x=>x.from===name||x.to===name)})))[0];
 function openServer(name,view){
   if(!serverOf(name)) return false;
   arriving++; HOSTVIEW=""; CASE=null; SERVERVIEW=name; renderServerNav();
@@ -554,6 +585,8 @@ async function openHost(name, view){
   show(hostPage(view)?view:"overview");
   return true;
 }
+// what a host's tag says on the screen; the tag itself stays the engine's word
+const TAGWORD={entry:"Patient zero",reached:"Compromised",foothold:"Separate foothold",compromised:"Compromised","no finding":"No findings"}, tagWord=t=>TAGWORD[t]||t;
 function hostTag(h){
   if(h.host===CAMP.entry_host&&h.compromised) return "entry";
   if((CAMP.pivot_chain||[]).some(s=>s.kind==="pivot"&&s.to===h.host)) return "reached";
@@ -562,7 +595,7 @@ function hostTag(h){
 }
 function renderCampaignMeta(){
   const c=CAMP, ok=c.custody.every(x=>x.ok)&&!c.rejected.length;
-  const rows=[["Case",c.case_id],["Hosts",c.host_count+(c.servers||[]).length],...(c.hosts.length?[["Entry",(c.hosts.some(h=>h.compromised)&&c.entry_host)||"—"],["Confidence",c.confidence]]:[])];        // a beginning and its confidence come from Windows records
+  const rows=[["Case",c.case_id],["Hosts",c.host_count+(c.servers||[]).length],...(c.hosts.length?[["Patient zero",(c.hosts.some(h=>h.compromised)&&c.entry_host)||"—"],["Confidence",c.confidence]]:[])];        // a beginning and its confidence come from Windows records
   let html=rows.map(([k,v])=>`<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join("");
   if(c.custody.length||c.rejected.length) html+=`<div class="custody ${ok?"ok":"bad"}">${ok?"✓ Every package verified":"✗ "+c.rejected.length+" package(s) rejected"}</div>`;
   if((c.clock||{}).corrected&&c.clock.corrected.length){
@@ -570,10 +603,37 @@ function renderCampaignMeta(){
   }
   $("#meta").innerHTML=html;
 }
+// ---- the hosts in the menu: never more than a handful by themselves, however many the case has ----
+const HOSTCAP=6;
+function navHosts(){             // the attack's hosts first, then servers with findings, then the rest; each group in its own order
+  const win=attackOrder().map(h=>({name:h.host,also:(h.ips||[]).join(" "),server:false,tag:hostTag(h),rank:h.compromised?0:2}));
+  const srv=(CAMP.servers||[]).map(x=>({name:x.host,also:x.system||"",server:true,tag:x.system||"",rank:x.findings?1:2}));
+  return [...win,...srv].map((x,i)=>({...x,i})).sort((a,b)=>a.rank-b.rank||a.i-b.i);
+}
+const navHost=x=>x.server?`<button data-server="${esc(x.name)}" onclick="openServer(this.dataset.server)">${esc(x.name)}<span class="htag sys">${esc(x.tag)}</span></button>`
+  :`<button data-host="${esc(x.name)}" onclick="openHost(this.dataset.host)">${esc(x.name)}<span class="htag ${x.tag}">${esc(tagWord(x.tag))}</span></button>`;
+function hostsInner(){
+  const all=navHosts();
+  if(all.length<=HOSTCAP) return all.map(navHost).join("");
+  return `<input id="hostfind" type="search" placeholder="Find a host by name or address" aria-label="Find a host by name or address" oninput="findHost(this.value)">
+    <div id="hostlist">${all.slice(0,HOSTCAP).map(navHost).join("")}</div><button class="navmore" id="hostall" aria-expanded="false" onclick="allHosts()">Show all ${all.length} hosts</button>`;
+}
+function findHost(q){
+  const all=navHosts(), list=$("#hostlist"), more=$("#hostall"); q=q.trim().toLowerCase();
+  if(!q){ list.classList.remove("all"); list.innerHTML=all.slice(0,HOSTCAP).map(navHost).join(""); more.hidden=false; more.setAttribute("aria-expanded","false"); more.textContent=`Show all ${all.length} hosts`; return; }
+  const hit=all.filter(x=>x.name.toLowerCase().includes(q)||x.also.toLowerCase().includes(q));
+  more.hidden=true; list.classList.toggle("all",hit.length>HOSTCAP);
+  list.innerHTML=hit.length?hit.slice(0,50).map(navHost).join("")+(hit.length>50?`<p class="navnote">and ${hit.length-50} more: type more of the name</p>`:""):`<p class="navnote">No host of this case has that in its name or address.</p>`;
+}
+function allHosts(){
+  const all=navHosts(), list=$("#hostlist"), more=$("#hostall"), on=more.getAttribute("aria-expanded")!=="true";
+  more.setAttribute("aria-expanded",String(on)); list.classList.toggle("all",on);
+  list.innerHTML=(on?all:all.slice(0,HOSTCAP)).map(navHost).join(""); more.textContent=on?`Show the first ${HOSTCAP} only`:`Show all ${all.length} hosts`;
+}
 function renderCampaignNav(){
-  const hosts=attackOrder().map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("")+(CAMP.servers||[]).map(s=>`<button data-server="${esc(s.host)}" onclick="openServer(this.dataset.server)">${esc(s.host)}<span class="htag">${esc(s.system)}</span></button>`).join("");
-  $("#nav").innerHTML=navHtml([AUTO_NAV,ENGAGED?ENGAGE_NAV:["Engagement",[["s_add","Add evidence"],["s_results","Reports and files"]]]])+CAMP_NAV.map(([group,items])=>`<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
-    (items?items.map(([id,label])=>`<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join(""):hosts)+`</div>`).join("")+navHtml([CONSOLE_NAV]);
+  const engage=ENGAGED?ENGAGE_NAV:["Engagement",[["s_add","Add evidence"],["s_results","Reports and exports"]]], n=CAMP.hosts.length+(CAMP.servers||[]).length;
+  $("#nav").innerHTML=CAMP_NAV.map(([group,items])=>items?navGroup(group,navItems(items),group==="Case"):navGroup(group,hostsInner(),true,String(n))).join("")
+    +navHtml([AUTO_NAV,engage,CONSOLE_NAV],[AUTO_NAV[0],"Engagement","Console"]);
 }
 function renderMeta(){
   const m=CASE.manifest, c=CASE.custody;
@@ -588,16 +648,15 @@ function renderMeta(){
 function renderNav(){
   // from one host straight to the next, on the same page
   const others=MODE==="case"?attackOrder().filter(h=>h.host!==HOSTVIEW):[], open=$("#nav-others")?$("#nav-others").open:others.length<6;
-  const back=MODE==="case"?`<div class="navgroup"><button class="back-btn" onclick="campaignHome('c_overview')">← Back to the case</button></div>${others.length?`<details class="navgroup" id="nav-others"${open?" open":""}><summary class="navhead">Other hosts (${others.length})</summary>${others.map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host,(document.querySelector('#nav button.active')||{dataset:{}}).dataset.v)">${esc(h.host)}<span class="htag ${hostTag(h)}">${hostTag(h)}</span></button>`).join("")}</details>`:""}`:navHtml([AUTO_NAV]);
-  $("#nav").innerHTML=back+NAV_GROUPS.map(([group,items])=>
-    `<div class="navgroup"><div class="navhead">${esc(group)}</div>`+
-    items.map(([id,label])=>
-      `<button data-v="${id}" onclick="show('${id}')">${esc(label)}</button>`).join("")+
-    `</div>`).join("")+(MODE==="host"?navHtml([HOST_NAV]):"");
+  const back=MODE==="case"?`<div class="navgroup"><button class="back-btn" onclick="campaignHome('c_overview')">← Back to the case</button></div>${others.length?`<details class="navgroup" id="nav-others"${open?" open":""}><summary class="navhead">Other hosts (${others.length})</summary>${others.map(h=>`<button data-host="${esc(h.host)}" onclick="openHost(this.dataset.host,(document.querySelector('#nav button.active')||{dataset:{}}).dataset.v)">${esc(h.host)}<span class="htag ${hostTag(h)}">${esc(tagWord(hostTag(h)))}</span></button>`).join("")}</details>`:""}`:"";
+  $("#nav").innerHTML=back+navHtml(NAV_GROUPS,["Artifacts"])+(MODE==="host"?navHtml([AUTO_NAV,HOST_NAV],[AUTO_NAV[0],"Console"]):"");
 }
 function show(id){
   if(SERVERVIEW&&!id.startsWith("v_")){ campaignHome(id); return; }
-  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b.dataset.v===id));
+  document.querySelectorAll("nav button").forEach(b=>{ const on=b.dataset.v===id; b.classList.toggle("active",on); on?b.setAttribute("aria-current","page"):b.removeAttribute("aria-current"); });
+  const folded=(document.querySelector("#nav button.active")||document.body).closest("details");
+  document.querySelectorAll("#nav details[data-by-page]").forEach(d=>{ if(d!==folded){ d.open=false; delete d.dataset.byPage; } });      // it opened for a page that the reader has left
+  if(folded&&!folded.open){ folded.dataset.byPage="1"; folded.open=true; }
   const banner=(HOSTVIEW&&CASE&&CASE.corrected&&!id.startsWith("c_"))?
     `<div class="clocknote">⏱ ${esc(CASE.clock_text)} Times on these pages are on the case's reference clock; the Events table also shows the host's own stamp.</div>`:"";
   const fresh=(CASE&&CASE.run&&!id.startsWith("c_"))?
@@ -658,7 +717,9 @@ function arrived(addr){
   }
   const on=document.querySelector("#nav button.active");
   const one=HOSTVIEW||SERVERVIEW;
-  $("#where").textContent=(one?one+" \u203a ":"")+(on?on.textContent.trim():"");
+  $("#homebtn").textContent=MODE==="case"?"Case overview":MODE==="host"?"Host overview":MODE==="engagement"?"Engagement status":"Start page";
+  const here=on?on.textContent.trim():"", first=!one&&here===$("#homebtn").textContent;
+  $("#where").textContent=(one?one+" \u203a ":"")+((first&&MODE==="case"&&CAMP?CAMP.case_id:first&&MODE==="host"&&CASE?CASE.host:"")||here);
   if(sidebarOf!==one){ sidebarOf=one; menuToTop(); }   // another list of pages: start at its top, where "Campaign" is
   toggleMenu(false);
 }
@@ -679,12 +740,12 @@ function wireHostFilter(){
 let SWEEPFOR="";
 function lookFor(b){ SWEEPFOR=b.dataset.look; HOSTVIEW?campaignHome("c_sweep"):show("c_sweep"); }
 const huntSteps=open=>`<details class="panel" style="max-width:none" id="how-to-hunt"${open?" open":""}><summary><b>How to hunt with this page</b></summary><ol class="list" style="margin-top:12px">
-    <li><b>Bring enough to compare.</b> Five or more machines of one kind: Windows servers with Windows servers, Macs with Macs, Linux servers with those of their own family. Bring some that look clean: they show what is normal.</li>
-    <li><b>Go back further.</b> On a machine's Memory page, open "More choices". Tick "Leave memory out", set "Days back" to 30 and "Events kept in full for each event number" to 20000, then collect.</li>
-    <li><b>There is nothing to start.</b> AFA compares the machines each time the case opens, and the leads stand here.</li>
+    <li><b>Bring enough to compare.</b> Five or more hosts of one kind: Windows servers with Windows servers, Macs with Macs, Linux servers with those of their own family. Bring some that look clean: they show what is normal.</li>
+    <li><b>Go back further.</b> On a host's Memory page, open "More choices". Tick "Leave memory out", set "Days back" to 30 and "Events kept in full for each event number" to 20000, then collect.</li>
+    <li><b>There is nothing to start.</b> AFA compares the hosts each time the case opens, and the leads stand here.</li>
     <li><b>Work from the top.</b> The leads with a second sign come first, such as a program in a folder where anybody can write. Updaters and backups come last.</li>
-    <li><b>Settle each one.</b> The last line of a lead says what to ask or look at. If the people who run the machine know it, it is everyday work.</li>
-    <li><b>If it is bad, look for it everywhere.</b> ${MODE==="case"?"Where a lead names an address, an account or a program of its own, its button searches every machine of the case for it.":"Open this machine together with the others as one case. Each lead then has a button that searches all of them."}</li></ol></details>`;
+    <li><b>Settle each one.</b> The last line of a lead says what to ask or look at. If the people who run the host know it, it is everyday work.</li>
+    <li><b>If it is bad, look for it everywhere.</b> ${MODE==="case"?"Where a lead names an address, an account or a program of its own, its button searches every host of the case for it.":"Open this host together with the others as one case. Each lead then has a button that searches all of them."}</li></ol></details>`;
 // every statistical test: its family, what it computes, on how much, and what came of it
 const TESTWORD={leads:t=>`<span class="tag ext">${plural(t.leads,"lead")}</span>`,quiet:t=>t.came?esc(t.came):`<span class="tag ok">Nothing stands out</span>`,thin:t=>`<span class="tag susp">Too little to go on</span><br><small>It takes ${esc(t.needs)}.</small>`};
 function testsHtml(s){
@@ -696,7 +757,7 @@ function testsHtml(s){
     ${(s.numbers||[]).map(g=>`<details class="byhand"><summary>The numbers of each ${esc(g.role)} beside its peers</summary><div style="overflow-x:auto"><table><thead><tr><th>Number</th>${g.hosts.map(h=>`<th>${esc(h)}</th>`).join("")}<th>Usual (median)</th><th>Spread (median deviation)</th></tr></thead><tbody>${g.rows.map(r=>`<tr><td><b>${esc(r.name)}</b></td>${g.hosts.map(h=>`<td>${r.far.includes(h)?`<span class="tag ext">${num(r.values[h])}</span>`:num(r.values[h])}</td>`).join("")}<td>${r.usual===null?"too few hosts":num(r.usual)}</td><td>${r.spread===null?"":num(r.spread)}</td></tr>`).join("")}</tbody></table></div><p class="subnote">Marked: far above the peers. One number alone is ordinary; three at once are a lead.</p></details>`).join("")}
     <p class="subnote">The methods are those of model-assisted threat hunting (M-ATH in Splunk's PEAK framework) that need no training. Everything is computed from this case's own records.</p>`;
 }
-// Macs and Linux servers, each kind of machine by itself (serverhunt.py)
+// Macs and Linux servers, each kind of host by itself (serverhunt.py)
 function serverHunt(v,tests=true){
   if(!v||!v.present) return "";
   const word=t=>t.on==="nothing"?`<span class="tag susp">Not possible here</span><br><small>${esc(t.needs)}.</small>`:TESTWORD[t.state](t);
@@ -705,7 +766,7 @@ function serverHunt(v,tests=true){
   return `<h2 class="sec" id="on-servers">Macs and Linux servers</h2><p class="subnote">Each is compared with its own kind only: ${esc(v.groups.map(g=>`${g.group} (${g.hosts.length}${g.too_small?", too few to compare":""})`).join("; "))}.</p>
     ${v.items.map(item).join("")||`<div class="dnone">${esc(v.quiet)}</div>`}
     ${tests?v.groups.map(g=>{ const T=v.tests.filter(t=>t.group===g.group); return `<details class="byhand" data-tests="${esc(g.group)}"${v.items.length?"":" open"}><summary>Every test for ${esc(g.group)} (${T.length}, ${T.filter(t=>t.state==="thin").length} with too little to go on)</summary><table><thead><tr><th>Method</th><th>Test</th><th>What it computes</th><th>On</th><th>Result</th></tr></thead><tbody>${T.map(t=>`<tr><td>${esc(t.family)}</td><td><b>${esc(t.name)}</b></td><td class="long">${esc(t.what)}</td><td class="long">${esc(t.on==="nothing"?"":t.on)}</td><td>${word(t)}</td></tr>`).join("")}</tbody></table></details>`; }).join(""):""}
-    ${v.apart.length?`<h3 class="sec">Not compared, listed apart</h3><p class="subnote">Only on machines whose list is not whole. Check them by hand.</p>${v.apart.map(x=>`<div class="find" data-apart="1"><div class="ft"><b>${esc(x.kind)} ${esc(x.name)}</b></div><div class="fr">${esc(x.does.join("; "))}${x.does.length?". ":""}${esc(x.why)}</div>${x.what?`<div class="fp">${esc(x.what)}</div>`:""}</div>`).join("")}`:""}
+    ${v.apart.length?`<h3 class="sec">Not compared, listed apart</h3><p class="subnote">Only on hosts whose list is not whole. Check them by hand.</p>${v.apart.map(x=>`<div class="find" data-apart="1"><div class="ft"><b>${esc(x.kind)} ${esc(x.name)}</b></div><div class="fr">${esc(x.does.join("; "))}${x.does.length?". ":""}${esc(x.why)}</div>${x.what?`<div class="fp">${esc(x.what)}</div>`:""}</div>`).join("")}`:""}
     ${v.notes.length?`<h3 class="sec">What could not be compared, and why</h3><ul class="list">${v.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
     <ul class="list">${v.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
 }
@@ -713,17 +774,17 @@ function huntHtml(s){
   if(!s.reach.length&&(s.servers||{}).present) return huntSteps(!s.servers.items.length)+serverHunt(s.servers);
   const item=i=>{ const l=MODE==="case"?i.look_for||[]:[]; return `<div class="find"><div class="ft"><span class="tag ext">lead</span> ${i.host?`<b>${esc(i.host)}</b> `:""}${esc(i.statement)}</div>
     ${i.family?`<span class="chip fam">${esc(i.family)}: ${esc(i.kind)}</span>`:""}${[["Value",i.value],["This host",i.own],["Its peers",i.peers],["Nearest command",i.nearest]].filter(x=>x[1]).map(x=>`<span class="chip">${x[0]}: ${esc(x[1])}</span>`).join("")}
-    ${i.evidence.slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}<div class="fr">${esc(i.caveat)} To settle it: ${esc(i.needs.join("; "))}.</div>${l.length?`<div class="acts"><button class="btn quiet" data-look="${esc(l.join("\n"))}" onclick="lookFor(this)">Look for it on every machine</button></div>`:""}</div>`; };
+    ${i.evidence.slice(0,6).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}<div class="fr">${esc(i.caveat)} To settle it: ${esc(i.needs.join("; "))}.</div>${l.length?`<div class="acts"><button class="btn quiet" data-look="${esc(l.join("\n"))}" onclick="lookFor(this)">Look for it on every host</button></div>`:""}</div>`; };
   const thin=!s.items.length&&!s.quiet, any=s.items.length, more=thin&&MODE==="case";
   return `${huntSteps(!any)}${any?`<div class="callout"><span class="lab">${s.items.length} lead(s) to check</span><p>A lead is a place to look, not a verdict. Nothing here changes a conclusion.</p></div>`
-      :`<div class="callout"><span class="lab">${thin?"There is not enough here to compare":"Nothing stands out"}</span><p>${esc(s.quiet||`${HOSTVIEW||MODE!=="case"?"This machine recorded too little":"These machines recorded too little, or are too few,"} to say what is unusual. That is not a clean result.`)}</p>
-        ${more?`<div class="acts">${HOSTVIEW?`<button class="btn" onclick="campaignHome('c_hunt')">Compare it with the other machines</button><button class="btn quiet" onclick="show('memory')">Collect it again with more history</button>`
-          :`<button class="btn" onclick="show('c_targets')">See which machines to collect next</button>${CAMP.hosts.length?`<button class="btn quiet" onclick="openHost(CAMP.entry_host||CAMP.hosts[0].host,'memory')">Collect again with more history</button>`:""}`}</div>`:""}</div>`}
+      :`<div class="callout"><span class="lab">${thin?"There is not enough here to compare":"Nothing stands out"}</span><p>${esc(s.quiet||`${HOSTVIEW||MODE!=="case"?"This host recorded too little":"These hosts recorded too little, or are too few,"} to say what is unusual. That is not a clean result.`)}</p>
+        ${more?`<div class="acts">${HOSTVIEW?`<button class="btn" onclick="campaignHome('c_hunt')">Compare it with the other hosts</button><button class="btn quiet" onclick="show('memory')">Collect it again with more history</button>`
+          :`<button class="btn" onclick="show('c_targets')">See which hosts to collect next</button>${CAMP.hosts.length?`<button class="btn quiet" onclick="openHost(CAMP.entry_host||CAMP.hosts[0].host,'memory')">Collect again with more history</button>`:""}`}</div>`:""}</div>`}
     ${testsHtml(s)}
     ${s.items.length?`<h2 class="sec">The leads, the most telling first</h2>`:""}${s.items.map(item).join("")}
     ${s.notes.length?`<h2 class="sec">What could not be judged, and why</h2><ul class="list">${s.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
     <h2 class="sec">What each host could show</h2><ul class="list">${s.reach.map(r=>`<li>${esc(r.text)}</li>`).join("")}</ul>
-    <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>${serverHunt(s.servers)}`;
+    <h2 class="sec">Limitations</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>${serverHunt(s.servers)}`;
 }
 async function wireHunt(){
   const box=$("#hunt"), draw=async()=>{ const host=only("hunt-host"); box.textContent="Comparing the hosts\u2026"; let s=null; try{ s=await apiJson("/api/hunt?host="+encodeURIComponent(host)); }catch(e){}
@@ -812,7 +873,7 @@ function collectChoices(c,s){
     <div class="clocknote">An image holds passwords and keys. Store it encrypted. It never goes into a package, and AFA does not read it. Once it runs it cannot be stopped from here.</div>
     <label class="field">How<select id="ci-way"><option value="">Do not take one</option><option value="Windows">Windows' own dump of the kernel's memory</option><option value="Tool">A capture tool that you bring</option></select></label>
     <div id="ci-more" hidden><label class="field">Where it goes<small>A folder on an external drive or a share, as large as the memory.</small><input id="ci-place" autocomplete="off" spellcheck="false" placeholder="E:\\images"></label>
-      <div id="ci-tool" hidden><label class="field">The tool's .exe file<input id="ci-exe" autocomplete="off" spellcheck="false" placeholder="E:\\tools\\capture.exe"></label><label class="field">Its SHA-256, as its maker states it<small>AFA starts exactly this file or none. A wrong driver can crash the machine, so try the tool on the same Windows first.</small><input id="ci-sha" autocomplete="off" spellcheck="false" maxlength="64"></label>
+      <div id="ci-tool" hidden><label class="field">The tool's .exe file<input id="ci-exe" autocomplete="off" spellcheck="false" placeholder="E:\\tools\\capture.exe"></label><label class="field">Its SHA-256, as its maker states it<small>AFA starts exactly this file or none. A wrong driver can crash the host, so try the tool on the same Windows first.</small><input id="ci-sha" autocomplete="off" spellcheck="false" maxlength="64"></label>
         <label class="field">Its arguments<small>{image} stands where the image's path goes.</small><input id="ci-args" autocomplete="off" spellcheck="false" value="{image}"></label></div>
       ${tick("ci-disk","It may write to this computer's own disk","That can overwrite deleted evidence. Windows' own way always writes there first, so it needs this.")}</div></div></details>`;
   const way=$("#ci-way"); way.addEventListener("change",()=>{ $("#ci-more").hidden=!way.value; $("#ci-tool").hidden=way.value!=="Tool"; });
@@ -943,8 +1004,8 @@ async function wireStart(){
   box.innerHTML=`${c.recent.length?`<section class="panel" id="lately"><h2>Opened lately</h2>${c.recent.map(r=>`<div class="line"><div class="w"><b>${esc(r.case_id)}</b><small>${esc(kinds[r.kind]||"")}, ${esc(when(r.at))}<br>${esc(r.path)}</small></div><button class="btn quiet" data-open="${esc(r.path)}">Open</button></div>`).join("")}
       <button class="linkbtn" id="forget">Clear this list</button></section>`:""}
     <div id="start-say" aria-live="polite"></div>
-    <section class="panel"><h2>Let AFA do it</h2><p>Name one machine and where AFA may go. It collects, analyzes, follows what it finds from machine to machine, and writes the report. Or let it hunt over every machine without a starting point.</p>
-      <div class="acts"><button class="btn" onclick="show('s_inv')">Investigate from one machine</button><button class="btn quiet" onclick="show('s_wide')">Hunt the enterprise</button><button class="btn quiet" onclick="show('s_srv')">Collect Linux, Macs and VMware</button></div></section>
+    <section class="panel"><h2>Let AFA do it</h2><p>Name one host and where AFA may go. It collects, analyzes, follows what it finds from host to host, and writes the report. Or let it hunt over every host without a starting point.</p>
+      <div class="acts"><button class="btn" onclick="show('s_inv')">Investigate from one host</button><button class="btn quiet" onclick="show('s_wide')">Enterprise threat hunt</button><button class="btn quiet" onclick="show('s_srv')">Collect Linux, macOS and VMware</button></div></section>
     <section class="panel"><h2>Open what is on this computer</h2><p>Go to the folder with the packages, to one package, or to an engagement. The console lists names, and looks into a folder or .zip only to tell whether it is a package. It reads the evidence when you open it.</p>
       ${placesHtml(c.places)}<div id="start-pick"></div><div style="height:12px"></div>${typed("start-path","the whole path of a folder or a .zip")}
       ${c.sample?`<div class="acts"><button class="btn quiet" data-open="${esc(c.sample)}">Look at the sample case</button><span class="subnote" style="margin:0">Three made-up hosts, to see what AFA shows.</span></div>`:""}</section>
@@ -962,12 +1023,12 @@ async function wireEngagement(){
   const box=$("#engagement"); let s;
   try{ s=await apiJson("/api/engagement"); }catch(e){ wrong(box,e.message,"Could not load the engagement."); return; }
   if(!box.isConnected) return;
-  $("#e-title").textContent=`Engagement ${s.case_id}`;
+  $("#e-title").textContent=`Engagement status, ${s.case_id}`;
   box.innerHTML=`${s.problem?`<div class="clocknote">${esc(s.problem)}</div>`:""}${s.problems.length?`<div class="callout"><span class="lab">Check failed</span><p>${esc(s.problems.join("; "))}</p></div>`:""}
     ${tileRow([["Customer",s.customer||"not named",`started ${when(s.started)}`],["Questions answered",`${s.questions-s.open} of ${s.questions}`,s.open?"the rest is still open":"nothing is open"],
       ["Requests waiting",String(s.waiting),s.overdue?`${s.overdue} overdue`:`${s.requests} made so far`],["Evidence",MODE==="case"?`${CAMP.host_count} host(s)`:"none yet",MODE==="case"?"read and checked":"nothing was opened with it"]])}
-    ${[["e_scope","Questions",s.open?`${s.open} still open. What must never be touched comes first.`:"All answered."],["e_plan","First plan","What to save first, and who does it."],["e_requests","Requests",s.waiting?`${s.waiting} still waiting.`:"Nothing is waiting."],
-      ["s_add","Add evidence","Packages and logs, hashed on arrival."],...(MODE==="case"?[["c_findings","Findings and advice","Review each one, then sign off."]]:[]),["s_results","Reports and files","Readout, report, block list."]]
+    ${[["e_scope","Questions",s.open?`${s.open} still open. What must never be touched comes first.`:"All answered."],["e_plan","Initial response plan","What to save first, and who does it."],["e_requests","Requests",s.waiting?`${s.waiting} still waiting.`:"Nothing is waiting."],
+      ["s_add","Add evidence","Packages and logs, hashed on arrival."],...(MODE==="case"?[["c_findings","Findings and response","Review each one, then sign off."]]:[]),["s_results","Reports and exports","Readout, report, IOC blocklist."]]
       .map(([v,t,d])=>`<div class="line"><div class="w"><b>${t}</b><small>${esc(d)}</small></div><button class="btn quiet" onclick="show('${v}')">Open</button></div>`).join("")}
     <p class="subnote" style="margin-top:14px">Kept in ${esc(s.folder)}</p>`;
 }
@@ -1121,7 +1182,7 @@ let PAGE="";
 async function wirePages(){
   const box=$("#pages"); let l; try{ l=(await apiJson("/api/pages")).pages; }catch(e){ wrong(box,e.message,"Could not load the pages."); return; }
   if(!box.isConnected) return;
-  box.innerHTML=`<p class="subnote">First plan writes the ones this case needs as Word and PDF.</p><div class="places" style="margin-bottom:18px">${l.map(p=>`<button data-page="${esc(p.name)}">${esc(p.title)}</button>`).join("")}</div><section class="panel" id="page-text"></section>${ENGAGED?`<div class="acts"><button class="btn quiet" id="page-go">Write this page as Word and PDF</button></div><div id="page-say" aria-live="polite"></div>`:""}`;
+  box.innerHTML=`<p class="subnote">Initial response plan writes the ones this case needs as Word and PDF.</p><div class="places" style="margin-bottom:18px">${l.map(p=>`<button data-page="${esc(p.name)}">${esc(p.title)}</button>`).join("")}</div><section class="panel" id="page-text"></section>${ENGAGED?`<div class="acts"><button class="btn quiet" id="page-go">Write this page as Word and PDF</button></div><div id="page-say" aria-live="polite"></div>`:""}`;
   let now=""; if($("#page-go")) $("#page-go").addEventListener("click",()=>writeResult({id:"page",page:now},$("#page-say")));
   const open=async n=>{ now=n; const out=$("#page-text"); if($("#page-say")) $("#page-say").innerHTML=""; try{ const d=await apiJson("/api/pages/"+encodeURIComponent(n)); if(out.isConnected) out.innerHTML=`<h2>${esc(l.find(x=>x.name===n).title)}</h2>${blocksHtml(d.blocks)}`; }catch(e){ wrong(out,e.message); } };
   box.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>open(b.dataset.page)));
@@ -1189,19 +1250,19 @@ async function wireSweep(){
         <div class="fr">${x.hit?`${x.hit_count} record(s) on ${x.hosts.map(h=>esc(h.host)).join(", ")}, in ${esc(x.artifact_types.join(", "))}.${cor(x).corroborated?" More than one thing points at it.":""}`:"Not in what was collected from these hosts. That is no proof that it was never there."}</div>
         ${x.origins.length?`<div class="fr">From: ${esc(x.origins.join("; "))}</div>`:""}${x.examples.slice(0,6).map(e=>`<div class="fp">${esc(e.host)} ${esc(e.artifact)}${e.when?` at ${esc(e.when)}`:""}: ${esc(e.what)}</div>`).join("")}</div>`).join("")}`; };
   $("#sw-go").addEventListener("click",async()=>{ $("#sw-file").disabled=true; out.innerHTML=""; try{ const r=await follow_work(await press("/api/sweep",body()),say); if(!box.isConnected) return; say.innerHTML=""; SWEPT={opened:OPENED,body:body(),r}; draw(r); $("#sw-file").disabled=false; }catch(e){ wrong(say,e.message,"Nothing was searched."); } });
-  $("#sw-file").addEventListener("click",()=>{ if(!ENGAGED){ wrong(say,"Files need a place. Begin an engagement on the page Add evidence, or choose a folder on the page Reports and files.","Where to?"); return; } writeResult({id:"sweep",...SWEPT.body},say); });
+  $("#sw-file").addEventListener("click",()=>{ if(!ENGAGED){ wrong(say,"Files need a place. Begin an engagement on the page Add evidence, or choose a folder on the page Reports and exports.","Where to?"); return; } writeResult({id:"sweep",...SWEPT.body},say); });
   if(SWEEPFOR){ $("#sw-list").value=SWEEPFOR; $("#sw-own").checked=false; SWEEPFOR=""; $("#sw-go").click(); }
   else if(SWEPT&&SWEPT.opened===OPENED){ $("#sw-list").value=SWEPT.body.indicators; $("#sw-own").checked=SWEPT.body.from_analysis; draw(SWEPT.r); $("#sw-file").disabled=false; }
 }
 let RUNSTIMER=null;
-// ---- Investigate, and Hunt the enterprise: one press, and AFA picks, collects and analyzes the machines itself (investigating.py) ----
+// ---- Investigate, and Enterprise threat hunt: one press, and AFA picks, collects and analyzes the hosts itself (investigating.py) ----
 let AUTO=null, AUTOTIMER=null;            // the run that goes on now, or the last one that ended while this page was open
-const autoTitle=k=>k==="hunt"?"Hunt the enterprise":"Investigate";
+const autoTitle=k=>k==="hunt"?"Enterprise threat hunt":"Automated investigation";
 // three kinds of a run: its page, and how it is spoken of
 const AUTOPAGE={investigate:"s_inv",hunt:"s_wide",collect:"s_coll",servers:"s_srv"}, AUTOKIND={s_inv:"investigate",s_wide:"hunt",s_coll:"collect",s_srv:"servers"};
 const AUTOWORD={investigate:["The investigation","Investigating","An investigation"],hunt:["The hunt","Hunting","A hunt"],collect:["The collection","Collecting","A collection"],servers:["The collection of servers","Collecting servers","A collection of servers"]};
-const AGAINWORD={investigate:"Start another investigation",hunt:"Start another hunt",collect:"Collect more machines",servers:"Collect more servers"};
-let ENGCASE="", CHOSEN="";              // names on their way from Hosts to collect
+const AGAINWORD={investigate:"Start another investigation",hunt:"Start another hunt",collect:"Collect more hosts",servers:"Collect more servers"};
+let ENGCASE="", CHOSEN="";              // names on their way from Pending collection
 const MAC_LISTS=[["downloads","On Macs, take the list of downloads","What each person of that Mac downloaded, with the web addresses, as macOS keeps it. It answers how a program got there. It is private too, so take it when the customer agrees."],["permissions","On Macs, take the list of permissions","Which programs may read every file, watch the screen or steer others, and who allowed it. macOS gives it only with full disk access, and AFA says when it did not."]];
 const macLists=(p,make)=>MAC_LISTS.map(([k,t,d])=>make(`${p}-${k}`,false,t,d)).join("");
 const tickline=(id,on,t,d)=>`<label class="tickline"><input type="checkbox" id="${id}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
@@ -1221,7 +1282,7 @@ const serverFields=()=>`<label class="field">Linux servers<small>One on a line, 
   <label class="field">Memory of the programs on Linux servers<small>For code that runs without a file, or that was changed after it was loaded. Nothing is stopped or changed. Of the memory itself only places, sizes and one word about each come back. Security software on the server may report the second choice.</small><select id="au-smem"><option value="">Leave it alone</option><option value="maps">Look at what is loaded as code, read no memory</option><option value="code">The same, and compare changed code with its file</option></select></label>
   ${tickline("au-spack",false,"Check the programs of installed packages on Linux servers","Against the package manager's own list, on Debian, Ubuntu and SUSE. It reads every program there, which takes minutes and can wipe the times at which they were last used. Take it when those times do not matter.")}
   ${macLists("au",tickline)}
-  ${tickline("au-onward",false,"Go on by itself to the Linux servers and Macs they lead to","Where an account did something that stands out, AFA looks where it went by SSH and which machine it came from, and collects those too, until nothing new comes. Such a name was typed by whoever used that account, so look at the key that ssh shows for each new server before you give it a password.")}
+  ${tickline("au-onward",false,"Go on by itself to the Linux servers and Macs they lead to","Where an account did something that stands out, AFA looks where it went by SSH and which host it came from, and collects those too, until nothing new comes. Such a name was typed by whoever used that account, so look at the key that ssh shows for each new server before you give it a password.")}
   <div class="under" data-tick="au-onward" hidden><label class="field">Where it may go on<small>Names, addresses and networks. Names may hold *. Nothing outside is contacted.</small><textarea id="au-sscope" placeholder="10.0.4.0/24&#10;app-*" spellcheck="false" style="min-height:64px"></textarea></label></div>`;
 function serverForm(s){
   const e=s.engagement, why=s.why_not_servers;
@@ -1240,38 +1301,38 @@ function autoForm(kind,s){
   const tick=(id,on,t,d)=>`<label class="tickline"><input type="checkbox" id="${id}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
   const way=(v,on,t,d)=>`<label class="tickline"><input type="radio" name="au-first" value="${v}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
   return `<form id="au-form" autocomplete="off" onsubmit="return false">
-    ${only?`<section class="panel"><h2>1. Which machines</h2>
-      ${way("host",true,"These machines","Names or addresses, one on a line.")}
-      <div class="under" data-for="host"><label class="field"><textarea id="au-host" rows="6" placeholder="db-02.corp.example&#10;10.0.4.17" spellcheck="false" aria-label="Machines, one on a line">${esc(CHOSEN)}</textarea></label>
+    ${only?`<section class="panel"><h2>1. Which hosts</h2>
+      ${way("host",true,"These hosts","Names or addresses, one on a line.")}
+      <div class="under" data-for="host"><label class="field"><textarea id="au-host" rows="6" placeholder="db-02.corp.example&#10;10.0.4.17" spellcheck="false" aria-label="Hosts, one on a line">${esc(CHOSEN)}</textarea></label>
         <div class="acts" style="margin:0 0 12px">${c?`<button type="button" class="btn quiet" id="au-named-in">Put in what the evidence names</button>`:""}<label class="btn quiet" style="cursor:pointer">Read a list from a file<input type="file" id="au-file" accept=".txt,.csv,text/plain" style="position:absolute;width:1px;height:1px;opacity:0"></label></div><div id="au-list-say"></div>
         ${CHOSEN?"":tick("au-listscope",false,"This list is the scope","Tick it only when you typed or checked every name yourself. A name out of the evidence was typed by whoever left it there.")}</div>
-      ${way("scope",false,"Every machine in scope","Up to the limit under More choices. Those left out are named.")}</section>`:hunt?"":`<section class="panel"><h2>1. Where it begins</h2>
+      ${way("scope",false,"Every host in scope","Up to the limit under More choices. Those left out are named.")}</section>`:hunt?"":`<section class="panel"><h2>1. Where it begins</h2>
       ${c?way("case",true,`The case that is open (${esc(c.case_id||"no number")}: ${esc(c.hosts.slice(0,5).join(", "))}${c.hosts.length>5?" and more":""})`,"Its packages are copied into the investigation, and it goes on from what they show."):""}
-      ${way("host",!c,"A machine","The one where something was noticed. AFA collects it first.")}
-      <div class="under" data-for="host"><label class="field"><input id="au-host" placeholder="web-01.corp.example" spellcheck="false" aria-label="The first machine"></label></div>
+      ${way("host",!c,"A host","The one where something was noticed. AFA collects it first.")}
+      <div class="under" data-for="host"><label class="field"><input id="au-host" placeholder="web-01.corp.example" spellcheck="false" aria-label="The first host"></label></div>
       ${way("here",false,`This computer (${esc(s.computer||"")})`,"Collected here, without the network. Windows asks whether it may run as administrator.")}
       ${way("indicators",false,"Indicators only","Addresses, domains, hashes, files or accounts from a warning or another case. AFA looks for them and starts where it finds them.")}
       <div class="under" data-for="indicators"><label class="field"><textarea id="au-iocs" placeholder="203.0.113.45&#10;C:\\Users\\Public\\u.exe" spellcheck="false" aria-label="Indicators, one on a line"></textarea></label></div>
-      ${way("servers",false,"The Linux and ESXi servers that you name below","AFA collects them first and looks for what they show on every Windows machine in scope.")}</section>`}
-    <section class="panel"><h2>${hunt?"1":"2"}. Where AFA may go</h2><p>${hunt?"Every machine in here is collected once, lightly.":only?"A name of the list that is not in here is refused, and the page says so.":"AFA picks machines only from here."} Nothing outside it is ever contacted, whatever the evidence names.</p>
+      ${way("servers",false,"The Linux and ESXi servers that you name below","AFA collects them first and looks for what they show on every Windows host in scope.")}</section>`}
+    <section class="panel"><h2>${hunt?"1":"2"}. Where AFA may go</h2><p>${hunt?"Every host in here is collected once, lightly.":only?"A name of the list that is not in here is refused, and the page says so.":"AFA picks hosts only from here."} Nothing outside it is ever contacted, whatever the evidence names.</p>
       <label class="field">Windows domain<small>Every computer account of the domain, read from Active Directory.</small><input id="au-domain" placeholder="corp.example" value="${esc(e?e.domain:"")}" spellcheck="false"></label>
-      <label class="field">Or machines, addresses, networks and OUs<small>One on a line. A network such as 10.0.4.0/24 may hold 1,024 addresses.</small><textarea id="au-scope" placeholder="db-02&#10;10.0.4.0/24&#10;OU=Servers,DC=corp,DC=example" spellcheck="false"></textarea></label>
+      <label class="field">Or hosts, addresses, networks and OUs<small>One on a line. A network such as 10.0.4.0/24 may hold 1,024 addresses.</small><textarea id="au-scope" placeholder="db-02&#10;10.0.4.0/24&#10;OU=Servers,DC=corp,DC=example" spellcheck="false"></textarea></label>
       ${neverHtml(e)}</section>
-    ${only?"":`<section class="panel"><h2>${hunt?"2":"3"}. Linux, Macs and VMware</h2><p>${hunt?"Named here, they are collected first and belong to the hunt: a Mac is compared with Macs, and a Linux server with those of its own family. That takes five of a kind. Where a strong lead on one of them points to an address or a site, AFA goes on from there, inside the scope. For a hunt on such machines alone, collect them on the page Linux, Macs and VMware and open Hunt without intel.":"Named here, they belong to the investigation: what stands out on them is looked for on the Windows machines, and what is found there is looked for on them. A vCenter Server stands beside them, and nothing is looked for in it."} Passwords are asked for in the window of the run, at the start.</p>
-      ${s.why_not_servers?`<div class="dnone">${esc(s.why_not_servers)}</div>`:`<details class="byhand" id="au-servers"><summary>Add Linux, Macs and VMware</summary><div style="padding-top:10px">${serverFields()}</div></details>`}</section>`}
+    ${only?"":`<section class="panel"><h2>${hunt?"2":"3"}. Linux, macOS and VMware</h2><p>${hunt?"Named here, they are collected first and belong to the hunt: a Mac is compared with Macs, and a Linux server with those of its own family. That takes five of a kind. Where a strong lead on one of them points to an address or a site, AFA goes on from there, inside the scope. For a hunt on such hosts alone, collect them on the page Collect Linux, macOS and VMware and open Threat hunt results.":"Named here, they belong to the investigation: what stands out on them is looked for on the Windows hosts, and what is found there is looked for on them. A vCenter Server stands beside them, and nothing is looked for in it."} Passwords are asked for in the window of the run, at the start.</p>
+      ${s.why_not_servers?`<div class="dnone">${esc(s.why_not_servers)}</div>`:`<details class="byhand" id="au-servers"><summary>Add Linux, macOS and VMware</summary><div style="padding-top:10px">${serverFields()}</div></details>`}</section>`}
     <section class="panel"><h2>${only||hunt?"3":"4"}. ${hunt?"What happens with the leads":"Your name and the case"}</h2>
-      ${hunt?tick("au-follow",true,"Follow the strong leads by itself","A lead with a second sign, such as a steady connection from a folder where anybody can write, starts an investigation: its machine is collected in full, and its address and program are looked for on every machine. Without the tick, the hunt ends with the list of leads."):""}
+      ${hunt?tick("au-follow",true,"Follow the strong leads by itself","A lead with a second sign, such as a steady connection from a folder where anybody can write, starts an investigation: its host is collected in full, and its address and program are looked for on every host. Without the tick, the hunt ends with the list of leads."):""}
       ${whoHtml(s,e)}
       <details class="byhand"><summary>More choices: how far back, limits, memory</summary><div style="padding-top:10px">
         ${num("days","Days back","How far back the event logs are read.")}${num("max_events","Events kept in full for each event number","Above it, repeats are counted and the reach is said.")}
-        ${hunt?num("max_hunt_hosts","At most this many machines in the hunt","Those left out are named."):""}
-        ${num("max_hosts",hunt?"At most this many full collections":"At most this many machines",only?"Those left out for it are named.":"When the limit is reached the run ends, names the rest and says that the timeline is not complete.")}
-        ${only?"":num("max_rounds","At most this many rounds","It normally ends by itself, when a round brings no new machine.")}${num("host_minutes","Minutes to wait for a machine","Then it is given up, named, and the others go on.")}
-        <label class="field">Memory of the machines that are collected in full<select id="au-memory"><option value="map">Map it: which memory runs code that no file explains</option><option value="read">Map it, and compare it with the files on disk</option><option value="read_not_lsass">The same, and leave LSASS out</option><option value="none">Leave memory out</option></select></label>
-        ${hunt||only?"":tick("au-named",false,"Look only at machines that the evidence names","Quieter: the rest of the scope is not checked for the indicators. The timeline can then not be called complete.")}
-        ${tick("au-ask",false,"Ask me before each step","The window of the run shows each list of machines and waits for yes. Without the tick nothing waits.")}
+        ${hunt?num("max_hunt_hosts","At most this many hosts in the hunt","Those left out are named."):""}
+        ${num("max_hosts",hunt?"At most this many full collections":"At most this many hosts",only?"Those left out for it are named.":"When the limit is reached the run ends, names the rest and says that the timeline is not complete.")}
+        ${only?"":num("max_rounds","At most this many rounds","It normally ends by itself, when a round brings no new host.")}${num("host_minutes","Minutes to wait for a host","Then it is given up, named, and the others go on.")}
+        <label class="field">Memory of the hosts that are collected in full<select id="au-memory"><option value="map">Map it: which memory runs code that no file explains</option><option value="read">Map it, and compare it with the files on disk</option><option value="read_not_lsass">The same, and leave LSASS out</option><option value="none">Leave memory out</option></select></label>
+        ${hunt||only?"":tick("au-named",false,"Look only at hosts that the evidence names","Quieter: the rest of the scope is not checked for the indicators. The timeline can then not be called complete.")}
+        ${tick("au-ask",false,"Ask me before each step","The window of the run shows each list of hosts and waits for yes. Without the tick nothing waits.")}
         ${tick("au-account",true,"Ask me for an account","Windows asks in its own window. The console never sees the password. Without the tick, the account you are signed in with is used.")}</div></details></section>
-    <div class="clocknote">Tell the customer's SOC first: a security product may report it. On each machine AFA only reads. Before it contacts any, it writes down which ones, and why.</div>
+    <div class="clocknote">Tell the customer's SOC first: a security product may report it. On each host AFA only reads. Before it contacts any, it writes down which ones, and why.</div>
     ${s.why_not?`<div class="dnone">${esc(s.why_not)}</div>`:""}
     <button class="btn" id="au-go"${s.why_not?" disabled":""}>${hunt?"Start the hunt":only?"Collect them":"Start the investigation"}</button><div id="au-say" aria-live="polite" style="margin-top:14px"></div></form>`;
 }
@@ -1286,7 +1347,7 @@ const listed=(l,most)=>`${esc(l.slice(0,most).join(", "))}${l.length>most?` and 
 // what a run did so far, and what came of it
 const SRVWORD={done:["ok","collected"],part:["susp","not whole"],failed:["ext","not collected"],left:["susp","not contacted"],running:["susp","collecting now"],waiting:["","waiting"]};
 const serverRows=v=>`<table class="au-rounds" data-servers="1"><thead><tr><th>Server</th><th>How it went</th><th>Why it is here</th></tr></thead><tbody>${v.rows.map(x=>`<tr><td><b>${esc(x.host)}</b><div class="why">${{esxi:"ESXi",vcenter:"vCenter Server",macos:"macOS"}[x.system]||"Linux"}${x.account?`, as ${esc(x.account)}`:""}</div></td><td><span class="tag ${SRVWORD[x.state][0]}">${SRVWORD[x.state][1]}</span>${x.why?`<div class="why">${esc(x.why)}</div>`:""}</td><td class="long">${x.from?`On ${esc(x.from)}, ${esc(x.because)}.`:"You named it."}</td></tr>`).join("")}</tbody></table>
-  ${v.further.length?`<details class="byhand" open><summary>They also lead to machines that were not contacted (${v.further.length})</summary><table><thead><tr><th>Machine</th><th>Why</th></tr></thead><tbody>${v.further.map(x=>`<tr><td><b>${esc(x.host)}</b></td><td class="long">On ${esc(x.from)}, ${esc(x.what)}. Not contacted: ${esc(x.why)}.</td></tr>`).join("")}</tbody></table></details>`:""}`;
+  ${v.further.length?`<details class="byhand" open><summary>They also lead to hosts that were not contacted (${v.further.length})</summary><table><thead><tr><th>Host</th><th>Why</th></tr></thead><tbody>${v.further.map(x=>`<tr><td><b>${esc(x.host)}</b></td><td class="long">On ${esc(x.from)}, ${esc(x.what)}. Not contacted: ${esc(x.why)}.</td></tr>`).join("")}</tbody></table></details>`:""}`;
 function serverView(r){
   const going=OPENRUN.includes(r.state), v=r.servers||{rows:[],further:[],scope:[]}, n=k=>v.rows.filter(x=>k.includes(x.state)).length, at=v.rows.find(x=>x.state==="running");
   const inside=CAMP&&["linux","esxi","vcenter"].some(k=>((CAMP[k]||{}).hosts||[]).some(h=>(h.collection||"").includes(r.id)));
@@ -1304,19 +1365,19 @@ function autoView(r){
   const going=OPENRUN.includes(r.state), hunt=r.kind==="hunt", only=r.kind==="collect", h=r.hunt, collected=r.rounds.flatMap(x=>x.added).concat(r.first.got), last=r.rounds[r.rounds.length-1];
   const now=r.state==="starting"?"Starting in a window of its own":r.state==="account"?"Windows is asking for the account":going?r.now.text:`${AUTOWORD[r.kind][0]} ${r.state==="failed"?"ended early":"is done"}`;
   const hint=r.state==="account"?"Type it into the window that Windows opened. If you do not see it, it is behind this one.":going?(r.now.hosts.length?listed(r.now.hosts,12):"Keep the window of the run open. You can use the other pages meanwhile."):r.detail;
-  const why=(t,l)=>l.length?`<details class="byhand"><summary>${t} (${l.length})</summary><table><thead><tr><th>Machine</th><th>Why</th></tr></thead><tbody>${l.map(x=>`<tr><td><b>${esc(x.host)}</b></td><td class="long">${esc(x.reason)}${x.wanted?`${/[.!?]$/.test(x.reason)?"":"."} It came up because: ${esc(x.wanted)}`:""}</td></tr>`).join("")}</tbody></table></details>`:"";
-  const rows=[...(h?[["Hunt",`${plural(h.asked,"machine")} asked, ${h.got} brought a package`,h.leads?`${plural(h.leads,"lead")}${h.followed.length?`. Followed on ${listed(h.followed.map(x=>x.host),6)}`:""}`:going&&["hunt","compare"].includes(r.now.step)?"Not compared yet":"No lead"]]:[]),
-    ...(r.first.asked.length?[[only?"Chosen":"First machine",listed(r.first.asked,6),r.first.got.length?`Collected: ${listed(r.first.got,6)}`:going?"On its way":"No package came back"]]:[]),
-    ...r.rounds.map(x=>[`Round ${x.round}`,`${plural(x.indicators,"indicator")}, ${x.new_indicators} of them new. ${x.checked?`${plural(x.checked,"machine")} checked for them`:"No further machine to check"}`,
+  const why=(t,l)=>l.length?`<details class="byhand"><summary>${t} (${l.length})</summary><table><thead><tr><th>Host</th><th>Why</th></tr></thead><tbody>${l.map(x=>`<tr><td><b>${esc(x.host)}</b></td><td class="long">${esc(x.reason)}${x.wanted?`${/[.!?]$/.test(x.reason)?"":"."} It came up because: ${esc(x.wanted)}`:""}</td></tr>`).join("")}</tbody></table></details>`:"";
+  const rows=[...(h?[["Hunt",`${plural(h.asked,"host")} asked, ${h.got} brought a package`,h.leads?`${plural(h.leads,"lead")}${h.followed.length?`. Followed on ${listed(h.followed.map(x=>x.host),6)}`:""}`:going&&["hunt","compare"].includes(r.now.step)?"Not compared yet":"No lead"]]:[]),
+    ...(r.first.asked.length?[[only?"Chosen":"First host",listed(r.first.asked,6),r.first.got.length?`Collected: ${listed(r.first.got,6)}`:going?"On its way":"No package came back"]]:[]),
+    ...r.rounds.map(x=>[`Round ${x.round}`,`${plural(x.indicators,"indicator")}, ${x.new_indicators} of them new. ${x.checked?`${plural(x.checked,"host")} checked for them`:"No further host to check"}`,
       (x.collect.map(t=>`<div class="why"><b>${esc(t.host)}</b>${x.added.includes(t.host)?"":going&&x===last?" <i>on its way</i>":" <i>no package</i>"}: ${esc(t.reason)}</div>`).join("")
-        +(r.further||[]).filter(t=>t.round===x.round).map(t=>`<div class="why"><b>${esc(t.host)}</b> once more, ${plural(t.days,"day")} back${t.came?"":going&&x===last?" <i>on its way</i>":" <i>no package</i>"}: ${esc(t.reason)}</div>`).join(""))||"No new machine"])];
+        +(r.further||[]).filter(t=>t.round===x.round).map(t=>`<div class="why"><b>${esc(t.host)}</b> once more, ${plural(t.days,"day")} back${t.came?"":going&&x===last?" <i>on its way</i>":" <i>no package</i>"}: ${esc(t.reason)}</div>`).join(""))||"No new host"])];
   return `<section class="panel" id="au-run"><div class="runbox${r.state==="failed"?" bad":""}" style="margin:0 0 16px"><b>${going?`<i class="spin"></i>`:""}${esc(now)} <span class="t">${r.seconds?clockOf(r.seconds):""}</span></b><p>${esc(hint||"")}</p>
-      ${going&&r.state!=="account"?`<div class="acts"><button class="btn quiet" data-stopauto="${esc(r.id)}"${r.stopping?" disabled":""}>${r.stopping?"Stopping":"Stop"}</button>${r.stopping?`<span class="subnote" style="margin:0">What is on its way ends first, so that nothing stays behind on a machine.</span>`:""}</div>`:""}
+      ${going&&r.state!=="account"?`<div class="acts"><button class="btn quiet" data-stopauto="${esc(r.id)}"${r.stopping?" disabled":""}>${r.stopping?"Stopping":"Stop"}</button>${r.stopping?`<span class="subnote" style="margin:0">What is on its way ends first, so that nothing stays behind on a host.</span>`:""}</div>`:""}
       ${!going&&r.packages&&r.can_open?`<div class="acts"><button class="btn" data-openauto="${esc(r.id)}">${only&&ENGCASE&&r.case_id===ENGCASE?"Put them into the case":"Open the case with its report"}</button></div>`:""}${r.can_open_hunt?`<div class="acts"><button class="btn quiet" data-openauto="${esc(r.id)}" data-hunt="1">Open the leads of the hunt</button></div>`:""}<div data-autosay></div></div>
-    ${tileRow([[hunt?"Collected in full":"Machines collected",String(new Set(collected).size||r.packages),r.in_scope?`${r.in_scope} in scope`:"the scope is being read"],...(only?[["Not contacted",String(r.left.length),"each with its reason below"]]:[["Rounds",String(r.rounds.length),r.stopped||(going?"it goes on until nothing new comes":"")],["Indicators",String(last?last.indicators:0),"looked for on every machine"]]),["Did not answer",String(r.not_answering.length+r.could_not_collect.length),"never counted as clean"]])}
+    ${tileRow([[hunt?"Collected in full":"Hosts collected",String(new Set(collected).size||r.packages),r.in_scope?`${r.in_scope} in scope`:"the scope is being read"],...(only?[["Not contacted",String(r.left.length),"each with its reason below"]]:[["Rounds",String(r.rounds.length),r.stopped||(going?"it goes on until nothing new comes":"")],["Indicators",String(last?last.indicators:0),"looked for on every host"]]),["Did not answer",String(r.not_answering.length+r.could_not_collect.length),"never counted as clean"]])}
     ${r.servers?serverRows(r.servers):""}
     ${rows.length?`<table class="au-rounds"><thead><tr><th>Step</th><th>What was looked at</th><th>What was collected, and why</th></tr></thead><tbody>${rows.map(([a,b,c],i)=>`<tr><td><b>${esc(a)}</b></td><td>${esc(b)}</td><td class="long">${a.startsWith("Round")?c:esc(c)}</td></tr>`).join("")}</tbody></table>`:""}
-    ${why("Did not answer or brought no package",[...r.not_answering,...r.could_not_collect])}${why("Left alone although the evidence names them",r.out_of_scope)}${why(only?"Not contacted":"Came up and was not collected",r.left)}${why("Its logs do not reach back to the attack",r.not_again||[])}${(r.ordinary||[]).length?`<details class="byhand"><summary>Taken as ordinary, because many machines have it (${r.ordinary.length})</summary><table><thead><tr><th>What</th><th>On</th></tr></thead><tbody>${r.ordinary.map(x=>`<tr><td class="long">${esc(x.value)}</td><td>${esc(x.hosts)} of ${esc(x.of)} machines</td></tr>`).join("")}</tbody></table><p class="subnote">Only files, paths and accounts can be ordinary, never an address, a domain or a hash. If one of these is the attacker's, start again with it as an indicator.</p></details>`:""}${h?why("Not part of the hunt",[...h.not_contacted,...h.no_package.map(x=>({host:x,reason:"No package came back"}))]):""}
+    ${why("Did not answer or brought no package",[...r.not_answering,...r.could_not_collect])}${why("Left alone although the evidence names them",r.out_of_scope)}${why(only?"Not contacted":"Came up and was not collected",r.left)}${why("Its logs do not reach back to the attack",r.not_again||[])}${(r.ordinary||[]).length?`<details class="byhand"><summary>Taken as ordinary, because many hosts have it (${r.ordinary.length})</summary><table><thead><tr><th>What</th><th>On</th></tr></thead><tbody>${r.ordinary.map(x=>`<tr><td class="long">${esc(x.value)}</td><td>${esc(x.hosts)} of ${esc(x.of)} hosts</td></tr>`).join("")}</tbody></table><p class="subnote">Only files, paths and accounts can be ordinary, never an address, a domain or a hash. If one of these is the attacker's, start again with it as an indicator.</p></details>`:""}${h?why("Not part of the hunt",[...h.not_contacted,...h.no_package.map(x=>({host:x,reason:"No package came back"}))]):""}
     ${r.trouble.length?`<div class="clocknote" style="margin-top:12px">${r.trouble.map(esc).join("<br>")}</div>`:""}
     ${going&&r.lines.length?`<details class="byhand"><summary>What the window of the run says</summary><div class="cmd">${r.lines.map(esc).join("\n")}</div></details>`:""}
     <p class="subnote" style="margin:12px 0 0">Case ${esc(r.case_id)}. Scope: ${listed(r.scope,6)}. Never touched: ${r.exclude.length?listed(r.exclude,6):"nothing was named"}. Every list with its reasons is in ${esc(r.folder)}</p></section>`;
@@ -1336,14 +1397,14 @@ async function wireAuto(kind){
   const form=$("#au-form"); if(!form) return;
   const first=()=>{ const v=(form.querySelector("[name=au-first]:checked")||{}).value; form.querySelectorAll(".under").forEach(u=>{ u.hidden=u.dataset.tick?!$("#"+u.dataset.tick).checked:u.dataset.for!==v; }); if(v==="servers"&&$("#au-servers")) $("#au-servers").open=true; }; form.addEventListener("change",first); first();
   const list=$("#au-host"), told=$("#au-list-say"), typed=$("#au-listscope"), foreign=()=>{ const l=typed&&typed.closest("label"); if(l){ typed.checked=false; l.remove(); } };
-  const put=(names,from)=>{ const have=list.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean), low=new Set(have.map(x=>x.toLowerCase())), fresh=names.filter(x=>!low.has(x.toLowerCase())); list.value=[...have,...fresh].join("\n"); told.innerHTML=`<p class="subnote">${plural(fresh.length,"machine")} added from ${esc(from)}.</p>`; };
+  const put=(names,from)=>{ const have=list.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean), low=new Set(have.map(x=>x.toLowerCase())), fresh=names.filter(x=>!low.has(x.toLowerCase())); list.value=[...have,...fresh].join("\n"); told.innerHTML=`<p class="subnote">${plural(fresh.length,"host")} added from ${esc(from)}.</p>`; };
   if(SERVERS&&$("#au-linux")){ $("#au-linux").value=SERVERS; SERVERS=""; const fold=$("#au-again"); if(fold){ fold.open=true; fold.scrollIntoView(); } }
   if(CHOSEN){ CHOSEN=""; const fold=$("#au-again"); if(fold){ fold.open=true; fold.scrollIntoView(); } }
   const named=$("#au-named-in"); if(named) named.addEventListener("click",async()=>{ named.disabled=true; try{ const t=await apiJson("/api/targets"); foreign(); put(t.items.map(x=>x.target),"the evidence"); }catch(x){ wrong(told,x.message,"The list could not be read."); } named.disabled=false; });
-  const file=$("#au-file"); if(file) file.addEventListener("change",async()=>{ const f=file.files[0]; if(!f) return; if(f.size>1e6){ wrong(told,"That file is larger than a list of machines would be.","It was not read."); return; }
-    // one machine on a line, what stands behind a # is a remark. A table is not guessed at: another column would become a machine
+  const file=$("#au-file"); if(file) file.addEventListener("change",async()=>{ const f=file.files[0]; if(!f) return; if(f.size>1e6){ wrong(told,"That file is larger than a list of hosts would be.","It was not read."); return; }
+    // one host on a line, what stands behind a # is a remark. A table is not guessed at: another column would become a host
     const l=(await f.text()).replace(/^\ufeff/,"").split(/\r?\n/).map(x=>x.split("#")[0].trim().replace(/^"|"$/g,"")).filter(Boolean); file.value="";
-    const odd=l.find(x=>/[,;\t ]/.test(x)); if(odd!==undefined){ wrong(told,`"${odd.slice(0,80)}" is more than one name. The file needs one machine on each line.`,"It was not read."); return; }
+    const odd=l.find(x=>/[,;\t ]/.test(x)); if(odd!==undefined){ wrong(told,`"${odd.slice(0,80)}" is more than one name. The file needs one host on each line.`,"It was not read."); return; }
     foreign(); put(l,f.name); });
   $("#au-go").addEventListener("click",async()=>{
     const go=$("#au-go"), say=$("#au-say"); go.disabled=true; say.innerHTML=`<p class="subnote">Starting\u2026</p>`;
@@ -1370,10 +1431,10 @@ function drawAuto(){
   if(on){ const open=[...here.querySelectorAll("details")].map(d=>d.open); here.innerHTML=autoView(r); here.querySelectorAll("details").forEach((d,i)=>{ d.open=!!open[i]; }); if(r.over) r.seen=true; }
   if(RUN&&!RUN.over) return;
   chip.hidden=!!on||(r.over&&r.seen); if(chip.hidden) return;
-  chip.textContent=r.over?`${AUTOWORD[r.kind][0]} is done`:`${AUTOWORD[r.kind][1]}: ${plural(r.kind==="servers"?r.server_count:r.packages||r.hunt_packages,r.kind==="servers"?"server":"machine")} so far, ${clockOf(r.seconds)}`;
+  chip.textContent=r.over?`${AUTOWORD[r.kind][0]} is done`:`${AUTOWORD[r.kind][1]}: ${plural(r.kind==="servers"?r.server_count:r.packages||r.hunt_packages,r.kind==="servers"?"server":"host")} so far, ${clockOf(r.seconds)}`;
 }
 async function openAuto(id,hunt,say){
-  try{ const d=await follow_work(await press(`/api/investigate/${encodeURIComponent(id)}/open`,{hunt:!!hunt}),say); freshPage(hunt?"c_hunt":"c_complete",hunt?"":"The machines are one case now. Its report, readout and block list are written: see Reports and files."); }
+  try{ const d=await follow_work(await press(`/api/investigate/${encodeURIComponent(id)}/open`,{hunt:!!hunt}),say); freshPage(hunt?"c_hunt":"c_complete",hunt?"":"The hosts are one case now. Its report, readout and IOC blocklist are written: see Reports and exports."); }
   catch(e){ wrong(say,e.message,"It was not opened."); }
 }
 document.addEventListener("click",async e=>{
@@ -1387,9 +1448,9 @@ async function wireComplete(){
   if(!box.isConnected) return;
   const word={yes:["ok","Yes"],no:["ext","No"],unsure:["susp","Cannot be told"]};
   box.innerHTML=`<div class="callout"><span class="lab">${r.complete?"Complete":"Not complete yet"}</span><p>${esc(r.text)}${r.first?` The records run from ${esc(r.first)} to ${esc(r.last)}.`:""}</p>
-      <div class="acts">${r.complete?"":`<button class="btn" onclick="show('s_inv')">Go on with the investigation</button>`}<button class="btn quiet" onclick="show('c_timeline')">Read the timeline</button><button class="btn quiet" onclick="show('s_results')">Reports and files</button></div></div>
+      <div class="acts">${r.complete?"":`<button class="btn" onclick="show('s_inv')">Continue the investigation</button>`}<button class="btn quiet" onclick="show('c_timeline')">Read the timeline</button><button class="btn quiet" onclick="show('s_results')">Reports and exports</button></div></div>
     ${r.questions.map(q=>`<div class="find"><div class="ft"><span class="tag ${word[q.state][0]}">${word[q.state][1]}</span> ${esc(q.question)}</div>${q.because.map(x=>`<div class="fr">${esc(x)}</div>`).join("")}${q.next.map(x=>`<div class="fr"><b>Next:</b> ${esc(x)}</div>`).join("")}</div>`).join("")}
-    <h2 class="sec">What this cannot show</h2><ul class="list">${r.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
+    <h2 class="sec">Limitations</h2><ul class="list">${r.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
 }
 async function wireRuns(){
   const box=$("#runs"); let s; clearTimeout(RUNSTIMER); try{ s=await apiJson("/api/runs"); await theConsole(); }catch(e){ wrong(box,e.message,"Could not load the list."); return; }
@@ -1429,7 +1490,7 @@ async function wireVerify(){
 async function wireTargets(own){
   const box=$("#targets"); let s;
   if(own===undefined){ let c=null; try{ c=await theConsole(); }catch(e){}
-    if(c&&c.allowed&&$("#targets-own")){ $("#targets-own").innerHTML=`<details class="byhand" style="margin:0 0 16px"><summary>Look for your own indicators too</summary><label class="field" style="margin-top:8px">One on a line<small>When a DNS server's log was collected, the machines that asked it for one of these domains join the list. The file with the list gets every indicator.</small><textarea id="tg-list" rows="3" spellcheck="false"></textarea></label><div class="acts"><button class="btn quiet" id="tg-go">Look again</button>${ENGAGED?`<button class="btn quiet" id="tg-file">Write the lists</button>`:""}</div><div id="tg-say"></div></details>`;
+    if(c&&c.allowed&&$("#targets-own")){ $("#targets-own").innerHTML=`<details class="byhand" style="margin:0 0 16px"><summary>Look for your own indicators too</summary><label class="field" style="margin-top:8px">One on a line<small>When a DNS server's log was collected, the hosts that asked it for one of these domains join the list. The file with the list gets every indicator.</small><textarea id="tg-list" rows="3" spellcheck="false"></textarea></label><div class="acts"><button class="btn quiet" id="tg-go">Look again</button>${ENGAGED?`<button class="btn quiet" id="tg-file">Write the lists</button>`:""}</div><div id="tg-say"></div></details>`;
       $("#tg-go").addEventListener("click",()=>wireTargets($("#tg-list").value)); if($("#tg-file")) $("#tg-file").addEventListener("click",()=>writeResult({id:"targets",indicators:$("#tg-list").value},$("#tg-say"))); } }
   if($("#tg-say")) $("#tg-say").innerHTML="";
   try{ s=own?await press("/api/targets",{indicators:own}):await apiJson("/api/targets"); if(s.looked&&$("#tg-say")) $("#tg-say").innerHTML=`<p class="subnote" style="margin:10px 0 0">${esc(s.looked)}</p>`; }catch(e){ if(own) wrong($("#tg-say"),e.message); else box.textContent="Could not load the list."; return; }
@@ -1437,17 +1498,17 @@ async function wireTargets(own){
   const rec=x=>`<div class="fp">${esc(x.text)} ${esc(x.evidence)}</div>`;
   const item=(t,n)=>`<div class="find"><div class="ft"><b>${n+1}. ${esc(t.target)}</b> ${t.is_address?"no name known":esc(t.addresses.join(", "))}</div>
     <div class="fr">${esc(t.why[0].toUpperCase()+t.why.slice(1))}. ${t.count} record(s), named by ${esc(t.named_by.join(", "))}.</div>${t.records.slice(0,4).map(rec).join("")}</div>`;
-  box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>Machines the records name that have no package. Places to look, not compromised hosts. ${s.notes.map(esc).join("<br>")}</p></div>${s.first?`<div class="clocknote">${esc(s.first)} <button class="linkbtn" onclick="show('e_scope')">Answer it</button></div>`:""}
-    ${s.items.slice(0,300).map(item).join("")||`<div class="dnone">${esc(s.quiet)}</div>`}${s.items.length>300?`<p>${s.items.length-300} more. Reports and files writes them all.</p>`:""}${(s.left_out||[]).length?`<h2 class="sec">Left out: the customer excluded them</h2><ul class="list">${s.left_out.map(x=>`<li>${esc(x.target)}: ${esc(x.why)}</li>`).join("")}</ul>`:""}
+  box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>Hosts the records name that have no package. Places to look, not compromised hosts. ${s.notes.map(esc).join("<br>")}</p></div>${s.first?`<div class="clocknote">${esc(s.first)} <button class="linkbtn" onclick="show('e_scope')">Answer it</button></div>`:""}
+    ${s.items.slice(0,300).map(item).join("")||`<div class="dnone">${esc(s.quiet)}</div>`}${s.items.length>300?`<p>${s.items.length-300} more. Reports and exports writes them all.</p>`:""}${(s.left_out||[]).length?`<h2 class="sec">Left out: the customer excluded them</h2><ul class="list">${s.left_out.map(x=>`<li>${esc(x.target)}: ${esc(x.why)}</li>`).join("")}</ul>`:""}
     ${(s.servers||[]).length?`<h2 class="sec">Servers reached over SSH only</h2><p class="subnote">OpenSSH, PuTTY, WinSCP or a connection to port 22 named them. They are Linux or ESXi servers most of the time, and they are collected on a page of their own.</p>${s.servers.slice(0,100).map(item).join("")}${s.first?"":`<div class="acts"><button class="btn" id="tg-servers">Collect these ${s.servers.length} server(s)</button></div>`}`:""}
-    ${(s.servers_far||[]).length?`<h2 class="sec">Reached over SSH, and perhaps outside the network</h2><p class="subnote">Their names lie under no domain of this case. One of them can be the attacker's own machine, and whoever collects there types a password. So they are in no list.</p>${s.servers_far.slice(0,50).map(item).join("")}`:""}
+    ${(s.servers_far||[]).length?`<h2 class="sec">Reached over SSH, and perhaps outside the network</h2><p class="subnote">Their names lie under no domain of this case. One of them can be the attacker's own host, and whoever collects there types a password. So they are in no list.</p>${s.servers_far.slice(0,50).map(item).join("")}`:""}
     ${s.outside.length?`<h2 class="sec">Outside the network, so not targets</h2><ul class="list">${s.outside.slice(0,100).map(o=>`<li>${esc(o.address)}${o.names.length?` (called itself ${esc(o.names.join(", "))})`:""}: ${o.count} record(s)</li>`).join("")}</ul>${s.outside.length>100?`<p>${s.outside.length-100} more are not shown.</p>`:""}`:""}
-    ${s.unusable.length?`<h2 class="sec">Written names that are no valid machine name, left out</h2><ul class="list">${s.unusable.slice(0,100).map(u=>`<li>${esc(u.written)}: ${u.count} record(s)</li>`).join("")}</ul>`:""}
-    <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
-  if(s.items.length){ const b=document.createElement("div"); b.className="acts"; b.style.margin="0 0 16px"; b.innerHTML=`<button class="btn" id="tg-collect">Collect these ${s.items.length} machine(s)</button>`; box.firstElementChild.after(b); $("#tg-collect").addEventListener("click",()=>{ CHOSEN=s.items.map(t=>t.target).join("\n"); show("s_coll"); }); }
+    ${s.unusable.length?`<h2 class="sec">Written names that are no valid host name, left out</h2><ul class="list">${s.unusable.slice(0,100).map(u=>`<li>${esc(u.written)}: ${u.count} record(s)</li>`).join("")}</ul>`:""}
+    <h2 class="sec">Limitations</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
+  if(s.items.length){ const b=document.createElement("div"); b.className="acts"; b.style.margin="0 0 16px"; b.innerHTML=`<button class="btn" id="tg-collect">Collect these ${s.items.length} host(s)</button>`; box.firstElementChild.after(b); $("#tg-collect").addEventListener("click",()=>{ CHOSEN=s.items.map(t=>t.target).join("\n"); show("s_coll"); }); }
   if($("#tg-servers")) $("#tg-servers").addEventListener("click",()=>{ SERVERS=s.servers.map(t=>t.target).join("\n"); show("s_srv"); });
 }
-let SERVERS="";                          // names on their way from Hosts to collect to the page for servers
+let SERVERS="";                          // names on their way from Pending collection to the page for servers
 async function wireFindings(){
   const box=$("#findings"); let s;
   try{ const a=await fetch("/api/findings"); if(!a.ok) throw 0; s=await a.json(); }
@@ -1458,20 +1519,20 @@ async function wireFindings(){
   const g=s.register, a=s.advice, b=s.blocks, live=g.items.filter(f=>!f.set_aside);
   const item=f=>`<details class="find" id="${esc(f.id)}"><summary class="ft"><span class="tag ext">${esc(f.level)}</span> <b>${esc(f.id)}</b> ${esc(f.plain)}</summary>
     <div class="fr">${esc(f.statement)}. ${esc(f.caveat)}</div><span class="chip">${esc(f.ts||"no time recorded")}</span><span class="chip">confidence: ${esc(f.confidence)}</span>${f.techniques.map(t=>`<span class="chip">${esc(t)}</span>`).join("")}<span class="chip">${esc(f.status)}</span>
-    ${f.review.reason?`<div class="fr">Reviewer: ${esc(f.review.reason)}</div>`:""}${f.evidence.slice(0,40).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}${f.records>40?`<div class="fr">${f.records-40} more. Reports and files writes them all.</div>`:""}${f.needs.length?`<div class="fr">To settle it: ${esc(f.needs.join("; "))}.</div>`:""}
+    ${f.review.reason?`<div class="fr">Reviewer: ${esc(f.review.reason)}</div>`:""}${f.evidence.slice(0,40).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}${f.records>40?`<div class="fr">${f.records-40} more. Reports and exports writes them all.</div>`:""}${f.needs.length?`<div class="fr">To settle it: ${esc(f.needs.join("; "))}.</div>`:""}
     ${can?`<div class="review" data-f="${esc(f.id)}" data-d="${esc(f.digest)}"><label class="field" style="margin:12px 0 0">${f.level==="lead"?"Why<small>Needed for every decision about a lead. It stands in the report.</small>":"Why<small>Needed to set it aside or to leave it open. It stands in the report.</small>"}<input data-why maxlength="1000" autocomplete="off"></label>
-      <div class="acts"><button class="btn quiet" data-say-it="confirmed">Confirm</button><button class="btn quiet" data-say-it="dismissed">Set aside</button><button class="btn quiet" data-say-it="open">Leave open</button></div><div data-said></div></div>`:""}</details>`;
-  const step=x=>`<div class="find"><div class="ft"><b>${x.n}. ${esc(x.do)}</b></div><div class="fr">${esc(x.why)}${x.care?` Take care: ${esc(x.care)}`:""}</div><div class="fp">${esc(x.when)}. Rests on ${esc(x.findings.join(", "))}</div></div>`;
+      <div class="acts"><button class="btn quiet" data-say-it="confirmed">True positive</button><button class="btn quiet" data-say-it="dismissed">False positive</button><button class="btn quiet" data-say-it="open">Needs investigation</button></div><div data-said></div></div>`:""}</details>`;
+  const step=x=>`<div class="find"><div class="ft"><b>${x.n}. ${esc(x.do)}</b></div><div class="fr">${esc(x.why)}${x.care?` Take care: ${esc(x.care)}`:""}</div><div class="fp">${x.phase?`<span class="chip">${esc(x.phase)}</span> `:""}${esc(x.when)}. Rests on ${esc(x.findings.join(", "))}</div></div>`;
   const row=x=>`<li><b>${esc(x.value)}</b> (${esc(x.type)})${x.held?`: ${esc(x.held.join("; "))}`:""}</li>`;
   const part=(t,rows)=>`<h2 class="sec">${t}</h2>${rows.map(item).join("")||`<div class="dnone">none</div>`}`;
   box.innerHTML=`${g.problems.length?`<div class="callout"><span class="lab">Check failed</span><p>The list of reviews was changed after it was written: ${esc(g.problems.join("; "))}</p></div>`:""}
     <div class="callout"><span class="lab">Read this first</span><p>${g.findings} finding(s) and ${g.leads} lead(s), ${g.to_review} still to review. A finding is something the records show. A lead also fits everyday work. A review stands beside a finding and never changes it: ${can?"open a finding to decide about it":s.engagement?"this console only shows them":"reviews need an engagement: Add evidence begins one for this case"}. ${esc(g.not_here)}</p></div>
     ${can&&!me?`<section class="panel">${whoField("")}</section>`:""}
-    ${part("Findings",live.filter(f=>f.level==="finding"))}${part("Leads",live.filter(f=>f.level==="lead"))}${g.set_aside?part("Set aside after a review",g.items.filter(f=>f.set_aside)):""}
-    <h2 class="sec">What to do</h2><p class="subnote">${esc(a.note)}</p>${a.steps.map(step).join("")}${a.notes.map(n=>`<p>${esc(n)}</p>`).join("")}
-    <h2 class="sec">To block</h2><p class="subnote">${esc(b.limit)}</p><ul class="list">${b.block.map(row).join("")||"<li>nothing</li>"}</ul>
-    ${b.hold.length?`<h2 class="sec">Held back, to be looked at first</h2><ul class="list">${b.hold.map(row).join("")}</ul>`:""}
-    ${can?`<details class="byhand" id="good-box"><summary>Things that are yours or known to be good</summary><label class="field" style="margin-top:8px">One on a line<small>Hashes, addresses, networks and sites. They never go on the block list. A change ends a sign-off.</small><textarea id="good-list" rows="4" spellcheck="false"></textarea></label><div class="acts"><button class="btn quiet" id="good-go">Save the list</button></div><div id="good-say"></div></details>`:""}
+    ${part("Findings",live.filter(f=>f.level==="finding"))}${part("Leads",live.filter(f=>f.level==="lead"))}${g.set_aside?part("False positives, set aside after a review",g.items.filter(f=>f.set_aside)):""}
+    <h2 class="sec">Response actions</h2><p class="subnote">${esc(a.note)}</p>${a.steps.map(step).join("")}${a.notes.map(n=>`<p>${esc(n)}</p>`).join("")}
+    <h2 class="sec">IOC blocklist</h2><p class="subnote">${esc(b.limit)}</p><ul class="list">${b.block.map(row).join("")||"<li>nothing</li>"}</ul>
+    ${b.hold.length?`<h2 class="sec">Hold for review</h2><ul class="list">${b.hold.map(row).join("")}</ul>`:""}
+    ${can?`<details class="byhand" id="good-box"><summary>Things that are yours or known to be good</summary><label class="field" style="margin-top:8px">One on a line<small>Hashes, addresses, networks and sites. They never go on the IOC blocklist. A change ends a sign-off.</small><textarea id="good-list" rows="4" spellcheck="false"></textarea></label><div class="acts"><button class="btn quiet" id="good-go">Save the list</button></div><div id="good-say"></div></details>`:""}
     ${s.engagement?`<section class="panel" id="sign" style="margin-top:26px"><h2>Sign off</h2>${g.signed.by?`<p><span class="custody ok">\u2713 Signed off by ${esc(g.signed.by)}, ${esc(when(g.signed.at))}</span></p><p>It holds until something in the case changes: a finding, a decision, a file or the list of known good things.</p>`
       :g.to_review?`<p>${g.to_review} finding(s) or lead(s) still wait for a review. Until then every report says DRAFT.</p>`
       :can?`<p>With a sign-off you say, by name, that you looked at this case as a whole: that every finding stands or was set aside with a reason, and that what is missing is named. The report then loses the word DRAFT and carries your name. It holds until something in the case changes.</p>
@@ -1499,7 +1560,7 @@ async function wireRare(again){
   box.innerHTML=`<div class="callout"><span class="lab">Read this first</span><p>${s.notes.map(esc).join("<br>")}</p></div><div>${scope}</div>
     <h2 class="sec">Rare</h2>${s.items.map(item).join("")||`<div class="dnone">${esc(s.quiet)}</div>`}
     ${s.apart.length?`<h2 class="sec">Not compared, listed apart</h2><p class="subnote">Only on hosts outside every count, or only at an older collection of a host. Check them by hand.</p>${s.apart.map(r=>`<div class="find"><div class="ft"><b>${esc(r.kind)} ${esc(r.name)}</b></div><div class="fr">${esc(r.why)}</div><div class="fp">${esc(r.runs)}</div></div>`).join("")}`:""}
-    <h2 class="sec">What this cannot show</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>${serverHunt(s.servers,false)}`;
+    <h2 class="sec">Limitations</h2><ul class="list">${s.limits.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>${serverHunt(s.servers,false)}`;
 }
 // ---- interactive campaign network graph (hosts + indicators, every edge grounded) ----
 const SVGNS="http://www.w3.org/2000/svg";
@@ -1570,7 +1631,7 @@ async function wireGraph(){
     if(n.kind==="host"){ mk("rect",{x:-64,y:-24,width:128,height:48,rx:10},g1);
       mk("text",{class:"n",y:n.ip?-3:5},g1).textContent=n.label;
       if(n.ip) mk("text",{class:"ip",y:15},g1).textContent=n.ip;
-      if(n.entry) mk("text",{class:"ip",y:-32,fill:"var(--ember)"},g1).textContent="entry";
+      if(n.entry) mk("text",{class:"ip",y:-32,fill:"var(--ember)"},g1).textContent="patient zero";
     } else { const r=n.corroborated?11:9; const c=mk("circle",{r,cx:0,cy:0},g1); c.setAttribute("fill",gcol(n.type)); c.setAttribute("stroke",gcol(n.type));
       mk("text",{y:r+13},g1).textContent=gShort(n); }
     return {n,g:g1}; });
@@ -1656,11 +1717,11 @@ const serverHead=(t,sub)=>`<header class="vhead"><h1>${esc(t)}</h1><p>${esc(sub)
 const nothingOf=t=>`<div class="dnone">${esc(t)}</div>`;
 function hostLogs(v,title,none,from){
     const more=`<div class="acts" style="margin:0 0 16px"><button class="btn quiet" onclick="show('s_srv')">${{"ESXi hosts":"Collect ESXi hosts over SSH","vCenter Server":"Collect a vCenter Server"}[title]||"Collect Linux servers and Macs over SSH"}</button></div>`;
-    if(!v) return `<header class="vhead"><h1>${title}</h1></header><div class="dnone">${esc(none)}</div>${more}${addButton(title,{"ESXi hosts":"esxi","Linux and Mac hosts":"linux","vCenter Server":"vcenter"}[title])}`;
+    if(!v) return `<header class="vhead"><h1>${title}</h1></header><div class="dnone">${esc(none)}</div>${more}${addButton(title,{"ESXi hosts":"esxi","Linux and macOS hosts":"linux","vCenter Server":"vcenter"}[title])}`;
     const hosts=(v.hosts||[]).map(h=>{ const p=serverParts(h,title), name=h.as||h.host;
       return `<h2 class="sec" data-server="${esc(name)}">${esc(name)}</h2>${(CAMP.servers||[]).some(x=>x.host===name)?`<div class="acts" style="margin:0 0 14px"><button class="btn quiet" data-server="${esc(name)}" onclick="openServer(this.dataset.server)">Open its own pages</button></div>`:""}${p.facts}${p.act}${p.live}${p.logins}${p.cmds}${p.access}${p.read}`;}).join("");
     const steps=(v.steps||{}).items||[], ways=(v.steps||{}).note?`<h2 class="sec">Logins between the hosts of this case</h2><p class="subnote">${esc(v.steps.note)}</p>${steps.map(loginBetween).join("")}`:"";
-    return `<header class="vhead"><h1>${title}, ${from}</h1></header>${more}${ways}${hosts}<p class="subnote" style="margin-top:14px">${esc((v.limits||[]).join(" "))}</p>`;
+    return `<header class="vhead"><h1>${title}</h1><p>${from}</p></header>${more}${ways}${hosts}<p class="subnote" style="margin-top:14px">${esc((v.limits||[]).join(" "))}</p>`;
   }
 
 const RENDER={
@@ -1691,22 +1752,22 @@ const RENDER={
     return serverHead("Accounts and keys","what changed, and which keys open which account")+said+(p.access||(said?"":nothingOf("No change of an account and no key was found in what was read. The page What was read names what is missing."))); }); },
   v_read(){ return ofServer((h,p,s)=>{ const reach=Object.entries(h.reach||{});
     return serverHead("What was read","how far each log goes back, and what is missing")+(reach.length?`<table><thead><tr><th>Log</th><th>First record</th><th>Last record</th></tr></thead><tbody>${reach.map(([k,x])=>`<tr><td>${esc(k)}</td><td>${esc(x[0])}</td><td>${esc(x[1])}</td></tr>`).join("")}</tbody></table>`:nothingOf("No log with a usable time was read."))
-      +((h.notes||[]).length?`<h2 class="sec">What to know</h2><ul class="list">${h.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:"")
+      +((h.notes||[]).length?`<h2 class="sec">Coverage gaps and caveats</h2><ul class="list">${h.notes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:"")
       +((h.files||[]).length?`<h2 class="sec">Files</h2><table><thead><tr><th>File</th><th>Lines used</th><th>SHA-256</th></tr></thead><tbody>${h.files.map(f=>`<tr><td>${esc(f.name)}</td><td>${esc(f.used)} of ${esc(f.lines)}</td><td><span class="hash">${esc(f.sha256)}</span></td></tr>`).join("")}</tbody></table>`:"")+(h.collection?`<p class="subnote" style="margin-top:14px">From ${esc(h.collection)}</p>`:"")+`<p class="subnote">${esc(s.limits.join(" "))}</p>`; }); },
   // ---- host pages: the two lateral-movement artifact tables ----
-  services_inst(){ return table("Service installs (7045 / 4697)",CASE.artifacts.service_installs,
+  services_inst(){ return table("Service installs | events 7045 and 4697",CASE.artifacts.service_installs,
     [["ts","Time"],["service","Service"],["image","Image"],["account","Runs as"],["installed_by","Installed by"]],
     r=> r.remote_execution?`<span class="tag ext">${esc(r.remote_execution)}</span>`:""); },
-  tasks_inst(){ return table("Scheduled tasks created (4698)",CASE.artifacts.tasks,
+  tasks_inst(){ return table("Scheduled tasks | created, event 4698",CASE.artifacts.tasks,
     [["ts","Time"],["task_name","Task"],["cmdline","Runs"],["subject_user","Created by"],["rpc_locality","RPC locality"]],
     r=> r.remote_created?`<span class="tag ext">created from another host</span>`:""); },
-  creds(){ return table("Explicit credentials used from this host (4648)",CASE.artifacts.explicit_credentials,
+  creds(){ return table("Explicit credentials | used from this host, event 4648",CASE.artifacts.explicit_credentials,
     [["ts","Time"],["account","Account"],["target_domain","Domain"],["target_host","Target"],["target_info","SPN"],["image","Process"]],
     r=> r.remote?`<span class="tag susp">another host</span>`:`<span class="tag ok">local</span>`); },
-  logons(){ return table("Remote logons to this host (4624 type 3/10)",CASE.artifacts.logons,
+  logons(){ return table("Remote logons | to this host, event 4624 type 3 and 10",CASE.artifacts.logons,
     [["ts","Time"],["account","Account"],["domain","Domain"],["logon_type","Type"],["auth_package","Auth"],["src_host","From"],["src_ip","Source IP"]],
     r=> r.scope==="local"?`<span class="tag susp">local account (T1078.003)</span>`:(r.scope==="domain"?`<span class="tag ext">domain account (T1078.002)</span>`:"")); },
-  hunt(){ return `<header class="vhead"><h1>Hunt without intel</h1><p>this host against its own history</p></header>${CASE.hunt?huntHtml(CASE.hunt):""}`; },
+  hunt(){ return `<header class="vhead"><h1>Threat hunt results</h1><p>this host against its own history</p></header>${CASE.hunt?huntHtml(CASE.hunt):""}`; },
   ransomware(){
     const b=CASE.back_half||{};
     const lim=(l)=>(l||[]).length?`<p class="subnote">What this could not show: ${esc(l.map(x=>x.replace(/\.$/,"")).join("; "))}.</p>`:"";
@@ -1728,11 +1789,11 @@ const RENDER={
     return `<div class="callout"><span class="lab">How far it reaches</span><p>${esc(j.note)}</p></div>
       ${big.length?`<h2 class="sec">Extensions that many documents got</h2>${big.map(a=>`<div class="find"><div class="ft"><b>.${esc(a.extension)}</b> ${esc((+a.count).toLocaleString("en-US"))} files in ${esc((+a.folders).toLocaleString("en-US"))} folders</div><div class="fr">${esc(a.first_modified)} to ${esc(a.last_modified)}</div>${(a.samples||[]).map(s=>`<div class="fp">${esc(s.ts)} ${esc(s.path)} \u2192 ${esc(s.new_name)} [${esc(s.source)}]</div>`).join("")}</div>`).join("")}`:""}
       <p class="subnote" style="margin-top:14px">${esc((j.limits||[]).join(" "))} ${f.sha256?`SHA-256 of ${esc(f.file)}: ${esc(f.sha256)}`:""}</p>`
-      +table("Programs and archives in places users can write, and event logs",rows,[["ts","Time"],["what","What happened"],["path","Path"],["source","Source"]]); },
+      +table("File system journal | programs and archives in places users can write, and event logs",rows,[["ts","Time"],["what","What happened"],["path","Path"],["source","Source"]]); },
   memory(){
     const m=CASE.memory||{}, v=m.live||{}, k=m.image||{}, taken=(m.capture||[]).length?`<h2 class="sec">Memory image</h2>${m.capture.map(([a,b])=>`<div class="line"><div class="w"><b>${esc(a)}</b><small>${esc(b)}</small></div></div>`).join("")}`:"";
     const rows=(l)=>(l||[]).map(i=>`<div class="find"><div class="ft"><span class="tag ${i.level==="finding"?"ext":"susp"}">${esc(i.level)}</span> ${esc(i.statement)}</div><div class="fr">${esc(i.caveat||"")}${(i.needs||[]).length?" It still needs: "+esc(i.needs.join("; "))+".":""}</div>${[...(i.evidence||[]),...(i.support||[])].slice(0,8).map(e=>`<div class="fp">${esc(e)}</div>`).join("")}</div>`).join("");
-    const lim=(l)=>(l||[]).length?`<p class="subnote" style="margin-top:14px">What this cannot show: ${esc(l.join(" "))}</p>`:"";
+    const lim=(l)=>(l||[]).length?`<p class="subnote" style="margin-top:14px">Limitations: ${esc(l.join(" "))}</p>`:"";
     const live=v.present?`<div class="callout"><span class="lab">How it was read</span><p>${esc(v.note)} ${esc(v.quiet)}</p></div>${rows(v.items)}
       ${(v.engines||[]).length?`<h3 class="sec">Not judged: programs with an engine that compiles code</h3><p class="subnote">Such memory is usual in them. A program that does not belong on this list is worth a look.</p><table><thead><tr><th>Process</th><th>Engine</th><th>Regions</th></tr></thead><tbody>${v.engines.map(e=>`<tr><td>${esc(e.process)}</td><td>${esc(e.engine)}</td><td>${esc(e.regions)}</td></tr>`).join("")}</tbody></table>`:""}
       ${(v.holders||[]).length?`<h3 class="sec">Who held a handle to LSASS</h3><table><thead><tr><th>Process</th><th>Path</th><th>Access</th><th></th></tr></thead><tbody>${v.holders.map(h=>`<tr><td>${esc(h.process)} (${esc(h.pid)})</td><td>${esc(h.path)}</td><td>${esc(h.access.join(", "))}</td><td>${h.can_read?(h.usual?`<span class="tag ok">usual</span>`:`<span class="tag ext">${esc(h.rights)}</span>`):""}</td></tr>`).join("")}</tbody></table>`:""}${lim(v.limits)}`
@@ -1778,14 +1839,14 @@ const RENDER={
     const x=CASE.execution||{}, rows=CASE.artifacts.amcache||[];
     const note=x.amcache_note?`<div class="callout"><span class="lab">Not a clean result</span><p>${esc(x.amcache_note)}</p></div>`:
       ((x.amcache_total||0)>rows.length?`<p class="subnote">The ${rows.length} most recent of ${x.amcache_total} entries.</p>`:"");
-    return note+table("Amcache (presence, not proof of execution)",rows,
+    return note+table("Amcache | presence, not proof of execution",rows,
       [["recorded","Recorded"],["kind","Kind"],["name","File"],["path","Path"],["sha1","SHA-1"],["publisher","Publisher"]],
       r=> r.signed==="no"?`<span class="tag susp">unsigned driver</span>`:""); },
   srum(){
     const s=(CASE.execution||{}).srum||{}, c=s.covers||{};
     const span=c.network_from?`Covers ${esc(c.network_from)} to ${esc(c.network_to)}. ${esc(s.limits)}`:esc(s.note||"No network records.");
     return `<div class="callout"><span class="lab">Read this first</span><p>${span}${c.network_from&&s.note?" "+esc(s.note):""}</p></div>`
-      +table("SRUM: bytes per program and account",(CASE.artifacts.srum||[]).map(r=>({program:r.program,account:r.account,bytes_sent:(+r.bytes_sent).toLocaleString("en-US"),bytes_received:(+r.bytes_received).toLocaleString("en-US"),first:r.first,last:r.last,path:r.path})),
+      +table("SRUM traffic | bytes per program and account",(CASE.artifacts.srum||[]).map(r=>({program:r.program,account:r.account,bytes_sent:(+r.bytes_sent).toLocaleString("en-US"),bytes_received:(+r.bytes_received).toLocaleString("en-US"),first:r.first,last:r.last,path:r.path})),
       [["program","Program"],["account","Account"],["bytes_sent","Bytes sent"],["bytes_received","Bytes received"],["first","First record"],["last","Last record"],["path","Path"]]); },
   coverage(){
     const cov=CASE.coverage||{}, src=CASE.sources||{items:[]};
@@ -1819,23 +1880,23 @@ const RENDER={
   },
 
   // ---- the campaign: every view reads the correlated case, nothing else ----
-  s_start(){ return `<header class="vhead"><h1>${MODE==="start"?"Open a case or begin one":"Open another case"}</h1><p>Everything stays on this computer</p></header><div id="start">Looking\u2026</div>`; },
-  e_home(){ return `<header class="vhead"><h1 id="e-title">Engagement</h1><p>what the customer said, what was asked for and what arrived</p></header><div id="engagement">Reading\u2026</div>`; },
-  e_scope(){ return `<header class="vhead"><h1>Questions for the customer</h1><p>the plan, the report and what may be collected rest on these answers</p></header><div id="scope">Reading\u2026</div>`; },
-  e_plan(){ return `<header class="vhead"><h1>First plan</h1><p>in the order in which the evidence is lost</p></header><div id="plan">Working it out\u2026</div>`; },
-  e_requests(){ return `<header class="vhead"><h1>Requests</h1><p>what the customer was asked for, and what came</p></header><div id="requests">Reading\u2026</div>`; },
-  e_usb(){ return `<header class="vhead"><h1>Collect with a USB drive</h1><p>for computers that cannot be reached over the network</p></header><div id="usb">Looking\u2026</div>`; },
-  e_pages(){ return `<header class="vhead"><h1>Pages for the customer</h1><p>what their staff can do, in plain English</p></header><div id="pages">Reading\u2026</div>`; },
-  s_inv(){ return `<header class="vhead"><h1>Investigate</h1><p>from one machine to the whole timeline, by itself</p></header><p class="subnote" style="margin:-8px 0 18px">AFA collects the first machine, analyzes it, looks for what it found on every machine in scope, collects those where it turns up, and starts again with the old and the new indicators. It ends when nothing new comes, puts everything into one case and writes the report.</p><div id="auto">Looking\u2026</div>`; },
-  s_wide(){ return `<header class="vhead"><h1>Hunt the enterprise</h1><p>what stands out on any machine, without an indicator to start from</p></header><p class="subnote" style="margin:-8px 0 18px">AFA collects every machine in scope lightly, compares them with each other, and lists what stands out by its timing, its numbers or its rarity. It takes five or more machines of one kind to compare them.</p><div id="auto">Looking\u2026</div>`; },
-  s_coll(){ return `<header class="vhead"><h1>Collect machines</h1><p>the ones you choose, and nothing further</p></header><p class="subnote" style="margin:-8px 0 18px">AFA collects these machines in full, all in one go, and stops there. With an engagement open they join its case. A machine that did not answer is named and never counts as clean.</p><div id="auto">Looking\u2026</div>`; },
-  s_srv(){ return `<header class="vhead"><h1>Linux, Macs and VMware</h1><p>collected from this computer</p></header><p class="subnote" style="margin:-8px 0 18px">AFA reads each Linux server, Mac and ESXi host through one SSH connection: what runs now and what it is connected to, then logins, typed commands, what starts by itself, accounts and keys, and of ESXi its virtual machines, packages and logs. A vCenter Server gives its events, its administrators and its lists of hosts and machines. The servers open as a case, alone or beside Windows machines.</p><div id="auto">Looking\u2026</div>`; },
-  c_complete(){ return `<header class="vhead"><h1>Is it complete?</h1><p>what is still missing for a whole timeline, and what would settle it</p></header>${ADDED.replace("<b>Added</b>","<b>Done</b>")}<div id="complete">Working it out\u2026</div>`; },
-  s_runs(){ return `<header class="vhead"><h1>What runs</h1><p>what was started here, how far it is and how it ended</p></header><div id="runs">Looking\u2026</div>`; },
-  s_results(){ return `<header class="vhead"><h1>Reports and files</h1><p>what can be written, and what was</p></header><div id="results">Reading\u2026</div>`; },
-  c_sweep(){ return `<header class="vhead"><h1>Sweep for indicators</h1><p>where each one is, on every host of the case</p></header><div id="sweep"></div>`; },
+  s_start(){ return `<header class="vhead"><h1>Start page</h1><p>Open a case or begin one. Everything stays on this computer</p></header><div id="start">Looking\u2026</div>`; },
+  e_home(){ return `<header class="vhead"><h1 id="e-title">Engagement status</h1><p>what the customer said, what was asked for and what arrived</p></header><div id="engagement">Reading\u2026</div>`; },
+  e_scope(){ return `<header class="vhead"><h1>Scoping questionnaire</h1><p>the plan, the report and what may be collected rest on these answers</p></header><div id="scope">Reading\u2026</div>`; },
+  e_plan(){ return `<header class="vhead"><h1>Initial response plan</h1><p>in the order in which the evidence is lost</p></header><div id="plan">Working it out\u2026</div>`; },
+  e_requests(){ return `<header class="vhead"><h1>Evidence requests</h1><p>what the customer was asked for, and what came</p></header><div id="requests">Reading\u2026</div>`; },
+  e_usb(){ return `<header class="vhead"><h1>USB collection kit</h1><p>for hosts that cannot be reached over the network</p></header><div id="usb">Looking\u2026</div>`; },
+  e_pages(){ return `<header class="vhead"><h1>Customer deliverables</h1><p>what their staff can do, in plain English</p></header><div id="pages">Reading\u2026</div>`; },
+  s_inv(){ return `<header class="vhead"><h1>Automated investigation</h1><p>from one host to the whole timeline, by itself</p></header><p class="subnote" style="margin:-8px 0 18px">AFA collects the first host, analyzes it, looks for what it found on every host in scope, collects those where it turns up, and starts again with the old and the new indicators. It ends when nothing new comes, puts everything into one case and writes the report.</p><div id="auto">Looking\u2026</div>`; },
+  s_wide(){ return `<header class="vhead"><h1>Enterprise threat hunt</h1><p>what stands out on any host, without an indicator to start from</p></header><p class="subnote" style="margin:-8px 0 18px">AFA collects every host in scope lightly, compares them with each other, and lists what stands out by its timing, its numbers or its rarity. It takes five or more hosts of one kind to compare them.</p><div id="auto">Looking\u2026</div>`; },
+  s_coll(){ return `<header class="vhead"><h1>Collect hosts</h1><p>the ones you choose, and nothing further</p></header><p class="subnote" style="margin:-8px 0 18px">AFA collects these hosts in full, all in one go, and stops there. With an engagement open they join its case. A host that did not answer is named and never counts as clean.</p><div id="auto">Looking\u2026</div>`; },
+  s_srv(){ return `<header class="vhead"><h1>Collect Linux, macOS and VMware</h1><p>collected from this computer</p></header><p class="subnote" style="margin:-8px 0 18px">AFA reads each Linux server, Mac and ESXi host through one SSH connection: what runs now and what it is connected to, then logins, typed commands, what starts by itself, accounts and keys, and of ESXi its virtual hosts, packages and logs. A vCenter Server gives its events, its administrators and its lists of hosts and hosts. The servers open as a case, alone or beside Windows hosts.</p><div id="auto">Looking\u2026</div>`; },
+  c_complete(){ return `<header class="vhead"><h1>Investigation status</h1><p>what is still missing for a whole timeline, and what would settle it</p></header>${ADDED.replace("<b>Added</b>","<b>Done</b>")}<div id="complete">Working it out\u2026</div>`; },
+  s_runs(){ return `<header class="vhead"><h1>Running jobs</h1><p>what was started here, how far it is and how it ended</p></header><div id="runs">Looking\u2026</div>`; },
+  s_results(){ return `<header class="vhead"><h1>Reports and exports</h1><p>what can be written, and what was</p></header><div id="results">Reading\u2026</div>`; },
+  c_sweep(){ return `<header class="vhead"><h1>IOC sweep</h1><p>where each one is, on every host of the case</p></header><div id="sweep"></div>`; },
   s_add(){ return `<header class="vhead"><h1>Add evidence</h1><p>what arrives is hashed first, then checked, then read</p></header><div id="adding">Reading the register\u2026</div>`; },
-  c_checks(){ return `<header class="vhead"><h1>Light checks</h1><p>hosts that were only asked whether an indicator is there</p></header><div id="checks">Reading\u2026</div>`; },
+  c_checks(){ return `<header class="vhead"><h1>IOC triage results</h1><p>hosts that were only asked whether an indicator is there</p></header><div id="checks">Reading\u2026</div>`; },
   c_overview(){
     if(!CAMP.hosts.length) return serverOverview(CAMP);
     const c=CAMP, hit=c.hosts.filter(h=>h.compromised), last=(c.pivot_chain||[]).filter(x=>x.kind==="pivot"&&x.ts).slice(-1)[0], ok=c.custody.filter(x=>x.ok).length;
@@ -1850,11 +1911,11 @@ const RENDER={
       const tag=hostTag(h);
       const via=(c.pivot_chain||[]).find(s=>s.kind==="pivot"&&s.to===h.host);
       const how=via?`reached from ${esc(via.from)} at ${esc(via.ts)}${via.method?` by ${esc(via.method)}`:""}`:
-        (h.host===c.entry_host&&h.compromised?`entry · attack began ${esc(c.entry_ts)}`:
+        (h.host===c.entry_host&&h.compromised?`patient zero · attack began ${esc(c.entry_ts)}`:
         (tag==="foothold"?"compromised, but no recorded logon reaches it":
         (h.compromised?"compromised":"no malicious execution found")));
       const clk=h.clock&&h.clock.applied_seconds?`<div class="hc-clock">⏱ ${esc(h.clock_text)}</div>`:"";
-      return `<div class="hcard"><div class="hc-top"><span class="hc-name">${esc(h.host)}</span><span class="htag ${tag}">${tag}</span></div>
+      return `<div class="hcard"><div class="hc-top"><span class="hc-name">${esc(h.host)}</span><span class="htag ${tag}">${esc(tagWord(tag))}</span></div>
         <div class="hc-ip">${esc((h.ips||[]).join(", "))}</div>
         <div class="hc-how">${how}</div>
         ${(h.collections||[]).length>1?`<div class="hc-ip">collected ${h.collections.length} times, read as one host</div>`:""}
@@ -1869,8 +1930,8 @@ const RENDER={
       <div class="legend"><span><b class="l-pivot">──▶</b> attack-path pivot (successful logon)</span>
         <span><b class="l-off">· · ·</b> other logon, off the path</span>
         <span><b class="l-shared">– –</b> shared indicator</span></div>
-      ${notes?`<h2 class="sec">What to know</h2><ul class="list">${notes}</ul>`:""}
-      ${(c.host_ranking&&c.host_ranking.items||[]).length?`<h2 class="sec">Which host first</h2><p class="subnote">${esc(c.host_ranking.note)}</p>`+c.host_ranking.items.map(r=>`<div class="find"><div class="ft"><b>${esc(r.rank)}. ${esc(r.host)}</b> \u00b7 ${esc(r.why)}${r.unread.length?` <span class="tag susp">not all read: ${esc(r.unread.join(", "))}</span>`:""}</div>${r.reasons.filter(x=>x.kind!=="nothing").slice(0,5).map(x=>`<div class="fr">${esc(x.ts)} ${esc(x.text)}</div>${x.evidence&&x.evidence!==x.text?`<div class="fp">${esc(x.evidence)}</div>`:""}`).join("")}</div>`).join(""):""}
+      ${notes?`<h2 class="sec">Coverage gaps and caveats</h2><ul class="list">${notes}</ul>`:""}
+      ${(c.host_ranking&&c.host_ranking.items||[]).length?`<h2 class="sec">Hosts by triage priority</h2><p class="subnote">${esc(c.host_ranking.note)}</p>`+c.host_ranking.items.map(r=>`<div class="find"><div class="ft"><b>${esc(r.rank)}. ${esc(r.host)}</b> \u00b7 ${esc(r.why)}${r.unread.length?` <span class="tag susp">not all read: ${esc(r.unread.join(", "))}</span>`:""}</div>${r.reasons.filter(x=>x.kind!=="nothing").slice(0,5).map(x=>`<div class="fr">${esc(x.ts)} ${esc(x.text)}</div>${x.evidence&&x.evidence!==x.text?`<div class="fp">${esc(x.evidence)}</div>`:""}`).join("")}</div>`).join(""):""}
       <h2 class="sec">Hosts</h2><div class="hgrid">${cards}</div>
       ${(c.servers||[]).length?`<h2 class="sec">Linux and ESXi servers</h2><p class="subnote">Read beside the Windows hosts. They stand beside the attack path and not on it.${(u=>u.length?` The clock of ${esc(u.join(", "))} was not measured.`:"")((c.servers||[]).filter(x=>!x.clock_measured).map(x=>x.host))}</p><div class="hgrid">${serverCards(c)}</div>`:""}`;
   },
@@ -1880,7 +1941,7 @@ const RENDER={
       <div class="dnone">no attack path: no successful logon between case hosts fits the attack in time</div>`;
     const rows=steps.map(s=>{
       if(s.kind==="entry") return `<div class="step"><div class="num">●</div><div>
-        <div><span class="title">Entry · ${esc(s.to)}</span><span class="ts">${esc(s.ts)}</span></div>
+        <div><span class="title">Patient zero · ${esc(s.to)}</span><span class="ts">${esc(s.ts)}</span></div>
         <div class="fr">${esc(s.evidence)}</div></div></div>`;
       const corr=(s.corroboration||[]).map(x=>`<li>${esc(x.text)}<div class="fp">${esc(x.evidence)}</div></li>`).join("");
       const sc=s.account_scope||{};
@@ -1899,10 +1960,10 @@ const RENDER={
     const ways=((CAMP.linux||{}).steps||{}).count||0;
     return `<header class="vhead"><h1>Attack path</h1><p>walked forward in time from the entry host</p></header>${rows}${ways?`<p class="subnote">Logins with a Linux server at one end stand beside the path (${plural(ways,"way","ways")}). <button class="linkbtn" onclick="show('c_linux')">See them</button></p>`:""}`;
   },
-  c_hunt(){ return `<header class="vhead"><h1>Hunt without intel</h1><p>what stands out by its timing, its numbers or its command</p></header><div class="acts" style="margin:0 0 16px">${hostPick("hunt-host","Only this host")}</div><div id="hunt">Comparing the hosts\u2026</div>`; },
-  c_targets(){ return `<header class="vhead"><h1>Hosts to collect</h1><p>machines the records name that have no package</p></header><div id="targets-own"></div><div id="targets">Reading the records\u2026</div>`; },
-  c_findings(){ return `<header class="vhead"><h1>Findings and advice</h1><p>what the records show, who looked at it, and what to do</p></header><div id="findings">Putting the findings together\u2026</div>`; },
-  c_rare(){ return `<header class="vhead"><h1>Rare items</h1><p>what only one or two hosts of a kind have</p></header><div class="acts" style="margin:0 0 16px">${hostPick("rare-host","Only this host")}<label class="field" style="margin:0"><select id="rare-kind" aria-label="Only this kind"><option value="">Every kind</option>${["service","driver","task","autorun","process"].map(k=>`<option value="${k}">${k[0].toUpperCase()+k.slice(1)}</option>`).join("")}</select></label></div><div id="rare">Comparing the hosts\u2026</div>`; },
+  c_hunt(){ return `<header class="vhead"><h1>Threat hunt results</h1><p>what stands out by its timing, its numbers or its command</p></header><div class="acts" style="margin:0 0 16px">${hostPick("hunt-host","Only this host")}</div><div id="hunt">Comparing the hosts\u2026</div>`; },
+  c_targets(){ return `<header class="vhead"><h1>Pending collection</h1><p>hosts the records name that have no package</p></header><div id="targets-own"></div><div id="targets">Reading the records\u2026</div>`; },
+  c_findings(){ return `<header class="vhead"><h1>Findings and response</h1><p>what the records show, who reviewed it, and the response actions by phase</p></header><div id="findings">Putting the findings together\u2026</div>`; },
+  c_rare(){ return `<header class="vhead"><h1>Frequency analysis (stacking)</h1><p>what only one or two hosts of a kind have</p></header><div class="acts" style="margin:0 0 16px">${hostPick("rare-host","Only this host")}<label class="field" style="margin:0"><select id="rare-kind" aria-label="Only this kind"><option value="">Every kind</option>${["service","driver","task","autorun","process"].map(k=>`<option value="${k}">${k[0].toUpperCase()+k.slice(1)}</option>`).join("")}</select></label></div><div id="rare">Comparing the hosts\u2026</div>`; },
   c_graph(){
     return `<header class="vhead"><h1>Network graph</h1><p>hosts and the indicators that connect them</p></header>
       <div class="glayout">
@@ -1910,7 +1971,7 @@ const RENDER={
           <div class="gcanvas-card"><div id="gcanvas">Loading the graph…</div></div>
           <div class="glegend">
             <span style="color:var(--ember)"><span class="ln"></span>attack-path pivot</span>
-            <span style="color:var(--faint)"><span class="ln" style="border-top-style:dashed"></span>logon off the path</span>
+            <span style="color:var(--muted)"><span class="ln" style="border-top-style:dashed"></span>logon off the path</span>
             <span style="color:var(--gold)"><span class="ln" style="opacity:.6"></span>indicator seen on host</span>
             <span style="color:var(--ember)"><span class="sw"></span>address</span>
             <span style="color:var(--gold)"><span class="sw"></span>hash</span>
@@ -1931,7 +1992,7 @@ const RENDER={
     const erow=(e,mark)=>`<div class="find"><div class="ft"><b>${mark} ${esc(e.source)} → ${esc(e.dest)}</b> · ${esc(e.ts)} · ${esc(e.logon_type_name)} as ${esc(e.account)}${e.method?" · "+esc(e.method):""}</div>
       <div class="fp">${esc(e.evidence)}</div></div>`;
     const sec=(t,sub,body)=>`<h2 class="sec">${esc(t)}</h2><p class="subnote">${esc(sub)}</p>${body||`<div class="dnone">none</div>`}`;
-    return `<header class="vhead"><h1>Leads and attempts</h1><p>listed for review, never counted as pivots</p></header>
+    return `<header class="vhead"><h1>Leads and failed attempts</h1><p>listed for review, never counted as pivots</p></header>
       ${sec("Leads","A compromised host used explicit credentials (4648) against another case host, but that host records no matching logon. Each lead says why, from the target's own log.",leads.map(lrow).join(""))}
       ${sec("Kerberos tickets beyond the path","A reused account asked a domain controller for a ticket to a server where this case has no logon from there. A ticket shows what was asked for, not that it was used.",(c.tickets_beyond||[]).map(t=>`<div class="find"><div class="ft"><b>${esc(t.source)} \u2192 ${esc(t.service)}</b> \u00b7 ${esc(t.ts)} \u00b7 ${esc(t.account)}${t.count>1?" \u00b7 "+esc(t.count)+" requests":""}</div><div class="fr">${esc(t.reason)}</div><div class="fp">${esc(t.evidence)}</div></div>`).join(""))}
       ${sec("Failed logon attempts","A failed logon is an attempt, not a pivot.",(c.failed_logons||[]).map(e=>erow(e,"✗")).join(""))}
@@ -1959,7 +2020,7 @@ const RENDER={
     const body=rows.map(([k,it])=>`<div class="find"><div class="ft"><b>${esc(k)}</b> · <span class="hash">${esc(it.value)}</span></div>
       ${it.hosts.map(m=>`<div class="fp">${esc(m.host)}: ${esc(m.evidence)}</div>`).join("")}</div>`).join("");
     const onlyAccount=(s.account||[]).length&&!(s.c2||[]).length&&!(s.hash||[]).length;
-    return `<header class="vhead"><h1>Shared indicators</h1><p>values found on two or more hosts</p></header>
+    return `<header class="vhead"><h1>Shared IOCs</h1><p>values found on two or more hosts</p></header>
       ${onlyAccount?`<div class="blind">Only an account is shared. That can be ordinary administration, so on its own it does not show one campaign.</div>`:""}
       ${body||`<div class="dnone">no indicator is shared by two or more hosts</div>`}`;
   },
@@ -1973,25 +2034,25 @@ const RENDER={
           <div class="hostrow">${x.hosts.map(h=>`<span class="tag ok">${esc(h)}</span>`).join(" ")}</div></div>`).join("");
       return `<div class="tcol"><h4>${esc(t)}</h4>${cells}</div>`;
     }).join("");
-    return `<header class="vhead"><h1>MITRE ATT&CK across the case</h1><p>${a.technique_count} techniques · ${a.tactics_covered} tactics</p></header>
+    return `<header class="vhead"><h1>MITRE ATT&CK</h1><p>across the case: ${a.technique_count} techniques · ${a.tactics_covered} tactics</p></header>
       <div class="matrix">${cols}</div>`;
   },
   c_vpn(){
     const v=CAMP.vpn;
-    if(!v) return `<header class="vhead"><h1>VPN logins behind the logons</h1></header><div class="dnone">No VPN log was given, so whether the intrusion began at the VPN is not known.</div>${addButton("VPN logs","vpn")}`;
+    if(!v) return `<header class="vhead"><h1>VPN logins</h1><p>behind the logons</p></header><div class="dnone">No VPN log was given, so whether the intrusion began at the VPN is not known.</div>${addButton("VPN logs","vpn")}`;
     const items=(v.items||[]).map(r=>`<div class="find"><div class="ft">${(r.why||[]).length?`<span class="tag susp">may be how it began</span> `:""}<b>${esc(r.user)}</b> from ${esc(r.public_ip||"an address not in the log")} \u2192 ${esc(r.assigned_ip)} \u2192 <b>${esc(r.host)}</b> as ${esc(r.account)}</div>
       <div class="fr">VPN login ${esc(r.vpn_login)} (${esc(r.vendor)}), ${esc(r.logons)} logon(s), first ${esc(r.first)}. ${r.end_known==="logged"?`The session ended ${esc(r.vpn_end)}.`:`Its end: ${esc(r.end_known)}.`} ${r.outside?esc(r.outside)+" of the logons lie(s) up to five minutes outside the session.":""} ${r.note?`Note: ${esc(r.note)}.`:""} ${(r.why||[]).length?`Why: ${esc(r.why.join("; "))}.`:""}</div>
       ${r.rejected?`<div class="fp">that address had ${esc(r.rejected)} rejected login(s) in the log</div>`:""}
       ${(r.others||[]).slice(0,5).map(o=>`<div class="fp">the same outside address also logged in as ${esc(o.user)} at ${esc(o.start)} [${esc(o.source)}]</div>`).join("")}
       <div class="fp">${esc(r.vpn_source)}</div><div class="fp">${esc(r.evidence)}</div></div>`).join("")||`<div class="dnone">no Windows logon in this case came from an address while a VPN session held it</div>`;
     const failed=(v.failed||[]).slice(0,20).map(f=>`<tr><td>${esc(f.public_ip||"not recorded")}</td><td>${esc(f.count)}</td><td>${esc(f.user_count)}</td><td>${esc(f.first)}</td><td>${esc(f.last)}</td><td>${esc(f.sources[0])}</td></tr>`).join("");
-    return `<header class="vhead"><h1>VPN logins behind the logons</h1><p>${esc(v.sessions)} session(s), ${esc(v.with_address)} with an inside address</p></header>${items}
+    return `<header class="vhead"><h1>VPN logins</h1><p>behind the logons: ${esc(v.sessions)} session(s), ${esc(v.with_address)} with an inside address</p></header>${items}
       ${failed?`<h2 class="sec">Rejected logins</h2><table><thead><tr><th>Outside address</th><th>Times</th><th>Users</th><th>First</th><th>Last</th><th>Source</th></tr></thead><tbody>${failed}</tbody></table>`:""}
       <div id="vpn-all"></div><p class="subnote" style="margin-top:14px">${esc([...(v.notes||[]),...(v.limits||[])].join(" "))}</p>`;
   },
   c_esxi(){ return hostLogs(CAMP.esxi,"ESXi hosts","No ESXi log was given, so nothing is known about the ESXi hosts.","from their own logs"); },
   c_vcenter(){ return hostLogs(CAMP.vcenter,"vCenter Server","No vCenter file was given, so nothing is known about vCenter Server.","from its sign-in log and an event export"); },
-  c_linux(){ return hostLogs(CAMP.linux,"Linux and Mac hosts","No collection of a Linux host or a Mac was given, so nothing is known about them.","from their collections"); },
+  c_linux(){ return hostLogs(CAMP.linux,"Linux and macOS hosts","No collection of a Linux host or a Mac was given, so nothing is known about them.","from their collections"); },
   c_clocks(){
     const k=CAMP.clock||{hosts:[],pairs:[]};
     const order=attackOrder().map(h=>h.host);
@@ -2003,8 +2064,8 @@ const RENDER={
     const theirs=((CAMP.linux||{}).hosts||[]).map(h=>{ const c=h.clock||{}, off=Math.abs(c.offset)>c.tolerance;
       return `<div class="find"><div class="ft"><b>${esc(h.as||h.host)}</b> <span class="tag ${!c.measured?"ext":off?"susp":"ok"}">${!c.measured?"not measured":off?"corrected":"in sync"}</span></div><div class="fr">${!c.measured?"Collected without AFA's own SSH connection, so its times are used as recorded.":off?`${esc(dur(c.offset))} ${c.offset>0?"ahead of":"behind"} the computer that collected it. Its times are corrected.`:`Within ${esc(c.tolerance)} seconds of the computer that collected it.`}</div></div>`; }).join("");
     const pairs=(k.pairs||[]).map(p=>`<li>${esc(p.source)} → ${esc(p.dest)}: the source recorded the credential use ${esc(dur(p.delta_seconds))} ${p.delta_seconds>=0?"before":"after"} the logon${p.finding?" — "+esc(p.finding):""}</li>`).join("");
-    return `<header class="vhead"><h1>Host clocks</h1><p>measured at collection, corrected before hosts are compared</p></header>${rows}${theirs}
-      ${pairs?`<h2 class="sec">Checked on the evidence</h2><p class="subnote">Each logon below was recorded on both machines: the 4648 on the source, the 4624 on the destination. On corrected clocks the two are seconds apart.</p><ul class="list">${pairs}</ul>`:""}`;
+    return `<header class="vhead"><h1>Clock skew</h1><p>measured at collection, corrected before hosts are compared</p></header>${rows}${theirs}
+      ${pairs?`<h2 class="sec">Checked on the evidence</h2><p class="subnote">Each logon below was recorded on both hosts: the 4648 on the source, the 4624 on the destination. On corrected clocks the two are seconds apart.</p><ul class="list">${pairs}</ul>`:""}`;
   },
   c_coverage(){
     const cov=CAMP.coverage||{hosts:[]};
@@ -2056,7 +2117,7 @@ const RENDER={
     const iocs=[iocRow("C2",io.c2),iocRow("Hashes",io.file_hashes),iocRow("Files",io.suspicious_paths),
                 iocRow("Accounts",io.accounts),iocRow("Persist",io.persistence)].join("");
     const next=[...rc.gaps,...rc.pivots].map(x=>`<li>${esc(x)}</li>`).join("");
-    return `<header class="vhead"><h1>${esc(CASE.host)}</h1><p>What happened on this host, in order, and what is still missing</p></header>
+    return `<header class="vhead"><h1>Host overview</h1><p>${esc(CASE.host)}: what happened on this host, in order, and what is still missing</p></header>
       ${tiles}<div class="callout lead"><span class="lab">Root cause</span>
         <span class="pill ${rc.root_cause_confidence}">${rc.root_cause_confidence} confidence</span>
         <p>${esc(rc.root_cause)}</p></div>
@@ -2100,31 +2161,31 @@ const RENDER={
   network(){ return table("Network connections",CASE.artifacts.network,
     [["process","Process"],["local","Local"],["remote","Remote"],["state","State"]],
     r=> isExternal(r.remote)?`<span class="tag ext">external</span>`:""); },
-  persistence(){ return table("Persistence (autoruns & services)",CASE.artifacts.persistence,
+  persistence(){ return table("Persistence | autoruns and services",CASE.artifacts.persistence,
     [["category","Type"],["hive","Hive"],["key","Key"],["value","Value"],["data","Data"]],
     r=> /public|temp|appdata|-enc/i.test(r.data||"")?`<span class="tag susp">suspicious</span>`:""); },
   events(){
     const cols=[["ts","Time"],["event_id","ID"],["process","Process"],["detail","Detail"]];
     if(CASE.corrected) cols.splice(1,0,["ts_host","Host clock"]);
-    return table("Event timeline",CASE.artifacts.events,cols); },
+    return table("Events",CASE.artifacts.events,cols); },
   accounts(){ return table("Local accounts",CASE.artifacts.users,
     [["name","Account"],["enabled","Enabled"],["groups","Groups"],["last_logon","Last logon"]],
     r=> /admin/i.test(r.groups||"")?`<span class="tag susp">admin</span>`:""); },
   programs(){ return table("Program execution",CASE.artifacts.programs,
     [["name","Program"],["path","Path"],["sha1","SHA-1"],["first_run","First run"]]); },
-  prefetch(){ return table("Prefetch (execution evidence)",CASE.artifacts.prefetch,
+  prefetch(){ return table("Prefetch | execution evidence",CASE.artifacts.prefetch,
     [["name","Program"],["run_count","Runs"],["last_run","Last run"],["first_run","First run"],["path","Path"]],
     r=> /public|temp|appdata|downloads|programdata/i.test(r.path||"")?`<span class="tag susp">suspicious</span>`:""); },
-  shimcache(){ return table("Shimcache / Amcache (presence)",CASE.artifacts.shimcache,
+  shimcache(){ return table("Shimcache | presence, not proof of execution",CASE.artifacts.shimcache,
     [["position","#"],["name","Program"],["path","Path"],["last_modified","Last modified"],["executed","Executed"]],
     r=> /public|temp|appdata|downloads|programdata/i.test(r.path||"")?`<span class="tag susp">suspicious</span>`:""); },
-  filesystem(){ return table("File-system timeline ($MFT)",CASE.artifacts.filesystem,
+  filesystem(){ return table("File system ($MFT) | timeline",CASE.artifacts.filesystem,
     [["created","Created"],["modified","Modified"],["path","Path"],["size","Size"]],
     r=> /public|temp|appdata|downloads|programdata/i.test(r.path||"")?`<span class="tag susp">dropped</span>`:""); },
-  browser(){ return table("Browser history & downloads",CASE.artifacts.browser,
+  browser(){ return table("Browser history | and downloads",CASE.artifacts.browser,
     [["type","Type"],["timestamp","Time"],["browser","Browser"],["url","URL"],["target_path","Saved to"]],
     r=> r.type==="download"?`<span class="tag ext">download</span>`:""); },
-  wmi(){ return table("WMI event-subscription persistence",CASE.artifacts.wmi,
+  wmi(){ return table("WMI persistence | event subscriptions",CASE.artifacts.wmi,
     [["filter_name","Filter"],["consumer_name","Consumer"],["consumer_type","Type"],["command","Command / query"]],
     r=> `<span class="tag susp">persistence</span>`); },
   custody(){
@@ -2266,7 +2327,8 @@ function table(title,rows,cols,flag){
     const tds=cols.map(([k])=>`<td>${esc(r[k])}</td>`).join("");
     return `<tr data-s="${esc(JSON.stringify(Object.values(r)).toLowerCase())}">${tds}${flag?`<td>${flag(r)}</td>`:""}</tr>`;
   }).join("");
-  return `<header class="vhead"><h1>${esc(title)}</h1></header>
+  const [name,under]=String(title).split(" | ");
+  return `<header class="vhead"><h1>${esc(name)}</h1>${under?`<p>${esc(under)}</p>`:""}</header>
     <div class="toolbar"><input class="filter" id="filter" placeholder="Filter…" aria-label="Filter the rows">
       <span class="count" id="fcount">${rows.length} rows</span></div>
     <table><thead><tr>${head}</tr></thead><tbody id="tbody">${body}</tbody></table>`;

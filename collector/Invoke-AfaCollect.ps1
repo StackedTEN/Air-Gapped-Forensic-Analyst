@@ -2683,7 +2683,7 @@ $CollectCore = {
       if (-not $where) { $where = Join-Path $env:WINDIR 'System32\dns\dns.log' } elseif ($where -notmatch '^[A-Za-z]:\\') { $where = Join-Path $env:WINDIR "System32\$where" }
       $only = [System.IO.Path]::GetFileNameWithoutExtension($where) + '*' + [System.IO.Path]::GetExtension($where); $where = Split-Path -Parent $where
     } elseif (-not $where) { $where = Join-Path $env:WINDIR $s.folder }
-    if ($where -notmatch '^[A-Za-z]:\\') { Add-Source $s.source $where 'skipped' 0 'it is written to another machine, which is not contacted'; continue }
+    if ($where -notmatch '^[A-Za-z]:\\') { Add-Source $s.source $where 'skipped' 0 'it is written to another host, which is not contacted'; continue }
     try { $found = @(Get-ChildItem -LiteralPath $where -Filter $only -File -Force -ErrorAction Stop | Sort-Object LastWriteTimeUtc -Descending) }
     catch { Add-Source $s.source $where (Get-FailureState $_) 0 "$($_.Exception.Message)"; continue }
     if (-not $found.Count) { Add-Source $s.source $where 'off' 0 'no log file is there: this server does not write one'; continue }

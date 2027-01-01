@@ -268,7 +268,7 @@ class TestInTheConsole:
         fits = lambda: max(page.evaluate("[document.documentElement.scrollWidth, innerWidth]")) <= width      # noqa: E731
         try:
             page = _open(browser, url, width, 900, phone=width < 500)
-            page.click("text=Collect Linux, Macs and VMware")
+            page.click("#main >> text=Collect Linux, macOS and VMware")
             page.wait_for_selector("#au-go")
             picture("servers-form")
             page.click("#au-go")
@@ -311,7 +311,7 @@ class TestInTheConsole:
         srv, url = _serve({"start": True, "out": tmp_path / "out", "investigations": inv})
         try:
             page = _open(browser, url, 1280, 900)
-            page.click("text=Investigate from one machine")
+            page.click("text=Investigate from one host")
             page.wait_for_selector("#au-go")
             page.check("[name=au-first][value=servers]")                          # it opens the fields by itself
             page.fill("#au-linux", "admin@web-9")

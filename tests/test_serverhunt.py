@@ -53,7 +53,7 @@ def renumbered(text):
 class TestThePlantsAndTheirTwins:
     def test_a_start_entry_with_the_name_of_all_and_another_program(self, result):
         i = result["items"][0]                      # the most telling of all
-        assert i["kind"] == serverhunt.RARE and i["host"] == "app-07" and serverhunt.OTHER in i["signs"] and "/var/tmp/.sys/rsyslogd" in i["statement"] and "1 of 8 machines" in i["statement"]
+        assert i["kind"] == serverhunt.RARE and i["host"] == "app-07" and serverhunt.OTHER in i["signs"] and "/var/tmp/.sys/rsyslogd" in i["statement"] and "1 of 8 hosts" in i["statement"]
         starts = [x for x in of(result, serverhunt.RARE, thing="start") if x["group"] == DEBIAN]
         assert len(starts) == 1                     # app.service holds each server's own name and one of three versions, and is the same everywhere
 
@@ -92,7 +92,7 @@ class TestWhatIsNotKnown:
     def test_too_few_of_a_kind(self, tmp_path):
         r = fleet(tmp_path, *((n, same) for n in (1, 5, 6, 7)))
         assert not of(r, serverhunt.RARE) and not of(r, serverhunt.COMMAND) and "too few to compare" in str(r["notes"]) and "not a clean result" in str(r["notes"])
-        assert next(t for t in r["tests"] if t["name"] == "Rare items")["state"] == "thin"
+        assert next(t for t in r["tests"] if t["name"] == "Frequency analysis (stacking)")["state"] == "thin"
 
     def test_families_are_not_mixed(self, tmp_path):
         rocky = lambda t: t.replace("Debian GNU/Linux 12 (bookworm)", "Rocky Linux 9.4 (Blue Onyx)")          # noqa: E731
@@ -105,7 +105,7 @@ class TestWhatIsNotKnown:
     def test_a_list_that_is_not_whole_counts_for_nobody(self, tmp_path, change, why):
         r = fleet(tmp_path, *((n, change if n == 7 else same) for n in range(1, 9)))
         assert why in str(r["notes"]) and not [i for i in of(r, serverhunt.RARE, thing="program") if i["host"] == "app-07"]
-        assert "7 of" not in str(of(r, serverhunt.RARE, thing="package")) and next(t for t in r["tests"] if t["name"] == "Rare items")["on"].count("running programs on 7") == 1
+        assert "7 of" not in str(of(r, serverhunt.RARE, thing="package")) and next(t for t in r["tests"] if t["name"] == "Frequency analysis (stacking)")["on"].count("running programs on 7") == 1
 
     def test_an_older_collection_has_no_list_of_packages(self, tmp_path):
         older = lambda t: renumbered(re.sub(r"S text live:installed\n(?:\|.*\n)*E read \n", "", t))         # noqa: E731
@@ -131,9 +131,9 @@ class TestWhatHidNothing:
         for n in (1, 7):
             (tmp_path / f"again-{n:02d}.afa").write_text(made.linux_server(n).replace("at 2026-05-11T09", "at 2026-05-11T10", 1), encoding="utf-8", newline="\n")
         r = case_hunt(open_case([], linux=linux.load(tmp_path)))["servers"]
-        assert {i["thing"] for i in of(r, serverhunt.RARE) if any("app-07" in h for h in i["hosts"])} == {"start", "program", "port", "key"} and "of 5 machines" in r["items"][0]["statement"]
+        assert {i["thing"] for i in of(r, serverhunt.RARE) if any("app-07" in h for h in i["hosts"])} == {"start", "program", "port", "key"} and "of 5 hosts" in r["items"][0]["statement"]
         assert not [i for i in r["items"] if i["hosts"] == ["app-01"] and i["kind"] == serverhunt.RARE] and any("was collected 2 times" in n for n in r["notes"])
-        assert all("5 machines within" in i["statement"] or "4 machines within" in i["statement"] for i in of(r, serverhunt.SPREAD))
+        assert all("5 hosts within" in i["statement"] or "4 hosts within" in i["statement"] for i in of(r, serverhunt.SPREAD))
 
     @pytest.mark.parametrize("end, body", [("E partial the newest 1048576 of 9000000 bytes", None), ("E denied it is a second name of another file, so it was not read", ""), ("E link a link, not followed", "|/var/tmp/.k")])
     def test_a_file_that_was_cut_refused_or_linked(self, tmp_path, end, body):
@@ -181,7 +181,7 @@ class TestWhatHidNothing:
     def test_logins_of_some_machines_only(self, tmp_path):
         none = lambda t: re.sub(r"(S text file:/var/log/auth.log\n)(?:\|.*\n)*", r"\1", t)             # noqa: E731
         r = fleet(tmp_path, *((n, same if n == 8 else none) for n in range(1, 9)))
-        assert {t["name"]: t["state"] for t in r["tests"] if "ogin" in t["name"] or "account" in t["name"]} == {"Logins at a new hour": "thin", "One account on many machines": "thin", "Rejected logins": "thin"}
+        assert {t["name"]: t["state"] for t in r["tests"] if "ogin" in t["name"] or "account" in t["name"]} == {"Logins at a new hour": "thin", "One account on many hosts": "thin", "Rejected logins": "thin"}
         assert any("no login log was read of app-01" in n for n in r["notes"])
 
     def test_one_login_in_two_logs_is_one(self):

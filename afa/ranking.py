@@ -1,4 +1,4 @@
-"""Which host to work on first, and why (v2.9).
+"""Hosts by triage priority: which host to work on first, and why (v2.9).
 
 An order, not a score. Each host is placed by the most serious thing its own records show,
 in the fixed order below, and carries every reason that applied with the record behind it.
@@ -15,18 +15,18 @@ from .privesc import privilege_escalation
 from .ransom import encryption_activity
 
 ORDER = [
-    ("domain", "the domain's own secrets were reached here"),
+    ("domain", "domain credential theft (DCSync or NTDS.dit) is recorded here"),
     ("encryption", "files were encrypted here"),
-    ("transfer", "data was sent out from here"),
-    ("entry", "the intrusion is traced back to here"),
-    ("path", "the attacker reached it on the attack path"),
-    ("foothold", "malicious activity, with no recorded way in"),
+    ("transfer", "an exfiltration command ran here"),
+    ("entry", "patient zero: the intrusion is traced back to here"),
+    ("path", "compromised by lateral movement on the attack path"),
+    ("foothold", "separate foothold: malicious activity with no recorded initial access"),
     ("escalation", "privilege escalation is recorded here"),
     ("leads", "only leads: records that also fit ordinary use"),
-    ("nothing", "nothing was found in what was collected"),
+    ("nothing", "no findings in what was collected"),
 ]
 _PLACE = {k: i for i, (k, _) in enumerate(ORDER)}
-NOTE = ("An order to work in, not a score: each host is placed by the most serious thing its records show. "
+NOTE = ("A triage order, not a score: each host is placed by the most serious thing its records show. "
         "A host whose sources were refused can belong higher than it stands.")
 
 

@@ -185,7 +185,7 @@ def build(case, register: dict, known_good=None, own_domain: str = "") -> dict:
         if any(a in n for n in _NOT_OUTSIDE if n.version == a.version):
             why.append("it is not an address on the internet")
         elif v in ours or _net(str(a)) in near:
-            why.append("a machine of this case has an address in the same network")
+            why.append("a host of this case has an address in the same network")
         if any(a in n for n in good_nets if n.version == a.version):
             why.append("it is on your list of known good things")
         if str(a) in _RESOLVERS:
@@ -295,8 +295,8 @@ def write(folder, r: dict) -> list[str]:
         (out / name).write_text(f.getvalue(), encoding="utf-8-sig", newline="")
         made.append(name)
     join = "; ".join
-    table("block.csv", ["type", "value", "machines", "first seen (UTC)", "findings", "from"], [[x["type"], x["value"], join(x["hosts"]), x["first"], join(x["findings"]), join(x["origins"])] for x in r["block"]])
-    table("held-for-review.csv", ["type", "value", "held because", "machines", "findings", "from"], [[x["type"], x["value"], join(x["held"]), join(x["hosts"]), join(x["findings"]), join(x["origins"])] for x in r["hold"]])
+    table("block.csv", ["type", "value", "hosts", "first seen (UTC)", "findings", "from"], [[x["type"], x["value"], join(x["hosts"]), x["first"], join(x["findings"]), join(x["origins"])] for x in r["block"]])
+    table("held-for-review.csv", ["type", "value", "held because", "hosts", "findings", "from"], [[x["type"], x["value"], join(x["held"]), join(x["hosts"]), join(x["findings"]), join(x["origins"])] for x in r["hold"]])
     table("search.csv", ["type", "value", "findings", "from"], [[x["type"], x["value"], join(x["findings"]), join(x["origins"])] for x in r["search"]])
     for name, kinds in (("block-addresses.txt", ("ipv4", "ipv6")), ("block-domains.txt", ("domain",)), ("block-urls.txt", ("url",)), ("block-hashes.txt", _HASH)):
         (out / name).write_text("".join(x["value"] + "\n" for x in r["block"] if x["type"] in kinds), encoding="utf-8", newline="")     # an empty file replaces an older one

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from test_add_evidence import CASE, ESXI, HERE, desk  # noqa: F401  (desk is a fixture)
-from test_console_navigation import _open, _serve, browser  # noqa: F401  (browser is a fixture)
+from test_console_navigation import _menu, _open, _serve, browser  # noqa: F401  (browser is a fixture)
 from test_start_page import finish, own_memory  # noqa: F401  (own_memory is a fixture)
 from typer.testing import CliRunner
 
@@ -67,7 +67,7 @@ class TestQuestionsAndPlan:
 
     def test_one_wrong_answer_changes_nothing(self, whole):
         r = whole.post("/api/scope", json={"answers": {"esxi": "yes", "affected": "x'; calc"}})
-        assert r.status_code == 409 and "not a machine name" in r.json()["detail"] and eng.scope(whole.folder)["answers"] == {}
+        assert r.status_code == 409 and "not a host name" in r.json()["detail"] and eng.scope(whole.folder)["answers"] == {}
         assert whole.post("/api/scope", json={"answers": {"nonsense": "1"}}).status_code == 409
 
     def test_the_plan_is_the_commands_plan(self, whole):
@@ -347,7 +347,7 @@ class TestTheLatestChoiceCounts:
             held = []
             for what, box, pick in (("hunt", "#hunt", "#hunt-host"), ("stack", "#rare", "#rare-host")):
                 page.route(re.compile(rf"/api/{what}\?.*host=WEB-01"), lambda route: held.append(route))
-                page.click(f"#nav [data-v={'c_hunt' if what == 'hunt' else 'c_rare'}]")
+                _menu(page, 'c_hunt' if what == 'hunt' else 'c_rare')
                 page.wait_for_selector(f"{box} .callout")
                 page.select_option(pick, "WEB-01")
                 page.wait_for_timeout(200)
@@ -373,7 +373,7 @@ class TestHuntFromThePage:
         server, url = _serve({"packages": str(self.FLEET)})
         try:
             page = _open(browser, url, 1280)
-            page.click("#nav [data-v=c_hunt]")
+            _menu(page, "c_hunt")
             page.wait_for_selector("#hunt .find")
             assert "19 lead(s) to check" in page.inner_text("#hunt") and not page.evaluate("document.querySelector('#how-to-hunt').open")
             asked = page.evaluate("[...document.querySelectorAll('#hunt [data-look]')].map(b=>b.dataset.look)")
@@ -383,12 +383,12 @@ class TestHuntFromThePage:
             page.wait_for_selector("#sw-out .find")
             said = page.inner_text("#sw-out")
             assert "203.0.113.77" in said and "APP-15" in said and not page.is_checked("#sw-own")
-            page.click("#nav [data-v=c_rare]")                                             # it is asked for once, not on each visit
-            page.click("#nav [data-v=c_sweep]")
+            _menu(page, "c_rare")                                             # it is asked for once, not on each visit
+            _menu(page, "c_sweep")
             page.wait_for_selector("#sw-list")
             assert page.input_value("#sw-list").startswith("203.0.113.77")
             page.click("#nav [data-host='APP-15']")                                        # and from the host's own page
-            page.click("#nav [data-v=hunt]")
+            _menu(page, "hunt")
             page.click("#main [data-look^='203.0.113.77']")
             page.wait_for_selector("#sw-out .find")
             assert not page.errors
@@ -399,23 +399,23 @@ class TestHuntFromThePage:
         server, url = _serve({"packages": str(CASE)})
         try:
             page = _open(browser, url, 1280)
-            page.click("#nav [data-v=c_hunt]")
+            _menu(page, "c_hunt")
             page.wait_for_selector("#hunt .callout")
             said = page.inner_text("#hunt")
-            assert "There is not enough here to compare" in said and "not a clean result" in said and "Five or more machines" in said
+            assert "There is not enough here to compare" in said and "not a clean result" in said and "Five or more hosts" in said
             for name in ("Leave memory out", "Days back", "Events kept in full for each event number"):
                 assert f'"{name}"' in said and PAGE.count(name) >= 2                       # the control has the name that the steps use
-            page.click("text=See which machines to collect next")
+            page.click("text=See which hosts to collect next")
             page.wait_for_selector("#targets")
-            page.click("#nav [data-v=c_hunt]")
+            _menu(page, "c_hunt")
             page.click("text=Collect again with more history")
             page.wait_for_function("document.querySelector('#main h1').innerText.includes('Memory')")
-            page.click("#nav [data-v=hunt]")                                               # one machine's own page
-            assert "This machine recorded too little" in page.inner_text("#main")
+            _menu(page, "hunt")                                               # one machine's own page
+            assert "This host recorded too little" in page.inner_text("#main")
             page.click("text=Collect it again with more history")
             page.wait_for_function("document.querySelector('#main h1').innerText.includes('Memory')")
-            page.click("#nav [data-v=hunt]")
-            page.click("text=Compare it with the other machines")
+            _menu(page, "hunt")
+            page.click("text=Compare it with the other hosts")
             page.wait_for_selector("#hunt .callout")
             assert not page.errors
         finally:
@@ -428,7 +428,7 @@ class TestAWholeCaseWithTheMouse:
         server, url = _serve({"start": True})
         try:
             page = _open(browser, url, 1280, 900)
-            menu = lambda v: page.click(f"#nav [data-v={v}]")     # noqa: E731
+            menu = lambda v: _menu(page, v)     # noqa: E731
 
             def go(box, path):
                 """The place buttons show this computer's own folders. The test points one at its folder, then clicks it."""

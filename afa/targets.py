@@ -33,12 +33,12 @@ WHY = {REACHED: "reached from a compromised host after its compromise, or an acc
        ASKED: "it asked a DNS server of this case for a name that counts as an indicator here",
        NAMED: "named in the records of a host in this case"}
 LIMITS = [
-    "A target is a machine to look at, not a compromised one.",
-    "The name in a logon record is sent by the machine that connects and can be made up. Check that a name is yours before you collect from it: the collector signs in there with your account.",
-    "An address can have belonged to another machine at the time of the record.",
-    "Logons by computer accounts are counted at collection and not kept, so a machine that came as itself is not named by them.",
+    "A target is a host to look at, not a compromised one.",
+    "The name in a logon record is sent by the host that connects and can be made up. Check that a name is yours before you collect from it: the collector signs in there with your account.",
+    "An address can have belonged to another host at the time of the record.",
+    "Logons by computer accounts are counted at collection and not kept, so a host that came as itself is not named by them.",
     "The workstation you collected from can be here too: it signed in on these hosts.",
-    "Machines that only a full log dropped, a log that was not recorded, or a proxy's or firewall's own log would name are not here.",
+    "Hosts that only a full log dropped, a log that was not recorded, or a proxy's or firewall's own log would name are not here.",
 ]
 
 
@@ -404,7 +404,7 @@ def find_targets(case, names=()) -> dict:
         elif owner and not name:
             continue
         elif owner:
-            note = f" The record gives an address of {owner}: another name of {owner}, or a machine behind it."
+            note = f" The record gives an address of {owner}: another name of {owner}, or a host behind it."
             address = ""
         record = {"ts": m["ts"], "host": h, "package": case.package_of(h, m), "text": m["what"] + (f", as {m['account']}" if m["account"] and m["account"] not in m["what"] else "") + "." + note, "evidence": m["ref"]}
         if name and not _valid(name) or m["raw"] and not name:
@@ -459,14 +459,14 @@ def find_targets(case, names=()) -> dict:
             if r["event_id"] in (4624, 4625, 4648, 5140, 5145, 4769) and r["capped"]:
                 notes.append(f"{h}: event {r['event_id']} was kept in full only back to {r['complete_back_to']}. Older records were kept once per combination.")
         if not any(isinstance(e, dict) and e.get("event_id") in (4624, 4625) for e in ev.events):
-            notes.append(f"{h}: no logon was recorded in its package, so machines that reached it are not known from it.")
+            notes.append(f"{h}: no logon was recorded in its package, so hosts that reached it are not known from it.")
         if n := sum(r["computer_accounts_counted"] for r in _coverage.event_rows(ev) if r["event_id"] in (4624, 4625)):
-            notes.append(f"{h}: {n:,} logon(s) by computer accounts were counted and not kept, so the machines behind them are not known.")
+            notes.append(f"{h}: {n:,} logon(s) by computer accounts were counted and not kept, so the hosts behind them are not known.")
     for (address, owner, _), seen in sorted(held.items(), key=lambda x: (-len(x[1]), x[0]))[:10]:
         lease, times = seen[0][2], sorted(seen, key=lambda x: x[0])
         notes.append(f"{address}, now an address of {owner}, was held by {''.join(c if c.isprintable() else '?' for c in lease['name'])[:80]} at the time of {len(seen)} record(s), {times[0][1]} to {times[-1][1]} ({lease['ref']}).")
     if len(held) > 10:
-        notes.append(f"{len(held) - 10} more such address and machine pair(s) are not shown.")
+        notes.append(f"{len(held) - 10} more such address and host pair(s) are not shown.")
     notes += many + [n for h, ev in sorted(evidence.items()) for n in _problems(h, ev)]
     for name, h in sorted(hosts.cut):
         notes.append(f"{name} was taken as {h}, because Windows cuts a computer's name to 15 characters.")
@@ -476,14 +476,14 @@ def find_targets(case, names=()) -> dict:
         notes.append(f"The package {r['package']} was not used ({r['reason']}), so its host counts as one without a package.")
     if any(t["is_address"] for t in items):
         notes.append("No record gives a name for the targets shown as an address. PowerShell remoting to an address needs more setup than to a name, so look the name up first.")
-    quiet = "" if items or linux or far or not evidence else f"The records of {', '.join(sorted(evidence))} name no machine inside the network that has no package. Read were logons, file shares, logons with other credentials, Remote Desktop, tickets, and sessions open at collection."
+    quiet = "" if items or linux or far or not evidence else f"The records of {', '.join(sorted(evidence))} name no host inside the network that has no package. Read were logons, file shares, logons with other credentials, Remote Desktop, tickets, and sessions open at collection."
     return {"count": len(items), "items": items, "servers": linux, "servers_far": far, "outside": away, "unusable": bad, "quiet": quiet, "notes": notes, "note": " ".join(notes), "limits": LIMITS, "hosts": sorted(evidence),
             "collected": [{"host": h, "collections": max(1, len(ev.collections)), "domain": str((ev.host_meta or {}).get("domain") or ""), "ips": [a for a in (ev.host_meta or {}).get("ips") or [] if isinstance(a, str)] if isinstance((ev.host_meta or {}).get("ips"), list) else [],
                            "target": str((ev.collection or {}).get("target") or "")} for h, ev in sorted(evidence.items())]}
 
 
 def write_files(folder, result: dict, indicators: list[dict]) -> list[str]:
-    """servers.txt (reached over SSH only, for the page "Linux, Macs and VMware"), targets.txt (one host per line, as -ComputerName takes it), targets.json (each with its reason), indicators.txt (as afa sweep --iocs takes it)."""
+    """servers.txt (reached over SSH only, for the page "Collect Linux, macOS and VMware"), targets.txt (one host per line, as -ComputerName takes it), targets.json (each with its reason), indicators.txt (as afa sweep --iocs takes it)."""
     import json
     from pathlib import Path
     from .intel import parse_intel

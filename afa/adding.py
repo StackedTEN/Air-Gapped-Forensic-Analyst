@@ -26,13 +26,13 @@ KINDS = [
     ("vcenter", "vCenter Server", "audit_events.log and an event export (CSV or JSON), or a folder with them."),
     ("velociraptor", "Velociraptor collection", "Its .zip or folder. It goes beside the host it names."),
     ("volatility", "Volatility 3 output", "JSON files of one host's memory image. Say which host it was."),
-    ("checks", "Light checks", "The folder checks that a sweep made."),
-    ("image", "Memory of a machine", "The files of a snapshot with memory, or a memory image. AFA records where they lie, their size and their hash, and reads nothing in them."),
+    ("checks", "IOC triage results", "The folder checks that a sweep made."),
+    ("image", "Memory of a host", "The files of a snapshot with memory, or a memory image. AFA records where they lie, their size and their hash, and reads nothing in them."),
     ("other", "Anything else", "DHCP, DNS or proxy logs, cloud exports, notes: AFA records them and does not read them."),
 ]
 ONLY_RECORDED = ("image", "other")
 MEMORY = (".vmem", ".vmsn", ".vmss", ".vmrs", ".raw", ".mem", ".lime", ".dmp", ".img", ".bin", ".elf", ".core")
-SECRET = "SENSITIVE: a machine's memory. It holds passwords and keys"
+SECRET = "SENSITIVE: a host's memory. It holds passwords and keys"
 POINTER = 16 << 20          # bytes: no machine has less memory, and a .vmem below it is the pointer that vSAN gives (Broadcom, article 388931)
 _NAMES = {k: n for k, n, _ in KINDS}
 
@@ -95,7 +95,7 @@ def _image(files: list[Path]) -> None:
     if none := [f.name for f in files if not f.stat().st_size]:
         raise ValueError(f"{none[0]} is empty")
     if small := [f.name for f in files if f.suffix.lower() == ".vmem" and f.stat().st_size < POINTER]:
-        raise ValueError(f"{small[0]} is too small for a machine's memory. On vSAN and vVol a single download gives only a pointer: mark the .vmem and the .vmsn file together in the datastore browser and download both as one .zip")
+        raise ValueError(f"{small[0]} is too small for a host's memory. On vSAN and vVol a single download gives only a pointer: mark the .vmem and the .vmsn file together in the datastore browser and download both as one .zip")
 
 
 def next_for(files: list[Path]) -> list[str]:
@@ -106,7 +106,7 @@ def next_for(files: list[Path]) -> list[str]:
         out.append("A .vmem file needs the .vmsn or .vmss file of the same snapshot beside it. It is not here: ask for it.")
     if ends & {".vmsn", ".vmss"} and ".vmem" not in ends:
         if all(f.stat().st_size < POINTER for f in files):
-            out.append("What came is too small for a machine's memory. On vSAN and vVol it can be a pointer only: ask for the .vmem and the .vmsn file, downloaded together.")
+            out.append("What came is too small for a host's memory. On vSAN and vVol it can be a pointer only: ask for the .vmem and the .vmsn file, downloaded together.")
         out.append("There is no .vmem file beside it. Some machines keep the memory inside the .vmsn file, and then that is enough. Otherwise ask for it.")
     if ".vmrs" in ends:
         out.append("A .VMRS file of Hyper-V has to be converted before most tools can read it.")

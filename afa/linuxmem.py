@@ -224,15 +224,15 @@ def read(state: str, detail: str, text: str, procs: list[dict], own: set[int], s
         if p["pid"] not in own and p["ppid"] not in own:
             p["who"] = whose(p)
             lead("hidden behind an ended thread", p, "", f"ended its first thread while others run on ({p['threads'] - 1}), so the kernel shows neither its program nor its memory in the usual place. Its memory was not looked at", [f"state Z with {p['threads']} thread(s) [/proc/{p['pid']}/stat]"], 1)
-    why = {"program loaded by hand": ("Programs that were packed to be smaller unpack themselves like this.", ["what the program is, and what started it", "the same program on another machine"]),
-           "code without a file": ("Programs that compile as they run have this, and AFA knows only the usual ones by name. So do packed programs.", ["whether this program compiles code as it runs", "the same program on another machine"]),
-           "code that can be written": ("Old programs are built like this.", ["how the program was built", "the same program on another machine"]),
-           "library from memory": ("Container runtimes, graphics drivers and some language runtimes do this too.", ["what put it there", "the same program on another machine"]),
+    why = {"program loaded by hand": ("Programs that were packed to be smaller unpack themselves like this.", ["what the program is, and what started it", "the same program on another host"]),
+           "code without a file": ("Programs that compile as they run have this, and AFA knows only the usual ones by name. So do packed programs.", ["whether this program compiles code as it runs", "the same program on another host"]),
+           "code that can be written": ("Old programs are built like this.", ["how the program was built", "the same program on another host"]),
+           "library from memory": ("Container runtimes, graphics drivers and some language runtimes do this too.", ["what put it there", "the same program on another host"]),
            "library from an odd place": ("Java and Python programs unpack their own libraries there.", ["the file itself, and who wrote it"]),
            "library removed": ("An update, or a container whose files lie elsewhere, leaves this too.", ["what the file was, and who removed it"]),
            "hidden behind an ended thread": ("A few programs are written like this.", ["what the program is: its threads are in /proc/<number>/task", "what started it"]),
            "breakpoint in code": ("Debuggers, bpftrace and monitoring agents set them. So does a program that reads passwords as they pass through libpam.", ["which tracing or monitoring tool runs here", "the list of loaded eBPF programs"]),
-           "changed code": ("Debuggers, profilers, live patches and security products change code too, and the loader itself changes old libraries that were built with text relocations.", ["which of them runs here", "the same program on another machine"])}
+           "changed code": ("Debuggers, profilers, live patches and security products change code too, and the loader itself changes old libraries that were built with text relocations.", ["which of them runs here", "the same program on another host"])}
     for (kind, exe, about_, uid), same in found.items():
         p, says, evidence, _, more = min(same, key=lambda x: (-x[3], x[0]["who"]["started"] or "9", x[0]["pid"]))
         w = p["who"]

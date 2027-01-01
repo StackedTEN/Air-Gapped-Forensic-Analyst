@@ -314,10 +314,10 @@ def load_case(spec, verify: bool = True, journals: list[dict] | None = None, mem
             notes.append(f"{p} is the same collection as {next(x['package'] for x in same if x['manifest'] == manifest)}, so it was read once.")
             continue
         if other := next(((x, why) for x in same if (why := joined.another_machine(x["manifest"], manifest))), None):
-            rejected.append({"package": str(p), "reason": f"its host is called {ev.host} like the one of {other[0]['package']}, and it is another machine: {other[1]}. Open it as a case of its own"})
+            rejected.append({"package": str(p), "reason": f"its host is called {ev.host} like the one of {other[0]['package']}, and it is another host: {other[1]}. Open it as a case of its own"})
             continue
         if same and any(joined.only_the_name(x["manifest"], manifest) for x in same):
-            notes.append(f"{p}: only the name {ev.host} says that this is another collection of the same machine, because the packages do not both name one domain. If these are two machines, open them apart.")
+            notes.append(f"{p}: only the name {ev.host} says that this is another collection of the same host, because the packages do not both name one domain. If these are two hosts, open them apart.")
         same.append({"ev": ev, "manifest": manifest, "custody": custody, "clock": clock_info(manifest), "package": p})
     for same in found.values():
         same.sort(key=lambda x: (_t(x["manifest"].get("collected_at")), str(x["package"])))
@@ -798,7 +798,7 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
     unsure_hosts = [h["host"] for h in hosts if h["verdict"] == "possible"]
     if unsure_hosts:
         notes.append(f"On {', '.join(unsure_hosts)} the only sign is a program that ran from a temporary folder and was connected to another "
-                     "machine, as installers and updaters are. It is counted as compromised until someone finds out what it is.")
+                     "host, as installers and updaters are. It is counted as compromised until someone finds out what it is.")
     if path and not entry_model.get("compromised", False):
         notes.append(f"No malicious execution was found on {entry} itself. It is named as the "
                      f"entry because the earliest pivot came from it. Collect deeper from {entry} "
@@ -847,7 +847,7 @@ def _campaign_rootcause(hosts: list[dict], pivots: list[dict], failed: list[dict
                      f"their source showed attacker activity; they are listed for review, not as leads.")
     if ignored:
         notes.append(f"{len(ignored)} logon(s) between case hosts by built-in or computer accounts "
-                     f"were set aside; those accounts authenticate between machines routinely and "
+                     f"were set aside; those accounts authenticate between hosts routinely and "
                      f"do not show credential reuse.")
 
     return {"entry_host": entry, "entry_ts": entry_ts, "root_cause": root_cause,
@@ -1108,7 +1108,7 @@ def render_case_terminal(campaign: dict) -> str:
         lines += [f"  ! {n}" for n in campaign["esxi"]["limits"]] + [""]
     if campaign.get("linux"):
         from .linux import lines as told
-        lines.append(("Linux and Mac hosts" if any(h.get("system") == "macOS" for h in campaign["linux"]["hosts"]) else "Linux hosts") + ", from their collections:")
+        lines.append(("Linux and macOS hosts" if any(h.get("system") == "macOS" for h in campaign["linux"]["hosts"]) else "Linux hosts") + ", from their collections:")
         for h in campaign["linux"]["hosts"]:
             head, *rest = told(h)
             lines += [f"  {head}"] + [f"    {x}" for x in rest]
@@ -1122,7 +1122,7 @@ def render_case_terminal(campaign: dict) -> str:
         lines += [f"  ! {n}" for n in campaign["vcenter"]["limits"]] + [""]
     ranking = campaign.get("host_ranking") or {}
     if ranking.get("items"):
-        lines.append("Work order (by the most serious thing each host's records show; not a score):")
+        lines.append("Hosts by triage priority (by the most serious thing each host's records show; not a score):")
         for r in ranking["items"]:
             top = r["reasons"][0]
             lines.append(f"  {r['rank']}. {r['host']}: {r['why']}" + (f" ({top['ts']})" if top["ts"] else ""))
@@ -1132,7 +1132,7 @@ def render_case_terminal(campaign: dict) -> str:
         lines.append("")
     clock = campaign.get("clock") or {}
     if clock.get("hosts"):
-        lines.append("Host clocks:")
+        lines.append("Clock skew:")
         lines += [f"  {r['text']}" for r in clock["hosts"]]
         lines.append("")
     if many := [h for h in campaign["hosts"] if h.get("collections")]:

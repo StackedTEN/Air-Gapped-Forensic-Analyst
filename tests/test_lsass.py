@@ -270,7 +270,7 @@ class TestAcrossTheTool:
     def test_question_report_console_and_case(self):
         e, _ = load_package(f"{CASE}/web-01")
         a = OfflinePlanner().investigate("Was LSASS dumped on this host?", e)
-        assert [c.name for c in a.tool_calls] == ["lsass_dump"] and a.text.startswith("Memory was read.") and "What this cannot show" in a.text
+        assert [c.name for c in a.tool_calls] == ["lsass_dump"] and a.text.startswith("Memory was read.") and "Limitations" in a.text
         page = render_html([a], e)
         assert "Was LSASS dumped?" in page and "Reset them" in page and "What was missing here" in page
         case = open_case(CASE)

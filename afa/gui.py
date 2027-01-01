@@ -524,7 +524,7 @@ def create_app(source: dict | None = None):
     # ---- one place for everything that runs ----
     @app.get("/api/runs")
     def everything(request: Request):
-        gate.here(request, "What runs")
+        gate.here(request, "Running jobs")
         _view(request)
         live = [{**s, "case_id": runs._live[s["id"]]["job"]["case_id"]} for s in map(runs.state, reversed(list(runs._live)))]
         return {"work": work.all(), "collections": live, "earlier": [e for e in runs.earlier() if e["id"] not in runs._live], "folder": str(runs.out), "allowed": gate.allowed}

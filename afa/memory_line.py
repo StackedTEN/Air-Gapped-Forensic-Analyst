@@ -31,14 +31,14 @@ def memory_lines(host: str, manifest: dict | None, off_limits: str = "", live: d
             at = str(data.get("read_at") or "")
             out["before"].append(f"{what} on this host" + (f" at {at}" if timeutil.parse(at) else "") + ".")
     if off_limits:
-        out["why_not"] = {"yes": "The customer said that this machine must never be touched, so nothing is collected from it here.",
-                          "unsure": "It cannot be told here whether this is a machine the customer excluded, so nothing is collected from it here. Settle that first.",
+        out["why_not"] = {"yes": "The customer said that this host must never be touched, so nothing is collected from it here.",
+                          "unsure": "It cannot be told here whether this is a host the customer excluded, so nothing is collected from it here. Settle that first.",
                           }.get(off_limits, "Nobody has asked the customer yet what must never be touched, so nothing is collected here. Ask, and write the answer into the engagement's scope. 'none' is an answer too.")
         return out
     domain = str(meta.get("domain") or "")
     name = f"{host}.{domain}" if meta.get("domain_joined") is True and "." in domain and "." not in str(host) else str(host)
     if not _NAME.fullmatch(name):
-        out["why_not"] = "The name in this package has characters that do not belong in a machine's name, so nothing is collected from it here."
+        out["why_not"] = "The name in this package has characters that do not belong in a host's name, so nothing is collected from it here."
         return out
     case = str(m.get("case_id") or "")
     how = []

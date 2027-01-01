@@ -107,7 +107,7 @@ class TestCalibration:
         a = advise(case, reg)
         assert [f["level"] for f in reg["items"]] == ["lead"] and not a["steps"]
         text = to_text(casereport.readout_blocks(case, reg, a))
-        assert "do not establish a break-in" in text and "How it began" not in text and "no reason to switch anything off" in text
+        assert "do not establish a break-in" in text and "How it began" not in text and "no reason to contain anything" in text
 
     def test_only_accounts_made_after_it_began_belong_to_it(self, tmp_path):
         shutil.copytree(CASE, tmp_path / "c")
@@ -175,9 +175,9 @@ class TestCalibration:
         assert off == {"DB-02": "yes", "DC-01": "yes"}
         a = advise(sample, casebook.register_of(sample), off)
         for s in a["steps"]:
-            if "off the network" in s["do"] or s["do"].startswith("Rebuild"):
+            if "Isolate these hosts" in s["do"] or s["do"].startswith("Reimage"):
                 assert s["do"].endswith(": WEB-01") and "DB-02, DC-01 shows the same" in s["care"]
-            if s["do"].startswith("Remove what starts"):
+            if s["do"].startswith("Remove the attacker's persistence"):
                 assert s["hosts"] == ["WEB-01"]
             assert "promote a new domain controller" not in s["care"]
         assert "must never be touched" in a["notes"][0]
@@ -251,7 +251,7 @@ class TestReviews:
         assert "No record shows that they were taken" in next(s for s in a["steps"] if "krbtgt" in s["do"])["why"]
         assert not any("Command to send" in s for s in casereport.summary(sample, reg))
         text = to_text(casereport.report_blocks(sample, reg, a, blocklist.build(sample, reg), folder)[0])
-        assert "Set aside after a review" in text and "our own test" in text
+        assert "False positives, set aside after a review" in text and "our own test" in text
         assert "203.0.113.77" in [x["value"] for x in blocklist.build(sample, reg)["hold"]]
 
     def test_a_review_of_an_older_version_says_so_and_does_not_set_aside(self, sample, folder):
@@ -303,13 +303,13 @@ class TestAdvice:
         a = advise(sample, casebook.register_of(sample))["steps"]
         order = [TOGETHER, AFTER, BEFORE]
         assert [order.index(s["when"]) for s in a] == sorted(order.index(s["when"]) for s in a) and [s["n"] for s in a] == list(range(1, len(a) + 1))
-        off = next(s for s in a if "off the network" in s["do"])
-        assert "leave them switched on" in off["do"] and "DC-01 is a domain controller" in off["care"] and "esx-01" not in off["do"]
+        off = next(s for s in a if "Isolate these hosts" in s["do"])
+        assert "leave them powered on" in off["do"] and "DC-01 is a domain controller" in off["care"] and "esx-01" not in off["do"]
         krb = next(s for s in a if "krbtgt" in s["do"])
         assert "10 hours" in krb["care"] and krb["source"].startswith("https://learn.microsoft.com/")
-        locked = next(s for s in a if s["do"].startswith("Lock these accounts"))["do"]
+        locked = next(s for s in a if s["do"].startswith("Disable these accounts"))["do"]
         assert all(x in locked for x in ("svc_backup", "svc_backup2", "jdoe"))
-        assert "svc_sql" in next(s for s in a if "service accounts new" in s["do"])["do"]
+        assert "svc_sql" in next(s for s in a if "of these service accounts" in s["do"])["do"]
 
     def test_a_lead_alone_gives_a_question_and_no_step(self, tmp_path):
         case = one_host(tmp_path, events=[ev(4728, user="", detail="added", group_name="Domain Admins", group_sid="S-1-5-21-1-2-3-512", member="CORP\\new", subject_user="boss")])

@@ -36,19 +36,19 @@ DECISIONS = {"confirmed": "confirmed", "dismissed": "set aside", "open": "needs 
 KEPT = 2000             # evidence lines kept for each finding. `records` counts all of them, and a page that shows fewer says so
 # techniques that a program's place alone is enough for: on a machine where nothing else speaks, they are leads
 _PLACE = {"T1204.002", "T1036.005", "T1071.001"}
-NOT_HERE = "Rare items and what the hunt found are leads with pages of their own (afa stack, afa hunt) and are not in this register."
+NOT_HERE = "Frequency analysis (stacking) and threat hunt results are leads with pages of their own (afa stack, afa hunt) and are not in this register."
 
 # what a technique means for somebody who does not know the names. Only what its rule shows, never what usually follows
 PLAIN = {
     "T1003": "a command that takes passwords out of Windows was run", "T1003.001": "a program that is not one of the usual ones opened the part of Windows that holds passwords (LSASS)",
     "T1003.003": "the domain's password database was copied, or a command to copy it was run", "T1003.006": "a user account asked for the passwords of the whole domain",
-    "T1006": "a program read the disk directly, past the file system", "T1014": "an unsigned driver was loaded", "T1021.001": "the attacker moved to another machine with Remote Desktop",
-    "T1021.002": "a program was started from another machine over Windows file sharing", "T1021.003": "a program was started from another machine through Windows components (DCOM)", "T1021.006": "commands were run from another machine with PowerShell remoting",
+    "T1006": "a program read the disk directly, past the file system", "T1014": "an unsigned driver was loaded", "T1021.001": "the attacker moved to another host with Remote Desktop",
+    "T1021.002": "a program was started from another host over Windows file sharing", "T1021.003": "a program was started from another host through Windows components (DCOM)", "T1021.006": "commands were run from another host with PowerShell remoting",
     "T1027": "commands were hidden or encoded", "T1036.005": "a program carried the name of a part of Windows but lay in another folder", "T1047": "Windows' own management interface was used to run commands",
     "T1048": "a command was run that sends data out with a transfer tool", "T1052.001": "a USB storage device was used", "T1053.005": "a scheduled task was set up that starts a program", "T1055": "a program placed code in another program",
     "T1055.012": "a running program was replaced by another one", "T1059.001": "PowerShell was used in a way that stands out", "T1059.003": "the command prompt was used in a way that stands out",
     "T1070": "traces were removed", "T1070.001": "a Windows event log was cleared", "T1070.004": "a program file was deleted", "T1070.006": "a file's dates were changed", "T1071.001": "programs were connected to an outside address that counts as the attacker's",
-    "T1071.004": "a program asked for the name of a site that counts as the attacker's", "T1078.002": "a domain account was used to move between machines", "T1078.003": "a local account was used to move between machines",
+    "T1071.004": "a program asked for the name of a site that counts as the attacker's", "T1078.002": "a domain account was used to move between hosts", "T1078.003": "a local account was used to move between hosts",
     "T1098.007": "an account was made an administrator", "T1105": "a program was fetched from outside", "T1127.001": "a developer tool that is part of Windows was used to run code", "T1136.001": "a new user account was created",
     "T1140": "a hidden command was decoded", "T1204.002": "a program from a place where users can write was run", "T1218": "a program that is part of Windows was used to run other code", "T1486": "files were encrypted", "T1489": "servers were stopped", "T1490": "copies that data could be restored from were removed, or a command for it was run",
     "T1505.003": "a web server started a command, as a hidden web page of an attacker does", "T1543.003": "a service was set up that starts a program", "T1546.003": "a hidden Windows subscription was set up that starts a program", "T1547.001": "a program was set to start with Windows",
@@ -246,7 +246,7 @@ def sign_off(folder, case, by: str, note: str = "", seen: str | None = None) -> 
         raise ValueError(f"{reg['to_review']} finding(s) or lead(s) are not reviewed yet: afa engage findings shows them")
     if not by.strip():
         raise ValueError("a sign-off needs the name of the person who gives it (--by)")
-    return append(Path(folder) / "reviews.jsonl", [{"finding": WHOLE, "decision": "confirmed", "by": by.strip(), "reason": " ".join(note.split()), "digest": _whole(case, reg["items"], read(Path(folder) / "reviews.jsonl") if (Path(folder) / "reviews.jsonl").exists() else [], folder), "statement": f"{reg['count']} finding(s) and leads on {len(case.evidence)} machine(s)"}])[0]
+    return append(Path(folder) / "reviews.jsonl", [{"finding": WHOLE, "decision": "confirmed", "by": by.strip(), "reason": " ".join(note.split()), "digest": _whole(case, reg["items"], read(Path(folder) / "reviews.jsonl") if (Path(folder) / "reviews.jsonl").exists() else [], folder), "statement": f"{reg['count']} finding(s) and leads on {len(case.evidence)} host(s)"}])[0]
 
 
 def register_of(case, folder=None) -> dict:

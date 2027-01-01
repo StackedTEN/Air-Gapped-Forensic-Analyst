@@ -94,7 +94,7 @@ def asked(b: dict) -> dict:
         return {}
     places = [(r["host"].lower(), r["port"]) for r in rows if r["system"] != "vcenter"]
     if twice := {x for x in places if places.count(x) > 1}:
-        raise Refused(f"{sorted(twice)[0][0]} is in both lists. A machine is either Linux, a Mac or ESXi.")
+        raise Refused(f"{sorted(twice)[0][0]} is in both lists. A host is either Linux, a Mac or ESXi.")
     if both := next((r["host"] for r in theirs if r["host"].lower() in known), ""):
         raise Refused(f"{both} is in two lists. A server is either Linux, ESXi or vCenter.")
     if len(rows) > MOST:

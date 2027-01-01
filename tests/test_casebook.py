@@ -229,7 +229,7 @@ class TestReviews:
         lead = of(casebook.register_of(sample), "attempt")[0]
         casebook.review(folder, casebook.find_all(sample), lead["id"].lower(), "confirmed", "T. Example", "the customer said nobody did this")
         now = next(f for f in casebook.register_of(sample, folder)["items"] if f["id"] == lead["id"])
-        assert now["level"] == "lead" and now["confidence"] == "low" and not now["techniques"] and now["digest"] == lead["digest"] and now["status"] == "confirmed by T. Example"
+        assert now["level"] == "lead" and now["confidence"] == "low" and not now["techniques"] and now["digest"] == lead["digest"] and now["status"] == "true positive by T. Example"
 
     def test_a_name_and_a_reason_are_needed(self, sample, folder):
         items = casebook.find_all(sample)
@@ -468,7 +468,7 @@ class TestCliAndConsole:
         assert r.exit_code == 0 and "44 finding(s)" in r.output
         fid = next(f["id"] for f in json.loads((folder / "f.json").read_text())["items"] if f["kind"] == "encryption")
         assert run("review", folder, fid, "confirmed", "--by", "T. Example").exit_code == 0
-        assert "confirmed by T. Example" in run("findings", folder, "--show", fid).output
+        assert "true positive by T. Example" in run("findings", folder, "--show", fid).output
         assert run("findings", folder, "--show", "F-NONE").exit_code == 1
         assert "krbtgt" in run("advice", folder).output
         assert run("blocklist", folder).exit_code == 0 and (folder / "block-list" / "block-hashes.txt").read_text().strip()

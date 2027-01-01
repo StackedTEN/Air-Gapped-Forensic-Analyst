@@ -116,7 +116,7 @@ class TestAcrossTheTool:
         ev, _ = load_package(f"{CASE}/web-01")
         a = OfflinePlanner().investigate("Are there hidden processes or loaded drivers that stand out?", ev)
         assert [c.name for c in a.tool_calls] == ["volatile_state"] and "Limitations" in a.text and "rootkit" not in a.text
-        assert "What a reboot erases" in render_html([a], ev) and "What a reboot erases" not in render_html([a], load_package(f"{CASE}/dc-01")[0])
+        assert "Volatile data (lost at reboot)" in render_html([a], ev) and "Volatile data (lost at reboot)" not in render_html([a], load_package(f"{CASE}/dc-01")[0])
         case = open_case(CASE)
         r = case_volatile(case)
         assert r["read_on"] == ["WEB-01"] and "DC-01" in r["not_read_on"]

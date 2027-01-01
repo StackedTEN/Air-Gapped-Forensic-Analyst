@@ -374,7 +374,7 @@ class TestReportAndConsole:
         assert d["artifacts"]["srum"][0]["program"] == "rclone.exe" and len(d["artifacts"]["amcache"]) == 2
         assert d["execution"]["ran"] >= 1 and d["sources"]["unread"]
         html = c.get("/").text
-        assert "SRUM traffic" in html and "What happened to each source" in html and "http://" not in html.split("<script>")[0]
+        assert "SRUM traffic" in html and "Artifact collection status" in html and "http://" not in html.split("<script>")[0]
 
 
 class TestDamageIsNeverReadAsAnAnswer:

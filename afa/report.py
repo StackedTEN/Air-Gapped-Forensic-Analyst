@@ -96,9 +96,9 @@ def render_memory_section(ev: Evidence) -> str:
     code, lsa = process_memory(ev), lsa_packages(ev)
     esc = html.escape
     parts = []
-    for title, given, r in (("What a reboot erases: compared lists, loaded drivers and running programs", bool(ev.volatile), volatile_state(ev)), ("At collection, from Windows itself", bool(ev.live_memory), live_memory(ev)),
-                            ("Code in process memory, compared with the files on disk", code["present"] or code["note"] != NOT_ASKED, code),       # asked for and refused is said too
-                            ("What Windows is told to load into LSASS", lsa["present"], lsa),
+    for title, given, r in (("Volatile data (lost at reboot): compared lists, loaded drivers and running programs", bool(ev.volatile), volatile_state(ev)), ("Live response: collected from the running host", bool(ev.live_memory), live_memory(ev)),
+                            ("In-memory code compared with the image on disk", code["present"] or code["note"] != NOT_ASKED, code),       # asked for and refused is said too
+                            ("LSA packages configured to load into LSASS", lsa["present"], lsa),
                             ("In the memory image, from Volatility 3", bool((ev.memory or {}).get("files")), memory_analysis(ev))):
         if not given:
             continue
@@ -171,7 +171,7 @@ def _windows_hunt(r: dict | None, whose: str) -> str:
     tests = "".join(f'<div class="tc"><span class="tn">{esc(t["family"])}</span><span class="ta"><b>{esc(t["name"])}</b>: {esc(t["what"])}</span><span class="tr">{esc(t["on"])} · {esc(came[t["state"]](t))}</span></div>' for t in r.get("tests") or [])
     more += f'<p class="sub">The tests behind this, each computed from these records alone and without training:</p><div class="prov">{tests}</div>' if tests else ""
     return (f'<section class="attack-wrap"><div class="attack-head"><h2>Hunting without an indicator</h2><span class="attack-meta">{r["count"]} lead(s) {esc(whose)}; none changes a conclusion</span></div>'
-            f'<div class="prov">{rows}</div>{more}<p class="sub">{esc(r["quiet"])} {esc(r["note"])}</p><p class="sub">What each host could show: {esc(" ".join(x["text"] for x in r["reach"]))}</p><p class="sub">Limitations: {esc(" ".join(r["limits"]))}</p></section>')
+            f'<div class="prov">{rows}</div>{more}<p class="sub">{esc(r["quiet"])} {esc(r["note"])}</p><p class="sub">Telemetry available on each host: {esc(" ".join(x["text"] for x in r["reach"]))}</p><p class="sub">Limitations: {esc(" ".join(r["limits"]))}</p></section>')
 
 
 def render_targets_section(r: dict | None) -> str:
@@ -385,7 +385,7 @@ def render_html(answers: list[Answer], ev: Evidence, attack_map: dict | None = N
             f'<span class="rc-conf rc-{recon["root_cause_confidence"]}">{recon["root_cause_confidence"]} confidence</span>'
             f'<p class="rc-text">{html.escape(recon["root_cause"])}</p></div>'
             f'<h3 class="rc-h">Attack chain · in order of first activity</h3><div class="chain">{steps}</div>'
-            f'<div class="rc-cols"><div class="rc-col"><h4>Indicators to pivot on</h4>'
+            f'<div class="rc-cols"><div class="rc-col"><h4>Indicators of compromise (IOCs)</h4>'
             f'<div class="iocs">{ioc_rows}</div></div>'
             f'<div class="rc-col"><h4>What\'s missing &amp; next steps</h4>'
             f'<ul class="rc-list">{gaps}{pivots}</ul></div></div></section>'

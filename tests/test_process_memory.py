@@ -370,7 +370,7 @@ class TestAcrossTheTool:
         a = OfflinePlanner().investigate("Was code changed in memory?", ev)
         assert [c.name for c in a.tool_calls] == ["process_memory"] and "AmsiScanBuffer" in a.text and "Limitations" in a.text
         page = render_html([a], ev)
-        assert "Code in process memory, compared with the files on disk" in page and "compared with the files on disk" not in render_html([a], load_package(f"{CASE}/dc-01")[0])
+        assert "In-memory code compared with the image on disk" in page and "compared with the image on disk" not in render_html([a], load_package(f"{CASE}/dc-01")[0])
         case = open_case(CASE)
         r = case_process_memory(case)
         assert r["read_on"] == ["WEB-01"] and r["not_read_on"] == ["DB-02", "DC-01"] and all(i["package"] for i in r["items"])

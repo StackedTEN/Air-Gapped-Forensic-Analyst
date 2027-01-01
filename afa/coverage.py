@@ -187,8 +187,8 @@ def describe_event(row: dict) -> str:
     if not row["capped"]:
         back = row.get("complete_back_to") or row.get("window_start")
         when = f" back to {back}" if back else ""
-        return (f"Event {eid} ({log}): the whole window was read{when} — "
-                f"{row['kept']} event(s), none dropped.")
+        return (f"Event {eid} ({log}): complete for the lookback period{when} — "
+                f"{row['kept']} event(s), none truncated.")
     back = row["complete_back_to"] or "the start of the kept events"
     extra = (f" Before that, the first of each combination was kept and "
              f"{row['repeats_not_kept']} repeat(s) were counted, not kept"
@@ -196,7 +196,7 @@ def describe_event(row: dict) -> str:
              f" Before that, {row['first_of_combination']} earlier event(s) were kept as the "
              f"first of their combination")
     return (f"Event {eid} ({log}): complete back to {back} "
-            f"({row['kept']} kept of {row['read']} read).{extra}.")
+            f"({row['kept']} kept of {row['read']} found).{extra}.")
 
 
 def reaches_back_to(ev, event_id: int) -> str:
@@ -236,8 +236,8 @@ def notes(ev) -> list[str]:
             out.append(describe_event(r))
     if out:
         days = w.get("days")
-        head = (f"The collection window was {days} day(s); some event IDs have more events "
-                f"in it than the per-ID cap ({w.get('max_events')}), so they are complete only "
-                f"back to the times below, not for the whole window:")
+        head = (f"The lookback period was {days} day(s). Some event IDs had more events in it than "
+                f"the limit for each event ID ({w.get('max_events')}), so they are truncated: complete only "
+                f"back to the times below, not for the whole lookback period:")
         return [head] + out
     return []

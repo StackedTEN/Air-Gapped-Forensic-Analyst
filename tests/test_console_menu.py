@@ -11,6 +11,9 @@ from afa.correlate import open_case
 from test_console_navigation import _menu, _open, _serve, browser, case_url, host_url  # noqa: F401
 
 CASE, FLEET = "examples/sample-case", "examples/sample-fleet"
+# labels that only the tool's authors understood; a page says them in the words of incident response now
+SHORTHAND = ("whole window", "Whole window", "Kept/read", "lean in what was read", "Cannot be told", "Too little to go on", "Read this first", "Nothing stands out", "apped IDs",
+             "What happened to each source", "How it was read", "What a reboot erases", "Ran or only present")
 GROUPS = "[...document.querySelectorAll('#nav details[data-g]')].map(d => [d.dataset.g, d.open])"
 
 
@@ -156,6 +159,8 @@ class TestNamesAndKeys:
                 title = page.inner_text("#main .view h1").strip()
                 if title != label:
                     other.append((view, label, title))
+                said = page.inner_text("#main")
+                other.extend((view, "the tool's own shorthand", word) for word in SHORTHAND if word in said)
 
         first = page.evaluate(listed)
         walk(first)
@@ -188,6 +193,23 @@ class TestNamesAndKeys:
         page.wait_for_selector("#findings .find")
         said = page.inner_text("#findings")
         assert "Response actions" in said and "Containment" in said and "Eradication" in said and "What to do" not in said
+
+
+class TestLabelsInsideAPage:
+    def test_collection_coverage_says_complete_or_truncated(self, browser, case_url):  # noqa: F811
+        """The page that showed "Whole window": what was collected, in words that need no explaining."""
+        page = _open(browser, case_url + "#host/DB-02/coverage", 1366, 900)
+        page.wait_for_selector("#main table")
+        said = page.inner_text("#main")
+        assert "Lookback period" in said and "Event log coverage by event ID" in said and "Artifact collection status" in said and "Events kept / found" in said
+        assert "Complete" in page.evaluate("[...document.querySelectorAll('#main .tag')].map(t => t.innerText)") and "in the lookback period" in said
+        page.evaluate("openHost('DC-01', 'coverage')")                          # a busy domain controller: its logons were cut off
+        page.wait_for_function("() => document.querySelector('#main').innerText.includes('Truncated event IDs')")
+        assert "Truncated" in page.evaluate("[...document.querySelectorAll('#main .tag')].map(t => t.innerText)") and "complete back to" in page.inner_text("#main")
+        assert "Access denied" in page.evaluate("[...document.querySelectorAll('#main .tag')].map(t => t.innerText)")
+
+    def test_a_review_is_named_as_the_trade_names_it(self):
+        assert casebook.DECISIONS == {"confirmed": "true positive", "dismissed": "false positive", "open": "needs investigation"}
 
 
 class TestTheEngineSaysTheSame:

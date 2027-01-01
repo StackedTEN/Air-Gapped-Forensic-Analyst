@@ -186,7 +186,7 @@ class TestInABrowser:
             page = _open(browser, url, width, phone=width < 500)
             page.click(".hgrid button[data-server='web-9']")
             _at(page, "server/web-9/v_over")
-            assert page.inner_text("#where") == "web-9 \u203a What stands out" and page.locator("#main .find").count()
+            assert page.inner_text("#where") == "web-9 \u203a Server overview" and page.locator("#main .find").count()
             wide = lambda: page.evaluate("document.documentElement.scrollWidth") > width          # noqa: E731
             shots = os.environ.get("AFA_PICTURES")
             for v in page.evaluate("Object.keys(RENDER).filter(x => x.startsWith('v_') && x !== 'v_came')"):             # that one is a Mac's

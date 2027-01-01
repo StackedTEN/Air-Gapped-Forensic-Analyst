@@ -74,7 +74,7 @@ def main(other: str, pictures: str) -> int:
             page.fill("#au-exclude", "hmi-*")
             page.fill("#au-by", "CI")
             page.fill("#au-case", "CI-INV")
-            page.click("summary:has-text('More choices')")
+            page.click("summary:has-text('Advanced options')")
             page.select_option("#au-memory", "none")
             page.uncheck("#au-account")
             page.fill("[data-n=days]", "1")

@@ -409,7 +409,7 @@ def runbook_title(name: str) -> str:
 
 # ---- evidence requests ---------------------------------------------------------------
 
-STATES = {"open": "not asked yet", "asked": "asked", "part": "came in part", "received": "received", "unavailable": "does not exist or cannot be had", "withdrawn": "no longer needed"}
+STATES = {"open": "not requested yet", "asked": "requested", "part": "partially received", "received": "received", "unavailable": "not available", "withdrawn": "withdrawn"}
 
 
 def append(path, rows: list[dict]) -> list[dict]:

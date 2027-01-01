@@ -69,7 +69,7 @@ class TestWhatWasAsked:
         s = {"exclude": ["hmi-*"], "domain": "", "case_id": "IR-1"}
         want = asked({**OK, "exclude": "", "nothing_excluded": True, "case_id": "OTHER"}, s)
         assert want["exclude"] == ["hmi-*"] and want["case_id"] == "IR-1"
-        with pytest.raises(Refused, match="page Questions"):
+        with pytest.raises(Refused, match="page Scoping questionnaire"):
             asked(OK, {**s, "exclude": eng.UNKNOWN})
 
 
@@ -175,7 +175,7 @@ class TestAWholeInvestigation:
         home = tmp_path / "IR-9"
         eng.start(home, "IR-9")
         self.finish(c, c.post("/api/open", json={"path": str(home)}))
-        assert "page Questions" in c.post("/api/investigate", json=OK).json()["detail"]
+        assert "page Scoping questionnaire" in c.post("/api/investigate", json=OK).json()["detail"]
         eng.answer(home, {"exclude": "dc-01"})
         s = wait(inv, c.post("/api/investigate", json={**OK, "ask_account": False}).json()["id"])
         assert "dc-01" not in (tmp_path / "log").read_text() and s["case_id"] == "IR-9" and s["packages"] == 2           # the engagement's answer counts, not the page's
@@ -275,7 +275,7 @@ class TestOnlyTheChosenOnes:
             page.fill("#au-scope", "db-02\noff-9")
             page.fill("#au-by", "A. Analyst")
             assert page.evaluate("document.documentElement.scrollWidth") <= 391
-            page.click("summary:has-text('More choices')")
+            page.click("summary:has-text('Advanced options')")
             page.uncheck("#au-account")
             page.click("#au-go")
             page.wait_for_selector("#au-run")
@@ -398,7 +398,7 @@ class TestThePages:
             page.fill("#au-exclude", "hmi-*")
             page.fill("#au-by", "A. Analyst")
             page.fill("#au-case", "IR-11")
-            page.click("summary:has-text('More choices')")
+            page.click("summary:has-text('Advanced options')")
             page.uncheck("#au-account")
             page.click("#au-go")
             page.wait_for_selector("#au-run")
@@ -434,7 +434,7 @@ class TestThePages:
             page.check("#au-none")
             page.uncheck("#au-follow")
             page.fill("#au-by", "A. Analyst")
-            page.click("summary:has-text('More choices')")
+            page.click("summary:has-text('Advanced options')")
             page.uncheck("#au-account")
             page.click("#au-go")
             page.click("[data-stopauto]")

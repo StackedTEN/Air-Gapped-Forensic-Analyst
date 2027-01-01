@@ -121,7 +121,7 @@ class TestReviews:
         assert whole.post("/api/review", json={"finding": f["id"], "digest": f["digest"], "decision": "confirmed"}).status_code == 200
         row, = read(whole.folder / "reviews.jsonl")
         assert row["by"] == "A. Analyst" and row["digest"] == f["digest"]
-        assert whole.get("/api/findings").json()["register"]["items"][0]["status"] == "confirmed by A. Analyst"
+        assert whole.get("/api/findings").json()["register"]["items"][0]["status"] == "true positive by A. Analyst"
 
     def test_nothing_is_signed_unread(self, whole):
         assert "say that you did" in whole.post("/api/sign-off", json={}).json()["detail"]
@@ -402,7 +402,7 @@ class TestHuntFromThePage:
             _menu(page, "c_hunt")
             page.wait_for_selector("#hunt .callout")
             said = page.inner_text("#hunt")
-            assert "There is not enough here to compare" in said and "not a clean result" in said and "Five or more hosts" in said
+            assert "Insufficient data to compare" in said and "not a clean result" in said and "Five or more hosts" in said
             for name in ("Leave memory out", "Days back", "Events kept in full for each event number"):
                 assert f'"{name}"' in said and PAGE.count(name) >= 2                       # the control has the name that the steps use
             page.click("text=See which hosts to collect next")
@@ -456,7 +456,7 @@ class TestAWholeCaseWithTheMouse:
             page.click("[data-r=R-01] [data-do=asked]")
             page.fill("[data-r=R-01] [data-k=to]", "J. Doe")
             page.click("[data-r=R-01] [data-save]")
-            page.wait_for_function("() => /Asked: J. Doe/.test(document.querySelector('[data-r=R-01]').textContent)")
+            page.wait_for_function("() => /Requested from: J. Doe/.test(document.querySelector('[data-r=R-01]').textContent)")
 
             for kind, path in (("packages", CASE), ("esxi", ESXI)):
                 menu("s_add")

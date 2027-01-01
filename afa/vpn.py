@@ -595,7 +595,7 @@ def _periods(sessions: list[dict]) -> dict[str, list[tuple[list, list]]]:
             if s["unsure"]:
                 how = f"one of this user's open sessions ended at {s['unsure']} and the log does not say which"
             if again and again.timestamp() < until:
-                until, how = again.timestamp(), "the same machine then connected again"
+                until, how = again.timestamp(), "the same host then connected again"
             if i + 1 < len(rows) and rows[i + 1][0] < until:
                 until, how = rows[i + 1][0], "the address then went to another login"
             spans.append((start, until, how, s))

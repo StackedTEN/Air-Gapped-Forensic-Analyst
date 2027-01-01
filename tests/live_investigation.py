@@ -1,4 +1,4 @@
-"""Runs the pages Investigate and Hunt the enterprise on a real Windows host, with the real collector over WinRM (Windows workflow only).
+"""Runs the pages Automated investigation and Enterprise threat hunt on a real Windows host, with the real collector over WinRM (Windows workflow only).
 
     python tests/live_investigation.py <another name of this computer> [<folder for pictures>]
 
@@ -88,8 +88,8 @@ def main(other: str, pictures: str) -> int:
                 check("the page opened the case by itself", False, page.inner_text("#main")[:2500])
             page.screenshot(path=shots / "5-complete.png", full_page=True)
             said = page.inner_text("#main")
-            check("the page opened the case by itself and answers the questions", "Is it known where and how it began?" in said and "written: see Reports and files" in said, said[:1500])
-            page.click("#nav [data-v=s_inv]")
+            check("the page opened the case by itself and answers the questions", "Is it known where and how it began?" in said and "written: see Reports and exports" in said, said[:1500])
+            page.evaluate("show('s_inv')")
             page.wait_for_selector("#au-run")
             page.wait_for_timeout(500)
             page.screenshot(path=shots / "6-rounds.png", full_page=True)

@@ -318,10 +318,10 @@ class Runs:
         meta = meta if isinstance(meta, dict) else {}
         said, domain = str(meta.get("computer") or ""), str(meta.get("domain") or "").lower()
         if _short(said) != _short(asked.get("host")):
-            return f"The machine that answered calls itself {said or 'nothing'}, not {asked.get('host')}. Its package is in {folder} and is not shown as this host."
+            return f"The host that answered calls itself {said or 'nothing'}, not {asked.get('host')}. Its package is in {folder} and is not shown as this host."
         wanted = str(asked.get("computer") or "").partition(".")[2].lower()
         if wanted and domain and "." in domain and _short(asked.get("computer")) == _short(asked.get("host")) and wanted != domain:
-            return f"The machine that answered is {said} of {domain}, not of {wanted}. Its package is in {folder} and is not shown as this host."
+            return f"The host that answered is {said} of {domain}, not of {wanted}. Its package is in {folder} and is not shown as this host."
         return ""
 
     def package(self, run: str, host: str, case_id: str | None = None) -> Path | None:

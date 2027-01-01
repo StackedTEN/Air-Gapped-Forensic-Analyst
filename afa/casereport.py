@@ -54,7 +54,7 @@ def summary(case, reg: dict) -> list[str]:
     entry = next(iter(by("entry")), None)
     n = len(case.evidence)
     if not _broken_in(case, reg):
-        out.append(f"The records do not establish a break-in. That does not prove the {n} machine(s) clean: it covers only what was collected.")
+        out.append(f"The records do not establish a break-in. That does not prove the {n} host(s) clean: it covers only what was collected.")
         out += [f"This stands out and needs an explanation: {f['plain']}." for f in found[:6]]
         if len(found) > 6:
             out.append(f"{len(found) - 6} more finding(s) are in the report.")
@@ -126,7 +126,7 @@ def _open_points(case, reg: dict, requests: dict | None, scope: dict | None) -> 
 def readout_blocks(case, reg: dict, advice: dict, requests: dict | None = None, scope: dict | None = None, zone: str = "", made: str = "") -> list[tuple]:
     """A few pages for the people who decide: what happened, what is open, what to decide."""
     show, name = _clock(zone)
-    out: list[tuple] = [("title", f"Where we stand, case {_number(case, scope)}"), ("small", f"As of {made or _now()} UTC, from the records of {len(case.evidence)} machine(s). Times below are in {name}.")]
+    out: list[tuple] = [("title", f"Where we stand, case {_number(case, scope)}"), ("small", f"As of {made or _now()} UTC, from the records of {len(case.evidence)} host(s). Times below are in {name}.")]
     out += [("h1", "In short")] + [("p", s) for s in summary(case, reg)]
     key = _key(reg)
     if key:
@@ -135,7 +135,7 @@ def readout_blocks(case, reg: dict, advice: dict, requests: dict | None = None, 
     more = len(_live(reg, "finding")) - len(key)
     if more > 0:
         out.append(("p", f"{more} more finding(s) of a technical kind, or without a time, are in the report."))
-    out += [("h1", "What we do not know yet")] + ([("li", x) for x in _open_points(case, reg, requests, scope)] or [("p", "No question is open in the records. Machines that were not collected are not covered.")])
+    out += [("h1", "What we do not know yet")] + ([("li", x) for x in _open_points(case, reg, requests, scope)] or [("p", "No question is open in the records. Hosts that were not collected are not covered.")])
     now = [s for s in advice["steps"] if s["when"] == TOGETHER]
     if now:
         out += [("h1", "What to decide now"), ("p", "These belong together. Done one by one, they warn the attacker.")] + [("num", s["do"] + ".", i) for i, s in enumerate(now, 1)]
@@ -179,12 +179,12 @@ def report_blocks(case, reg: dict, advice: dict, blocks: dict, folder=None, requ
     out: list[tuple] = [("title", f"Incident report, case {_number(case, scope)}"),
                         ("p", (f"For {customer}. " if customer else "") + f"As of {made} UTC. Times are in {name}, unless a line quotes a record: records are in UTC."),
                         ("h1", "1. Summary"), *[("p", s) for s in summary(case, reg)],
-                        ("p", f"The report rests on {len(case.evidence)} machine(s), {len(found)} finding(s) and {len(leads)} open lead(s). A finding is something that the records show. A lead also fits everyday work, and is no accusation."),
+                        ("p", f"The report rests on {len(case.evidence)} host(s), {len(found)} finding(s) and {len(leads)} open lead(s). A finding is something that the records show. A lead also fits everyday work, and is no accusation."),
                         ("h1", "2. What happened, in order")]
     key = _key(reg)
     out.append(("table", ["When", "What", "How sure", "No."], [[show(f["ts"]), f["plain"] + ".", SHORT[f["confidence"]], f["id"]] for f in key], [4, 11, 3, 4]) if key else ("p", "No finding with a time stands."))
     out += [("h1", "3. What is not known")] + ([("li", x) for x in _open_points(case, reg, requests, scope)] or [("p", "No question is open in the records that were collected.")])
-    out.append(("p", "Machines that nobody collected are not covered, and what a log no longer held is not shown to be absent. Section 8 has the gaps of every machine."))
+    out.append(("p", "Hosts that nobody collected are not covered, and what a log no longer held is not shown to be absent. Section 8 has the gaps of every host."))
 
     out += [("h1", "4. Findings"), ("small", "Confidence: " + "; ".join(f"{k} = {v}" for k, v in SURE.items()) + ". It follows fixed rules. A reviewer's decision stands beside a finding and does not change it.")]
     for f in found:
@@ -198,21 +198,21 @@ def report_blocks(case, reg: dict, advice: dict, blocks: dict, folder=None, requ
     out.append(("small", reg["not_here"]))
     aside = [f for f in reg["items"] if f["set_aside"]]
     if aside:
-        out += [("h2", "Set aside after a review"), ("table", ["No.", "What it was", "Why it was set aside"], [[f["id"], f["statement"], f"{f['review']['reason']} ({f['review']['by']}, {f['review']['at']})"] for f in aside], [3, 9, 8])]
+        out += [("h2", "False positives, set aside after a review"), ("table", ["No.", "What it was", "Why it was set aside"], [[f["id"], f["statement"], f"{f['review']['reason']} ({f['review']['by']}, {f['review']['at']})"] for f in aside], [3, 9, 8])]
     if reg["gone"]:
         out += [("h2", "Reviewed, and no longer in the analysis"), ("table", ["No.", "What it was", "Decision"], [[g["id"], g["statement"], f"{g['decision']} by {g['by']}, {g['at']}"] for g in reg["gone"]], [3, 11, 6])]
 
-    out += [("h1", "6. What to do"), ("p", advice["note"])]
+    out += [("h1", "6. Response actions"), ("p", advice["note"])]
     for when in (TOGETHER, AFTER, BEFORE):
         steps = [s for s in advice["steps"] if s["when"] == when]
         if steps:
             out.append(("h2", when))
             for s in steps:
-                out += [("num", f"{s['do']}. {s['why']}", s["n"]), ("small", (f"Take care: {s['care']} " if s["care"] else "") + (f"Source: {s['source']} " if s["source"] else "") + f"Rests on {_names(s['findings'], 12)}."), *[("code", d) for d in s["details"]]]
+                out += [("num", f"{s['do']}. {s['why']}", s["n"]), ("small", f"{s['phase']}. " + (f"Take care: {s['care']} " if s["care"] else "") + (f"Source: {s['source']} " if s["source"] else "") + f"Rests on {_names(s['findings'], 12)}."), *[("code", d) for d in s["details"]]]
     out += [("p", n) for n in advice["notes"]]
 
     out += [("h1", "7. Indicators"), ("p", blocks["limit"])]
-    for title, rows, extra in (("To block", blocks["block"], ""), ("Held back, to be looked at first", blocks["hold"], "Held back because"), ("To search for, not to block", blocks["search"], "")):
+    for title, rows, extra in (("IOC blocklist", blocks["block"], ""), ("Hold for review", blocks["hold"], "Held because"), ("Hunt-only IOCs: search, do not block", blocks["search"], "")):
         if rows:
             out += [("h2", title), ("table", ["Kind", "Value", extra or "Findings"], [[x["type"], x["value"], "; ".join(x["held"]) if extra else _names(x["findings"], 6)] for x in rows], [3, 11, 7])]
 
@@ -230,14 +230,14 @@ def report_blocks(case, reg: dict, advice: dict, blocks: dict, folder=None, requ
     for h, m, custody in [(h, x["manifest"], x["custody"]) for h in camp["hosts"] for x in h["collections"] or [h]]:
         c = m.get("collection") or {}
         rows.append([h["host"], f"{m.get('collected_at', '')}\nby {m.get('operator', '?')}, {c.get('method') or 'method not recorded'}", f"collector {m.get('collector_version', '?')}\n{m.get('collector_sha256') or 'its hash was not recorded'}", f"{sum(x['ok'] for x in custody['files'])} of {len(custody['files'])} files match"])
-    out.append(("table", ["Machine", "Collected (UTC)", "With", "Check"], rows, [3, 5, 8, 4]))
+    out.append(("table", ["Host", "Collected (UTC)", "With", "Check"], rows, [3, 5, 8, 4]))
     if camp.get("rejected"):
         out.append(("table", ["Collection that was refused", "Why"], [[str(r["package"]), r["reason"]] for r in camp["rejected"]], [1, 1]))
     other = [f for s in ("vpn",) for f in (camp.get(s) or {}).get("files", [])] + [f for s in ("esxi", "linux", "vcenter") for h in (camp.get(s) or {}).get("hosts", []) for f in h.get("files", [])] + [f for ev in case.evidence.values() for f in (getattr(ev, "memory", None) or {}).get("files", [])]
     if other:
         out += [("h2", "Other logs that were read"), ("table", ["File", "SHA-256"], [[f["name"], f["sha256"]] for f in other], [2, 3])]
     out += [("h2", "Checking a line by hand"), ("p", "A line that ends in [Security.evtx #51213] names one record in one file of the collection. This shows it again:"),
-            ("code", "Get-WinEvent -Path '.\\evtx\\Security.evtx' -FilterXPath '*[System[EventRecordID=51213]]'"), ("p", "Where a line says \"log\" and not a file, the raw log was not collected, and the number leads to the record on the machine as long as its log still has it.")]
+            ("code", "Get-WinEvent -Path '.\\evtx\\Security.evtx' -FilterXPath '*[System[EventRecordID=51213]]'"), ("p", "Where a line says \"log\" and not a file, the raw log was not collected, and the number leads to the record on the host as long as its log still has it.")]
     if folder:
         out += [("h2", "Files that arrived"), ("p", (f"{len(arrived)} file(s) were hashed on arrival. " + ("The register is whole" if chain["ok"] else "The register FAILS its check") + (", and every file that is still in its place was hashed again." if rehash else ". The files were not hashed again for this report.")
                  + f" The register ends with entry {arrived[-1]['entry_sha256']}: a register that ends otherwise is not the one of this report.") if arrived else "No file was entered in the evidence register.")]

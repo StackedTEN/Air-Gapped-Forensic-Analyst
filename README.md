@@ -11,11 +11,11 @@
 ## What it does
 
 - **[Investigates by itself](#investigate-one-machine-in-the-whole-timeline-out).** It starts from one machine or a list of indicators, looks for what it finds on every machine in scope, collects the ones that hit, and goes round again with the old and the new indicators until nothing new comes.
-- **[Hunts the enterprise](#hunt-the-enterprise-no-indicator-needed).** It needs no indicator. It collects every machine in scope lightly, compares them with [fourteen statistical tests](#hunt-without-intel-timing-amounts-and-one-off-commands), and can follow the strong leads by itself.
-- **[Says what is still missing](#is-it-complete).** Eight fixed questions decide whether a timeline may be called complete.
+- **[Hunts the enterprise](#enterprise-threat-hunt-no-indicator-needed).** It needs no indicator. It collects every machine in scope lightly, compares them with [fourteen statistical tests](#hunt-without-intel-timing-amounts-and-one-off-commands), and can follow the strong leads by itself.
+- **[Says what is still missing](#investigation-status-is-it-complete).** Eight fixed questions decide whether a timeline may be called complete.
 - **[Finds the root cause](#root-cause-analysis) and the [attack path](#cross-host-correlation-one-case-many-hosts)**, on one clock, with every step cited to its record.
 - **[Reads memory](#memory-the-live-tier-and-a-volatility-run-you-already-have)** for injected and changed code when you switch it on, and answers [whether LSASS was dumped](#was-lsass-dumped).
-- **[Collects from Linux servers, Macs and ESXi hosts](#linux-macs-and-vmware-at-the-press-of-a-button)** over SSH, goes on by itself to the Linux servers they lead to, and reads them alone or beside the Windows machines. A [vCenter Server](#vcenter-server-through-its-own-interface) is read through its own interface.
+- **[Collects from Linux servers, Macs and ESXi hosts](#linux-macos-and-vmware-at-the-press-of-a-button)** over SSH, goes on by itself to the Linux servers they lead to, and reads them alone or beside the Windows machines. A [vCenter Server](#vcenter-server-through-its-own-interface) is read through its own interface.
 - **Reads what other systems recorded:** [VPN](#vpn-logs-who-was-behind-the-inside-address) logs and vCenter exports that you bring.
 - **[Carries the engagement](#the-engagement-from-the-first-call-to-the-report)** from the first call to the signed report, as Word and PDF.
 - **[Answers questions](#ask-questions-across-the-whole-case)** in plain words, by fixed rules or with a local model, always with the source shown.
@@ -28,9 +28,9 @@ You need Python 3.10 or newer. To collect from Windows machines you also need Wi
 
 1. Download or clone this repository.
 2. Double-click `Start-AFA.cmd` on Windows, `Start-AFA.command` on a Mac, or run `start-afa.sh` on Linux. It finds Python, says in plain words what is missing, asks before it downloads anything, and opens the start page in the browser.
-3. Press **Investigate from one machine**, **Hunt the enterprise**, or **Look at the sample case**.
+3. Press **Investigate from one host**, **Enterprise threat hunt**, or **Look at the sample case**.
 
-If a lab machine does not have WinRM yet, open PowerShell there as administrator and run `Enable-PSRemoting -Force`. AFA never switches it on. For a machine that cannot have it, the page **Collect with a USB drive** writes a drive that collects with one double click, from Macs and Linux servers too.
+If a lab machine does not have WinRM yet, open PowerShell there as administrator and run `Enable-PSRemoting -Force`. AFA never switches it on. For a machine that cannot have it, the page **USB collection kit** writes a drive that collects with one double click, from Macs and Linux servers too.
 
 ## Why it is built this way
 
@@ -55,7 +55,7 @@ python -m afa.cli gui --package examples/sample-collection   # one host, then op
 python -m afa.cli gui --packages examples/sample-case        # a whole case (see below)
 ```
 
-The menu has a group for each kind of work: **Automatic** (Investigate, Hunt the enterprise), **Engagement**, **Case**, **Hosts**, **Look closer** (leads, sweeps, rare items, the hunt, hosts to collect), **Other systems** and **Evidence**. Only the console's own page on the same computer can open something, and `--view-only` switches that off.
+The menu has a group for each kind of work, named in the words of incident response: **Case** (overview, investigation status, findings and response, attack path, timeline), **Hosts**, **Hunting and triage** (leads, shared IOCs, the IOC sweep, frequency analysis, threat hunt results, pending collection), **Other sources**, **Evidence**, **Collect and hunt** (Automated investigation, Enterprise threat hunt), **Engagement** and **Console**. A group folds at a press on its name and stays that way, so the whole menu fits on a laptop screen. With more than six hosts the Hosts group shows the first six in triage order, a search box, and a button for all of them. Only the console's own page on the same computer can open something, and `--view-only` switches that off.
 
 ![The start page: open a case, a package or an engagement, or begin one](examples/gui_start.png)
 
@@ -75,7 +75,7 @@ There is also a **Network graph** screen that draws the whole campaign as one co
 
 ## Investigate: one machine in, the whole timeline out
 
-On the page **Investigate** you answer three things and press once:
+On the page **Automated investigation** you answer three things and press once:
 
 1. **Where it begins:** a machine, this computer, the case that is open, or indicators only.
 2. **Where AFA may go:** the domain, or names, addresses, networks and OUs. Nothing outside it is ever contacted.
@@ -91,25 +91,25 @@ Windows asks for the account in a window of its own, and the console never sees 
 | Collect | Machines that hit, and machines that the evidence names, are collected in full. |
 | Further back | A compromised machine whose logs were read only from a point after the attack there is collected once more, without memory, file scan and journal, with more days and more events. If its own log begins later, that is said instead. |
 | Again | With the old and the new indicators, until a round brings no new machine. |
-| Finish | Everything becomes one case with its own evidence register. The report, the readout and the block list are written, and the page **Is it complete?** opens. |
+| Finish | Everything becomes one case with its own evidence register. The report, the readout and the IOC blocklist are written, and the page **Investigation status** opens. |
 
 The page shows every round, with the record that led to each machine. You can stop it at any time: what is on its way ends first, so nothing stays behind on a machine. From the page it collects at most 100 machines and reads 30 days back, unless you change it under **More choices**.
 
 **It goes by what the attack left, not by what every machine has.** An address, a domain or a hash that the analysis ties to the attack always counts. A file counts only when it was written on a compromised machine around the attack and can run or carry something, or a command there names it. A file, a path or an account that then shows on a quarter of the machines, and on five or more, is taken as ordinary: machines with nothing else are listed and not collected.
 
-### Is it complete?
+### Investigation status: is it complete?
 
 A case that stopped growing is not yet a case that is understood. This page asks eight fixed questions, such as whether the logs reach back to before the attack on every compromised host, whether every machine answered, and whether something was erased. Each answer gives its reason and what would settle it. Only when all eight are a yes is the timeline called complete.
 
 ![Eight questions about the timeline, each with its reason and what would settle it](examples/gui_complete.png)
 
-### Hunt the enterprise: no indicator needed
+### Enterprise threat hunt: no indicator needed
 
-The page **Hunt the enterprise** starts from nothing. Every machine in scope, up to 200 unless you change it, is collected once and lightly: event logs, services, drivers, tasks, autoruns, processes and network use, without memory, a file scan or the raw log files. The machines are then compared by [fourteen statistical tests](#hunt-without-intel-timing-amounts-and-one-off-commands). With **Follow the strong leads by itself**, a lead that has a second sign starts an investigation of its own.
+The page **Enterprise threat hunt** starts from nothing. Every machine in scope, up to 200 unless you change it, is collected once and lightly: event logs, services, drivers, tasks, autoruns, processes and network use, without memory, a file scan or the raw log files. The machines are then compared by [fourteen statistical tests](#hunt-without-intel-timing-amounts-and-one-off-commands). With **Follow the strong leads by itself**, a lead that has a second sign starts an investigation of its own.
 
-### Collect machines: only the ones you choose
+### Collect hosts: only the ones you choose
 
-The page **Collect machines** collects a list, all in one go, and stops there. The list is typed, read from a file, taken from **Hosts to collect** with one press, or simply every machine in scope. The scope and what must never be touched count as everywhere: a name that is not in the scope is refused with its reason, and names out of the evidence never become a scope by themselves. With an engagement open, what comes back joins its case.
+The page **Collect hosts** collects a list, all in one go, and stops there. The list is typed, read from a file, taken from **Pending collection** with one press, or simply every machine in scope. The scope and what must never be touched count as everywhere: a name that is not in the scope is refused with its reason, and names out of the evidence never become a scope by themselves. With an engagement open, what comes back joins its case.
 
 ### The same from the command line
 
@@ -224,10 +224,10 @@ Every package is custody-checked first. A package that fails is rejected and nam
 - **Attack path.** Successful logons (4624) whose source resolves to another host in the case become directed edges. The path is walked forward in time from the entry host, and a logon only counts as a pivot if its source host was already compromised when it happened.
 - **How each hop was made.** Every pivot is explained from both ends. On the destination: a service installed seconds after the logon (7045, or 4697 naming the installer); a scheduled task created from another host over RPC (4698 with `RpcCallClientLocality` 0); the process that hosts a remote session (`PSEXESVC.exe` for PsExec, `wsmprovhost.exe` for WinRM, a child of `WmiPrvSE.exe` for WMI, a child of `mmc.exe` or `dllhost.exe` for DCOM); or a type 10 logon for RDP. On the source: the 4648 naming the destination, with its SPN (`cifs/`, `HTTP/`, `TERMSRV/`) and the program that used the credentials, and the RDP client log when the host connected out by Remote Desktop (even if no 4648 was written; the 1029 user-name hash resolves to a known account). And the admin-port session between the two (SMB 445, RPC 135, WinRM 5985/5986, RDP 3389) when it was still open at collection. The method and its ATT&CK technique (T1021.002, T1569.002, T1021.006, T1021.001, T1021.003, T1053.005, T1047) come from that evidence or are not stated.
 - **Local or domain account.** The reused account is named from the logon's own account-domain field against the destination's own name and domain: a domain that matches the host's computer name is a local account (**T1078.003**), a domain that names the host's domain or any other is a domain account (**T1078.002**). The basis is shown, and it is left unstated when the host's own name was not collected.
-- **Entry host.** The host with the earliest malicious activity, traced back through any earlier logon that explains how it was reached. The trace stops when a host's own evidence explains its compromise: a browser download that ran, a malicious document, web-app exploitation. Evidence that the first malicious process came from another machine (including a DCOM-hosted `mmc.exe`/`dllhost.exe`) never stops it.
+- **Patient zero (the entry host).** The host with the earliest malicious activity, traced back through any earlier logon that explains how it was reached. The trace stops when a host's own evidence explains its compromise: a browser download that ran, a malicious document, web-app exploitation. Evidence that the first malicious process came from another machine (including a DCOM-hosted `mmc.exe`/`dllhost.exe`) never stops it.
 - **One clock.** Each host's measured offset is subtracted from every time it recorded before hosts are compared. The logons recorded at both ends check the correction; without a measurement, they expose the skew themselves.
 - **Collection coverage.** How far back each host's event-log reading reached. On a busy host the window can hold more logons than the per-ID cap, so "no logon from X" only holds back to where 4624 is complete; the case states that boundary instead of leaving a silent gap.
-- **Shared indicators.** The same corroborated C2 address, the same file hash in a user-writable path, or the same attacker-relevant account on two or more hosts. An address that belongs to a host in the case is never C2.
+- **Shared IOCs.** The same corroborated C2 address, the same file hash in a user-writable path, or the same attacker-relevant account on two or more hosts. An address that belongs to a host in the case is never C2.
 - **Unified timeline.** Every host's events in one time order on the case clock, each tagged with its host and package, with the host's own stamp kept beside any corrected time.
 - **ATT&CK rollup.** Techniques across the case, de-duplicated and attributed to the hosts they were seen on, plus the lateral-movement technique of each pivot on the attack path and the valid-account technique (local or domain) of each reused account.
 
@@ -263,8 +263,8 @@ Shared-indicator links:
   DB-02 <-> WEB-01  (account, c2, hash: 203.0.113.45, A94A8FE5CCB19BA61C4C0873D391E987982FBBD3, svc_backup)
   DC-01 <-> WEB-01  (account, c2, hash: 203.0.113.45, A94A8FE5CCB19BA61C4C0873D391E987982FBBD3, svc_backup)
 
-Work order (by the most serious thing each host's records show; not a score):
-  1. DC-01: the domain's own secrets were reached here (2026-05-02T09:57:30Z)
+Hosts by triage priority (by the most serious thing each host's records show; not a score):
+  1. DC-01: domain credential theft (DCSync or NTDS.dit) is recorded here (2026-05-02T09:57:30Z)
        · svc_backup asked DC-01 to replicate the directory's secrets (DS-Replication-Get-Changes-All) 1 time(s), over a logon from DB-02. It is not a computer account
        · reached from DB-02 as svc_backup by WinRM (PowerShell remoting)
        · jdoe from 192.0.2.11 was given RC4 tickets for 6 service account(s) within 10 minutes: svc_backup, svc_print, svc_report, svc_scan, svc_sql, svc_web
@@ -274,10 +274,10 @@ Work order (by the most serious thing each host's records show; not a score):
        · 3,204 files in 412 folders on DB-02 gained the extension .k7sample, and the same file 'HOW_TO_RESTORE_FILES.txt' was left in 412 folders. 3,204 of them were last written between 2026-05-02T10:20:04Z and 2026-05-02T10:24:31Z
        · a command to copy c:\programdata\sync to the remote 'store' (an SFTP server, 203.0.113.77, as drop01) was run on DB-02
        · reached from WEB-01 as svc_backup by remote service execution over SMB (PsExec)
-  3. WEB-01: the intrusion is traced back to here (2026-05-02T09:10:00Z)
+  3. WEB-01: patient zero: the intrusion is traced back to here (2026-05-02T09:10:00Z)
        · Most likely root cause: a malicious executable (svchost.exe) downloaded through the web browser (http://cdn.example-update.test/svchost.exe) at 2026-05-02T09:10:00Z, then executed on the host. The dropper was first written to disk at 2026-05-02T09:10:05Z.
 
-Host clocks:
+Clock skew:
   DB-02's clock was within half a second of OPS-WS-04 (collector workstation) when measured over WinRM at collection (0.004s ahead, ±0.011s); no correction needed.
   DC-01's clock was within half a second of OPS-WS-04 (collector workstation) when measured over WinRM at collection (0.002s behind, ±0.009s); no correction needed.
   WEB-01's clock was 1h 00m 07s ahead of OPS-WS-04 (collector workstation) when measured over WinRM at collection, ±0.018s; its times are corrected by 1h 00m 07s.
@@ -480,9 +480,9 @@ python -m afa.cli case --packages <packages> --vpn logs/ --vpn-zone -06:00 --vpn
 
 It reads Cisco ASA, FortiGate, GlobalProtect, NetScaler and SonicWall. A logon that reached the entry host shortly before the first activity there, or that used an account which later moved between the hosts, is marked as a possible start, with the outside address, its rejected logins and its other sessions. It is a lead: it never changes the root cause or the attack path. A line without a zone or a year is shown as written and joined to nothing until you give them. SonicWall's log does not say which inside address a user got, and AFA says so. The [field guide](docs/field-guides/v3.0.md) lists the messages it reads and what they prove.
 
-### Linux, Macs and VMware at the press of a button
+### Linux, macOS and VMware at the press of a button
 
-The page **Linux, Macs and VMware** has a field for each kind: Linux servers (`admin@web-01`), [Macs](#macs-one-script-that-needs-nothing-installed) (`admin@mac-01`), ESXi hosts (`root@esx-01`) and [vCenter Servers](#vcenter-server-through-its-own-interface). It collects the first three over SSH with your own `ssh`, one after the other. It runs from a Windows or Linux computer, and from a Mac.
+The page **Collect Linux, macOS and VMware** has a field for each kind: Linux servers (`admin@web-01`), [Macs](#macs-one-script-that-needs-nothing-installed) (`admin@mac-01`), ESXi hosts (`root@esx-01`) and [vCenter Servers](#vcenter-server-through-its-own-interface). It collects the first three over SSH with your own `ssh`, one after the other. It runs from a Windows or Linux computer, and from a Mac.
 
 - **Passwords stay with you.** `ssh` and `sudo` ask in a window of their own. AFA never sees them. A key file works too. An unknown server's key is shown and asked about, and a changed one ends the connection.
 - **It follows the trail.** With **Go on by itself to the Linux servers they lead to**, AFA looks at accounts that did something telling, or whose password was guessed. It collects the servers they went to by SSH and the machines they came from, until nothing new comes. Only inside the names and networks you allow. The rest is named with its reason.
@@ -492,13 +492,13 @@ The page **Linux, Macs and VMware** has a field for each kind: Linux servers (`a
 
 - **It opens as a case**, with a timeline, a register and the reports. Every indicator is looked for in everything the servers recorded.
 
-**Inside an investigation**, the same servers are fields on the page Investigate. They are collected first, while you are there to type. What stands out on them is then looked for on every Windows machine in scope, and what is found there is looked for on them, in every round. An investigation can also begin with the servers.
+**Inside an investigation**, the same servers are fields on the page Automated investigation. They are collected first, while you are there to type. What stands out on them is then looked for on every Windows machine in scope, and what is found there is looked for on them, in every round. An investigation can also begin with the servers.
 
 A test does this for real on every change: five Linux distributions, each leading to the next, are collected from one typed name, and the ESXi stand-in with them. The same page runs from a Windows machine with Windows' own `ssh`.
 
 ### vCenter Server through its own interface
 
-Name it on the page **Linux, Macs and VMware** or in **Investigate**, or run:
+Name it on the page **Collect Linux, macOS and VMware** or in **Automated investigation**, or run:
 
 ```bash
 python -m afa.cli collect-vcenter reader@vsphere.local@vc-01 --out vc-01.json
@@ -550,7 +550,7 @@ AFA reads logins and rejected logins (`auth.log` or `secure`, `wtmp`, `btmp`), s
 
 ### Macs: one script that needs nothing installed
 
-`collector/afa-collect-macos.sh` does for a Mac what the Linux script does for a server. Name the Mac on the page **Linux, Macs and VMware** or in **Investigate**, or run:
+`collector/afa-collect-macos.sh` does for a Mac what the Linux script does for a server. Name the Mac on the page **Collect Linux, macOS and VMware** or in **Automated investigation**, or run:
 
 ```bash
 python -m afa.cli collect-macos admin@mac-01 --out mac-01.afa   # over SSH, where Remote Login is already switched on
@@ -602,7 +602,7 @@ A case's own records name machines that nobody has collected: where a logon came
 python -m afa.cli targets --packages examples/sample-case/web-01 --out next     # one host in, the next hosts out
 ```
 
-Or let it run by itself, from the page [Investigate](#investigate-one-machine-in-the-whole-timeline-out), or from the operator's workstation with a scope you set once:
+Or let it run by itself, from the page [Automated investigation](#investigate-one-machine-in-the-whole-timeline-out), or from the operator's workstation with a scope you set once:
 
 ```powershell
 .\collector\Invoke-AfaSweep.ps1 -Packages .\afa-collections -Domain corp.example -Exclude 'hmi-*' -Credential (Get-Credential)
@@ -610,7 +610,7 @@ Or let it run by itself, from the page [Investigate](#investigate-one-machine-in
 
 Each round asks the hosts of the scope whether the case's indicators show on them (a light, read-only check that brings back only matching rows), collects the hosts that hit and the hosts the evidence names, and starts again. It stops when a round adds no host. No host outside the scope is contacted, and a host that did not answer is never called clean.
 
-`next/targets.txt` goes straight into the collector's `-ComputerName`. Servers that a Windows machine reached over SSH (OpenSSH, PuTTY, WinSCP or port 22) stand in a list of their own, and one press takes them to the page **Linux, Macs and VMware**. A target is a place to look, never a compromised host by itself. Read the list first: a machine that connects chooses the name it gives, so names that no machine can have are left out, and addresses outside the network are listed apart. The [field guide](docs/field-guides/v2.16.md) has the sources and their limits.
+`next/targets.txt` goes straight into the collector's `-ComputerName`. Servers that a Windows machine reached over SSH (OpenSSH, PuTTY, WinSCP or port 22) stand in a list of their own, and one press takes them to the page **Collect Linux, macOS and VMware**. A target is a place to look, never a compromised host by itself. Read the list first: a machine that connects chooses the name it gives, so names that no machine can have are left out, and addresses outside the network are listed apart. The [field guide](docs/field-guides/v2.16.md) has the sources and their limits.
 
 ### Hunt without intel: timing, amounts and one-off commands
 
@@ -650,16 +650,16 @@ python -m afa.cli engage report  ir-045 --zone America/Chicago
 ```
 
 - **The first plan** puts first what is lost first, and says which answers it rests on. It comes with pages in plain English for the customer's staff, as Word and PDF: the first hour, ESXi hosts ("do not restart", and why), VPN and firewall logs, vCenter, Linux, and others.
-- **Requests** are tracked until the file is in the evidence register. "It was sent" does not close one.
+- **Evidence requests** are tracked until the file is in the evidence register. "It was sent" does not close one.
 - **The findings register** has each finding with its records, a confidence by fixed rules and its review. A review never changes the finding. The report stays a draft until everything is reviewed and a person has signed off.
-- **Advice and block list** rest on findings only. Private addresses, shared services, signed files and tools with ordinary uses are held back with the reason. No step touches a machine that the customer excluded.
+- **Response actions and the IOC blocklist** rest on findings only. Private addresses, shared services, signed files and tools with ordinary uses are held back with the reason. No step touches a machine that the customer excluded.
 - **The readout** is a few pages for the people who decide. **The report** starts with the same summary and goes down to each record, the gaps, the method and the evidence register.
 
 ![The first page of a readout](examples/engagement_readout.png)
 
 **All of this works from the console too, without a command line**: the questions, the plan, the requests, evidence that arrives, the reviews, the sign-off and every report. What arrives is hashed into the register before it is read, and the case is read again with it. The field guides say what each part proves and what it does not: [the engagement](docs/field-guides/v3.1.md), [the console](docs/field-guides/v3.2.md).
 
-![Findings and advice in the console](examples/gui_findings.png)
+![Findings and response actions in the console](examples/gui_findings.png)
 
 ## Quickstart (zero setup, no model, no network)
 
@@ -728,7 +728,7 @@ collector/        Invoke-AfaCollect.ps1 — read-only live triage collector (Win
                   afa-collect-linux.sh, afa-collect-macos.sh, afa-collect-esxi.sh — the collectors for those systems, sent over SSH
                   afa-capture-linux.sh — a memory image of a Linux host by a tool of your own, then the collection
 afa/further.py    which hosts to collect once more because their logs do not reach back to the attack
-afa/investigating.py  the pages Investigate and Hunt the enterprise: starts the loop, follows it, makes the case
+afa/investigating.py  the pages Automated investigation and Enterprise threat hunt: starts the loop, follows it, makes the case
 afa/complete.py   is the timeline complete: eight fixed questions with their reasons
 afa/package.py    load collection packages + verify chain-of-custody (SHA-256)
 afa/rootcause.py  attack-chain reconstruction + root-cause determination + IOCs
@@ -761,7 +761,7 @@ afa/vcapi.py      vCenter Server collected through its own interface: a fixed li
 afa/vcenter.py    vCenter Server: sign-ins, servers stopped, rights changed, from its sign-in log and an event export
 afa/linux.py      Linux hosts, from our own script or UAC: logins, commands, what runs by itself, keys and accounts
 afa/servers.py    Linux and ESXi hosts as hosts of a case: searched, on the timeline, and where they lead
-afa/serverruns.py the page "Linux, Macs and VMware": what may be contacted, one after the other, and on to the next
+afa/serverruns.py the page "Collect Linux, macOS and VMware": what may be contacted, one after the other, and on to the next
 afa/overssh.py    runs our scripts on a Linux host, a Mac or an ESXi host over SSH, with your own ssh
 afa/esxilive.py   what our own ESXi script brings: the host's lists, and its logs
 afa/linuxlive.py  what our own Linux script brings: its stream, and the running host in it
@@ -841,7 +841,7 @@ Two honesty notes. The collector (`Invoke-AfaCollect.ps1`) is validated two ways
 
 Built for v3.8:
 
-- **[The hunt on Macs and Linux servers](#hunt-without-intel-timing-amounts-and-one-off-commands)**, each compared with its own kind, on the pages "Hunt without intel" and "Rare items", in the reports, and in "Hunt the enterprise", which takes them beside Windows machines.
+- **[The hunt on Macs and Linux servers](#hunt-without-intel-timing-amounts-and-one-off-commands)**, each compared with its own kind, on the pages "Threat hunt results" and "Frequency analysis (stacking)", in the reports, and in "Enterprise threat hunt", which takes them beside Windows machines.
 
 Built for v3.7, Macs all the way ([field guide](docs/field-guides/v3.7.md)):
 
@@ -853,7 +853,7 @@ Built for v3.7, Macs all the way ([field guide](docs/field-guides/v3.7.md)):
 
 Built for v3.6, macOS, and what comes from devices:
 
-- **[Our own collector for Macs](#macs-one-script-that-needs-nothing-installed)**, over SSH or on the Mac itself, on the page, in Investigate and as `afa collect-macos`.
+- **[Our own collector for Macs](#macs-one-script-that-needs-nothing-installed)**, over SSH or on the Mac itself, on the page, in Automated investigation and as `afa collect-macos`.
 - **Pages for the customer's staff** on Macs and on storage systems, beside those on VPN gateways and firewalls. AFA does not collect from such devices: it takes their exports.
 
 Built for v3.4 and v3.5, Linux and VMware servers:
@@ -862,11 +862,11 @@ Built for v3.4 and v3.5, Linux and VMware servers:
 - **A virtual machine's memory** from a snapshot that the customer makes: recorded by path, size and hash under Add evidence, marked as sensitive, never read by AFA. A `.vmem` file that is only vSAN's pointer is refused.
 - **Pages of its own for each Linux server and ESXi host**, as a Windows host has them: what stands out, its timeline, logins, commands, what was running, accounts and keys, and what was read.
 - **A page for the customer on SSH for ESXi**: open it for an hour, and close it again.
-- **A page that collects them over SSH** and goes on by itself to the Linux servers they lead to. Also as fields of Investigate, so that Windows, Linux and ESXi machines are one investigation.
+- **A page that collects them over SSH** and goes on by itself to the Linux servers they lead to. Also as fields of Automated investigation, so that Windows, Linux and ESXi machines are one investigation.
 - **The memory checks for Linux**, off unless you ask: code that runs without a file, and code that was changed after it was loaded.
 - **A memory image of a Linux server** by a tool that you bring, such as AVML, checked by its hash.
 - **Logins that both ends recorded.** A login to a Linux server from a host of the case is held against what that host recorded: both ends, only named there, or one end. The same for logons on Windows that came from a Linux server. They stand beside the attack path.
-- **The way from a Windows machine to a Linux server** is read from its SSH commands and connections, and those servers are named under **Hosts to collect**.
+- **The way from a Windows machine to a Linux server** is read from its SSH commands and connections, and those servers are named under **Pending collection**.
 - **A Linux server's clock** is measured when AFA collects it over SSH, and its times are corrected.
 - **More of a Linux server:** the audit log, the messages log, who is logged in, containers by name, and changed programs of packages.
 - **Our own collectors** for both systems. They only read, need nothing installed and leave no file on the host.
@@ -874,12 +874,12 @@ Built for v3.4 and v3.5, Linux and VMware servers:
 
 Built for v3.3, investigating and hunting by itself:
 
-- **Collect machines.** A page for a list of machines, without the loop, from the evidence, a file or the domain.
+- **Collect hosts.** A page for a list of machines, without the loop, from the evidence, a file or the domain.
 - **Further back by itself.** When a compromised machine's logs were read only from after the attack began there, the investigation collects them once more, further back. It stops asking when the machine's own log begins later.
 - **Two collections of one host are one host.** Collect a machine again, with more days or with its memory, and put it in the same case. A record that both hold counts once, what changed in between is shown for each time, and every row says which collection it is from. Where neither read the logs, the gap is said. [Field guide](docs/field-guides/v3.3-two-collections.md).
-- **Investigate.** One machine or a list of indicators in, one case with its report out. AFA picks, collects and analyzes the machines itself, round after round, inside a scope you set once. [Field guide](docs/field-guides/v3.3-investigate.md).
-- **Hunt the enterprise.** Every machine in scope collected lightly and compared, with the strong leads followed by itself.
-- **Is it complete?** Eight fixed questions about the timeline, each with its reason and what would settle it (`afa complete`).
+- **Automated investigation.** One machine or a list of indicators in, one case with its report out. AFA picks, collects and analyzes the machines itself, round after round, inside a scope you set once. [Field guide](docs/field-guides/v3.3-investigate.md).
+- **Enterprise threat hunt.** Every machine in scope collected lightly and compared, with the strong leads followed by itself.
+- **Investigation status.** Eight fixed questions about the timeline, each with its reason and what would settle it (`afa complete`).
 - **Fourteen statistical tests** in four families: frequency, time series, anomaly detection and clustering. The page and the reports show every test, the data it had and what came of it.
 - **A USB drive for computers without a way in.** A page of the engagement writes one drive for Windows, Macs and Linux servers. One double click on each computer collects (on a Linux server, one line in a terminal), and the same page takes what came back into the case. It stops on a computer that the customer excluded, or where that cannot be told. [Field guide](docs/field-guides/v3.3.md).
 
@@ -892,7 +892,7 @@ Shipped in v3.2, the console runs the whole tool:
 
 Shipped in v3.1, the engagement:
 
-- **From the first call to the report.** A scoping intake and a first collection plan in the order in which evidence is lost, pages for the customer's staff, tracked requests, a findings register with reviews and a sign-off, containment advice, a block list that holds back what could do harm, a readout for the people who decide, and the report as Word and PDF (`afa engage`, `case_containment`, `case_blocklist`, the console's Findings page).
+- **From the first call to the report.** A scoping intake and a first collection plan in the order in which evidence is lost, pages for the customer's staff, tracked requests, a findings register with reviews and a sign-off, response actions by phase (containment, eradication, recovery), an IOC blocklist that holds for review what could do harm, a readout for the people who decide, and the report as Word and PDF (`afa engage`, `case_containment`, `case_blocklist`, the console's Findings page).
 
 Shipped in v3.0, beyond Windows:
 
@@ -945,7 +945,7 @@ Shipped in v2.11, memory-resident signals:
 
 Shipped in v2.10, the outlier hunt:
 
-- **Frequency stacking.** Services, drivers, scheduled tasks, autoruns and processes counted across every host of a role, with what only one or two have shown as leads (`afa stack`, `case_rare_items`, the console's Rare items screen, an HTML report). The collector now lists drivers.
+- **Frequency stacking.** Services, drivers, scheduled tasks, autoruns and processes counted across every host of a role, with what only one or two have shown as leads (`afa stack`, `case_rare_items`, the console's Frequency analysis (stacking) page, an HTML report). The collector now lists drivers.
 - **A folder and its zip are one host.** Pointing a case at the collector's own output folder used to count every host twice.
 - **The lab check is ready to run.** A guide, a harmless activity script and a checker for a fanned-out run on real hosts are in [docs/lab-check.md](docs/lab-check.md). The run itself has not been done.
 

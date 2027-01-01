@@ -6,6 +6,19 @@ Every release of the plan is built, v2.9 to v3.8. What is left needs the owner: 
 
 Newest entry first.
 
+## 2026-12-31: the console's menu and its words (first of three passes on the interface)
+
+A review of the console measured what makes it hard to follow (the owner has it, with mockups). This is its first pass. The colours did not change.
+
+- **The menu fits on a laptop.** It had 33 entries in a case, and 15 of them were below the edge of a 1380 by 900 screen. Now its groups fold, only Case and Hosts are open at first, what a reader folds stays folded, and the whole menu is in view at 1366 by 768. On a host, the artifact tables are one folded group.
+- **More hosts do not make it longer.** Above six hosts the menu shows the first six in triage order, a search box for name or address, and one button for all. Tried with made-up cases of 18, 60 and 250 hosts.
+- **The words are those of incident response**, on the pages, in the report, on the command line and in the answers: host, patient zero, compromised, IOC sweep, IOC blocklist, hold for review, response actions, clock skew, limitations. Every response step names its phase (containment, notification, eradication, evidence preservation, recovery) and says isolate, block, disable, reset, revoke or reimage. The order by timing is as it was.
+- **A page is called what its menu entry is called.** 24 pages had another title than their entry. A test opens every page and compares.
+- **Keyboard and contrast.** The first key reaches "Skip to page" (it took 35 presses to get past the menu), the open entry is marked for a screen reader, and the small grey text that measured 4.0 to 4.4 to 1 now measures 5.6 to 1 or more.
+- **Tests:** 3295 pass and 21 are skipped on Linux with PowerShell and Playwright. `tests/test_console_menu.py` is new, with 18 of them.
+
+Not in this pass, and next: the Overview, Findings and Timeline pages themselves (their order, filters, readable dates, a table of hosts in place of cards), then the forms that start a run, the empty pages and the text sizes. The menu shows no counts of what is left to review yet. The pages of a Linux, Mac or ESXi server keep their entries. The customer's pages (`afa/runbooks`) and the README's own prose still say "machine".
+
 ## 2026-12-26: v3.8 checked, and the public demo brought up to it
 
 - **The whole suite ran on another machine.** One test failed there, and it was right: the exclusion check of the USB drive on Linux used an exponent in `awk`. A small BusyBox (Ubuntu's `busybox-static`, for example) is built without that, so the check stopped and nothing was collected. It works without one now, and a test keeps it so.

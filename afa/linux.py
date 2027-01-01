@@ -93,7 +93,7 @@ _WATCH = r"(?:auditd?|rsyslogd?|syslog|falcon-sensor|mdatp|wazuh[\w-]{0,20}|osqu
 _START = r"(?:^|[;&|(]\s{0,3}|\b(?:sh|bash)\s{1,3}-c\s{1,3}[\"']|&&\s{0,3}|\b(?:then|do)\s{1,3})"
 _DOES = [(sign, re.compile(p), what) for sign, p, what in (
     ("remote shell", r"/dev/(?:tcp|udp)/[^\s/]{1,255}/\S|\bn(?:c|cat)(?:\.\w{1,20})?\s(?:[^|;&]{0,200}\s)?-(?!\w{0,6}z)\w{0,6}[ec]\s|\bsocat\b[^|;&]{0,300}\b(?:exec|EXEC|system|SYSTEM):|\bmkfifo\b[^\n]{0,300}\bn(?:c|cat)\b|"
-                     r"\b(?:python[\d.]{0,5}|perl|ruby|php)\s[^\n]{0,400}(?:socket|fsockopen|TCPSocket|Socket)[^\n]{0,600}(?:subprocess|pty\.|dup2|/bin/(?:ba)?sh|exec)", "connects a shell to another machine"),
+                     r"\b(?:python[\d.]{0,5}|perl|ruby|php)\s[^\n]{0,400}(?:socket|fsockopen|TCPSocket|Socket)[^\n]{0,600}(?:subprocess|pty\.|dup2|/bin/(?:ba)?sh|exec)", "connects a shell to another host"),
     ("download and run", rf"{_FETCH}[^\n]{{0,600}}\|\s{{0,3}}{_RUNS}|{_SH}\s{{1,3}}(?:-c\s{{1,3}})?[\"']?(?:<\(|\$\(|`)\s{{0,3}}{_FETCH}|(?:\beval|\bsource|\bpython[\d.]{{0,5}}\s{{1,3}}-c)\s{{1,3}}[\"']?(?:<\(|\$\(|`)\s{{0,3}}{_FETCH}", "downloads something and runs it at once"),
     ("hidden code", rf"\b(?:base64|base32)\s{{1,3}}(?:-\w{{0,4}}[dD]\w{{0,4}}|--decode)\b[^\n]{{0,300}}\|\s{{0,3}}{_RUNS}|\bopenssl\s{{1,3}}enc\b[^\n|]{{0,300}}\s-d\b[^\n]{{0,300}}\|\s{{0,3}}{_RUNS}|\bxxd\s{{1,3}}-r\b[^\n]{{0,300}}\|\s{{0,3}}{_RUNS}", "decodes something and runs it"),
     ("odd place", rf"{_START}{_AS}(?:{_SH}\s{{1,3}}(?:-\w{{1,10}}\s{{1,3}}){{0,3}}|\.\s{{1,3}}|source\s{{1,3}}|(?:python[\d.]{{0,5}}|perl)\s{{1,3}})?{_ODD}|\bcd\s{{1,3}}/(?:tmp|var/tmp|dev/shm)\b[^;&|\n]{{0,200}}(?:;|&&)\s{{0,3}}(?:(?:chmod|curl|wget)\s[^;&|\n]{{1,300}}(?:;|&&)\s{{0,3}}){{0,3}}\./\w|\bLD_PRELOAD=/(?:tmp|var/tmp|dev/shm)/", "runs a file from a folder everyone can write to"),
@@ -111,11 +111,11 @@ _DOES = [(sign, re.compile(p), what) for sign, p, what in (
     ("prepares a program", rf"\bchmod\s{{1,3}}[ugoa]{{0,4}}\+x\s[^;&|\n]{{0,200}}?(?<=[\s\"'])/Users/Shared/|"
                            rf"{_FETCH}(?=[^;&|\n]{{0,600}}\s[\"']?(?P<s>https?://)?(?!10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)\d{{1,3}}(?:\.\d{{1,3}}){{3}}(?(s)(?:[:/\s\"']|$)|(?::\d{{1,5}})?/))[^;&|\n]{{0,600}}?\s(?:-\w{{0,8}}[oOP]|--output|--output-document|--directory-prefix|>)[\s=]{{0,3}}(?:{_ODD}|[\"']?/(?:private/)?(?:var/)?tmp/?(?=[\s\"']|$))",
      "puts a file from a bare address, or a new program, into a folder everyone can write to"),
-    ("moves data", r"\brclone\s{1,3}(?:copy|sync|move|config)\b|\bmega-?(?:put|login|cmd)\b|\bcurl\b[^;&|]{0,300}\s(?:-T|--upload-file|-F|--form)[\s=]|\b(?:scp|rsync|sftp)\b[^;&|]{0,400}\s(?!-)(?:[^\s@]{1,200}@)?[\w.-]{1,255}:(?!\s)", "copies files to or from another machine"),
+    ("moves data", r"\brclone\s{1,3}(?:copy|sync|move|config)\b|\bmega-?(?:put|login|cmd)\b|\bcurl\b[^;&|]{0,300}\s(?:-T|--upload-file|-F|--form)[\s=]|\b(?:scp|rsync|sftp)\b[^;&|]{0,400}\s(?!-)(?:[^\s@]{1,200}@)?[\w.-]{1,255}:(?!\s)", "copies files to or from another host"),
     ("stops servers", r"\bvirsh\s{1,3}(?:destroy|undefine)\b|\bqm\s{1,3}stop\b|\bdocker\s{1,3}(?:rm|kill)\b[^;&|]{0,60}\$\(|\b(?:esxcli|vim-cmd)\b", "stops or removes virtual machines or containers, or steers an ESXi host"))]
 FIRST = ["remote shell", "hidden code", "download and run", "asks for a password", "start entry", "check avoided", "prepares a program", "watchers off", "tracks", "keeps access", "odd place", "credentials", "stops servers", "moves data"]
 _TELLING = ("remote shell", "download and run", "hidden code", "odd place", "tracks", "watchers off", "start entry", "check avoided", "asks for a password", "prepares a program")       # in something that runs by itself
-_NEEDS = {"tracks": "the same time in a log kept on another machine", "moves data": "what was in the files, and the traffic in a firewall or proxy log"}
+_NEEDS = {"tracks": "the same time in a log kept on another host", "moves data": "what was in the files, and the traffic in a firewall or proxy log"}
 # words of a command that are shown. All others, file names without a path among them, are not: any program can take a secret as any word
 _KNOWN = _WORDS | set("""sudo su env nohup setsid exec time timeout nice eval source cd ls less more head tail vim nano strings touch ln install mkdir rmdir tee truncate shred unlink sleep kill pkill killall ps top id whoami uname hostname
 crontab systemctl service journalctl auditctl setenforce chattr useradd usermod userdel adduser gpasswd groupadd passwd apt apt-get yum dnf zypper pip npm git docker podman kubectl virsh qm python2 perl php ruby node nc ncat socat mkfifo
@@ -1005,7 +1005,7 @@ def assess(r: dict) -> dict:
         leads.append(_lead(kind, when[0] if when else "", f"{text}, on {r['host']}", [evidence], "Some appliances and monitoring tools are set up this way.", ["when it was set, and by which account"]))
     if lone:
         leads.append(_lead("missing in a log", lone[0]["ts"], f"{len(lone)} login(s) to {r['host']} are in the systemd journal and not in the text log, which has records from before and after", [_cite({**e, "text": f"logged in by {e['how']} from {e['ip'] or 'an address not recorded'}"}) for e in lone[:5]],
-                           "The program that writes the text log also leaves out lines when it is flooded or restarted.", ["the same time in a log kept on another machine", "who could write to the text log"]))
+                           "The program that writes the text log also leaves out lines when it is flooded or restarted.", ["the same time in a log kept on another host", "who could write to the text log"]))
     changes = [e for e in rows if e["what"] == "account"]
     made = [e for e in changes if e.get("much")]
     if made:

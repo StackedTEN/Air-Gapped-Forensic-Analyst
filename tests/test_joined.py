@@ -139,7 +139,7 @@ class TestOneHost:
     def test_two_machines_of_one_name_are_never_joined(self, two):
         case = two(manifest=lambda m: m["host"].update(domain="other.example", netbios_domain="OTHER"))
         assert case.campaign["host_count"] == 3 and not case.evidence["WEB-01"].collections
-        assert "another machine" in case.campaign["rejected"][0]["reason"] and "other.example" in case.campaign["rejected"][0]["reason"]
+        assert "another host" in case.campaign["rejected"][0]["reason"] and "other.example" in case.campaign["rejected"][0]["reason"]
 
     def test_stacking_and_the_sweep_count_it_once(self, two):
         case = two()

@@ -25,7 +25,7 @@ def page():
 class TestServedPage:
     def test_the_way_back_stands_outside_what_scrolls_and_is_redrawn(self, page):
         bar, main = page.index('<div class="bar">'), page.index('<main id="main">')
-        assert page.index("</aside>") < bar < page.index('onclick="goHome()">Main screen</button>') < main
+        assert page.index("</aside>") < bar < page.index('onclick="goHome()">Case overview</button>') < main
         assert re.search(r"\.bar\{position:sticky;top:0", page)
 
     def test_a_page_is_a_step_that_back_can_undo(self, page):
@@ -90,6 +90,14 @@ def _at(page, address):
     page.wait_for_function("() => !returning", timeout=8000)
 
 
+def _menu(page, view, press=True):
+    """Opens a page from the menu as a reader does: a folded group is unfolded first."""
+    page.wait_for_selector(f"#nav button[data-v={view}]", state="attached")
+    page.evaluate("""v => { const d = document.querySelector(`#nav button[data-v="${v}"]`).closest('details'); if (d && !d.open) d.querySelector('summary').click(); }""", view)
+    if press:
+        page.click(f"#nav button[data-v={view}]")
+
+
 def _reachable(page, selector):
     """In view, and nothing lies over it."""
     return page.evaluate("""s => { const r = document.querySelector(s).getBoundingClientRect();
@@ -127,17 +135,17 @@ class TestInABrowser:
             assert page.inner_text("#where").startswith("DB-02") == address.startswith("host/")
         page.evaluate("history.go(-1); setTimeout(() => history.go(-1), 0)")   # faster than a host loads
         _at(page, "c_overview")
-        page.wait_for_function("() => document.querySelector('#where').textContent === 'Overview'")
+        page.wait_for_function("() => document.querySelector('#where').textContent === 'IR-2026-045'")
 
     def test_an_address_that_names_nothing_opens_the_first_page(self, browser, case_url):
         for bad in ("#host/NOPE-9/overview", "#nothing", "#%E0%A4%A"):
             page = _open(browser, case_url + bad, 1280)
-            assert page.inner_text("#where") == "Overview" and not page.errors
+            assert page.inner_text("#where") == "IR-2026-045" and not page.errors
 
     def test_one_host_has_the_same_bar(self, browser, host_url):
         page = _open(browser, host_url, 390, phone=True)
         page.click("#menubtn")
-        page.click("#nav button[data-v=events]")
+        _menu(page, "events")
         _at(page, "events")
         page.click("#homebtn")
         _at(page, "overview")
@@ -158,7 +166,7 @@ class TestInABrowser:
             can = page.evaluate("Object.keys(RENDER).filter(canShow)")
             assert sorted(menu()) == sorted(can) and {"s_inv", "s_wide", "s_coll", "s_srv", "s_runs", "s_start"} <= set(can), way
             for v in menu():
-                page.click(f"#nav button[data-v={v}]")
+                _menu(page, v)
                 _at(page, v)
                 assert page.inner_text("#where") and page.locator("#nav button.active").count() == 1 and len(page.inner_text("#main")) > 15, v
                 page.click("#homebtn")
@@ -251,14 +259,14 @@ class TestInABrowser:
         page.click("#nav-others button[data-host='DC-01']")
         _at(page, "host/DC-01/memory")
         page.click("#nav-others summary")                             # folded away, it stays so on the next host
-        page.click("#nav button[data-v=logons]")
+        _menu(page, "logons")
         page.click("#nav-others summary")
         page.click("#nav-others button[data-host='DB-02']")
         _at(page, "host/DB-02/logons")
         page.go_back()
         _at(page, "host/DC-01/logons")
         page.evaluate("location.hash = '#host/WEB-01/s_inv'")         # no page of a host: its first one
-        page.wait_for_function("() => document.querySelector('#where').textContent === 'WEB-01 \u203a Root cause'", timeout=8000)
+        page.wait_for_function("() => document.querySelector('#where').textContent === 'WEB-01 \u203a Host overview'", timeout=8000)
         assert not page.errors
 
     def test_ask_without_a_question_leads_to_the_box(self, browser, case_url):

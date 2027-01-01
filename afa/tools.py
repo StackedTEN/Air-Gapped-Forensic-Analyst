@@ -1180,7 +1180,7 @@ def _in_program_folder(command: str) -> bool:
 def _telling(command: str, process: str = "") -> bool:
     """A command that shows more than which program ran. Only a command with none of these marks is
     ordinary: encoded, hidden, downloading, an abused tool, credential dumping, Defender switched off,
-    or anything in a place where users can write or on another machine."""
+    or anything in a place where users can write or on another host."""
     if not command:
         return False
     if (_alarming(command, process) or _odd_place(command) or _STANDS_OUT.search(command) or _IN_WINDOWS_ITSELF.match(command)

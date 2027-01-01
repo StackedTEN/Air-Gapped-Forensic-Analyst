@@ -215,7 +215,7 @@ def use(folder: Path = _FOLDER, packages: str = typer.Option("", "--packages", h
     except typer.Exit:                              # what cannot be read is not kept
         (folder / _SOURCES).write_bytes(old) if old is not None else (folder / _SOURCES).unlink()
         raise
-    typer.echo(f"\n  {len(case.evidence)} machine(s): {', '.join(sorted(case.evidence))}. Next: afa engage findings {folder}\n")
+    typer.echo(f"\n  {len(case.evidence)} host(s): {', '.join(sorted(case.evidence))}. Next: afa engage findings {folder}\n")
 
 
 @app.command()
@@ -269,7 +269,7 @@ def sign_off(folder: Path = _FOLDER, by: str = typer.Option(..., "--by", help="y
 
 @app.command()
 def targets(folder: Path = _FOLDER):
-    """Which machines to collect next, without the ones that must never be touched. Writes next/targets.txt for the collector and next/indicators.txt for the sweep."""
+    """Which hosts to collect next, without the ones that must never be touched. Writes next/targets.txt for the collector and next/indicators.txt for the sweep."""
     from .document import clean
     from .results import targets_of
     s, case, _ = _register(folder)
@@ -286,12 +286,12 @@ def targets(folder: Path = _FOLDER):
         typer.secho(clean(f"  left out: {t['target']} ({t['why']})"), fg=typer.colors.YELLOW)
     from .results import Desk, make
     _safely(make, "targets", Desk(case=case, engagement=folder), folder)
-    typer.echo(f"\n  {r['count']} machine(s) -> {folder / 'next' / 'targets.txt'}, and {len(r['servers'])} server(s) -> servers.txt. Read the list before you collect from it: names in it come from log records.\n")
+    typer.echo(f"\n  {r['count']} host(s) -> {folder / 'next' / 'targets.txt'}, and {len(r['servers'])} server(s) -> servers.txt. Read the list before you collect from it: names in it come from log records.\n")
 
 
 @app.command()
 def advice(folder: Path = _FOLDER):
-    """What to do to contain it, tied to the findings. AFA advises and never acts."""
+    """Response actions (containment, eradication, recovery), tied to the findings. AFA advises and never acts."""
     from .advice import advise
     from .document import clean
     scope_, case, reg = _register(folder)
@@ -302,7 +302,7 @@ def advice(folder: Path = _FOLDER):
         if s["when"] != when:
             when = s["when"]
             typer.secho(f"\n  {when.upper()}", bold=True)
-        typer.echo(clean(f"  {s['n']}. {s['do']}\n     {s['why']}" + (f"\n     Take care: {s['care']}" if s["care"] else "") + f"\n     Rests on {', '.join(s['findings'])}"))
+        typer.echo(clean(f"  {s['n']}. [{s['phase']}] {s['do']}\n     {s['why']}" + (f"\n     Take care: {s['care']}" if s["care"] else "") + f"\n     Rests on {', '.join(s['findings'])}"))
     if a["check_first"]:
         typer.secho("\n  LEADS: SETTLE THEM FIRST, NO STEP YET", bold=True)
         for x in a["check_first"]:

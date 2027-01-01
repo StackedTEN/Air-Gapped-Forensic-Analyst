@@ -2,6 +2,17 @@
 
 Newest entry first.
 
+## 2026-12-31: the console's menu and its words
+
+- **The words of the trade, not everyday ones** (the owner's decision). "To block" and "What to do" made a reader translate. A screen now says IOC blocklist, hold for review, hunt-only IOCs and response actions.
+- **Contain, isolate and quarantine are three things.** Containment is the phase. A host is isolated, a file or a mail is quarantined, an indicator is blocked, an account is disabled, reset or revoked. No screen uses one for another.
+- **A phase beside the timing, never in its place.** The steps stay in three groups by when they may be done (together, after the evidence is saved, before anything is restored), because that order keeps evidence and does not warn the attacker. The phase is a tag on each step. Rebuilding a host counts as eradication here.
+- **The engine's keys do not change** (`entry`, `reached`, `hold`, `when`). Packages, runs and registers written before stay readable. Where code matches a sentence of the sweep, it reads the old form too.
+- **Host, not machine**, in what the tool shows. A virtual machine stays one. The customer's pages keep everyday words: they are instructions for people outside the trade.
+- **Six hosts, then a search box** (`HOSTCAP`). Six is what fits beside the other groups on a laptop. The six are the first in triage order, so the ones that matter are in view without a search.
+- **Only Case and Hosts are open at first.** Everything else is one press away and says its name. A reader's own folds are kept in the browser, not on the server: they are a habit, not part of a case.
+- **No counts in the menu yet.** "59 to review" needs the findings register, which takes 25 seconds on 250 hosts. It comes with the Findings page in the next pass.
+
 ## 2026-12-25: hunting on Macs and Linux servers (v3.8)
 
 - **A module of its own beside `hunting.py`.** Windows' tests rest on event IDs, SRUM and Sysmon. Here the evidence is lists and logins, so the rules and the thresholds are shared and the reading is not.

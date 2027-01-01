@@ -435,5 +435,5 @@ def test_a_mac_in_a_case(tmp_path):
     server, = case.campaign["servers"]
     assert server["system"] == "macOS" and server["leads"] == 3 and any(r["host"] == "mac-9" and "logged in" in r["detail"] for r in case.campaign["timeline"])
     page = render_case_html(case.campaign)
-    assert "<h2>Linux and Mac hosts</h2>" in page and "mac-9" in page
+    assert "<h2>Linux and macOS hosts</h2>" in page and "mac-9" in page
     assert linuxlive.is_stream(a["collection"]) and linuxlive.from_a_mac(a["collection"]) and macos.kind_of("/../etc/crontab") == ""

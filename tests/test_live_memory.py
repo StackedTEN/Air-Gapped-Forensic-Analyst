@@ -225,7 +225,7 @@ class TestAcrossTheTool:
     def test_question_console_and_report(self, tmp_path):
         ev, _ = load_package(f"{CASE}/web-01")
         a = OfflinePlanner().investigate("What does the live memory show?", ev)
-        assert [c.name for c in a.tool_calls] == ["live_memory"] and "Lead only: svchost.exe (3320)" in a.text and "What this cannot show" in a.text
+        assert [c.name for c in a.tool_calls] == ["live_memory"] and "Lead only: svchost.exe (3320)" in a.text and "Limitations" in a.text
         page = render_html([a], ev)
         assert "<h2>Memory</h2>" in page and "From Volatility" not in page
         assert "<h2>Memory</h2>" not in render_html([a], load_package(f"{CASE}/dc-01")[0])

@@ -53,15 +53,15 @@ try {
   if (@($j.exclude).Count) { $give.Exclude = @($j.exclude | ForEach-Object { "$_" }) }
   if (@($j.start_with).Count) { $give.StartWith = @($j.start_with | ForEach-Object { "$_" }) }
   if ($j.iocs) { $give.Iocs = "$($j.iocs)" }
-  if ($j.kind -eq 'collect') { $give.OnlyCollect = $true; if ($j.start -eq 'host' -and -not @($j.start_with | Where-Object { $_ }).Count) { throw 'the list of machines is empty' } }
+  if ($j.kind -eq 'collect') { $give.OnlyCollect = $true; if ($j.start -eq 'host' -and -not @($j.start_with | Where-Object { $_ }).Count) { throw 'the list of hosts is empty' } }
   if ($j.targets_only) { $give.TargetsOnly = $true }
   if ($j.ask_each_round) { $give.ConfirmEachRound = $true }
   if ($j.kind -eq 'hunt') { $give.Hunt = $true; $give.MaxHuntHosts = [int]$j.max_hunt_hosts; $give.HuntWith = @{ Days = [int]$j.days; MaxEvents = [int]$j.max_events }; if ($j.follow) { $give.FollowLeads = $true } }
   if ($j.ask_account) {
     Set-State 'account'
-    Write-Host "Windows asks for an account that is an administrator on the machines in scope. AFA does not see or keep the password."
+    Write-Host "Windows asks for an account that is an administrator on the hosts in scope. AFA does not see or keep the password."
     $account = $null
-    try { $account = Get-Credential -Message "An account that is an administrator on the machines in scope" -ErrorAction Stop } catch { }
+    try { $account = Get-Credential -Message "An account that is an administrator on the hosts in scope" -ErrorAction Stop } catch { }
     if (-not $account) { Set-State 'failed' 'No account was given, so nothing was contacted.'; exit 1 }
     $give.Credential = $account
   }
@@ -89,7 +89,7 @@ try {
     & $Collector @own *>&1 | ForEach-Object $show
     if (-not @(Get-ChildItem -LiteralPath "$($j.packages)" -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') }).Count) { Set-State 'failed' "This computer could not be collected. $lastError".Trim(); exit 1 }
   }
-  Write-Host "The $what runs by itself. Keep this window open. Stop it from the console, so that nothing stays behind on a machine."
+  Write-Host "The $what runs by itself. Keep this window open. Stop it from the console, so that nothing stays behind on a host."
   & $Loop @give *>&1 | ForEach-Object $show
   $record = Join-Path "$($j.run)" 'sweep-run.json'
   $r = $null; if (Test-Path -LiteralPath $record) { try { $r = [System.IO.File]::ReadAllText($record) | ConvertFrom-Json } catch { } }

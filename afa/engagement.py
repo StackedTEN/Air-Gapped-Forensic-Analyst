@@ -36,16 +36,16 @@ LONGEST = 365               # the collector's own limit for -Days
 # id, the question, why it is asked, the kind of answer. "hosts" and "exclude" end up in commands and are checked.
 QUESTIONS = [
     ("safe_channel", "Do you have a way to talk that does not use your own mail, chat or accounts?", "Attackers read the mail of the people who look for them.", "yesno"),
-    ("decider", "Who decides about disconnecting machines and shutting things down, day and night?", "Containment waits for this person.", "text"),
+    ("decider", "Who decides about disconnecting hosts and shutting things down, day and night?", "Containment waits for this person.", "text"),
     ("noticed", "What was noticed first?", "It says where to look first.", "text"),
     ("noticed_at", "On which day was it noticed (YYYY-MM-DD)?", "It sets how far back the logs are read.", "date"),
     ("time_zone", "Which time zone do you use when you tell us a time?", "One hour can turn the order of events around.", "text"),
     ("encrypting_now", "Are files being encrypted at this moment?", "Then disconnecting comes before everything else.", "yesno"),
-    ("affected", "Which machines are hit, as far as you know?", "They are collected first.", "hosts"),
+    ("affected", "Which hosts are hit, as far as you know?", "They are collected first.", "hosts"),
     ("domain_controllers", "What are your domain controllers called?", "They know every logon in the domain, and their logs are overwritten first.", "hosts"),
-    ("domain", "What is the name of your Windows domain?", "Later, the sweep takes its list of machines from it.", "domain"),
+    ("domain", "What is the name of your Windows domain?", "Later, the sweep takes its list of hosts from it.", "domain"),
     ("exclude", "What must never be touched (names, name patterns, addresses or networks)?", "Medical devices or a plant's control system are left out completely.", "exclude"),
-    ("winrm", "Can one of our workstations reach the servers with PowerShell remoting (WinRM)?", "Otherwise the collector runs on each machine from a USB drive.", "yesno"),
+    ("winrm", "Can one of our workstations reach the servers with PowerShell remoting (WinRM)?", "Otherwise the collector runs on each host from a USB drive.", "yesno"),
     ("esxi", "Do you run VMware ESXi hosts?", "Their logs can be lost with a restart.", "yesno"),
     ("esxi_restarted", "Was an ESXi host restarted since it began?", "Then part of its logs may be gone.", "yesno"),
     ("vcenter", "Do you run a vCenter Server?", "Its events are kept for 30 days unless that was changed.", "yesno"),
@@ -54,9 +54,9 @@ QUESTIONS = [
     ("storage", "Which storage systems or NAS devices hold your files and backups?", "Attackers delete the snapshots there first. Answer 'none' if there is none.", "text"),
     ("linux", "Are there Linux servers?", "They are collected in another way.", "yesno"),
     ("macs", "Are there Macs that are hit, or that administrators work on?", "They are collected in another way, and they hold keys to servers.", "yesno"),
-    ("dhcp_dns", "Are DHCP and DNS run on Windows servers?", "They say which machine had which address, and who asked for the attacker's site.", "yesno"),
-    ("edr", "Which security product (EDR, antivirus) runs on the machines?", "It may block our collector, and it has records of its own.", "text"),
-    ("siem", "Are logs sent to a central place (SIEM, syslog server), and for how long are they kept?", "An attacker can clear a machine's own log. A copy elsewhere is harder to change.", "text"),
+    ("dhcp_dns", "Are DHCP and DNS run on Windows servers?", "They say which host had which address, and who asked for the attacker's site.", "yesno"),
+    ("edr", "Which security product (EDR, antivirus) runs on the hosts?", "It may block our collector, and it has records of its own.", "text"),
+    ("siem", "Are logs sent to a central place (SIEM, syslog server), and for how long are they kept?", "An attacker can clear a host's own log. A copy elsewhere is harder to change.", "text"),
     ("cloud", "Do you use Microsoft 365 or another cloud directory?", "Its sign-in records are deleted after days or weeks.", "yesno"),
     ("backups", "Are the backups disconnected from the network?", "They are the next target.", "yesno"),
     ("done_already", "What was already restarted, restored, cleaned or reset, and when?", "It explains traces that are missing, and traces that you made yourselves.", "text"),
@@ -143,7 +143,7 @@ def check_answer(key: str, value) -> object:
         words = _words(v)
         bad = [w for w in words if not (_host(w) if kind == "hosts" else _exclusion(w))]
         if bad:
-            raise ValueError(f"{key}: not a machine name or address: {', '.join(repr(b)[:60] for b in bad)}")
+            raise ValueError(f"{key}: not a host name or address: {', '.join(repr(b)[:60] for b in bad)}")
         return words
     text = " ".join(str(v).split())
     if len(text) > 2000:
@@ -292,8 +292,8 @@ def make_plan(s: dict, today: date | None = None) -> dict:
     case = s["case_id"]
 
     if get("encrypting_now") == "yes":
-        add("stop", "Get the machines that are being encrypted off the network now", "customer", "every minute costs files",
-            "The network connection is what lets it spread. Cut the network and leave the power on. If a machine cannot be disconnected, switch it off, but not an ESXi host.",
+        add("stop", "Get the hosts that are being encrypted off the network now", "customer", "every minute costs files",
+            "The network connection is what lets it spread. Cut the network and leave the power on. If a host cannot be disconnected, switch it off, but not an ESXi host.",
             ["encrypting_now"], runbook="first-hour")
     if get("safe_channel") != "yes":
         add("channel", "Agree on a way to talk that the attacker cannot read", "both", "from now on", "Plans that go through a mailbox that was taken over reach the attacker too.", ["safe_channel"], runbook="first-hour")
@@ -307,9 +307,9 @@ def make_plan(s: dict, today: date | None = None) -> dict:
             "The logs show who logged in and what was typed before the servers went down." + (" A host was already restarted: collect it all the same, and ask for the syslog server's copy." if get("esxi_restarted") == "yes" else ""),
             ["esxi", "esxi_restarted"], runbook="esxi-hosts", request="Support bundle or log folders of every ESXi host, and the syslog server's copy")
     if named:
-        add("memory", "Keep the memory of one or two of the machines that were hit", "customer", "at the next restart",
-            "Programs that were never written to a file are only there. A snapshot of a virtual machine with its memory changes nothing inside it. Name the machines yourself: the ones that matter most, and never a domain controller without asking.",
-            ["affected"], runbook="memory-snapshot", request="Snapshot with memory of the machines we name")
+        add("memory", "Keep the memory of one or two of the hosts that were hit", "customer", "at the next restart",
+            "Programs that were never written to a file are only there. A snapshot of a virtual machine with its memory changes nothing inside it. Name the hosts yourself: the ones that matter most, and never a domain controller without asking.",
+            ["affected"], runbook="memory-snapshot", request="Snapshot with memory of the hosts we name")
     vpn = str(get("vpn"))
     if vpn.lower() not in ("none", "no"):
         add("vpn", "Export the VPN and firewall logs", "customer", "within hours or days, on devices that keep their logs in memory",
@@ -319,7 +319,7 @@ def make_plan(s: dict, today: date | None = None) -> dict:
     names = quoted(first)
     how = [f"-CaseId {case}", f"-Days {days}"]
     if get("winrm") == "no":
-        do = ["Run it on each machine from a USB drive, domain controllers first: " + (", ".join(first) or "the machines are not named yet") + "."]
+        do = ["Run it on each host from a USB drive, domain controllers first: " + (", ".join(first) or "the hosts are not named yet") + "."]
         cmds = [f"powershell -ExecutionPolicy Bypass -File E:\\collector\\Invoke-AfaCollect.ps1 {' '.join(how)} -OutputPath E:\\afa-collections"]
     else:
         do = ["Domain controllers come first, because their logs are written over soonest."]
@@ -329,12 +329,12 @@ def make_plan(s: dict, today: date | None = None) -> dict:
         if any(_net(h) for h in first):
             do.append("Windows takes an address here only over HTTPS or when it is in your workstation's TrustedHosts. A name is easier.")
         if not named:
-            do.append("No machine is named yet. Ask for the domain controllers and the machines that were hit.")
+            do.append("No host is named yet. Ask for the domain controllers and the hosts that were hit.")
     if exclude and named:
         do.append(f"Never touch: {', '.join(exclude)}.")
     if unsure:
         do.append(f"Not in the line, because a name and an address cannot be compared here: {', '.join(unsure)}. Look up each one, make sure that it is not excluded, and add it by hand.")
-    add("windows", "Collect the domain controllers and the machines that were hit", "you", "within hours or days on a busy domain controller",
+    add("windows", "Collect the domain controllers and the hosts that were hit", "you", "within hours or days on a busy domain controller",
         f"The logs are read {days} days back" + (f": from {noticed} and {LOOK_BACK} days before it, because a break-in is often older than what was noticed first." if noticed != UNKNOWN else ", because the day it was noticed is not known."),
         ["domain_controllers", "affected", "winrm", "noticed_at", "edr"], do, cmds, "windows-access", "An account for the collector, and access with WinRM or by hand")
     if str(get("storage")).lower() not in ("none", "no"):
@@ -342,7 +342,7 @@ def make_plan(s: dict, today: date | None = None) -> dict:
             "Attackers delete snapshots so that nothing can be restored, and the storage writes down who did it.", ["storage"], runbook="storage", request="The audit and event logs of each storage system or NAS device, and a list of the snapshots that are missing")
     if maybe("dhcp_dns"):
         add("names", "Copy the DHCP, DNS and proxy logs", "customer", "after a week: Windows' DHCP log has one file for each weekday",
-            "Many records name a machine only by its address. These logs say who had it.", ["dhcp_dns"], runbook="dhcp-dns-proxy", request="DHCP server logs, DNS logs if they were on, and the web proxy's log")
+            "Many records name a host only by its address. These logs say who had it.", ["dhcp_dns"], runbook="dhcp-dns-proxy", request="DHCP server logs, DNS logs if they were on, and the web proxy's log")
     if maybe("cloud"):
         add("cloud", "Have the sign-in and audit records of the cloud directory exported", "customer", "after 7 to 30 days, depending on the licence",
             "An attacker with a password from your network can use it there too. This tool does not read these records: they have to be looked at with another one, and until then the cloud is not covered.",
@@ -354,20 +354,20 @@ def make_plan(s: dict, today: date | None = None) -> dict:
     if maybe("macs"):
         add("macs", "Collect the Macs", "customer", "with a restart, and the log after some days or weeks", "Administrators and developers often work on Macs, and those hold keys to servers.", ["macs"], runbook="macs", request="The file of our script of every Mac that was hit or that an administrator uses")
     add("central", "Have the central logs and the security product's records kept", "customer", "when their storage time runs out",
-        "An attacker can clear the log on a machine. A copy that was already sent away is harder to change. Ask to stop the deletion first, and export later.", ["siem", "edr"],
+        "An attacker can clear the log on a host. A copy that was already sent away is harder to change. Ask to stop the deletion first, and export later.", ["siem", "edr"],
         request="Stop the deletion of old logs in the SIEM, syslog server and security product, and tell us how far back they go")
     sweep = f".\\collector\\Invoke-AfaSweep.ps1 -Packages .\\afa-collections -Domain {get('domain')} -CaseId {case} -Days {days} -Credential (Get-Credential)" + (f" -Exclude {quoted(exclude)}" if exclude else "")
-    add("analyze", "Read what came in, and let it name the next machines", "you", "",
-        "Every package is checked, then read as one case. The sweep then looks for what was found, on the other machines.", ["domain", "exclude"],
-        ["Read the list of machines before you collect from them. What you excluded is left out of it.", "The sweep contacts nothing outside the domain you give it, and never what is excluded."] if get("domain") != UNKNOWN and fenced else
-        ["Read the list of machines before you collect from them. What you excluded is left out of it.", "The sweep's line comes when two things are known: the domain's name, and what must never be touched."],
+    add("analyze", "Read what came in, and let it name the next hosts", "you", "",
+        "Every package is checked, then read as one case. The sweep then looks for what was found, on the other hosts.", ["domain", "exclude"],
+        ["Read the list of hosts before you collect from them. What you excluded is left out of it.", "The sweep contacts nothing outside the domain you give it, and never what is excluded."] if get("domain") != UNKNOWN and fenced else
+        ["Read the list of hosts before you collect from them. What you excluded is left out of it.", "The sweep's line comes when two things are known: the domain's name, and what must never be touched."],
         ["python -m afa.cli engage use <this folder> --packages afa-collections", "python -m afa.cli engage findings <this folder>", "python -m afa.cli engage targets <this folder>"] + ([sweep] if get("domain") != UNKNOWN and fenced else []))
     notes = []
     if left_out:
         notes.append(f"Left out because you excluded them: {', '.join(left_out)}. If one of them was hit, somebody has to decide about it.")
     whole = [r for r in exclude if _net(r) is None and not re.search(r"[*?]", r) and any(h.lower().endswith("." + r.lower()) for h in named)]
     if whole:
-        notes.append(f"{', '.join(whole)} looks like a domain. The sweep takes it as one machine's name: write *.{whole[0]} for everything in it.")
+        notes.append(f"{', '.join(whole)} looks like a domain. The sweep takes it as one host's name: write *.{whole[0]} for everything in it.")
     if days == LONGEST:
         notes.append(f"The collector reads {LONGEST} days back at most, which does not reach {LOOK_BACK} days before {noticed}.")
     notes.append("The logs may not reach back that far. Each package says how far they did.")

@@ -367,7 +367,7 @@ class TestAnInvestigationOnItsOwn:
         asked = {h for x in log if x.startswith("collect") for h in x.split(" ")[1].split(",")}
         assert asked == {"web-01", "db-02", "dc-01", "app-3"}                               # app-3 also shows the attacker's address
         assert run["ordinary"][0]["value"] == "C:\\Windows\\Temp\\setup.exe" and run["ordinary"][0]["hosts"] == 12
-        assert {x["host"] for x in run["left"]} == {f"app-{n}" for n in range(1, 13)} - {"app-3"} and "many machines have" in run["left"][0]["reason"]
+        assert {x["host"] for x in run["left"]} == {f"app-{n}" for n in range(1, 13)} - {"app-3"} and "many hosts have" in run["left"][0]["reason"]
         said = {q["id"]: q for q in json.loads((tmp_path / "run/complete.json").read_text(encoding="utf-8"))["questions"]}["searched"]
         assert said["state"] == "unsure" and "setup.exe (on 12 of" in " ".join(said["because"])
 

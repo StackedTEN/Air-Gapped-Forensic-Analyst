@@ -314,9 +314,9 @@ class TestWorkOrder:
         assert "case_host_ranking" in case_tool_names() and case_host_ranking(case)["count"] == 3
         a = CaseOfflinePlanner().investigate("Which host should we work on first?", case)
         assert [c.name for c in a.tool_calls] == ["case_host_ranking"] and a.text.startswith("1. DC-01")
-        assert "Work order" in render_case_terminal(case.campaign)
+        assert "Hosts by triage priority" in render_case_terminal(case.campaign)
         from afa.report import render_case_html
-        assert "Which host first" in render_case_html(case.campaign)
+        assert "Hosts by triage priority" in render_case_html(case.campaign)
 
     def test_the_transfer_destination_is_swept_across_the_case(self):
         r = case_ioc_sweep(open_case(CASE_DIR), from_analysis=True)

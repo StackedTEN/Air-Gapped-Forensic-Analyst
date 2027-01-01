@@ -375,7 +375,7 @@ class TestInABrowser:
             assert "collecting" in page.inner_text("#runchip") and _reachable(page, "#homebtn") and _reachable(page, "#runchip")
             assert max(page.evaluate("[document.documentElement.scrollWidth, innerWidth]")) <= 390
             page.wait_for_function("() => document.querySelector('#runchip').textContent.includes('memory collected')", timeout=60000)
-            assert page.inner_text("#where") == "Overview"                                  # nobody is taken off the page they read
+            assert page.inner_text("#where") == page.evaluate("CAMP.case_id")                                  # nobody is taken off the page they read
             page.click("#runchip")
             page.wait_for_selector(".clocknote.shown")
             assert page.is_hidden("#runchip") and not page.errors

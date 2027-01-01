@@ -368,7 +368,7 @@ class TestAcrossTheTool:
     def test_question_case_sweep_report_and_console(self):
         ev, _ = load_package(f"{CASE}/web-01")
         a = OfflinePlanner().investigate("Was code changed in memory?", ev)
-        assert [c.name for c in a.tool_calls] == ["process_memory"] and "AmsiScanBuffer" in a.text and "What this cannot show" in a.text
+        assert [c.name for c in a.tool_calls] == ["process_memory"] and "AmsiScanBuffer" in a.text and "Limitations" in a.text
         page = render_html([a], ev)
         assert "Code in process memory, compared with the files on disk" in page and "compared with the files on disk" not in render_html([a], load_package(f"{CASE}/dc-01")[0])
         case = open_case(CASE)

@@ -53,10 +53,10 @@ def _beginning(c: dict) -> tuple:
     entry = next((h for h in c["hosts"] if h["host"] == c["entry_host"]), None)
     if not entry or not entry["compromised"]:
         if any(h["compromised"] for h in c["hosts"]):
-            return "no", ["Hosts here are compromised, and no record says on which one it began."], ["Collect the machines that the records name (Hosts to collect)."]
-        return "unsure", ["No host in this case is compromised as far as the records show, so there is no beginning to find."], ["Start from a machine where something was noticed, or hunt."]
+            return "no", ["Hosts here are compromised, and no record says on which one it began."], ["Collect the hosts that the records name (Pending collection)."]
+        return "unsure", ["No host in this case is compromised as far as the records show, so there is no beginning to find."], ["Start from a host where something was noticed, or hunt."]
     if entry["root_cause_lateral"]:
-        return "no", [f"{entry['host']} is the first host of the path, and the attacker came to it from another machine."], ["Collect the machine that reached it (Hosts to collect)."]
+        return "no", [f"{entry['host']} is the first host of the path, and the attacker came to it from another host."], ["Collect the host that reached it (Pending collection)."]
     if c["other_footholds"]:
         return "unsure", [f"The path begins on {entry['host']}. {len(c['other_footholds'])} other host(s) show an attack with no way that leads to them, so there may be a second beginning: {_some(_plain(f.get('host') if isinstance(f, dict) else f) for f in c['other_footholds'])}."], ["Read those hosts' own pages: what is the first thing that happened there?"]
     if entry["root_cause_confidence"] not in ("high", "medium"):
@@ -113,13 +113,13 @@ def _named(case, run: dict) -> tuple:
     every = [*t["items"], *t["servers"], *t["servers_far"]]
     open_ = [x for x in every if x["tier"] in (REACHED, CAME)]
     rest = [x for x in every if x["tier"] not in (REACHED, CAME)]
-    more = [f"{len(rest)} more machine(s) are named without a sign that the attacker was there: {_some(x['target'] for x in rest)}."] if rest else []
+    more = [f"{len(rest)} more host(s) are named without a sign that the attacker was there: {_some(x['target'] for x in rest)}."] if rest else []
     if not open_:
-        return "yes", ["Every machine that the attacker reached, or came from, as far as the records name it, is in this case."] + more, []
+        return "yes", ["Every host that the attacker reached, or came from, as far as the records name it, is in this case."] + more, []
     because = [f"{x['target']}: {x['why']}." + (f" Not collected: {why[x['target'].lower()]}." if x["target"].lower() in why else "") for x in open_[:SHOWN]]
     if len(open_) > SHOWN:
         because.append(f"And {len(open_) - SHOWN} more.")
-    return "no", because + more, ["Collect these machines, or write down who decided not to and why."]
+    return "no", because + more, ["Collect these hosts, or write down who decided not to and why."]
 
 
 def _answered(case, run: dict, servers: list[dict] = ()) -> tuple:
@@ -140,30 +140,30 @@ def _answered(case, run: dict, servers: list[dict] = ()) -> tuple:
               if r.get("again") or not case.resolve_host(str(r.get("host") or ""))]             # one that has a package since did answer
     hosts = (run.get("scope") or {}).get("hosts") if isinstance(run.get("scope"), dict) else None
     if silent:
-        return "no", [f"{h}: {w}." if w else f"{h} did not answer." for h, w in dict(silent[:SHOWN]).items()] + ([f"And {len(silent) - SHOWN} more."] if len(silent) > SHOWN else []), ["A machine that did not answer is not clean. Find out whether it is switched off, unknown or closed, and collect it with a USB drive if need be."]
+        return "no", [f"{h}: {w}." if w else f"{h} did not answer." for h, w in dict(silent[:SHOWN]).items()] + ([f"And {len(silent) - SHOWN} more."] if len(silent) > SHOWN else []), ["A host that did not answer is not clean. Find out whether it is switched off, unknown or closed, and collect it with a USB drive if need be."]
     if isinstance(run.get("scope"), dict) and run["scope"].get("only_collect"):
         first = run.get("first") if isinstance(run.get("first"), dict) else {}
         asked, got = (len(v) if isinstance(v := first.get(k), list) else int(bool(v)) for k in ("asked", "got"))
         left = [f"{_plain(r.get('host'))}: {_plain(r.get('reason'))}." for r in _rows(run.get("left"))]
         if not run.get("finished_at") or got < asked or left:
-            return "no", [f"{got} of {asked} chosen machine(s) brought a package" + ("." if run.get("finished_at") else ", and the run did not finish.")] + left[:SHOWN] + ([f"And {len(left) - SHOWN} more."] if len(left) > SHOWN else []), ["Collect what is missing, or run Investigate over the whole scope."]
-        return "unsure", [f"The {asked} chosen machine(s) were collected, and nobody looked at the rest of the scope."], ["Run Investigate over the whole scope."]
+            return "no", [f"{got} of {asked} chosen host(s) brought a package" + ("." if run.get("finished_at") else ", and the run did not finish.")] + left[:SHOWN] + ([f"And {len(left) - SHOWN} more."] if len(left) > SHOWN else []), ["Collect what is missing, or run Investigate over the whole scope."]
+        return "unsure", [f"The {asked} chosen host(s) were collected, and nobody looked at the rest of the scope."], ["Run Investigate over the whole scope."]
     if isinstance(run.get("scope"), dict) and run["scope"].get("targets_only"):
-        return "unsure", ["Only the machines that the evidence names were looked at, not the whole scope."], ["Run Investigate over the whole scope."]
-    return "yes", [f"Every machine of the scope that was contacted answered. The scope held {hosts} name(s) or addresses." if hosts else "Every machine that was contacted answered."], []
+        return "unsure", ["Only the hosts that the evidence names were looked at, not the whole scope."], ["Run Investigate over the whole scope."]
+    return "yes", [f"Every host of the scope that was contacted answered. The scope held {hosts} name(s) or addresses." if hosts else "Every host that was contacted answered."], []
 
 
 def _searched(run: dict) -> tuple:
     if not run:
-        return "unsure", ["The indicators of this case were not looked for on other machines."], ["Run Investigate with a scope."]
+        return "unsure", ["The indicators of this case were not looked for on other hosts."], ["Run Investigate with a scope."]
     stopped = _plain(run.get("stopped"))
     if isinstance(run.get("scope"), dict) and run["scope"].get("only_collect"):
-        return "unsure", ["The indicators of this case were not looked for on other machines: the last run only collected the chosen ones."], ["Run Investigate with a scope. It can go on from this case."]
+        return "unsure", ["The indicators of this case were not looked for on other hosts: the last run only collected the chosen ones."], ["Run Investigate with a scope. It can go on from this case."]
     if "names no further host" in stopped or "added no host" in stopped:
         last = _rows(run.get("rounds"))[-1:]
-        weak = [str(r.get("host") or "?") for r in _rows(run.get("left")) if "many machines have" in str(r.get("reason"))]
+        weak = [str(r.get("host") or "?") for r in _rows(run.get("left")) if "many hosts have" in str(r.get("reason")) or "many machines have" in str(r.get("reason"))]      # the second form is what older runs wrote
         if weak:
-            return "unsure", [f"{len(weak)} machine(s) show something that was looked for, and only things that many machines have, so they were not collected: {_some(weak)}.", "As ordinary counted: " + _some(f"{_plain(r.get('value'))} (on {r.get('hosts')} of {r.get('of')})" for r in _rows(run.get("ordinary"))) + "."], [
+            return "unsure", [f"{len(weak)} host(s) show something that was looked for, and only things that many hosts have, so they were not collected: {_some(weak)}.", "As ordinary counted: " + _some(f"{_plain(r.get('value'))} (on {r.get('hosts')} of {r.get('of')})" for r in _rows(run.get("ordinary"))) + "."], [
                 "Look at the list of what counted as ordinary. If one of these things is the attacker's, start again with it as an indicator: then it counts everywhere."]
         return "yes", [f"The last round looked for every indicator known by then and brought no new host ({stopped})."] + ([f"It looked for {last[0]['indicators']} indicator(s)."] if last and last[0].get("indicators") else []), []
     if not run.get("finished_at"):
@@ -227,8 +227,8 @@ def _over(case) -> tuple:
 QUESTIONS = (
     ("beginning", "Is it known where and how it began?"),
     ("reach", "Do the logs go back to before the attack on every compromised host?"),
-    ("named", "Is every machine collected that the attacker reached or came from?"),
-    ("answered", "Did every machine in the scope answer?"),
+    ("named", "Is every host collected that the attacker reached or came from?"),
+    ("answered", "Did every host in the scope answer?"),
     ("searched", "Was every indicator looked for everywhere, until nothing new came?"),
     ("clocks", "Can the events of all hosts be put in one order?"),
     ("erased", "Is nothing missing because it was erased or refused?"),

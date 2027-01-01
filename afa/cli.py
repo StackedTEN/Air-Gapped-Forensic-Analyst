@@ -391,7 +391,7 @@ def targets(packages: str = _CASE_PKGS, linux: list[Path] = _LINUX, esxi: list[P
             ioc: list[str] = typer.Option(None, "--ioc", help="an IOC value to add to indicators.txt (repeatable)"),
             top: int = typer.Option(25, help="how many targets to print"),
             out: Path = typer.Option(None, help="a folder for targets.txt, servers.txt (reached over SSH only), targets.json and indicators.txt")):
-    """Which hosts to collect next: every machine the case's records name that has no package, each with
+    """Which hosts to collect next: every host the case's records name that has no package, each with
     the record that names it. Contacts nothing. With --out, also writes the list for the collector's
     -ComputerName and the case's indicators for the sweep."""
     from .case_tools import seed_indicators
@@ -748,7 +748,7 @@ def collect_linux(host: str = typer.Argument(..., help="the host, with the accou
                   no_sudo: bool = typer.Option(False, "--no-sudo", help="collect as this account only, without root"),
                   memory: str = typer.Option("", "--memory", help="maps: also what each program has mapped as code. code: the same, and changed code is read and compared with its file"),
                   packages: bool = typer.Option(False, "--packages", help="also check the programs of installed packages against the package manager's own list. It reads every program on the host, which can wipe the times at which they were last used")):
-    """Collect one Linux host over SSH with AFA's own script. ssh and sudo ask for their passwords here in the terminal; AFA does not see them. AFA writes no file on the host; its own login and sudo records show the visit. An engagement's list of machines that must not be touched is not read here: check it yourself."""
+    """Collect one Linux host over SSH with AFA's own script. ssh and sudo ask for their passwords here in the terminal; AFA does not see them. AFA writes no file on the host; its own login and sudo records show the visit. An engagement's list of hosts that must not be touched is not read here: check it yourself."""
     _over_ssh("linux", host, out, days, port, identity, not no_sudo, memory, packages)
 
 
@@ -761,7 +761,7 @@ def collect_macos(host: str = typer.Argument(..., help="the Mac, with the accoun
                   no_sudo: bool = typer.Option(False, "--no-sudo", help="collect as this account only, without root"),
                   downloads: bool = typer.Option(False, "--downloads", help="also macOS's list of what each account downloaded, with the web addresses. It shows what a person did"),
                   permissions: bool = typer.Option(False, "--permissions", help="also macOS's lists of which program may read files, watch the screen or steer others. Needs full disk access")):
-    """Collect one Mac over SSH with AFA's own script. Remote Login has to be switched on there already; AFA never switches it on. ssh and sudo ask for their passwords here in the terminal; AFA does not see them. AFA writes no file on the Mac; its own login and sudo records show the visit. An engagement's list of machines that must not be touched is not read here: check it yourself."""
+    """Collect one Mac over SSH with AFA's own script. Remote Login has to be switched on there already; AFA never switches it on. ssh and sudo ask for their passwords here in the terminal; AFA does not see them. AFA writes no file on the Mac; its own login and sudo records show the visit. An engagement's list of hosts that must not be touched is not read here: check it yourself."""
     _over_ssh("macos", host, out, days, port, identity, not no_sudo, also=",".join(w for w, on in (("downloads", downloads), ("permissions", permissions)) if on))
 
 
@@ -770,7 +770,7 @@ def collect_esxi(host: str = typer.Argument(..., help="the host, with the accoun
                  out: Path = typer.Option(..., "--out", help="the file to write, ending in .afa"),
                  port: int = typer.Option(0, "--port", help="another port than the usual one"),
                  identity: str = typer.Option("", "--identity", help="a private key file for ssh to use")):
-    """Collect one ESXi host over SSH with AFA's own script: what runs, its connections, virtual machines, packages, accounts, settings and logs. SSH has to be switched on there already; AFA never switches it on. ssh asks for the password here in the terminal, and AFA does not see it. AFA writes no file on the host; its own login and command stand in the host's logs. An engagement's list of machines that must not be touched is not read here: check it yourself."""
+    """Collect one ESXi host over SSH with AFA's own script: what runs, its connections, virtual machines, packages, accounts, settings and logs. SSH has to be switched on there already; AFA never switches it on. ssh asks for the password here in the terminal, and AFA does not see it. AFA writes no file on the host; its own login and command stand in the host's logs. An engagement's list of hosts that must not be touched is not read here: check it yourself."""
     _over_ssh("esxi", host, out, 30, port, identity, False)
 
 
@@ -778,7 +778,7 @@ def collect_esxi(host: str = typer.Argument(..., help="the host, with the accoun
 def collect_vcenter(server: str = typer.Argument(..., help="the vCenter Server, with an account if you like: reader@vsphere.local@vc-01"),
                     out: Path = typer.Option(..., "--out", help="the file to write, ending in .json"),
                     days: int = typer.Option(30, "--days", help="how many days of events")):
-    """Collect one vCenter Server through its own interface: events with sign-ins, who has which role, the ESXi hosts and the virtual machines. An account that may only read is enough. The password is asked for here in the terminal and goes to that server only. The certificate is shown and asked about the first time. An engagement's list of machines that must not be touched is not read here: check it yourself."""
+    """Collect one vCenter Server through its own interface: events with sign-ins, who has which role, the ESXi hosts and the virtual machines. An account that may only read is enough. The password is asked for here in the terminal and goes to that server only. The certificate is shown and asked about the first time. An engagement's list of hosts that must not be touched is not read here: check it yourself."""
     from .vcapi import Refused, collect
     try:
         got = collect(server, out, days, say=lambda t: typer.echo(t.replace("\r\n", "\n"), nl=False))

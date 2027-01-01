@@ -228,7 +228,7 @@ class TestTheSampleFleet:
     def test_question_command_report_and_console(self):
         case = open_case(FLEET)
         q = CaseOfflinePlanner().investigate("Does any program call out at a steady interval?", case)
-        assert [c.name for c in q.tool_calls] == ["case_hunt"] and "wpnhost.exe" in q.text and "What this cannot show" in q.text
+        assert [c.name for c in q.tool_calls] == ["case_hunt"] and "wpnhost.exe" in q.text and "Limitations" in q.text
         ev, _ = load_package(f"{FLEET}/app-15")
         a = OfflinePlanner().investigate("Is anything beaconing on this host?", ev)
         assert [c.name for c in a.tool_calls] == ["hunt_host"] and "wpnhost.exe" in a.text

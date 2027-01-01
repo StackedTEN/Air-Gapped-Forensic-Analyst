@@ -350,7 +350,7 @@ class TestAcrossTheTool:
         ev, _ = load_package(PKG)
         attach(ev, load(VELO))
         a = OfflinePlanner().investigate("What was deleted or renamed?", ev)
-        assert [c.name for c in a.tool_calls] == ["file_journal"] and "C:\\Users\\Public\\enc.exe" in a.text and "What this cannot show" in a.text
+        assert [c.name for c in a.tool_calls] == ["file_journal"] and "C:\\Users\\Public\\enc.exe" in a.text and "Limitations" in a.text
         page = render_html([a], ev)
         assert "<h2>File system journal</h2>" in page and "svcsync.exe" in page
         without = load_package(PKG)[0]

@@ -360,7 +360,7 @@ function Test-Go([string]$question) {
 if (-not $Domain -and -not @($Scope | Where-Object { $_ }).Count) { throw 'set the scope first: -Domain, or -Scope with hosts, networks or OUs' }
 foreach ($k in @($CollectWith.Keys) + @($HuntWith.Keys)) { if ($k -in 'ComputerName', 'Credential', 'Sweep', 'SweepSeconds', 'OutputPath', 'CaseId', 'Operator', 'ThrottleLimit', 'StopFile', 'CaptureMemory') { throw "-CollectWith and -HuntWith cannot set $k" } }
 if ($FollowLeads -and -not $Hunt) { throw '-FollowLeads needs -Hunt' }
-if ($OnlyCollect -and $PSBoundParameters.ContainsKey('StartWith') -and -not @($StartWith | Where-Object { "$_".Trim() }).Count) { throw 'the list of -StartWith is empty. Leave it out to collect every machine of the scope' }
+if ($OnlyCollect -and $PSBoundParameters.ContainsKey('StartWith') -and -not @($StartWith | Where-Object { "$_".Trim() }).Count) { throw 'the list of -StartWith is empty. Leave it out to collect every host of the scope' }
 if ($OnlyCollect -and $Hunt) { throw '-OnlyCollect and -Hunt are two different runs' }
 if (-not (Test-Path -LiteralPath $Collector)) { throw "the collector is not at $Collector" }
 $Packages = (New-Item -ItemType Directory -Force -Path $Packages).FullName
@@ -471,7 +471,7 @@ if ($Hunt) {
   & $save
 }
 # ---- the first machines, in full ----
-$chosen = 'it was named as a first machine'
+$chosen = 'it was named as a first host'
 if ($OnlyCollect) { $chosen = 'it was chosen'; if (-not @($StartWith | Where-Object { $_ }).Count) { $chosen = 'it is in the scope'; $StartWith = @($inScope.Keys) } }
 if (@($StartWith | Where-Object { $_ }).Count -and -not $run.stopped) {
   $first = [ordered]@{}
@@ -487,7 +487,7 @@ if (@($StartWith | Where-Object { $_ }).Count -and -not $run.stopped) {
   $run.first.asked = $need
   Write-Json (Join-Path $OutputPath 'first.json') ([ordered]@{ written_at = (Get-Date).ToUniversalTime().ToString('o'); collect = @($need | ForEach-Object { [ordered]@{ host = $_; reason = $chosen } }); left_out = @($run.left) })
   if ($need.Count) {
-    Write-Host "`n=== the first machine(s): $($need -join ', ') ==="
+    Write-Host "`n=== the first host(s): $($need -join ', ') ==="
     if (-not (Test-Go "Collect these $($need.Count) host(s)?")) { $run.stopped = 'the operator stopped it' }
     else {
       & $at 'first' $need
@@ -499,8 +499,8 @@ if (@($StartWith | Where-Object { $_ }).Count -and -not $run.stopped) {
       $run.could_not_collect += @($need | Where-Object { $run.first.got -notcontains $_ } | ForEach-Object { [ordered]@{ host = $_; round = 0; reason = 'the collector was started for it and no package came back; its own output says why' } })
     }
   }
-  if ($OnlyCollect -and -not $run.stopped) { $run.stopped = $(if (Test-Stop) { 'the operator stopped it' } elseif (-not $need.Count) { 'none of the chosen machines may be contacted' } else { "$($run.first.got.Count) of $($need.Count) machine(s) brought a package" }) }
-  if (-not $run.stopped -and -not $there.Count -and -not $Iocs -and -not $beside.Count) { $run.stopped = 'the first machine brought no package back, so there is nothing to go on from' }
+  if ($OnlyCollect -and -not $run.stopped) { $run.stopped = $(if (Test-Stop) { 'the operator stopped it' } elseif (-not $need.Count) { 'none of the chosen hosts may be contacted' } else { "$($run.first.got.Count) of $($need.Count) host(s) brought a package" }) }
+  if (-not $run.stopped -and -not $there.Count -and -not $Iocs -and -not $beside.Count) { $run.stopped = 'the first host brought no package back, so there is nothing to go on from' }
   & $save
 }
 for ($round = 1; -not $run.stopped; $round++) {
@@ -620,7 +620,7 @@ for ($round = 1; -not $run.stopped; $round++) {
     foreach ($w in @($wanted | Where-Object { $_.place -eq $place })) {
       $h = $w.host
       if ($collect.Contains($h) -or $tried.ContainsKey($h) -or (& $isCollected $h) -or @($left | Where-Object { $_.host -eq $h }).Count) { continue }
-      if ($twin = & $sameAs $h) { $left += [ordered]@{ host = $h; reason = "it says it is the same machine as $twin (name, domain and address)"; wanted = $w.why }; continue }
+      if ($twin = & $sameAs $h) { $left += [ordered]@{ host = $h; reason = "it says it is the same host as $twin (name, domain and address)"; wanted = $w.why }; continue }
       if ($silent.ContainsKey($h)) { $left += [ordered]@{ host = $h; reason = "not reached: $($silent[$h])"; wanted = $w.why } }
       elseif ($why = (Resolve-Target $h).why) { $left += [ordered]@{ host = $h; reason = $why; wanted = $w.why } }
       elseif ($added + $collect.Count -ge $MaxHosts) { $left += [ordered]@{ host = $h; reason = "the limit of $MaxHosts collected host(s)"; wanted = $w.why } }
@@ -629,7 +629,7 @@ for ($round = 1; -not $run.stopped; $round++) {
   }
   foreach ($h in @($everyday.Keys | Sort-Object)) {
     if ($collect.Contains($h) -or $tried.ContainsKey($h) -or (& $isCollected $h) -or @($left | Where-Object { $_.host -eq $h }).Count) { continue }
-    $left += [ordered]@{ host = $h; reason = 'only things that many machines have were found on it'; wanted = "the light check found $($everyday[$h])" }
+    $left += [ordered]@{ host = $h; reason = 'only things that many hosts have were found on it'; wanted = "the light check found $($everyday[$h])" }
   }
   $run.left = @($startLeft | Where-Object { $_ }) + $left
   $rows = @($collect.Keys | ForEach-Object { [ordered]@{ host = $_; reason = $collect[$_] } })

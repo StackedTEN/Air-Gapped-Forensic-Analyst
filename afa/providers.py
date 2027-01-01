@@ -368,11 +368,11 @@ class OfflinePlanner:
                     lines = "; ".join(f"{i['ts']} {i['account'] or '?'} -> {i['target_host'] or i['net_address']}"
                                       f"{' (' + i['target_info'] + ')' if i['target_info'] else ''}"
                                       f" by {i['image'] or i['process'] or '?'}" for i in r["remote"][:6])
-                    parts.append(f"Explicit credentials used from this host against other machines "
+                    parts.append(f"Explicit credentials used from this host against other hosts "
                                  f"({r['remote_count']}, event 4648): {lines}.")
                 elif r["count"]:
                     parts.append(f"Explicit-credential logons (4648): {r['count']}, all local (runas or "
-                                 f"scheduled tasks); none against another machine.")
+                                 f"scheduled tasks); none against another host.")
                 else:
                     parts.append("Explicit-credential logons (4648): none recorded.")
             elif c.name == "account_changes":
@@ -773,7 +773,7 @@ def _say_memory(r: dict) -> str:
             for c in r["connections"][:15]) + ".")
     out += [r["note"]] if r["note"] else []
     out.append("Files: " + "; ".join(f"{f['name']} SHA-256 {f['sha256']}" for f in r["files"]) + ".")
-    return " ".join(out + ["What this cannot show: " + " ".join(r["limits"])])
+    return " ".join(out + ["Limitations: " + " ".join(r["limits"])])
 
 
 def _say_live_memory(r: dict) -> str:
@@ -795,7 +795,7 @@ def _say_live_memory(r: dict) -> str:
                    "belong on this list is worth a look): "
                    + "; ".join(f"{e['process']}{' on ' + e['host'] if e.get('host') else ''} ({e['engine']})" for e in r["engines"][:15])
                    + (f"; and {len(r['engines']) - 15} more" if len(r["engines"]) > 15 else "") + ".")
-    return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What this cannot show: " + " ".join(r["limits"])])
+    return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["Limitations: " + " ".join(r["limits"])])
 
 
 _DUMP_Q = re.compile(r"\blsass\b.{0,60}\b(?:dump\w*|read|opened|stolen|protected)\b|\b(?:dump\w*|read|open\w*|protected)\b.{0,60}\blsass\b|\bcredentials?\b.{0,30}\b(?:dump\w*|stolen|theft|harvest\w*)\b"
@@ -829,7 +829,7 @@ def _say_lsass(r: dict) -> str:
         out.append(f"Not shown here: {len(r['items']) - 12} more.")
     if r["accounts_at_risk"]:
         out.append(f"Accounts whose credentials LSASS may have held then, " + ("to reset" if r["reset"] else "to check, and to reset if the program that opened LSASS does not belong here") + f" ({len(r['accounts_at_risk'])}): " + "; ".join(f"{a['account']} ({', '.join(a['how'])})" for a in r["accounts_at_risk"][:20]) + ".")
-    return " ".join(out + [r["note"]] + (["How LSASS was protected: " + " ".join(r["protection"])] if r["protection"] else []) + ["What this cannot show: " + " ".join(r["limits"])])
+    return " ".join(out + [r["note"]] + (["How LSASS was protected: " + " ".join(r["protection"])] if r["protection"] else []) + ["Limitations: " + " ".join(r["limits"])])
 
 
 def _say_hunt(r: dict) -> str:
@@ -844,13 +844,13 @@ def _say_hunt(r: dict) -> str:
         out.append(theirs)
     if r["count"] > 12:
         out.append(f"Not shown here: {r['count'] - 12} more lead(s), later in reading order.")
-    return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What each host could show: " + " ".join(x["text"] for x in r["reach"])] + ["What this cannot show: " + " ".join(r["limits"])])
+    return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What each host could show: " + " ".join(x["text"] for x in r["reach"])] + ["Limitations: " + " ".join(r["limits"])])
 
 
 def _say_targets(r: dict) -> str:
     out = [f"{n}. {t['target']}{' (' + ', '.join(t['addresses']) + ')' if t['addresses'] and not t['is_address'] else ''}: {t['why']}. {t['records'][0]['text']} [{t['records'][0]['evidence']}, {t['records'][0]['package']}]" + (f" {t['count'] - 1} more record(s) name it." if t["count"] > 1 else "") for n, t in enumerate(r["items"][:15], 1)]
     if out:
-        out.insert(0, f"{r['count']} machine(s) are named in the records and have no package. Collect them in this order:")
+        out.insert(0, f"{r['count']} host(s) are named in the records and have no package. Collect them in this order:")
     if r["count"] > 15:
         out.append(f"Not shown here: {r['count'] - 15} more, later in the order.")
     if r.get("servers"):
@@ -858,18 +858,18 @@ def _say_targets(r: dict) -> str:
     if r["outside"]:
         out.append("Addresses outside the network, not targets: " + ", ".join(o["address"] for o in r["outside"][:10]) + (" and more." if len(r["outside"]) > 10 else "."))
     if r["unusable"]:
-        out.append(f"{len(r['unusable'])} written name(s) are no valid machine name and were left out of the list.")
-    return " ".join(out + [x for x in (r["quiet"], r["note"]) if x] + ["What this cannot show: " + " ".join(r["limits"])])
+        out.append(f"{len(r['unusable'])} written name(s) are no valid host name and were left out of the list.")
+    return " ".join(out + [x for x in (r["quiet"], r["note"]) if x] + ["Limitations: " + " ".join(r["limits"])])
 
 
 def _say_name_records(r: dict) -> str:
-    out = [f"{x['server']}: {x['ip']} {x['what']} to {x['name'] or 'a machine without a name'} ({x['mac'] or 'no MAC'}) at {x['ts'] or x['date'] + ' ' + x['clock'] + ' as written'} [{x['file']} line {x['line']}, {x['package']}]." for x in r["leases"][-10:]]
+    out = [f"{x['server']}: {x['ip']} {x['what']} to {x['name'] or 'a host without a name'} ({x['mac'] or 'no MAC'}) at {x['ts'] or x['date'] + ' ' + x['clock'] + ' as written'} [{x['file']} line {x['line']}, {x['package']}]." for x in r["leases"][-10:]]
     out += [f"{x['server']}: {x['client']} asked for {x['name']}, {x['count']} time(s), first {x['first'] or x['written'] + ' as written'} [{x['file']} line {x['line']}, {x['package']}]." for x in r["asked"][:10]]
     if r["lease_count"] > 10 or r["asked_count"] > 10:
         out.append(f"In all: {r['lease_count']} lease record(s) and {r['asked_count']} client and name pair(s).")
     if not out and r["servers"]:
         out.append(f"The DHCP and DNS server logs of {', '.join(r['servers'])} hold no record of {r['address'] or r['name']}.")
-    return " ".join(out + r["notes"] + ["What this cannot show: " + " ".join(r["limits"])])
+    return " ".join(out + r["notes"] + ["Limitations: " + " ".join(r["limits"])])
 
 
 def _say_volatile(r: dict) -> str:
@@ -888,7 +888,7 @@ def _say_lsa(r: dict) -> str:
     if len(r["items"]) > 12:
         out.append(f"Not shown here: {len(r['items']) - 12} more lead(s).")
     out.append(f"{len(r['packages'])} packages are named: " + ", ".join(dict.fromkeys(str(p["name"]) for p in r["packages"])) + ".")
-    return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What this cannot show: " + " ".join(r["limits"])])
+    return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["Limitations: " + " ".join(r["limits"])])
 
 
 def _say_journal(r: dict) -> str:
@@ -908,7 +908,7 @@ def _say_journal(r: dict) -> str:
     if big:
         out.append("Extensions that many documents got: " + "; ".join(f".{a['extension']}, {a['count']:,} files in {a['folders']:,} folders, {a['first_modified']} to {a['last_modified']}" for a in big[:5]) + ".")
     out.append("These are records of what happened to files. Installers and updaters also create, rename and delete programs in such places.")
-    return " ".join(out + ["What this cannot show: " + " ".join(r["limits"])] + ([f"SHA-256 of {r['file']['file']}: {r['file']['sha256']}."] if r["file"].get("sha256") else []))
+    return " ".join(out + ["Limitations: " + " ".join(r["limits"])] + ([f"SHA-256 of {r['file']['file']}: {r['file']['sha256']}."] if r["file"].get("sha256") else []))
 
 
 def _say_exfil(r: dict) -> str:
@@ -1246,7 +1246,7 @@ class CaseOfflinePlanner:
                 said = {"case_esxi": esxi, "case_linux": linux, "case_vcenter": vcenter}[c.name].lines
                 if (r.get("steps") or {}).get("note"):
                     ways = r["steps"]["items"]
-                    parts.append("Logins between the hosts of this case: " + " ".join(f"{x['text']} [{'; '.join(x['evidence'])}]" for x in ways[:20]) + (f" {r['steps']['count'] - 20} more are on the page Linux and Mac hosts." if r["steps"]["count"] > 20 else "") + f" {r['steps']['note']}")
+                    parts.append("Logins between the hosts of this case: " + " ".join(f"{x['text']} [{'; '.join(x['evidence'])}]" for x in ways[:20]) + (f" {r['steps']['count'] - 20} more are on the page Linux and macOS hosts." if r["steps"]["count"] > 20 else "") + f" {r['steps']['note']}")
                 for h in r["hosts"]:
                     parts += [x if x.endswith(".") else x + "." for x in said(h)]
                 parts += r["limits"]
@@ -1254,14 +1254,14 @@ class CaseOfflinePlanner:
                 parts.append(_say_name_records(r))
             elif c.name == "case_containment":
                 parts.append(r["note"])
-                parts += [f"{s['when']}: {s['do']}. {s['care']} (rests on {'; '.join(r['findings'][i]['statement'] for i in s['findings'][:2])}" + (f" and {len(s['findings']) - 2} more" if len(s["findings"]) > 2 else "") + ")" for s in r["steps"]]
+                parts += [f"{s['phase']}, {s['when'].lower()}: {s['do']}. {s['care']} (rests on {'; '.join(r['findings'][i]['statement'] for i in s['findings'][:2])}" + (f" and {len(s['findings']) - 2} more" if len(s["findings"]) > 2 else "") + ")" for s in r["steps"]]
                 if r["check_first"]:
                     parts.append(f"{len(r['check_first'])} lead(s) have to be settled first and give no step: {'; '.join(x['statement'] for x in r['check_first'][:5])}.")
                 parts += [*r["notes"], r["reviews"]]
             elif c.name == "case_blocklist":
-                parts.append("To block: " + ("; ".join(f"{x['value']} ({x['type']}, seen on {', '.join(x['hosts'])})" for x in r["block"][:40]) or "nothing stands well enough") + ".")
+                parts.append("IOC blocklist: " + ("; ".join(f"{x['value']} ({x['type']}, seen on {', '.join(x['hosts'])})" for x in r["block"][:40]) or "nothing stands well enough") + ".")
                 if r["hold"]:
-                    parts.append("Held back, to be looked at first: " + "; ".join(f"{x['value']} ({', '.join(x['held'])})" for x in r["hold"][:40]) + ".")
+                    parts.append("Hold for review: " + "; ".join(f"{x['value']} ({', '.join(x['held'])})" for x in r["hold"][:40]) + ".")
                 if len(r["block"]) > 40 or len(r["hold"]) > 40:
                     parts.append("The lists are longer: afa engage blocklist writes all of it.")
                 parts += [r["limit"], r["reviews"]]

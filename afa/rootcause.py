@@ -464,7 +464,7 @@ def render_rootcause(recon: dict) -> str:
     for i, s in enumerate(recon["chain"], 1):
         lines.append(f"  {i}. {s['title']} ({phase_when(s)})  [{', '.join(s['techniques'])}]")
     io = recon["iocs"]
-    lines += ["", "Indicators to pivot on:"]
+    lines += ["", "Indicators of compromise (IOCs):"]
     if io["c2"]:
         lines.append(f"  C2: {', '.join(io['c2'])}")
     if io.get("download_urls"):

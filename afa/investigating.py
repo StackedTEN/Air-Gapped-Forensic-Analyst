@@ -97,7 +97,7 @@ def _exclusions(b: dict, engaged: dict | None) -> list[str]:
     from .engagement import UNKNOWN
     if engaged:
         if engaged["exclude"] == UNKNOWN:
-            raise Refused("The engagement does not say yet what must never be touched. Answer that on the page Questions first.")
+            raise Refused("The engagement does not say yet what must never be touched. Answer that on the page Scoping questionnaire first.")
         return entries(list(engaged["exclude"]), "Never touch", True)
     exclude = entries(b.get("exclude"), "Never touch", True)
     if not exclude and b.get("nothing_excluded") is not True:

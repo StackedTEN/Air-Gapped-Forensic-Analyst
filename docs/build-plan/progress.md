@@ -6,6 +6,16 @@ Every release of the plan is built, v2.9 to v3.8. What is left needs the owner: 
 
 Newest entry first.
 
+## 2026-12-31: the labels inside the pages
+
+The owner asked what "Whole window" on the Collection coverage page means. It meant that every event of that ID was collected for the whole lookback period. Nobody outside could know. The pass before had changed the menu, the titles and the section heads, and had not read the chips, column heads and state words inside each page.
+
+- **Every page was read for such labels** (712 of them on 148 pages of the demo case), and about ninety were replaced. Collection coverage says complete or truncated, lookback period, events kept / found, and collected, access denied, disabled or not present for an artifact source. IOC triage results says IOC match, no IOC match and unreachable. Investigation status says undetermined. The hunt says no anomalies, insufficient data and not applicable. A review is a true positive, a false positive or needs investigation, in the register and the report too. An evidence request is requested, partially received, received, not available or withdrawn. The forms say starting host, scope, exclusions, analyst and case ID, and advanced options.
+- **A test reads every page for the old labels**, so that none comes back.
+- **Tests:** 3297 pass and 21 are skipped on Linux with PowerShell and Playwright.
+
+Not done: the HTML reports keep some of their own headings, a Linux, Mac or ESXi server's pages were only touched where a label was shared, and the customer's pages keep everyday words.
+
 ## 2026-12-31: the console's menu and its words (first of three passes on the interface)
 
 A review of the console measured what makes it hard to follow (the owner has it, with mockups). This is its first pass. The colours did not change.

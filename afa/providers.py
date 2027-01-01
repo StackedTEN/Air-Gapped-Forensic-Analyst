@@ -401,7 +401,7 @@ class OfflinePlanner:
                                       f"{i['complete_back_to'] or '?'}" for i in r["capped"][:6])
                     parts.append(f"Collection coverage: a {w.get('days')}-day window, cap "
                                  f"{w.get('max_events')}/event ID. Not fully covered: {lines}. "
-                                 f"Everything else was read for the whole window.")
+                                 f"Every other event ID is complete for the lookback period.")
                 else:
                     w = r.get("window", {})
                     parts.append(f"Collection coverage: the whole {w.get('days')}-day window was read "
@@ -844,7 +844,7 @@ def _say_hunt(r: dict) -> str:
         out.append(theirs)
     if r["count"] > 12:
         out.append(f"Not shown here: {r['count'] - 12} more lead(s), later in reading order.")
-    return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["What each host could show: " + " ".join(x["text"] for x in r["reach"])] + ["Limitations: " + " ".join(r["limits"])])
+    return " ".join([x for x in out + [r["quiet"], r["note"]] if x] + ["Telemetry available on each host: " + " ".join(x["text"] for x in r["reach"])] + ["Limitations: " + " ".join(r["limits"])])
 
 
 def _say_targets(r: dict) -> str:
@@ -1337,7 +1337,7 @@ class CaseOfflinePlanner:
                         said = True
                     elif capped:
                         parts.append(f"{h['host']}: event ID(s) {', '.join(str(x) for x in capped)} "
-                                     f"did not cover the whole window.")
+                                     f"did not cover the whole lookback period.")
                         said = True
                 nr = r.get("not_recorded") or []
                 if nr:
@@ -1349,7 +1349,7 @@ class CaseOfflinePlanner:
                                  f"{': ' + u['detail'] if u.get('detail') else ''}. Nothing found there is "
                                  "not a clean result.")
                 if not said:
-                    parts.append("Every host's event-log collection covered the whole window; no "
+                    parts.append("Every host's event-log collection covered the whole lookback period; no "
                                  "event ID hit the per-ID cap.")
             elif c.name == "case_host_findings":
                 phases = "; ".join(f"{s['title']}{' (' + s['ts'] + ')' if s['ts'] else ''}" for s in r["chain"])

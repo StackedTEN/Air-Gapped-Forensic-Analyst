@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory() as t, sync_playwright() as p:
         tab = show(start, "s_inv", "#au-go")
         for box, text in (("#au-host", "web-01"), ("#au-scope", "web-01\ndb-02\ndc-01\napp-07\napp-08\nfs-03"), ("#au-exclude", "plant-*.corp.example"), ("#au-by", "A. Analyst"), ("#au-case", "IR-2026-045")):
             tab.fill(box, text)
-        tab.click("summary:has-text('More choices')")
+        tab.click("summary:has-text('Advanced options')")
         tab.uncheck("#au-account")
         tab.click("#au-go")
         tab.wait_for_selector("#complete .find", timeout=300000)

@@ -271,7 +271,7 @@ class TestInTheCase:
             page.wait_for_selector("#hunt .find")
             assert page.locator("#hunt .find").count() == 15 and page.locator("[data-tests]").count() == 2 and "Every test for Macs (15" in page.inner_text("#hunt")
             page.click("[data-tests='Macs'] summary")
-            assert "Not possible here" in page.inner_text("[data-tests='Macs']") and page.evaluate("document.documentElement.scrollWidth") <= width
+            assert "Not applicable" in page.inner_text("[data-tests='Macs']") and page.evaluate("document.documentElement.scrollWidth") <= width
             page.select_option("#hunt-host", "app-05")
             page.wait_for_function("document.querySelectorAll('#hunt .find').length && document.querySelectorAll('#hunt .find').length < 15")
             page.evaluate("show('c_rare')")

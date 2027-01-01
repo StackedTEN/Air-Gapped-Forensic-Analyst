@@ -93,7 +93,7 @@ Windows asks for the account in a window of its own, and the console never sees 
 | Again | With the old and the new indicators, until a round brings no new machine. |
 | Finish | Everything becomes one case with its own evidence register. The report, the readout and the IOC blocklist are written, and the page **Investigation status** opens. |
 
-The page shows every round, with the record that led to each machine. You can stop it at any time: what is on its way ends first, so nothing stays behind on a machine. From the page it collects at most 100 machines and reads 30 days back, unless you change it under **More choices**.
+The page shows every round, with the record that led to each machine. You can stop it at any time: what is on its way ends first, so nothing stays behind on a machine. From the page it collects at most 100 machines and reads 30 days back, unless you change it under **Advanced options**.
 
 **It goes by what the attack left, not by what every machine has.** An address, a domain or a hash that the analysis ties to the attack always counts. A file counts only when it was written on a compromised machine around the attack and can run or carry something, or a command there names it. A file, a path or an account that then shows on a quarter of the machines, and on five or more, is taken as ordinary: machines with nothing else are listed and not collected.
 

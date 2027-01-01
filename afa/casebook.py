@@ -32,7 +32,7 @@ from .tools import _e as _event_line
 from .tools import map_attack
 from .volatile import volatile_state
 
-DECISIONS = {"confirmed": "confirmed", "dismissed": "set aside", "open": "needs more work"}
+DECISIONS = {"confirmed": "true positive", "dismissed": "false positive", "open": "needs investigation"}
 KEPT = 2000             # evidence lines kept for each finding. `records` counts all of them, and a page that shows fewer says so
 # techniques that a program's place alone is enough for: on a machine where nothing else speaks, they are leads
 _PLACE = {"T1204.002", "T1036.005", "T1071.001"}

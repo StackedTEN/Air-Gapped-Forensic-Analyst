@@ -29,6 +29,21 @@ class TestTheMenu:
         assert dict(page.evaluate(GROUPS)) == {"Case": True, "Hosts": True, "Hunting and triage": False, "Other sources": False, "Evidence": False,
                                                "Collect and hunt": False, "Engagement": False, "Console": False}
 
+    def test_six_hosts_are_in_view_too(self, browser, tmp_path):  # noqa: F811
+        """Six is the most that the menu lists without a search box: three Windows hosts, an ESXi host and two Linux servers."""
+        from afa import esxi, linux
+        from test_servers import server as made
+        for name in ("web-9", "db-7"):
+            made(tmp_path / "in", name)
+        server, url = _serve({"packages": CASE, "linux": linux.load([tmp_path / "in"]), "esxi": esxi.load("examples/sample-esxi")})
+        try:
+            page = _open(browser, url, 1366, 768)
+            assert page.evaluate("document.querySelectorAll('#nav details[data-g=Hosts] button').length") == 6 and not page.query_selector("#hostfind")
+            assert page.evaluate("(() => { const n = document.querySelector('#nav'); return n.scrollHeight <= n.clientHeight + 1; })()")
+            assert min(page.evaluate("[...document.querySelectorAll('#nav details[open] button')].map(b => b.offsetHeight)")) >= 24      # still a target that a pointer hits
+        finally:
+            server.should_exit = True
+
     def test_a_group_folds_and_stays_folded(self, browser, case_url):  # noqa: F811
         page = _open(browser, case_url, 1366, 900)
         page.click("#nav details[data-g='Evidence'] summary")

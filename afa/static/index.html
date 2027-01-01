@@ -235,6 +235,8 @@
   #hostfind:focus-visible{outline:2px solid var(--ember);outline-offset:-1px}
   #hostlist.all{max-height:300px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
   nav button.navmore{color:var(--hi-fg);font-weight:600}
+  /* a low screen: the menu is set closer, so that a case of six hosts is in view without scrolling */
+  @media(max-height:800px) and (min-width:821px){ nav button{padding-top:4px;padding-bottom:4px} summary.navhead{min-height:26px} .navgroup{margin-bottom:6px} }
   nav p.navnote{margin:4px 10px;font-size:12px;color:var(--muted)}
   /* the first stop of the Tab key: past the menu, to the page */
   .skip{all:unset;box-sizing:border-box;position:fixed;left:-9999px;top:8px;z-index:60;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text-strong);font-weight:600;font-size:13.5px;cursor:pointer}

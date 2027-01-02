@@ -1301,7 +1301,7 @@ function autoForm(kind,s){
   if(kind==="servers") return serverForm(s);
   const hunt=kind==="hunt", only=kind==="collect";
   const e=s.engagement, c=s.case, num=(k,label,hint,usual)=>`<label class="field">${label}<small>${hint}</small><input type="number" data-n="${k}" min="${s.numbers[k][0]}" max="${s.numbers[k][1]}" value="${usual||s.numbers[k][2]}"></label>`;
-  const back=(e&&e.days?(e.noticed?`The engagement's answer: to the day it was noticed (${esc(e.noticed)}) and 30 days before it. `:"The engagement does not say yet on which day it was noticed, so 30 days. "):"")+(only?"How far back the event logs of these hosts are read.":hunt?"How far back the event logs are read.":"How far back the event logs are read. The first host is read 365 days back, or as far as its logs go: the beginning of the intrusion is looked for there.");
+  const back=(only?"How far back the event logs of these hosts are read.":"How far back the event logs are read.")+(e&&e.days?(e.noticed?` From the engagement: to the day it was noticed (${esc(e.noticed)}) and 30 days before it.`:" The engagement does not say yet on which day it was noticed, so 30 days."):"")+(only||hunt?"":" The first host is read 365 days back, or as far as its logs go, because the beginning of the intrusion is looked for there.");
   const tick=(id,on,t,d)=>`<label class="tickline"><input type="checkbox" id="${id}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
   const way=(v,on,t,d)=>`<label class="tickline"><input type="radio" name="au-first" value="${v}"${on?" checked":""}><span>${t}<small>${d}</small></span></label>`;
   return `<form id="au-form" autocomplete="off" onsubmit="return false">

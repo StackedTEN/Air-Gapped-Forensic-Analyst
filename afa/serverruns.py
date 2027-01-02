@@ -80,7 +80,7 @@ def scope_of(text) -> list[str]:
     """Where the run may go on by itself: names (with *), addresses and networks. What cannot be read stops the run, because it would fence nothing."""
     words = [w for line in str(text or "").splitlines() for w in re.split(r"[,;\s]+", line.split("#")[0]) if w]
     if bad := [w for w in words if not eng._exclusion(w)]:
-        raise Refused(f"The scope: {bad[0][:80]!r} is no name, address or network")
+        raise Refused(f"Where it may go on: {bad[0][:80]!r} is no name, address or network")
     return list(dict.fromkeys(w.rstrip(".") for w in words))
 
 
@@ -289,7 +289,7 @@ def run(job: dict, folder: Path, collect=overssh.collect, fence: Fence | None = 
             if x["host"].lower() in met or set(at) & met:
                 continue
             within = fence.inside(x["host"], job["scope"])
-            row = further.setdefault(x["host"].lower(), {**x, "within": within, "why": "" if within else "it is outside the scope"})
+            row = further.setdefault(x["host"].lower(), {**x, "within": within, "why": "" if within else "it is outside the authorized scope"})
             if within and followed < MOST_FOLLOWED:
                 met |= {x["host"].lower(), *at, *(m for a in at if (m := mine(a)))}
                 followed += 1

@@ -2,6 +2,28 @@
 
 Newest entry first.
 
+## 2027-01-01: the day something was noticed is not the day it began
+
+The owner read "On which day was it noticed? It sets how far back the logs are read" and asked what is wrong with that. The day it was noticed is the day the defenders caught up. The intruder was there before it.
+
+- **The answer is the latest day the intrusion can have begun**, and the question now says so. The logs are read to that day and 30 days before it (`LOOK_BACK`), as before.
+- **Thirty days of complete records before the first attacker record count as enough** (`QUIET` in `afa/further.py`, the same number as `LOOK_BACK`: both say how much before the first sign is looked at). With fewer, that record may only be the first one that was read. Thirty is a judgment. A log that was read from a week before the first record cannot show a quiet month, and many break-ins are older than two weeks when they are noticed.
+- **Only patient zero gets the caveat.** The beginning of the intrusion is looked for there. On a host the attacker reached later, the logon from the host before it explains the first record.
+- **A caveat and never a finding.** Patient zero, its time, the attack path and every confidence stay what the records make them. The case says how many days of complete coverage there are, and whether a longer lookback period can help or the host's own log begins there.
+- **The first hosts of an investigation are read 365 days back** (`-FirstDays`). A log that holds less ends the reading by itself, so on a busy host it costs little, and on a quiet one it is what shows the beginning. Chosen hosts (`-OnlyCollect`) keep `-Days`.
+- **Patient zero and a domain controller are collected once more when too little lies before the attack there**, then 365 days back, and up to five times instead of two. Five is the most `-FurtherTimes` allows at all. It ends earlier when a collection brings no package, when 365 days were read already, or when the host's own log begins there.
+- **A domain controller is known only after its first collection**, from its own manifest. So it is read further back on a second collection and not on the first. The light check does not say what a host is, and a name from the questionnaire was typed by a customer.
+- **The plan's line for the domain controllers and the hosts that were hit asks for 365 days.** These are the hosts where the beginning is looked for.
+
+## 2027-01-01: two meanings of "scope"
+
+The owner asked how the scope can be known at the start, when establishing it is the point of an investigation. The console used one word for two things.
+
+- **Authorized scope** is what the customer allows to be contacted. It is known in the first call. Every label, message and sentence of the console, the loop and the answers now says "authorized scope".
+- **Scope of compromise** is what the investigation finds out. No screen calls that "scope" alone.
+- **The Scoping questionnaire is the Intake questionnaire.** It does not establish a scope. Its sections are "Required before collection" and "Environment and incident details".
+- **The engine's names stay**: `scope.json`, `-Scope`, `afa engage scope`, `out_of_scope`. Folders, runs and commands written before stay usable. A run recorded before says "outside the scope" and is shown as it was written.
+
 ## 2026-12-31: the console's menu and its words
 
 - **The words of the trade, not everyday ones** (the owner's decision). "To block" and "What to do" made a reader translate. A screen now says IOC blocklist, hold for review, hunt-only IOCs and response actions.

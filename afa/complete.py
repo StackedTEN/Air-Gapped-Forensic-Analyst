@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from . import coverage as _coverage
 from . import timeutil
-from .further import GONE, key_rows, late, unread
+from .further import GONE, QUIET, days_text, key_rows, late, unread
 from .lateral import norm_ip, split_endpoint
 from .targets import CAME, REACHED, find_targets
 
@@ -61,6 +61,9 @@ def _beginning(c: dict) -> tuple:
         return "unsure", [f"The path begins on {entry['host']}. {len(c['other_footholds'])} other host(s) show an attack with no way that leads to them, so there may be a second beginning: {_some(_plain(f.get('host') if isinstance(f, dict) else f) for f in c['other_footholds'])}."], ["Read those hosts' own pages: what is the first thing that happened there?"]
     if entry["root_cause_confidence"] not in ("high", "medium"):
         return "unsure", [f"It began on {entry['host']} at {c['entry_ts'] or 'an unknown time'}, and how it came in rests on weak evidence."], [f"Collect {entry['host']} again with more days, or add the logs of what lets people in: VPN, mail, web."]
+    if b := c.get("entry_coverage"):
+        return "unsure", [f"The earliest record of the intrusion is on {entry['host']} at {c['entry_ts']}, with {days_text(b['days'])} of complete log coverage before it ({_some(map(_plain, b['kinds']))}, complete from {_plain(b['begins'])}). AFA looks for {QUIET} days, so it may only be the first record that was collected. {_plain(entry['root_cause'])}"], \
+               [f"Collect {entry['host']} again with a longer lookback period." if b.get("more") else f"{entry['host']}'s own log begins there. Ask for a backup of the host or for the central log store (SIEM)."]
     return "yes", [f"It began on {entry['host']} at {c['entry_ts']}. {_plain(entry['root_cause'])}"], []
 
 
@@ -133,9 +136,9 @@ def _answered(case, run: dict, servers: list[dict] = ()) -> tuple:
         return "no", lost[:SHOWN] + ([f"And {len(lost) - SHOWN} more servers."] if len(lost) > SHOWN else []) + (because if said == "no" else []), [*(nxt if said == "no" else []), *(["A server that did not answer is not clean. Find out whether SSH works there with this account, and collect it again."] if "ssh" in ways else []),
                 *(["Collect vCenter again with an account that has the role Read-only on the whole vCenter Server. This computer has to reach its port 443."] if "vcenter" in ways else [])]
     if not run and rows:
-        return "unsure", [f"Every server that was named was collected ({len(rows)}). Nobody looked at the rest of the network."], ["Run Investigate with a scope."]
+        return "unsure", [f"Every server that was named was collected ({len(rows)}). Nobody looked at the rest of the network."], ["Run Investigate with an authorized scope."]
     if not run:
-        return "unsure", ["No investigation has looked beyond the hosts of this case."], ["Run Investigate with a scope."]
+        return "unsure", ["No investigation has looked beyond the hosts of this case."], ["Run Investigate with an authorized scope."]
     silent = [(str(r.get("host") or "?"), _plain(r.get("reason"))) for k in ("not_answering", "could_not_collect") for r in _rows(run.get(k))
               if r.get("again") or not case.resolve_host(str(r.get("host") or ""))]             # one that has a package since did answer
     hosts = (run.get("scope") or {}).get("hosts") if isinstance(run.get("scope"), dict) else None
@@ -147,18 +150,18 @@ def _answered(case, run: dict, servers: list[dict] = ()) -> tuple:
         left = [f"{_plain(r.get('host'))}: {_plain(r.get('reason'))}." for r in _rows(run.get("left"))]
         if not run.get("finished_at") or got < asked or left:
             return "no", [f"{got} of {asked} chosen host(s) brought a package" + ("." if run.get("finished_at") else ", and the run did not finish.")] + left[:SHOWN] + ([f"And {len(left) - SHOWN} more."] if len(left) > SHOWN else []), ["Collect what is missing, or run Investigate over the whole scope."]
-        return "unsure", [f"The {asked} chosen host(s) were collected, and nobody looked at the rest of the scope."], ["Run Investigate over the whole scope."]
+        return "unsure", [f"The {asked} chosen host(s) were collected, and nobody looked at the rest of the authorized scope."], ["Run Investigate over the whole authorized scope."]
     if isinstance(run.get("scope"), dict) and run["scope"].get("targets_only"):
-        return "unsure", ["Only the hosts that the evidence names were looked at, not the whole scope."], ["Run Investigate over the whole scope."]
-    return "yes", [f"Every host of the scope that was contacted answered. The scope held {hosts} name(s) or addresses." if hosts else "Every host that was contacted answered."], []
+        return "unsure", ["Only the hosts that the evidence names were looked at, not the whole authorized scope."], ["Run Investigate over the whole authorized scope."]
+    return "yes", [f"Every host of the authorized scope that was contacted answered. It held {hosts} name(s) or addresses." if hosts else "Every host that was contacted answered."], []
 
 
 def _searched(run: dict) -> tuple:
     if not run:
-        return "unsure", ["The indicators of this case were not looked for on other hosts."], ["Run Investigate with a scope."]
+        return "unsure", ["The indicators of this case were not looked for on other hosts."], ["Run Investigate with an authorized scope."]
     stopped = _plain(run.get("stopped"))
     if isinstance(run.get("scope"), dict) and run["scope"].get("only_collect"):
-        return "unsure", ["The indicators of this case were not looked for on other hosts: the last run only collected the chosen ones."], ["Run Investigate with a scope. It can go on from this case."]
+        return "unsure", ["The indicators of this case were not looked for on other hosts: the last run only collected the chosen ones."], ["Run Investigate with an authorized scope. It can go on from this case."]
     if "names no further host" in stopped or "added no host" in stopped:
         last = _rows(run.get("rounds"))[-1:]
         weak = [str(r.get("host") or "?") for r in _rows(run.get("left")) if "many hosts have" in str(r.get("reason")) or "many machines have" in str(r.get("reason"))]      # the second form is what older runs wrote
@@ -228,7 +231,7 @@ QUESTIONS = (
     ("beginning", "Is it known where and how it began?"),
     ("reach", "Do the logs go back to before the attack on every compromised host?"),
     ("named", "Is every host collected that the attacker reached or came from?"),
-    ("answered", "Did every host in the scope answer?"),
+    ("answered", "Did every host in the authorized scope answer?"),
     ("searched", "Was every indicator looked for everywhere, until nothing new came?"),
     ("clocks", "Can the events of all hosts be put in one order?"),
     ("erased", "Is nothing missing because it was erased or refused?"),

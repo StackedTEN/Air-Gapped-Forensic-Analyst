@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from test_console_navigation import _menu, _open, _serve, browser  # noqa: F401  (browser is a fixture)
-from test_sweep import FAKE, PWSH, needs_pwsh
+from test_sweep import FAKE, PWSH, deeper, needs_pwsh
 
 from afa import engagement as eng
 from afa import adding, investigating, opening
@@ -31,8 +31,17 @@ def own_memory(tmp_path, monkeypatch):
     monkeypatch.setenv("AFA_STATE_DIR", str(tmp_path / "state"))
 
 
-def launcher(tmp_path, hits="", stop=False, case=CASE):
-    """The real runner and the real loop, with the sweep's stand-in for the collector."""
+_DEEPER = []
+
+
+def launcher(tmp_path, hits="", stop=False, case=None):
+    """The real runner and the real loop, with the sweep's stand-in for the collector. The domain controller of the sample case is
+    collected once more, 365 days back, and the stand-in brings what that would: its own log begins on 2026-04-18."""
+    if case is None:
+        if not _DEEPER:
+            import tempfile
+            _DEEPER.append(deeper(tempfile.mkdtemp(prefix="afa-deeper-")))
+        case = _DEEPER[0]
     fake = tmp_path / "fake.ps1"
     fake.write_text(FAKE, encoding="utf-8")
     env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_CASE": str(case), "FAKE_FLEET": str(FLEET), "FAKE_HITS": hits, "FAKE_STOP": "1" if stop else ""}
@@ -48,7 +57,7 @@ def wait(inv, run, limit=240):
 
 class TestWhatWasAsked:
     def test_nothing_starts_without_a_scope_and_an_answer_about_what_to_leave_alone(self):
-        for change, words in (({"scope": ""}, "in scope"), ({"exclude": ""}, "never be touched"), ({"kind": "x"}, "to hunt or to collect"), ({"host": ""}, "first host"), ({"first": "case"}, "No case is open"),
+        for change, words in (({"scope": ""}, "in the authorized scope"), ({"exclude": ""}, "never be touched"), ({"kind": "x"}, "to hunt or to collect"), ({"host": ""}, "first host"), ({"first": "case"}, "No case is open"),
                               ({"first": "indicators"}, "at least one indicator"), ({"by": " "}, "who you are"), ({"domain": "corp"}, "full name"), ({"max_hosts": 0}, "max hosts"), ({"days": "7"}, "days"), ({"host": "10.0.0.0/24"}, "a name or an address"),
                               ({"case_id": "../x"}, "case number"), ({"memory": "all"}, "memory")):
             with pytest.raises(Refused, match=words):
@@ -69,8 +78,15 @@ class TestWhatWasAsked:
         s = {"exclude": ["hmi-*"], "domain": "", "case_id": "IR-1"}
         want = asked({**OK, "exclude": "", "nothing_excluded": True, "case_id": "OTHER"}, s)
         assert want["exclude"] == ["hmi-*"] and want["case_id"] == "IR-1"
-        with pytest.raises(Refused, match="page Scoping questionnaire"):
+        with pytest.raises(Refused, match="page Intake questionnaire"):
             asked(OK, {**s, "exclude": eng.UNKNOWN})
+
+    def test_the_lookback_period_comes_from_the_engagement_unless_the_page_gives_one(self):
+        """To the day it was noticed and 30 days before it. A number from the page wins, and the engagement's is held to the collector's limits."""
+        s = {"exclude": ["hmi-*"], "domain": "", "case_id": "IR-1", "days": 44, "noticed": "2026-04-26"}
+        assert asked(OK, s)["days"] == 44 and asked({**OK, "days": 9}, s)["days"] == 9 and asked(OK)["days"] == 30
+        for odd in (0, 366, "44", None, 4.5, True):
+            assert asked(OK, {**s, "days": odd})["days"] == 30
 
 
 class TestStartAndFollow:
@@ -137,7 +153,8 @@ class TestAWholeInvestigation:
         assert r.status_code == 200, r.text
         s = wait(inv, r.json()["id"])
         assert s["state"] == "done", s
-        assert s["first"] == {"asked": ["web-01"], "got": ["web-01"]} and s["packages"] == 3 and {h for x in s["rounds"] for h in x["added"]} == {"db-02", "dc-01"}
+        assert s["first"] == {"asked": ["web-01"], "got": ["web-01"]} and s["packages"] == 4 and {h for x in s["rounds"] for h in x["added"]} == {"db-02", "dc-01"}      # three hosts, and the domain controller once more, 365 days back
+        assert [(f["host"], f["days"], f["came"]) for f in s["further"]] == [("dc-01", 365, True)]
         assert any("named by WEB-01" in x["reason"] or "light check" in x["reason"] for x in s["rounds"][0]["collect"]) and s["complete"]["of"] == 8 and s["can_open"]
         got = self.finish(c, c.post(f"/api/investigate/{s['id']}/open", json={}))
         assert got["state"] == "done", got
@@ -149,7 +166,7 @@ class TestAWholeInvestigation:
         assert reg["register"]["ok"] and reg["register"]["count"] and not reg["unrecorded"] and reg["register"]["rows"][0]["recorded_by"] == "A. Analyst"
         assert eng.scope(home)["answers"]["exclude"]["value"] == ["hmi-*"]                          # what must not be touched stays with the case
         said = {q["id"]: q for q in c.get("/api/complete").json()["questions"]}
-        assert said["searched"]["state"] == "yes" and "outside the scope" in " ".join(said["named"]["because"])
+        assert said["searched"]["state"] == "yes" and "outside the authorized scope" in " ".join(said["named"]["because"])
         before = (home / "report.pdf").stat().st_mtime_ns
         assert self.finish(c, c.post(f"/api/investigate/{s['id']}/open", json={}))["state"] == "done" and (home / "report.pdf").stat().st_mtime_ns == before
         again = Investigations(tmp_path / "out")                                                      # another start of the console finds it
@@ -175,9 +192,14 @@ class TestAWholeInvestigation:
         home = tmp_path / "IR-9"
         eng.start(home, "IR-9")
         self.finish(c, c.post("/api/open", json={"path": str(home)}))
-        assert "page Scoping questionnaire" in c.post("/api/investigate", json=OK).json()["detail"]
+        assert "page Intake questionnaire" in c.post("/api/investigate", json=OK).json()["detail"]
         eng.answer(home, {"exclude": "dc-01"})
+        assert (c.get("/api/investigate").json()["engagement"]["days"], c.get("/api/investigate").json()["engagement"]["noticed"]) == (30, "")      # not said yet on which day it was noticed
+        eng.answer(home, {"noticed_at": "2026-05-02"})
+        e = c.get("/api/investigate").json()["engagement"]
+        assert e["noticed"] == "2026-05-02" and e["days"] == eng.look_back(eng.scope(home)) > 30
         s = wait(inv, c.post("/api/investigate", json={**OK, "ask_account": False}).json()["id"])
+        assert s["limits"]["days"] == e["days"]                                               # the run reads as far back as the engagement says
         assert "dc-01" not in (tmp_path / "log").read_text() and s["case_id"] == "IR-9" and s["packages"] == 2           # the engagement's answer counts, not the page's
         got = self.finish(c, c.post(f"/api/investigate/{s['id']}/open", json={}))
         assert got["state"] == "done" and got["result"]["added"] == 2, got
@@ -189,7 +211,7 @@ class TestOnlyTheChosenOnes:
     ASK = {"kind": "collect", "first": "host", "host": "web-01\ndb-02, evil-1\nhmi-1\noff-7", "scope": "web-01\ndb-02\ndc-01\nhmi-1\noff-7", "exclude": "hmi-*", "by": "A. Analyst", "case_id": "IR-9", "ask_account": False}
 
     def test_what_was_asked(self):
-        for body, word in (({**self.ASK, "host": ""}, "at least one host"), ({**self.ASK, "host": "10.0.0.0/24"}, "belongs to the scope"), ({**self.ASK, "scope": ""}, "in scope"), ({**self.ASK, "first": "case"}, "which hosts"),
+        for body, word in (({**self.ASK, "host": ""}, "at least one host"), ({**self.ASK, "host": "10.0.0.0/24"}, "belongs to the authorized scope"), ({**self.ASK, "scope": ""}, "in the authorized scope"), ({**self.ASK, "first": "case"}, "which hosts"),
                            ({**self.ASK, "exclude": ""}, "never be touched"), ({**self.ASK, "host": "web-01\n$(calc)"}, "calc")):
             with pytest.raises(Refused, match=word):
                 asked(body)
@@ -221,9 +243,9 @@ class TestOnlyTheChosenOnes:
         assert not any("db-02" in x for x in {q["id"]: q for q in judge(open_case(both), run)["questions"]}["answered"]["because"])
 
     def test_a_run_that_was_cut_off_collected_nothing(self):
-        cut = {"scope": {"only_collect": True}, "first": {"asked": ["a", "b"], "got": []}, "left": [{"host": "evil-1", "reason": "outside the scope"}]}
+        cut = {"scope": {"only_collect": True}, "first": {"asked": ["a", "b"], "got": []}, "left": [{"host": "evil-1", "reason": "outside the authorized scope"}]}
         q = {x["id"]: x for x in judge(open_case(str(CASE)), cut)["questions"]}["answered"]
-        assert q["state"] == "no" and "0 of 2" in q["because"][0] and "did not finish" in q["because"][0] and "evil-1: outside the scope." in q["because"]
+        assert q["state"] == "no" and "0 of 2" in q["because"][0] and "did not finish" in q["because"][0] and "evil-1: outside the authorized scope." in q["because"]
 
     def test_each_one_is_collected_or_named_and_no_other_is_touched(self, tmp_path):
         inv, c = TestAWholeInvestigation().desk(tmp_path)
@@ -232,7 +254,7 @@ class TestOnlyTheChosenOnes:
         log = (tmp_path / "log").read_text().split("\n")[:-1]
         assert log == ["collect20000 web-01,db-02,off-7"]                                   # one go, no light check, no further round
         why = {x["host"]: x["reason"] for x in s["left"]}
-        assert "outside the scope" in why["evil-1"] and "excluded" in why["hmi-1"] and s["could_not_collect"][0]["host"] == "off-7" and s["rounds"] == []
+        assert "outside the authorized scope" in why["evil-1"] and "excluded" in why["hmi-1"] and s["could_not_collect"][0]["host"] == "off-7" and s["rounds"] == []
         first = json.loads((Path(s["folder"]) / "run" / "first.json").read_text())
         assert [x["host"] for x in first["collect"]] == ["web-01", "db-02", "off-7"] and {x["host"] for x in first["left_out"]} == {"evil-1", "hmi-1"}
         got = TestAWholeInvestigation().finish(c, c.post(f"/api/investigate/{s['id']}/open", json={}))
@@ -353,7 +375,8 @@ class TestIsTheTimelineComplete:
 
     def test_the_sample_case_says_what_it_lacks(self):
         r, q = self.said()
-        assert not r["complete"] and q["beginning"]["state"] == q["reach"]["state"] == q["clocks"]["state"] == "yes"
+        assert not r["complete"] and q["reach"]["state"] == q["clocks"]["state"] == "yes"
+        assert q["beginning"]["state"] == "unsure" and "14 days of complete log coverage" in q["beginning"]["because"][0]     # web-01's own log begins there: the first record may not be the beginning
         assert q["named"]["state"] == "no" and "fs-03" in q["named"]["because"][0] and "log was cleared" in q["erased"]["because"][0]
         assert q["over"]["state"] == "no" and q["answered"]["state"] == q["searched"]["state"] == "unsure"
 
@@ -390,7 +413,7 @@ class TestThePages:
             page.wait_for_selector("#au-go")
             page.click("#au-go")
             page.wait_for_selector("#au-say .runbox.bad")
-            assert "in scope" in page.inner_text("#au-say")                                    # nothing starts without a scope
+            assert "in the authorized scope" in page.inner_text("#au-say")                                    # nothing starts without a scope
             page.fill("#au-host", "web-01")
             page.fill("#au-scope", "web-01\ndb-02\ndc-01\nhmi-1")
             page.click("#au-go")
@@ -410,7 +433,7 @@ class TestThePages:
                 page.screenshot(path=f"{shots}/investigate-running.png", full_page=True)
             page.wait_for_selector("#complete .find", timeout=240000)                          # it opened the case by itself
             said = page.inner_text("#main")
-            assert "Its report, readout and IOC blocklist are written" in said and "It began on WEB-01" in said and "outside the scope" in said
+            assert "Its report, readout and IOC blocklist are written" in said and "The earliest record of the intrusion is on WEB-01" in said and "14 days of complete log coverage" in said and "outside the authorized scope" in said
             assert page.evaluate("CAMP.hosts.length") == 3
             _menu(page, "s_results")
             page.wait_for_selector("#res-files .line:has-text('report.pdf')")

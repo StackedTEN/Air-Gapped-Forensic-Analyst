@@ -776,10 +776,11 @@ def create_app(source: dict | None = None):
         """The engagement's own answers, read again each time."""
         if not (folder := view.source.get("engagement")):
             return None
-        from .engagement import UNKNOWN, scope
+        from .engagement import UNKNOWN, look_back, scope
         s = _said(scope, folder)
         say = lambda k: (s["answers"].get(k) or {}).get("value", UNKNOWN)       # noqa: E731
-        return {"case_id": s["case_id"], "exclude": say("exclude"), "domain": "" if say("domain") == UNKNOWN else say("domain")}
+        return {"case_id": s["case_id"], "exclude": say("exclude"), "domain": "" if say("domain") == UNKNOWN else say("domain"),
+                "days": look_back(s), "noticed": "" if say("noticed_at") == UNKNOWN else say("noticed_at")}
 
     @app.get("/api/investigate")
     def investigate_state(request: Request):

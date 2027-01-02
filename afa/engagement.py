@@ -32,13 +32,14 @@ RUNBOOKS = Path(__file__).parent / "runbooks"
 UNKNOWN = "not known"
 LOOK_BACK = 30              # days before the first sign: break-ins are often older than what was noticed first
 LONGEST = 365               # the collector's own limit for -Days
+FIRST = LONGEST             # days for the domain controllers and the hosts that were hit: the beginning is looked for there
 
 # id, the question, why it is asked, the kind of answer. "hosts" and "exclude" end up in commands and are checked.
 QUESTIONS = [
     ("safe_channel", "Do you have a way to talk that does not use your own mail, chat or accounts?", "Attackers read the mail of the people who look for them.", "yesno"),
     ("decider", "Who decides about disconnecting hosts and shutting things down, day and night?", "Containment waits for this person.", "text"),
     ("noticed", "What was noticed first?", "It says where to look first.", "text"),
-    ("noticed_at", "On which day was it noticed (YYYY-MM-DD)?", "It sets how far back the logs are read.", "date"),
+    ("noticed_at", "On which day was it noticed (YYYY-MM-DD)?", f"The latest date the intrusion could have begun. Logs are read from at least {LOOK_BACK} days before it.", "date"),
     ("time_zone", "Which time zone do you use when you tell us a time?", "One hour can turn the order of events around.", "text"),
     ("encrypting_now", "Are files being encrypted at this moment?", "Then disconnecting comes before everything else.", "yesno"),
     ("affected", "Which hosts are hit, as far as you know?", "They are collected first.", "hosts"),
@@ -268,6 +269,14 @@ def kept_off(s: dict, campaign: dict) -> dict[str, str]:
     return out
 
 
+def look_back(s: dict, today: date | None = None) -> int:
+    """How many days back the event logs are read: to the day it was noticed and LOOK_BACK days before it, and 365 at most. That day is only
+    the latest one on which the intrusion can have begun. The first hosts of an investigation are read further back than this (FIRST)."""
+    today = today or datetime.now(timezone.utc).date()
+    noticed = (s["answers"].get("noticed_at") or {}).get("value", UNKNOWN)
+    return min(LONGEST, max((today - date.fromisoformat(noticed)).days, 0) + LOOK_BACK) if noticed != UNKNOWN else LOOK_BACK
+
+
 def make_plan(s: dict, today: date | None = None) -> dict:
     """The first collection plan: steps in the order in which their evidence is lost, each with the answers it rests on."""
     today = today or datetime.now(timezone.utc).date()
@@ -288,7 +297,7 @@ def make_plan(s: dict, today: date | None = None) -> dict:
     first = [h for h in named if h not in left_out and h not in unsure]
     fenced = get("exclude") != UNKNOWN              # until somebody said what must not be touched, there is no line to copy
     noticed = get("noticed_at")
-    days = min(LONGEST, max((today - date.fromisoformat(noticed)).days, 0) + LOOK_BACK) if noticed != UNKNOWN else LOOK_BACK
+    days = look_back(s, today)
     case = s["case_id"]
 
     if get("encrypting_now") == "yes":
@@ -317,7 +326,7 @@ def make_plan(s: dict, today: date | None = None) -> dict:
             ["vpn", "vpn_mfa"], runbook="vpn-firewall", request="VPN logins, logouts and rejected logins, and traffic logs, for the last 30 days or as far back as they go")
     quoted = lambda xs: ",".join(f"'{x}'" for x in xs)      # _host and _exclusion let no quote through
     names = quoted(first)
-    how = [f"-CaseId {case}", f"-Days {days}"]
+    how = [f"-CaseId {case}", f"-Days {FIRST}"]
     if get("winrm") == "no":
         do = ["Run it on each host from a USB drive, domain controllers first: " + (", ".join(first) or "the hosts are not named yet") + "."]
         cmds = [f"powershell -ExecutionPolicy Bypass -File E:\\collector\\Invoke-AfaCollect.ps1 {' '.join(how)} -OutputPath E:\\afa-collections"]
@@ -331,11 +340,12 @@ def make_plan(s: dict, today: date | None = None) -> dict:
         if not named:
             do.append("No host is named yet. Ask for the domain controllers and the hosts that were hit.")
     if exclude and named:
-        do.append(f"Never touch: {', '.join(exclude)}.")
+        do.append(f"Exclusions, never to be contacted: {', '.join(exclude)}.")
     if unsure:
         do.append(f"Not in the line, because a name and an address cannot be compared here: {', '.join(unsure)}. Look up each one, make sure that it is not excluded, and add it by hand.")
     add("windows", "Collect the domain controllers and the hosts that were hit", "you", "within hours or days on a busy domain controller",
-        f"The logs are read {days} days back" + (f": from {noticed} and {LOOK_BACK} days before it, because a break-in is often older than what was noticed first." if noticed != UNKNOWN else ", because the day it was noticed is not known."),
+        f"The logs of these hosts are read as far back as a collection goes ({FIRST} days, and a log that holds less ends the reading by itself). The beginning of the intrusion is looked for on them, and the day it was noticed is only the latest day it can have begun. "
+        f"Every other host is read {days} days back" + (f": to {noticed} and {LOOK_BACK} days before it, because a break-in is often older than what was noticed first." if noticed != UNKNOWN else ", because the day it was noticed is not known."),
         ["domain_controllers", "affected", "winrm", "noticed_at", "edr"], do, cmds, "windows-access", "An account for the collector, and access with WinRM or by hand")
     if str(get("storage")).lower() not in ("none", "no"):
         add("storage", "Keep the snapshots on the storage, and export its logs", "customer", "as old snapshots and logs are deleted by their schedule, often after days",

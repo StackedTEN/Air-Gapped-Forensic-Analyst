@@ -33,7 +33,7 @@ def memory_lines(host: str, manifest: dict | None, off_limits: str = "", live: d
     if off_limits:
         out["why_not"] = {"yes": "The customer said that this host must never be touched, so nothing is collected from it here.",
                           "unsure": "It cannot be told here whether this is a host the customer excluded, so nothing is collected from it here. Settle that first.",
-                          }.get(off_limits, "Nobody has asked the customer yet what must never be touched, so nothing is collected here. Ask, and write the answer into the engagement's scope. 'none' is an answer too.")
+                          }.get(off_limits, "Nobody has asked the customer yet what must never be touched, so nothing is collected here. Ask, and write the answer into the engagement's intake questionnaire. 'none' is an answer too.")
         return out
     domain = str(meta.get("domain") or "")
     name = f"{host}.{domain}" if meta.get("domain_joined") is True and "." in domain and "." not in str(host) else str(host)

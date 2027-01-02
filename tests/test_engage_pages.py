@@ -403,7 +403,7 @@ class TestHuntFromThePage:
             page.wait_for_selector("#hunt .callout")
             said = page.inner_text("#hunt")
             assert "Insufficient data to compare" in said and "not a clean result" in said and "Five or more hosts" in said
-            for name in ("Leave memory out", "Days back", "Events kept in full for each event number"):
+            for name in ("Leave memory out", "Lookback period (days)", "Events kept in full for each event number"):
                 assert f'"{name}"' in said and PAGE.count(name) >= 2                       # the control has the name that the steps use
             page.click("text=See which hosts to collect next")
             page.wait_for_selector("#targets")
@@ -445,9 +445,23 @@ class TestAWholeCaseWithTheMouse:
             menu("e_scope")
             page.fill("[data-q=exclude] [data-a]", "none")
             page.select_option("[data-q=esxi] [data-a]", "yes")
+            page.fill("[data-q=noticed_at] [data-a]", "2026-05-02")
             page.fill("#who", "A. Analyst")
             page.click("#scope-go")
             page.wait_for_function("() => /Saved/.test(document.querySelector('#scope-say').textContent)")
+            said = page.inner_text("#main")
+            assert page.inner_text("#main .view h1").strip() == "Intake questionnaire"
+            assert all(w in said for w in ("Required before collection", "Environment and incident details", "The latest date the intrusion could have begun. Logs are read from at least 30 days before it."))
+
+            # the launch pages start from the engagement's lookback period, and say "authorized scope" for what may be contacted
+            menu("s_inv")
+            page.wait_for_selector("#au-form")
+            back = page.evaluate("apiJson('/api/investigate').then(s => s.engagement.days)")
+            assert back > 30 and page.input_value("#au-form [data-n=days]") == str(back)
+            page.click("summary:has-text('Advanced options')")
+            form = page.inner_text("#au-form")
+            assert all(w in form for w in ("2. Authorized scope", "Lookback period (days)", "to the day it was noticed (2026-05-02) and 30 days before it", "The first host is read 365 days back"))
+            assert not page.evaluate("[...document.querySelectorAll('#au-form h2')].some(h => /\\. Scope$/.test(h.textContent))")
 
             menu("e_plan")
             page.click("#plan-go")

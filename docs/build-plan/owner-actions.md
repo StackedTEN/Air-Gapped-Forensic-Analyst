@@ -7,7 +7,7 @@
 - **Try AFA once on your own Windows computer, as if for a customer.** Cost: none. About half an hour. Deadline: before the first real customer. It tests the start file, the engagement steps and the Word files in one go. GitHub's Windows machine starts the file on every change, and the steps were clicked through on Linux, but nobody has done it on a real Windows desktop or opened the files in Word.
   1. Double-click `Start-AFA.cmd`. The page opens in your browser. Choose "Look at the sample case".
   2. "Add evidence": give a case number, choose a folder outside this repository, and press "Begin the engagement".
-  3. "Scoping questionnaire": answer "What must never be touched", give your name, and press "Save the answers".
+  3. "Intake questionnaire": answer "What must never be touched", give your name, and press "Save the answers".
   4. "Initial response plan": press "Write the plan and the requests".
   5. "Reports and exports": press "Write it" beside "Readout" and "Incident report". Open `readout.docx` and `report.docx` from the folder in Word.
   6. "Customer deliverables": read the pages as if you had to send them today. They speak in your name.

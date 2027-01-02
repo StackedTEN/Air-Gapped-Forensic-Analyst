@@ -16,7 +16,7 @@ os.chdir(ROOT)
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 from playwright.sync_api import sync_playwright
 from test_console_navigation import _serve
-from test_sweep import FAKE
+from test_sweep import FAKE, deeper
 from afa import opening
 from afa.investigating import Investigations
 
@@ -42,11 +42,12 @@ opening.places = lambda: [{"name": n, "path": n} for n in ("Home folder", "Deskt
 
 
 def stand_in(folder):
-    """The tests' stand-in, with one server that does not answer and a pause in which a picture can be taken."""
+    """The tests' stand-in, with one server that does not answer and a pause in which a picture can be taken. The domain controller is collected
+    once more, 365 days back, and the stand-in brings what that would: its own log begins on 2026-04-18."""
     text = FAKE.replace("$c -like 'off-*'", "$c -eq 'fs-03'").replace("reason = 'no answer'", "reason = 'WinRM cannot complete the operation: the machine does not answer'")
     at = text.index("Add-Content -Path")
     (folder / "stand-in.ps1").write_text(text[:at] + "Start-Sleep -Milliseconds 2500\n" + text[at:], encoding="utf-8")
-    env = {**os.environ, "FAKE_LOG": str(folder / "log"), "FAKE_CASE": str(CASE), "FAKE_FLEET": str(FLEET), "FAKE_HITS": "db-02", "FAKE_STOP": "", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"}
+    env = {**os.environ, "FAKE_LOG": str(folder / "log"), "FAKE_CASE": str(deeper(folder / "hosts")), "FAKE_FLEET": str(FLEET), "FAKE_HITS": "db-02", "FAKE_STOP": "", "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"}
     return lambda job, elevated: subprocess.Popen([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File", str(ROOT / "collector/Invoke-AfaInvestigateRun.ps1"), "-Job", str(job), "-Collector", str(folder / "stand-in.ps1")],
                                                   cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

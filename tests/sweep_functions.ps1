@@ -46,7 +46,7 @@ Check 'a domain as scope: short names, full names and addresses lead to the host
 }
 Check 'a made-up name or address is never contacted' {
   Set-Scope @('db-02.corp.example')
-  -not (To 'db-02.evil.example') -and -not (To 'db-0') -and -not (To '10.0.4.23') -and -not (To '10.0.4.99') -and -not (To 'evil') -and (Resolve-Target 'evil').why -eq 'outside the scope'
+  -not (To 'db-02.evil.example') -and -not (To 'db-0') -and -not (To '10.0.4.23') -and -not (To '10.0.4.99') -and -not (To 'evil') -and (Resolve-Target 'evil').why -eq 'outside the authorized scope'
 }
 Check 'a list of short names: a full name counts only at the same address' {
   Set-Scope @('db-02')

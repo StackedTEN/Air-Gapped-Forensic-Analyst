@@ -46,7 +46,7 @@
     "parameters": {
       "profile": "quick",
       "case_id": "IR-2026-045",
-      "days": 7,
+      "days": 365,
       "max_events": 2000,
       "raw_logs": true,
       "throttle_limit": 16,
@@ -301,7 +301,7 @@
     },
     {
       "name": "coverage.json",
-      "sha256": "1335A28181A4D16BFC99DB786D7FFE3A8E8BAB9814282582CD1B12CAD75911C9",
+      "sha256": "5DA166D4FF247540EA089879440CB517BC5FC25D9BF0CA5A1E084FA7DB716B86",
       "count": 1
     },
     {

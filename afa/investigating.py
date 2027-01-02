@@ -39,8 +39,8 @@ NEEDS = ("Invoke-AfaSweep.ps1", "AfaSweepCheck.ps1", *collecting.NEEDS)
 NUMBERS = {"days": (1, 365, 30), "max_events": (100, 1000000, 20000), "max_hosts": (1, 10000, 100), "max_rounds": (1, 100, 100), "max_hunt_hosts": (5, 10000, 200), "host_minutes": (1, 10080, 120)}
 MOST_ENTRIES, MOST_INDICATORS, ROWS = 2000, 2000, 200
 REPORTS = ("report", "readout", "blocklist", "campaign", "targets", "findings", "sweep", "stack", "hunt", "attack-map", "checks")
-STEPS = {"scope": "Reading the scope", "servers": "Collecting the servers. Passwords are asked for in the window of the run", "hunt": "Collecting lightly from every host", "compare": "Comparing the hosts with each other", "first": "Collecting the hosts you named",
-         "analyze": "Analyzing everything collected so far", "check": "Looking for the indicators on the hosts in scope", "collect": "Collecting the hosts that came up", "again": "Collecting once more, further back in time", "finish": "Putting the answer together", "done": "Done"}
+STEPS = {"scope": "Reading the authorized scope", "servers": "Collecting the servers. Passwords are asked for in the window of the run", "hunt": "Collecting lightly from every host", "compare": "Comparing the hosts with each other", "first": "Collecting the hosts you named",
+         "analyze": "Analyzing everything collected so far", "check": "Looking for the indicators on the hosts in the authorized scope", "collect": "Collecting the hosts that came up", "again": "Collecting once more, further back in time", "finish": "Putting the answer together", "done": "Done"}
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,252}\.?")
 _PATTERN = re.compile(r"[A-Za-z0-9_*?][A-Za-z0-9_.*?-]{0,252}")
 _DOMAIN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+")
@@ -79,6 +79,13 @@ def entries(text, what: str, patterns: bool = False) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def _days(given: dict, engaged: dict | None) -> dict:
+    """Without a number from the page, the engagement's own: to the day it was noticed and 30 days before it. It is a number within the collector's limits."""
+    least, most, _ = NUMBERS["days"]
+    own = (engaged or {}).get("days")
+    return {"days": own} if given.get("days") is None and type(own) is int and least <= own <= most else {}
+
+
 def _number(given: dict, k: str) -> int:
     least, most, usual = NUMBERS[k]
     v = given.get(k)
@@ -97,9 +104,9 @@ def _exclusions(b: dict, engaged: dict | None) -> list[str]:
     from .engagement import UNKNOWN
     if engaged:
         if engaged["exclude"] == UNKNOWN:
-            raise Refused("The engagement does not say yet what must never be touched. Answer that on the page Scoping questionnaire first.")
-        return entries(list(engaged["exclude"]), "Never touch", True)
-    exclude = entries(b.get("exclude"), "Never touch", True)
+            raise Refused("The engagement does not say yet what must never be touched. Answer that on the page Intake questionnaire first.")
+        return entries(list(engaged["exclude"]), "Exclusions", True)
+    exclude = entries(b.get("exclude"), "Exclusions", True)
     if not exclude and b.get("nothing_excluded") is not True:
         raise Refused("Say what must never be touched, such as medical devices or a plant's control system, or tick that nothing is left out.")
     return exclude
@@ -115,7 +122,7 @@ def _whose(b: dict, engaged: dict | None) -> dict:
 
 
 def asked(body: dict, engaged: dict | None = None, have_case: bool = False, named=()) -> dict:
-    """What a person asked for on the page, checked. `engaged`: the exclusions, the domain and the case number of the engagement that is open.
+    """What a person asked for on the page, checked. `engaged`: the exclusions, the domain, the case number and the days back of the engagement that is open.
     `named`: the machines that the open case's evidence names, which are never a scope by themselves."""
     from .intel import parse_intel
     b, kind = body if isinstance(body, dict) else {}, str(body.get("kind") or "")
@@ -141,14 +148,14 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
         if not chosen:
             raise Refused("Name at least one host.")
         if any("=" in n or ((net := _network(n)) and net.num_addresses > 1) for n in chosen):
-            raise Refused("The list takes names and addresses. A network or an OU belongs to the scope.")
+            raise Refused("The list takes names and addresses. A network or an OU belongs to the authorized scope.")
         chosen = list(dict.fromkeys(str(net.network_address) if (net := _network(n)) else n for n in chosen))
         if b.get("list_is_scope") is True and (theirs := [n for n in chosen if n.lower() in {str(x).lower() for x in named}]):
-            raise Refused(f"The evidence names {', '.join(theirs[:5])}{' and more' if len(theirs) > 5 else ''}. Such a name was typed by whoever left it there, so the list cannot be its own scope. Say the scope below.")
+            raise Refused(f"The evidence names {', '.join(theirs[:5])}{' and more' if len(theirs) > 5 else ''}. Such a name was typed by whoever left it there, so the list cannot be its own authorized scope. Say the authorized scope below.")
         if b.get("list_is_scope") is True:
             scope = scope + [n for n in chosen if n not in scope]
     if not domain and not scope:
-        raise Refused("Say which hosts are in scope: the domain, or names, addresses, networks or OUs. Nothing outside it is ever contacted.")
+        raise Refused("Say which hosts are in the authorized scope: the domain, or names, addresses, networks or OUs. Nothing outside it is ever contacted.")
     exclude = _exclusions(b, engaged)
     if there and any("=" in x for x in exclude):
         raise Refused("An OU among what must never be touched cannot be held against a Linux, ESXi or vCenter server. Name those hosts with a pattern or a network.")
@@ -182,7 +189,7 @@ def asked(body: dict, engaged: dict | None = None, have_case: bool = False, name
     if memory not in CHECKS:
         raise Refused("Say what to do about memory.")
     return {"kind": kind, "start": start, "start_with": names, "domain": domain, "scope": scope, "exclude": exclude, "indicators": lines if iocs else [], "memory": memory, **who, "servers": there or None, "follow": b.get("follow") is True,
-            "targets_only": b.get("targets_only") is True, "ask_each_round": b.get("ask_each_round") is True, "ask_account": b.get("ask_account") is not False, **{k: _number(b, k) for k in NUMBERS}}
+            "targets_only": b.get("targets_only") is True, "ask_each_round": b.get("ask_each_round") is True, "ask_account": b.get("ask_account") is not False, **{k: _number(b, k) for k in NUMBERS}, **_days(b, engaged)}
 
 
 def launch(job: Path, elevated: bool):

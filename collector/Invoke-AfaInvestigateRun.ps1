@@ -59,9 +59,9 @@ try {
   if ($j.kind -eq 'hunt') { $give.Hunt = $true; $give.MaxHuntHosts = [int]$j.max_hunt_hosts; $give.HuntWith = @{ Days = [int]$j.days; MaxEvents = [int]$j.max_events }; if ($j.follow) { $give.FollowLeads = $true } }
   if ($j.ask_account) {
     Set-State 'account'
-    Write-Host "Windows asks for an account that is an administrator on the hosts in scope. AFA does not see or keep the password."
+    Write-Host "Windows asks for an account that is an administrator on the hosts in the authorized scope. AFA does not see or keep the password."
     $account = $null
-    try { $account = Get-Credential -Message "An account that is an administrator on the hosts in scope" -ErrorAction Stop } catch { }
+    try { $account = Get-Credential -Message "An account that is an administrator on the hosts in the authorized scope" -ErrorAction Stop } catch { }
     if (-not $account) { Set-State 'failed' 'No account was given, so nothing was contacted.'; exit 1 }
     $give.Credential = $account
   }
@@ -84,7 +84,8 @@ try {
   if ($j.start -eq 'here') {
     # this computer is the first machine: collected here, without the network. The loop itself never contacts it.
     Write-Host "Collecting from this computer first. Keep this window open."
-    $own = @{ CaseId = "$($j.case_id)"; Days = [int]$j.days; OutputPath = "$($j.packages)" } + $full
+    # the beginning is looked for on the first host: it is read as far back as a collection goes
+    $own = @{ CaseId = "$($j.case_id)"; Days = 365; OutputPath = "$($j.packages)" } + $full
     if ($j.operator) { $own.Operator = "$($j.operator)" }
     & $Collector @own *>&1 | ForEach-Object $show
     if (-not @(Get-ChildItem -LiteralPath "$($j.packages)" -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'manifest.json') }).Count) { Set-State 'failed' "This computer could not be collected. $lastError".Trim(); exit 1 }

@@ -102,7 +102,7 @@ def targets_of(case, s: dict | None, domains=()) -> tuple[dict, str]:
         return r, ""
     rules = (s["answers"].get("exclude") or {}).get("value", eng.UNKNOWN)
     if rules == eng.UNKNOWN:
-        return {**r, "servers": [], "servers_far": []}, "Nobody has asked the customer yet what must never be touched. Ask, and write it into the scope. 'none' is an answer too."
+        return {**r, "servers": [], "servers_far": []}, "Nobody has asked the customer yet what must never be touched. Ask, and write it into the intake questionnaire. 'none' is an answer too."
     keep, out = [], []
     for t in r["items"]:
         said = eng.off_limits(t["target"], t["addresses"], rules)

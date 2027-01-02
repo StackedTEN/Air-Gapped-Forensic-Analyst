@@ -9,7 +9,7 @@ import typer
 from . import engagement as eng
 from .results import own_domain
 
-app = typer.Typer(add_completion=False, help="The engagement: scope, first plan, runbooks, evidence requests, findings, advice, block list and report.")
+app = typer.Typer(add_completion=False, help="The engagement: intake questionnaire, first plan, runbooks, evidence requests, findings, advice, block list and report.")
 
 _FOLDER = typer.Argument(..., help="the engagement's folder")
 _BY = typer.Option("", "--by", help="who is doing this")
@@ -39,7 +39,7 @@ def _write(kind: str, folder: Path, **more):
 @app.command()
 def start(folder: Path = _FOLDER, case: str = typer.Option(..., "--case", help="the case number, e.g. IR-2026-045"),
           customer: str = typer.Option("", "--customer", help="the customer's name, as the report should show it")):
-    """Start an engagement: a folder with the scoping questions, still unanswered."""
+    """Start an engagement: a folder with the intake questions, still unanswered."""
     _safely(eng.start, folder, case, customer)
     typer.echo(f"\n  started {case} in {folder}. Next: afa engage scope {folder}\n")
 
@@ -47,7 +47,7 @@ def start(folder: Path = _FOLDER, case: str = typer.Option(..., "--case", help="
 @app.command()
 def scope(folder: Path = _FOLDER, set_: list[str] = typer.Option(None, "--set", help="question=answer (repeatable), e.g. esxi=yes or affected=fs01,web01. 'not known' is an answer too"),
           ask: bool = typer.Option(False, "--ask", help="go through the open questions one by one"), by: str = _BY):
-    """Show the scoping questions and answer them. Never write a password here."""
+    """Show the intake questions and answer them. Never write a password here."""
     given = {}
     for x in set_ or []:
         k, eq, v = x.partition("=")

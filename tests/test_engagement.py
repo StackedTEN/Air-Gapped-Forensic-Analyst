@@ -98,7 +98,7 @@ class TestPlan:
 
     def test_the_command_is_the_collectors_own(self, case):
         c = _step(_plan(case, affected="web01,dc01", domain_controllers="dc01", noticed_at="2026-05-02", exclude="none"), "windows")["commands"][0]
-        assert "-ComputerName 'dc01','web01' -CaseId IR-2026-045 -Days 38 " in c
+        assert "-ComputerName 'dc01','web01' -CaseId IR-2026-045 -Days 365 " in c             # the beginning is looked for on these hosts
         known = (eng.RUNBOOKS.parent.parent / "collector" / "Invoke-AfaCollect.ps1").read_text(encoding="utf-8-sig").split("\n)\n")[0]
         for name in re.findall(r" -(\w+)", c.split("-Credential")[0]):
             assert f"${name}" in known, name
@@ -132,6 +132,16 @@ class TestPlan:
         assert _plan(case)["days"] == eng.LOOK_BACK
         p = _plan(case, noticed_at="2024-01-01")
         assert p["days"] == 365 and any("does not reach" in n for n in p["notes"])
+
+    def test_the_day_it_was_noticed_is_the_latest_day_it_can_have_begun(self, case):
+        """It is the day the defenders caught up. The logs are read to 30 days before it, and those of the hosts where the beginning is looked for as far back as a collection goes."""
+        p = _plan(case, affected="web01", domain_controllers="dc01", noticed_at="2026-05-02", exclude="none")
+        w = _step(p, "windows")
+        assert p["days"] == eng.look_back(eng.scope(case), DAY) == (DAY - date(2026, 5, 2)).days + 30
+        assert "-Days 365 " in w["commands"][0] and "as far back as a collection goes (365 days" in w["why"] and "only the latest day it can have begun" in w["why"]
+        assert f"Every other host is read {p['days']} days back: to 2026-05-02 and 30 days before it" in w["why"]
+        hint = next(q[2] for q in eng.QUESTIONS if q[0] == "noticed_at")
+        assert hint == "The latest date the intrusion could have begun. Logs are read from at least 30 days before it."
 
     def test_without_remoting_it_runs_by_hand(self, case):
         c = _step(_plan(case, winrm="no", affected="web01"), "windows")["commands"][0]

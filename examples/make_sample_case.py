@@ -432,12 +432,18 @@ def dc01():
     }
 
 
+FIRST_DAYS = {"WEB-01": (365, "2025-05-02T10:30:00Z")}      # host: the days its collection asked for, and where that window begins
+
+
 def build_coverage(host: str, events: list, sysmon_events: list | None = None) -> dict:
     """What the collection reached. Everything is complete for the window except DC-01's
     4624: a domain controller writes thousands of logons an hour, so the per-ID cap is hit
     and full coverage reaches back only a few hours — still well before the 09:50 pivot, so
     the finding stands; coverage states the boundary rather than leaving a silent gap."""
     os_cap, role = HOST_ROLE[host]
+    # WEB-01 was the first host of the investigation, and a first host is read 365 days back: the beginning of the intrusion is looked
+    # for there. Its own logs begin on 2026-04-18, so that is where the reading ends. The other hosts were read seven days back.
+    days, start = FIRST_DAYS.get(host, (7, "2026-04-25T10:30:00Z"))
     logs = {"Security": 180000 if role == 5 else 42000, "System": 9000,
             "Microsoft-Windows-PowerShell/Operational": 3400,
             "Microsoft-Windows-TerminalServices-RDPClient/Operational": 40,
@@ -451,7 +457,7 @@ def build_coverage(host: str, events: list, sysmon_events: list | None = None) -
         by_id[(e["channel"], e["event_id"])] += 1
     ev_rows = []
     for (lg, eid), kept in sorted(by_id.items()):
-        row = {"log": lg, "event_id": eid, "window_start": "2026-04-25T10:30:00Z",
+        row = {"log": lg, "event_id": eid, "window_start": start,
                "note": "", "read": kept, "kept": kept, "complete": True, "complete_since": "",
                "first_of_combination": 0, "repeats_not_kept": 0, "computer_accounts_counted": 0,
                "self_skipped": 0, "oldest_read": "2026-04-25T11:02:00Z",
@@ -469,7 +475,7 @@ def build_coverage(host: str, events: list, sysmon_events: list | None = None) -
                                  "src_ip": "192.0.2.12", "src_host": "DB-02", "auth_package": "Kerberos",
                                  "count": 430, "first": "2026-04-25T12:00:00Z", "last": "2026-05-02T05:55:00Z"}])
         ev_rows.append(row)
-    return {"window_days": 7, "window_start": "2026-04-25T10:30:00Z", "max_events": 2000,
+    return {"window_days": days, "window_start": start, "max_events": 2000,
             "logs": log_rows, "events": ev_rows,
             "audit_policy": [
                 {"subcategory": "Logon", "guid": "{0CCE9215-69AE-11D9-BED3-505054503030}",
@@ -756,7 +762,7 @@ def write_package(host: str, files: dict, dirname: str) -> None:
         "collection": {"method": "winrm", "workstation": "OPS-WS-04", "workstation_ips": ["192.0.2.40"],
                        "account": "OPS\\ir-collector", "started_at": "2026-05-02T10:28:00Z" if host == "DB-02" else "2026-05-02T10:29:00Z",     # db-02 in a run of its own, without its change journal
                        "finished_at": "2026-05-02T10:30:40Z" if host == "DB-02" else "2026-05-02T10:31:00Z",
-                       "parameters": {"profile": "quick", "case_id": "IR-2026-045", "days": 7,
+                       "parameters": {"profile": "quick", "case_id": "IR-2026-045", "days": FIRST_DAYS.get(host, (7, ""))[0],
                                       "max_events": 2000, "raw_logs": True, "throttle_limit": 16, "file_scan_seconds": 120, "journal_seconds": 0 if host == "DB-02" else 120,
                                       "live_memory_seconds": 120 if host == "WEB-01" else 0, "process_memory_seconds": 300 if host == "WEB-01" else 0}},
         "warnings": [], "channel_counts": {},

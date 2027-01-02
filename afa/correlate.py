@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import coverage as _coverage
+from . import further as _further
 from . import kerberos as _kerberos
 from . import joined, timeutil
 from .clock import clock_info, corrected_evidence, describe
@@ -895,6 +896,10 @@ def _build_campaign(hosts: list[dict], rejected: list[dict], said: list[str] | N
     attack = _attack_rollup(hosts, rc["path"])
     clock, clock_notes = _clock_section(hosts, lateral["pairs"])
     coverage, coverage_notes = _coverage_section(hosts)
+    first = next((h for h in hosts if h["host"] == rc["entry_host"] and h["compromised"] and timeutil.parse(h["attack_start"])), None)
+    entry_coverage = _further.before_the_beginning(first["_ev"], first["attack_start"], first["clock"]) if first else {}
+    if entry_coverage:              # a caveat, never a finding: the entry, the path and every confidence stay as they are
+        coverage_notes.append(_further.beginning_note(first["host"], first["attack_start"], entry_coverage))
 
     case_id = hosts[0]["manifest"].get("case_id", "?") if hosts else "?"
     host_views = [{
@@ -917,6 +922,7 @@ def _build_campaign(hosts: list[dict], rejected: list[dict], said: list[str] | N
         "rejected": rejected,
         "entry_host": rc["entry_host"],
         "entry_ts": rc["entry_ts"],
+        "entry_coverage": entry_coverage,   # {} or how little was read in full before the first record on patient zero
         "root_cause": rc["root_cause"],
         "confidence": rc["confidence"],
         "notes": clock_notes + (said or []) + coverage_notes + rc["notes"],

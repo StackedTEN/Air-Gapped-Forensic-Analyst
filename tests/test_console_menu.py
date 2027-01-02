@@ -13,7 +13,8 @@ from test_console_navigation import _menu, _open, _serve, browser, case_url, hos
 CASE, FLEET = "examples/sample-case", "examples/sample-fleet"
 # labels that only the tool's authors understood; a page says them in the words of incident response now
 SHORTHAND = ("whole window", "Whole window", "Kept/read", "lean in what was read", "Cannot be told", "Too little to go on", "Read this first", "Nothing stands out", "apped IDs",
-             "What happened to each source", "How it was read", "What a reboot erases", "Ran or only present")
+             "What happened to each source", "How it was read", "What a reboot erases", "Ran or only present",
+             "Scoping questionnaire", "Ask this first", "The rest, as you learn it", "Days back", "Never touch")
 GROUPS = "[...document.querySelectorAll('#nav details[data-g]')].map(d => [d.dataset.g, d.open])"
 
 

@@ -140,7 +140,7 @@ class TestTheRun:
         assert seen == ["admin@web-9", "ir@db-7", "ir@app-5"]                                  # app-5 shows nothing, so its own way on is nobody's trail
         state = {r["host"]: (r["state"], r["from"]) for r in got["servers"]}
         assert state == {"web-9": ("done", ""), "db-7": ("done", "web-9"), "hmi-1": ("left", "web-9"), "app-5": ("done", "db-7")}
-        assert [(x["host"], x["why"]) for x in got["further"]] == [("out-1", "it is outside the scope")]
+        assert [(x["host"], x["why"]) for x in got["further"]] == [("out-1", "it is outside the authorized scope")]
 
     @pytest.mark.parametrize("field, is_really", [("linux", "macos"), ("macos", "linux")])
     def test_a_mac_among_the_linux_servers_and_the_other_way_round(self, tmp_path, field, is_really):
@@ -287,7 +287,7 @@ class TestInTheConsole:
             page.evaluate("show('s_srv')")
             page.wait_for_selector("#au-run [data-servers]")
             told = page.inner_text("#au-run").lower()
-            assert all(x in told for x in ("web-9", "no-answer", "not collected", "hmi-1", "it is excluded", "on web-9, root went there by ssh", "out-1", "it is outside the scope")), told
+            assert all(x in told for x in ("web-9", "no-answer", "not collected", "hmi-1", "it is excluded", "on web-9, root went there by ssh", "out-1", "it is outside the authorized scope")), told
             assert fits()
             picture("servers-done")
             page.evaluate("show('c_overview')")

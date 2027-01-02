@@ -229,7 +229,8 @@ def test_the_collector_reads_a_list_as_the_analyzer_does(tmp_path):
 FAKE = r"""
 param([string[]]$ComputerName, [string]$Sweep, [int]$SweepSeconds, [int]$Days, [string]$OutputPath, [string]$CaseId, [string]$Operator, [int]$ThrottleLimit, $Credential, [int]$MaxEvents, [int]$HostTimeoutSeconds, [int]$FileScanSeconds, [int]$JournalSeconds, [int]$LiveMemorySeconds, [switch]$NoEventLogFiles, [string]$StopFile)
 Add-Content -Path "$env:FAKE_LOG" -Value "$(if ($Sweep) { 'check' } elseif ($NoEventLogFiles) { 'light' } elseif ($PSBoundParameters.ContainsKey('JournalSeconds')) { if ($LiveMemorySeconds) { throw 'memory was asked for' }; "again $Days" } else { "collect$MaxEvents" }) $($ComputerName -join ',')"
-if ($PSBoundParameters.ContainsKey('JournalSeconds') -and -not $NoEventLogFiles -and -not $Sweep) { foreach ($c in $ComputerName) { if (Test-Path "$env:FAKE_CASE/$c-again") { Copy-Item -Recurse "$env:FAKE_CASE/$c-again" "$OutputPath/$c-$([guid]::NewGuid().ToString('N'))" } }; return }
+if ($env:FAKE_DAYS -and -not $Sweep -and -not $NoEventLogFiles -and -not $PSBoundParameters.ContainsKey('JournalSeconds')) { Add-Content -Path "$env:FAKE_DAYS" -Value "$Days $($ComputerName -join ',')" }
+if ($PSBoundParameters.ContainsKey('JournalSeconds') -and -not $NoEventLogFiles -and -not $Sweep) { foreach ($c in $ComputerName) { $n = @(Get-ChildItem -LiteralPath $OutputPath -Directory -Filter "$c-*" -ErrorAction SilentlyContinue).Count; $from = "$env:FAKE_CASE/$c-again$(if ($n -and (Test-Path "$env:FAKE_CASE/$c-again$n")) { $n })"; if (Test-Path $from) { Copy-Item -Recurse $from "$OutputPath/$c-$([guid]::NewGuid().ToString('N'))" } }; return }
 if ($env:FAKE_STOP -and $StopFile -and -not $Sweep) { Set-Content -LiteralPath $StopFile -Value '' }
 if ($NoEventLogFiles) { foreach ($c in $ComputerName) { if (Test-Path "$env:FAKE_FLEET/$c") { Copy-Item -Recurse "$env:FAKE_FLEET/$c" "$OutputPath/$c" } }; return }
 if (-not $Sweep) { foreach ($c in $ComputerName) { if (Test-Path "$env:FAKE_CASE/$c") { Copy-Item -Recurse "$env:FAKE_CASE/$c" "$OutputPath/$c" } }; return }
@@ -256,9 +257,37 @@ function global:Get-NetIPAddress { param($ErrorAction) @{ IPAddress = '10.0.0.9'
 """
 
 
-def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False, stop=False, case=CASE, common="", put=None, name="", dns=None, python=""):
+def deeper(folder) -> Path:
+    """The sample case, and beside each of its hosts what a second collection brings that asks for 365 days: the host's own log begins
+    on 2026-04-18, and from there every kind of record was read whole. The stand-in gives it when a host is collected once more.
+    That is the domain controller, which was read seven days back. web-01, the first host, was read 365 days back already."""
+    from test_joined import again
+    c = Path(folder) / "sample-case"
+    if not c.exists():
+        shutil.copytree(CASE, c)
+        for h in ("web-01", "db-02", "dc-01"):
+            again(CASE / h, c / f"{h}-again", "2026-05-04T00:00:00Z", _whole)
+    return c
+
+
+def _whole(f):
+    """A collection that asked for 365 days: every kind of record whole from where the host's own log begins (2026-04-18)."""
+    f["coverage.json"].update(window_days=365, window_start="2025-05-04T00:00:00Z", max_events=1000000)
+    for r in f["coverage.json"]["events"]:
+        r.update(window_start="2025-05-04T00:00:00Z", complete=True, complete_since="", kept=r["read"], first_of_combination=0, repeats_not_kept=0, repeats=[], oldest_read="2026-04-18T02:00:00Z")
+
+
+_DEEPER = []
+
+
+def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=False, broken=False, stop=False, case=None, common="", put=None, name="", dns=None, python=""):
     import os
     import sys
+    import tempfile
+    if case is None:        # the domain controller of the sample case is collected once more: seven days are too few before the attack there
+        if not _DEEPER:
+            _DEEPER.append(deeper(tempfile.mkdtemp(prefix="afa-deeper-")))
+        case = _DEEPER[0]
     pk = tmp_path / "packages"
     pk.mkdir()
     for h in start:
@@ -277,7 +306,7 @@ def loop(tmp_path, args, start=("web-01",), hits="", timeout=300, only_next=Fals
         (tmp_path / "py.py").write_text(python, encoding="utf-8")
         py = str(tmp_path / "py.ps1")
         Path(py).write_text(f"& '{sys.executable}' '{tmp_path}/py.py' @args\nexit $LASTEXITCODE\n", encoding="utf-8")
-    env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_CASE": str(Path(case).resolve()), "FAKE_HITS": hits, "FAKE_FLEET": str((CASE.parent / "sample-fleet").resolve()), "FAKE_STOP": "1" if stop else "", "FAKE_COMMON": common, **({"COMPUTERNAME": name} if name else {})}
+    env = {**os.environ, "FAKE_LOG": str(tmp_path / "log"), "FAKE_DAYS": str(tmp_path / "days"), "FAKE_CASE": str(Path(case).resolve()), "FAKE_HITS": hits, "FAKE_FLEET": str((CASE.parent / "sample-fleet").resolve()), "FAKE_STOP": "1" if stop else "", "FAKE_COMMON": common, **({"COMPUTERNAME": name} if name else {})}
     r = subprocess.run([PWSH, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
                         f"{DNS.replace('@@', json.dumps(dns)) if dns else ''}& ./{LOOP} -Packages '{pk}' -OutputPath '{tmp_path}/run' -Collector '{tmp_path}/fake.ps1' -Python '{py}' -CaseId T {args}"],
                        capture_output=True, text=True, timeout=timeout, env=env)
@@ -291,9 +320,12 @@ class TestTheLoop:
     def test_from_one_host_it_finds_the_path_by_itself_and_stops(self, tmp_path):
         r, log, run = loop(tmp_path, "-Scope web-01,db-02,dc-01 -TargetsOnly -CollectWith @{ MaxEvents = 9 }", only_next=True)
         assert r.returncode == 0, r.stdout + r.stderr
-        assert log == ["check db-02", "collect9 db-02", "check dc-01", "collect9 dc-01"]
-        assert [x["added"] for x in run["rounds"]] == [["db-02"], ["dc-01"], []] and "names no further host" in run["stopped"]
-        assert {o["host"]: o["reason"] for o in run["out_of_scope"]} == {"fs-03": "outside the scope"} and run["still_named"] == ["fs-03"]
+        # the domain controller is read once more, as far back as a collection goes: seven days are too few before the attack there.
+        # web-01 was read 365 days back already, to where its own log begins
+        assert log == ["check db-02", "collect9 db-02", "check dc-01", "collect9 dc-01", "again 365 dc-01"]
+        assert [x["added"] for x in run["rounds"]] == [["db-02"], ["dc-01"], [], []] and "names no further host" in run["stopped"]
+        assert [(f["host"], f["came"]) for f in run["further"]] == [("dc-01", True)] and not run["not_again"]
+        assert {o["host"]: o["reason"] for o in run["out_of_scope"]} == {"fs-03": "outside the authorized scope"} and run["still_named"] == ["fs-03"]
         first = json.loads((tmp_path / "run/round-01/collect.json").read_text())
         assert first["collect"][0]["host"] == "db-02" and "named by WEB-01" in first["collect"][0]["reason"]
         assert (tmp_path / "run/sweep.html").exists() and (tmp_path / "run/campaign.html").exists()
@@ -302,7 +334,7 @@ class TestTheLoop:
         r, log, run = loop(tmp_path, "-Scope web-01,db-02,app-7,off-9,hmi-1 -Exclude 'hmi-*'", hits="app-7")
         assert r.returncode == 0, r.stdout + r.stderr
         assert log[:2] == ["check db-02,app-7,off-9", "collect0 app-7,db-02"]            # a hit on an indicator goes before a named host
-        contacted = {h for x in log for h in x.split(" ")[1].split(",")}
+        contacted = {h for x in log for h in x.split(" ")[-1].split(",")}
         assert contacted == {"db-02", "app-7", "off-9"}                                  # never dc-01, which the evidence names, nor hmi-1
         assert sum("off-9" in x for x in log) == 1                                       # a silent host is asked once
         assert run["could_not_collect"][0]["host"] == "app-7"                            # the stand-in has no package for it
@@ -329,7 +361,7 @@ class TestTheLoop:
 
     def test_without_a_scope_it_does_not_start(self, tmp_path):
         r, log, run = loop(tmp_path, "-TargetsOnly")
-        assert r.returncode != 0 and "set the scope first" in r.stderr + r.stdout and not log and not run
+        assert r.returncode != 0 and "set the authorized scope first" in r.stderr + r.stdout and not log and not run
 
     def test_from_intel_alone(self, tmp_path):
         (tmp_path / "i.txt").write_text(f"{C2}\n")
@@ -345,12 +377,29 @@ class TestAnInvestigationOnItsOwn:
         r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01,hmi-1 -Exclude 'hmi-*'", start=())
         assert r.returncode == 0, r.stdout + r.stderr
         assert log[0] == "collect0 web-01" and run["first"] == {"asked": ["web-01"], "got": ["web-01"]}
-        assert {h for x in log for h in x.split(" ")[1].split(",")} == {"web-01", "db-02", "dc-01"}
-        assert sorted(p.name for p in (tmp_path / "packages").iterdir()) == ["db-02", "dc-01", "web-01"] and run["now"]["step"] == "done"
+        assert {h for x in log for h in x.split(" ")[-1].split(",")} == {"web-01", "db-02", "dc-01"}
+        # one package for each host, and one more of the domain controller, read as far back as a collection goes
+        assert sorted(p.name[:6] for p in (tmp_path / "packages").iterdir()) == ["db-02", "dc-01", "dc-01-", "web-01"] and run["now"]["step"] == "done"
+        assert [(f["host"], f["days"], f["came"]) for f in run["further"]] == [("dc-01", 365, True)] and not run["not_again"]
         said = {q["id"]: q for q in json.loads((tmp_path / "run/complete.json").read_text(encoding="utf-8"))["questions"]}
-        assert said["beginning"]["state"] == "yes" and "WEB-01" in said["beginning"]["because"][0]
+        # the first record on patient zero is not called the beginning: its own log holds 14 days before it, and 30 are looked for
+        assert said["beginning"]["state"] == "unsure" and "WEB-01" in said["beginning"]["because"][0] and "14 days of complete log coverage" in said["beginning"]["because"][0]
+        assert "own log begins there" in said["beginning"]["next"][0] and said["reach"]["state"] == "yes"
         assert said["searched"]["state"] == "yes" and said["answered"]["state"] == "yes"
-        assert said["named"]["state"] == "no" and "outside the scope" in " ".join(said["named"]["because"])       # fs-03: named, and not in the scope
+        assert said["named"]["state"] == "no" and "outside the authorized scope" in " ".join(said["named"]["because"])       # fs-03: named, and not in the scope
+
+    def test_the_first_host_is_read_as_far_back_as_a_collection_goes(self, tmp_path):
+        """The day something was noticed is only the latest day it can have begun, and the beginning is looked for on the first host."""
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01 -Days 30", start=())
+        assert (tmp_path / "days").read_text().split("\n")[:2] == ["365 web-01", "30 db-02,dc-01"], r.stdout + r.stderr
+
+    def test_the_first_hosts_days_can_be_set_and_chosen_hosts_keep_their_own(self, tmp_path):
+        for n, (args, want) in enumerate((("-StartWith web-01 -Scope web-01 -Days 30 -FirstDays 90", "90 web-01"), ("-StartWith web-01 -Scope web-01 -Days 200 -FirstDays 90", "200 web-01"),
+                                          ("-StartWith web-01,db-02 -Scope web-01,db-02 -Days 30 -OnlyCollect", "30 web-01,db-02"))):
+            t = tmp_path / str(n)
+            t.mkdir()
+            r, log, run = loop(t, args, start=())
+            assert (t / "days").read_text().split("\n")[0] == want, r.stdout + r.stderr
 
     def test_a_first_machine_outside_the_scope_or_excluded_is_never_contacted(self, tmp_path):
         r, log, run = loop(tmp_path, "-StartWith web-01,evil-1 -Scope db-02,web-01 -Exclude web-01", start=())
@@ -442,37 +491,74 @@ class TestOnlyCollect:
 class TestFurtherBack:
     """v3.3, item 5: a host whose logs begin after the attack there is collected once more, further back."""
 
-    def case(self, tmp_path, late=True, whole=True, oldest="2026-01-01T00:00:00Z", **row):
-        """The sample case, whose web-01 was read only from the day after the attack; under web-01-again lies what a second collection brings."""
+    def case(self, tmp_path, late=True, whole=True, oldest="2026-01-01T00:00:00Z", host="web-01", days=0, **row):
+        """The sample case, whose `host` was read only from the day after the attack; under <host>-again lies what a second collection brings.
+        The other hosts were read 365 days back already, to where their own logs begin, so they ask for nothing.
+        web-01 is patient zero, which is read as far back as a collection goes. db-02 is a host like any other."""
         from test_joined import again
         c = tmp_path / "case"
         shutil.copytree(CASE, c)
-        shutil.rmtree(c / "web-01")
+        for h in ("web-01", "db-02", "dc-01"):
+            shutil.rmtree(c / h)
+            if h != host:
+                again(CASE / h, c / h, "2026-05-03T00:00:00Z", _whole)
 
         def reach(start, **more):
-            return lambda f: f["coverage.json"].update(logs=[{"log": "Security", "oldest_record": oldest}], events=[
+            return lambda f: f["coverage.json"].update(window_days=7, logs=[{"log": "Security", "oldest_record": oldest}], events=[
                 {"log": "Security", "event_id": 4624, "window_start": start, "oldest_read": start, "complete": True, "complete_since": "", "read": 9, "kept": 9, "error": "", "repeats": [], **more}])
-        again(CASE / "web-01", c / "web-01", "2026-05-03T00:00:00Z", reach("2026-05-02T11:00:07Z" if late else "2026-04-01T00:00:00Z", **row))
-        again(CASE / "web-01", c / "web-01-again", "2026-05-04T00:00:00Z", reach("2026-04-01T00:00:00Z" if whole else "2026-05-02T11:00:07Z", **({} if whole else row)))
+        again(CASE / host, c / host, "2026-05-03T00:00:00Z", reach("2026-05-02T11:00:07Z" if late else "2026-04-01T00:00:00Z", **row))
+        again(CASE / host, c / f"{host}-again", "2026-05-04T00:00:00Z", lambda f: (reach("2026-04-01T00:00:00Z" if whole else "2026-05-02T11:00:07Z", **({} if whole else row))(f), days and f["coverage.json"].update(window_days=days)))
         return c
 
     def test_it_goes_further_back_once_and_is_then_done(self, tmp_path):
         r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01 -Days 5 -CollectWith @{ LiveMemorySeconds = 60 }", start=(), case=self.case(tmp_path))
         assert r.returncode == 0, r.stdout + r.stderr
         deep = [x for x in log if x.startswith("again")]
-        assert len(deep) == 1 and deep[0].split(" ")[2] == "web-01"
-        back = (datetime.now(timezone.utc) - datetime(2026, 4, 30, 9, 10, tzinfo=timezone.utc)).days + 1      # two days before the attack shows
-        assert int(deep[0].split(" ")[1]) == max(5, min(365, back)), deep
+        assert deep == ["again 365 web-01"], deep                       # patient zero: as far back as a collection goes, whatever -Days says
         f, = run["further"]
-        assert (f["host"], f["came"], f["round"]) == ("web-01", True, 1) and "logons were read whole only from 2026-05-02T10:00:00Z" in f["reason"]
+        assert (f["host"], f["came"], f["round"]) == ("web-01", True, 1) and "logons were read whole only from 2026-05-02T10:00:00Z" in f["reason"] and "It is patient zero" in f["reason"]
         said = {q["id"]: q for q in json.loads((tmp_path / "run/complete.json").read_text(encoding="utf-8"))["questions"]}
         assert said["reach"]["state"] == "yes" and not run["not_again"] and "names no further host" in run["stopped"]
         first = json.loads((tmp_path / "run/round-01/collect.json").read_text(encoding="utf-8"))["again"]
         assert first[0]["host"] == "web-01"                                                # on the list before anything was contacted
 
+    def test_another_host_is_read_from_two_days_before_the_attack_there(self, tmp_path):
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01 -Days 5", start=(), case=self.case(tmp_path, host="db-02"))
+        deep = [x for x in log if x.startswith("again")]
+        assert len(deep) == 1 and deep[0].split(" ")[2] == "db-02", r.stdout + r.stderr
+        back = (datetime.now(timezone.utc) - datetime(2026, 4, 30, 9, 31, tzinfo=timezone.utc)).days + 1      # two days before the attack shows there
+        assert int(deep[0].split(" ")[1]) == max(5, min(365, back)), deep
+        assert run["further"][0]["came"] and "patient zero" not in run["further"][0]["reason"] and not run["not_again"]
+
     def test_when_it_does_not_help_it_stops_asking(self, tmp_path):
-        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=self.case(tmp_path, whole=False))
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=self.case(tmp_path, whole=False, host="db-02"))
         assert len([x for x in log if x.startswith("again")]) == 2 and "2 time(s) already" in json.dumps(run["not_again"]), r.stdout + r.stderr
+
+    def test_patient_zero_is_not_asked_again_once_it_was_read_as_far_back_as_a_collection_goes(self, tmp_path):
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=self.case(tmp_path, whole=False, days=365))
+        assert [x for x in log if x.startswith("again")] == ["again 365 web-01"], r.stdout + r.stderr
+        assert "365 days back at most, it was read that far already" in json.dumps(run["not_again"]) and run["further"][0]["came"]
+
+    def test_patient_zero_that_brings_nothing_is_tried_once(self, tmp_path):
+        c = self.case(tmp_path)
+        shutil.rmtree(c / "web-01-again")
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=c)
+        assert [x for x in log if x.startswith("again")] == ["again 365 web-01"] and not run["further"][0]["came"], r.stdout + r.stderr
+        assert "1 time(s), and the last time no package came back" in json.dumps(run["not_again"])
+
+    def test_patient_zero_and_a_domain_controller_may_be_asked_more_often_than_other_hosts(self, tmp_path):
+        """Each new collection brings a package, and none of them reaches back: up to five times, and never without an end."""
+        from test_joined import again
+        c = self.case(tmp_path, whole=False)
+        for n in range(1, 7):           # what the second to the seventh collection would bring: the stand-in gives <host>-again<n> then
+            again(c / "web-01-again", c / f"web-01-again{n}", f"2026-05-{4 + n:02d}T00:00:00Z")
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01 -MaxRounds 12", start=(), case=c)
+        assert [x for x in log if x.startswith("again")] == ["again 365 web-01"] * 5 and "5 time(s) already" in json.dumps(run["not_again"]), r.stdout + r.stderr
+        assert all(x["came"] for x in run["further"])
+
+    def test_with_zero_nobody_is_asked_again(self, tmp_path):
+        r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01 -FurtherTimes 0", start=(), case=self.case(tmp_path))
+        assert not [x for x in log if x.startswith("again")] and "switched off" in json.dumps(run["not_again"]), r.stdout + r.stderr
 
     def test_a_log_that_no_longer_reaches_back_is_not_asked_again(self, tmp_path):
         r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=self.case(tmp_path, oldest="2026-05-02T11:00:07Z"))
@@ -485,7 +571,7 @@ class TestFurtherBack:
             t.mkdir()
             r, log, run = loop(t, args, start=(), case=c, put=c / "web-01")
             assert not [x for x in log if x.startswith("again") or x == "collect0 web-01"], r.stdout + r.stderr
-            assert run["not_again"] and any(w in run["not_again"][0]["reason"] for w in ("excluded", "outside the scope", "switched off")), run["not_again"]
+            assert run["not_again"] and any(w in run["not_again"][0]["reason"] for w in ("excluded", "outside the authorized scope", "switched off")), run["not_again"]
 
     def test_a_machine_is_known_by_what_its_package_says(self, tmp_path):
         """Collected once under an alias: its own name and address still hold it back."""
@@ -499,11 +585,11 @@ class TestFurtherBack:
             assert not [x for x in log if x.startswith("again")] and run["not_again"], (args, r.stdout + r.stderr)
 
     def test_one_that_brings_nothing_is_tried_twice_and_did_not_answer(self, tmp_path):
-        c = self.case(tmp_path)
-        shutil.rmtree(c / "web-01-again")
+        c = self.case(tmp_path, host="db-02")
+        shutil.rmtree(c / "db-02-again")
         r, log, run = loop(tmp_path, "-StartWith web-01 -Scope web-01,db-02,dc-01", start=(), case=c)
         assert len([x for x in log if x.startswith("again")]) == 2 and not any(x["came"] for x in run["further"]), r.stdout + r.stderr
-        assert "2 time(s) already, and no package came back" in run["not_again"][0]["reason"] and run["could_not_collect"][0]["host"] == "web-01"
+        assert "2 time(s) already, and no package came back" in run["not_again"][0]["reason"] and run["could_not_collect"][0]["host"] == "db-02"
         said = {q["id"]: q for q in json.loads((tmp_path / "run/complete.json").read_text(encoding="utf-8"))["questions"]}
         assert said["answered"]["state"] == "no" and "The investigation could not: it was collected again" in " ".join(said["reach"]["next"])
 

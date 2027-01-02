@@ -6,6 +6,20 @@ Every release of the plan is built, v2.9 to v3.8. What is left needs the owner: 
 
 Newest entry first.
 
+## 2027-01-01: the authorized scope, the intake questionnaire, and how far back the logs are read
+
+Two questions of the owner while going through the console. "How do we know the scope initially?" The console used "scope" for what may be contacted and left the reader to think of the scope of compromise. And "what is wrong with: On which day was it noticed? It sets how far back the logs are read". That day is when the defenders caught up, not when the intrusion began.
+
+- **"Authorized scope" everywhere a reader sees it**: the launch forms, the run page, Investigation status, the loop's own reasons and the refusals. The page is the **Intake questionnaire**, with the sections "Required before collection" and "Environment and incident details". The field is "Lookback period (days)".
+- **The question says what its answer is**: the latest date the intrusion could have begun.
+- **The launch pages start from the engagement's lookback period**: to the day it was noticed and 30 days before it. Before, the page always offered 30 days and the engagement's answer reached only the plan.
+- **The first host of an investigation is read 365 days back**, or as far as its logs go (`-FirstDays`).
+- **Patient zero and a domain controller are collected once more** when fewer than 30 days of complete records lie before the first record of the attack there: 365 days back, and up to five times while each collection brings a package.
+- **The case says when the first record on patient zero may not be the beginning**: on the Case overview under Coverage gaps and caveats, in the report, and as "unsure" on Investigation status, with the number of days and what would settle it. In the sample case web-01 is now the first host of an investigation, read 365 days back: its own log holds 14 days before the attack, and the case says so. Its domain controller was read seven days back and is collected once more.
+- **Tests:** 3317 pass and 21 are skipped on Linux with PowerShell and Playwright. The stand-in for the collector brings a second, deeper package when a host is collected once more.
+
+Not done: a domain controller is read further back on its second collection, not its first, because the loop does not know what a host is before it has a package of it. The USB collection kit still uses the plan's days for every host.
+
 ## 2026-12-31: the labels inside the pages
 
 The owner asked what "Whole window" on the Collection coverage page means. It meant that every event of that ID was collected for the whole lookback period. Nobody outside could know. The pass before had changed the menu, the titles and the section heads, and had not read the chips, column heads and state words inside each page.
